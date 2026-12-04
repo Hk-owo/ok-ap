@@ -16,56 +16,65 @@ class TushanXiaoyu(BaseChar):
 
     def do_perform(self) -> None:
         burst_cast = self.cast_rotation()
-        now = self.task.active_time()
-        burst_until = now + 6.0 if burst_cast else -inf
-        next_heavy = now + 0.45
-        next_attack = next_burst = now
+        burst_key = ("buff", self.index, "burst_window")
+        heavy_key = ("action", self.index, "heavy_cd")
+        attack_key = ("action", self.index, "attack_cd")
+        burst_check_key = ("action", self.index, "burst_check_cd")
+
+        if burst_cast:
+            self.timers.set(burst_key, 6.0)
+        else:
+            self.timers.cancel(burst_key)
+        self.timers.set(heavy_key, 0.45)
+        self.timers.cancel(attack_key)
+        self.timers.cancel(burst_check_key)
+
         saw_bond = False
         frames = self.action_frames(inf)
         for frame in frames:
-            now = self.task.active_time()
             fan = read_xiaoyu_fan(frame)
             # 星决技触发后，扇面刚亮起时也可能完全展开。自然蓄满要看到扇面合拢。
-            bonded = fan is not None and (fan.bonded or (now < burst_until and fan.lit))
+            bonded = fan is not None and (fan.bonded or (self.timers.is_active(burst_key) and fan.lit))
             if bonded and saw_bond:
-                self._finish_bond(frames, fan, burst_until)
+                self._finish_bond(frames, fan, burst_key, attack_key)
                 return
             saw_bond = bonded
 
-            charging = not bonded and now >= burst_until
-            if charging and now >= next_burst and self.skill_ready("r", frame=frame):
+            charging = not bonded and not self.timers.is_active(burst_key)
+            if charging and not self.timers.is_active(burst_check_key) and self.skill_ready("r", frame=frame):
                 if self.cast_skill("r"):
-                    burst_until = self.task.active_time() + 6.0
-                next_burst = self.task.active_time() + 2.0
+                    self.timers.set(burst_key, 6.0)
+                self.timers.set(burst_check_key, 2.0)
                 continue
-            if now >= next_attack:
-                if charging and now >= next_heavy:
+            if not self.timers.is_active(attack_key):
+                if charging and not self.timers.is_active(heavy_key):
                     # 重击每次命中积攒缘结值，两次长按之间衔接普通攻击。
                     self.hold_attack(0.65)
-                    next_heavy = now + 1.6
+                    self.timers.set(heavy_key, 1.6)
                 else:
                     self.normal_attack(interval=0)
-                next_attack = self.task.active_time() + 0.15
+                self.timers.set(attack_key, 0.15)
 
-    def _finish_bond(self, frames, fan, burst_until: float) -> None:
+    def _finish_bond(self, frames, fan, burst_key, attack_key) -> None:
         """持续普攻至折扇复位。扇面被遮挡时，从确认结缘起等满一次效果时长。"""
-        now = self.task.active_time()
-        obscured_until = now + self.BOND_DURATION
-        expected_end = now + self.BOND_DURATION * fan.angle / 60
-        next_attack = now
+        bond_key = ("buff", self.index, "bond")
+        obscured_key = ("buff", self.index, "bond_obscured")
+        self.timers.set(obscured_key, self.BOND_DURATION)
+        self.timers.set_until(bond_key, self.clock.now + self.BOND_DURATION * fan.angle / 60)
         empty_frames = 0
         for frame in frames:
-            now = self.task.active_time()
             fan = read_xiaoyu_fan(frame)
-            if fan is not None and (fan.bonded or (now < burst_until and fan.lit)):
-                expected_end = now + self.BOND_DURATION * fan.angle / 60
+            if fan is not None and (fan.bonded or (self.timers.is_active(burst_key) and fan.lit)):
+                self.timers.set_until(bond_key, self.clock.now + self.BOND_DURATION * fan.angle / 60)
                 empty_frames = 0
             else:
                 empty = fan is not None and not fan.lit and fan.angle >= 58
                 empty_frames = empty_frames + 1 if empty else 0
-                if now >= expected_end and (empty_frames >= 2 or now >= obscured_until):
+                if not self.timers.is_active(bond_key) and (empty_frames >= 2 or not self.timers.is_active(obscured_key)):
+                    self.timers.cancel(bond_key)
+                    self.timers.cancel(obscured_key)
                     return
 
-            if now >= next_attack:
+            if not self.timers.is_active(attack_key):
                 self.normal_attack(interval=0)
-                next_attack = self.task.active_time() + 0.15
+                self.timers.set(attack_key, 0.15)

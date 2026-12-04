@@ -73,6 +73,7 @@ class Combat:
         self.frame_action: Callable[[], bool] | None = None
         self._dispatch_lock = Lock()
         self.state = CombatState()
+        self.state.clock.bind(self.task.active_time)
         self.last_result: CombatResult | None = None
         self.chars: list[BaseChar] = []
         self._detector = detect_in_combat if detect_in_combat is not None else getattr(task, "detect_in_combat", None)
@@ -172,8 +173,13 @@ class Combat:
         return max(0.0, self.task.active_time() - start - frozen)
 
     def on_switch_cooldown(self, char: BaseChar) -> bool:
-        last = self.slot_state(char).last_switch_time
-        return self.switch_cd > 0 and last >= 0 and self.time_elapsed_accounting_for_freeze(last) <= self.switch_cd
+        if self.switch_cd <= 0:
+            return False
+        slot = self.slot_state(char)
+        last = slot.last_switch_time
+        if slot._switch_cd_stamp is not None and last == slot._switch_cd_stamp:
+            return self.state.timers.is_active(("switch_cd", char.index))
+        return last >= 0 and self.time_elapsed_accounting_for_freeze(last) <= self.switch_cd
 
     def slot_state(self, char: BaseChar) -> SlotState:
         if not 0 <= char.index < len(self.chars) or self.chars[char.index] is not char:
@@ -254,14 +260,23 @@ class Combat:
         return char
 
     def update_state(self, frame: np.ndarray | None = None) -> BaseChar | None:
-        """从同一帧更新槽位、元素印记和首领状态。演出期间保留已确认的队员和印记。"""
+        """从同一帧更新槽位、元素印记、首领状态，并推进逻辑时钟与定时器。"""
         if frame is None:
             frame = self.task.frame
+        self.state.clock.advance(frozen=False)
+        self.state.timers.tick()
         in_team, index, count = self.team_manager.team_state(frame)
         if not in_team or count != len(self.chars) or not 0 <= index < count:
             self.state.boss = BossState()
             return None
-        self.state.set_current(index, self.task.active_time())
+        previous_index = self.state.current_index
+        now = self.task.active_time()
+        self.state.set_current(index, now)
+        if previous_index is not None and previous_index != index:
+            self.state.timers.clear_prefix(("action", previous_index))
+            if self.switch_cd > 0:
+                self.state.slots[previous_index]._switch_cd_stamp = now
+                self.state.timers.set(("switch_cd", previous_index), self.switch_cd)
         self.state.read_hud(frame)
         return self.chars[index]
 
@@ -273,6 +288,7 @@ class Combat:
         self.state.active = False
         self.state.skip_combat_check = False
         self.state.end_reason = reason
+        self.state.timers.clear()
         self.state.clear_hud()
         if isinstance(scene := self.task.scene, CombatScene):
             scene.checked.discard(self)

@@ -5,6 +5,7 @@ from src.combat.combat import (
     CharDeadException, Combat, CombatScene, CombatTeamError, NotInCombatException, SwitchTimeoutException,
 )
 from src.combat.combat_state import CombatOutcome, CombatResult, CombatState, SlotState
+from src.combat.combat_timers import CombatClock, CombatTimers, TimerEntry
 from src.combat.default_scheduler import DefaultScheduler
 from src.combat.meta import META
 from src.combat.team_manager import TeamManager
@@ -17,11 +18,13 @@ __all__ = [
     "CharFactory",
     "CharSpec",
     "Combat",
+    "CombatClock",
     "CombatOutcome",
     "CombatResult",
     "CombatScene",
     "CombatState",
     "CombatTeamError",
+    "CombatTimers",
     "DefaultScheduler",
     "NotInCombatException",
     "SkillCastResult",
@@ -29,4 +32,5 @@ __all__ = [
     "SwitchPriority",
     "SwitchTimeoutException",
     "TeamManager",
+    "TimerEntry",
 ]

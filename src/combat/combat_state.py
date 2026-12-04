@@ -1,6 +1,7 @@
 from dataclasses import dataclass, field
 from enum import StrEnum
 
+from src.combat.combat_timers import CombatClock, CombatTimers
 from src.image.combat_hud import BossState, read_boss_state
 from src.image.element_marks import ELEMENTS, read_element_marks
 
@@ -33,6 +34,7 @@ class SlotState:
     last_switch_in_time: float = -1.0
     last_perform: float = -1.0
     last_perform_end: float = -1.0
+    _switch_cd_stamp: float | None = field(default=None, init=False, repr=False, compare=False)
 
 
 @dataclass
@@ -48,7 +50,12 @@ class CombatState:
     freeze_durations: list[tuple[float, float, float]] = field(default_factory=list)
     element_marks: dict[str, int] = field(default_factory=lambda: dict.fromkeys(ELEMENTS, 0))
     boss: BossState = field(default_factory=BossState)
+    clock: CombatClock = field(default_factory=CombatClock)
+    timers: CombatTimers = field(init=False, repr=False, compare=False)
     _previous_marks: dict[str, int] | None = field(default=None, init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        self.timers = CombatTimers(self.clock)
 
     def read_hud(self, frame) -> None:
         marks = read_element_marks(frame)
@@ -72,6 +79,8 @@ class CombatState:
         self.slots = tuple(SlotState() for _ in range(team_size))
         self.started_at = 0.0
         self.freeze_durations.clear()
+        self.clock.reset()
+        self.timers.clear()
         self.clear_hud()
 
     def set_current(self, index: int, now: float) -> None:

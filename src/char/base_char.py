@@ -67,6 +67,14 @@ class BaseChar:
         return self.combat.state
 
     @property
+    def clock(self):
+        return self.combat.state.clock
+
+    @property
+    def timers(self):
+        return self.combat.state.timers
+
+    @property
     def is_current_char(self) -> bool:
         return self.combat.get_current_char() is self
 
