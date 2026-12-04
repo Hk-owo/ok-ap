@@ -139,11 +139,12 @@ class BaseChar:
         if key not in ("r", "e", "q"):
             raise ValueError(f"Unknown skill: {key}")
         if frame is not None:
-            visible, index, count = self.combat.team_manager.team_state(frame)
+            visible, index, count = self.combat.team_state(frame)
             return (self.state.active and visible and 0 <= index < count == len(self.combat.chars)
-                    and index == self.index and self.combat.chars[index] is self and skill_ready(frame, key))
+                    and index == self.index and self.combat.chars[index] is self
+                    and self.combat.read_skill_ready(frame, key, skill_ready))
         for frame in self.action_frames(1.0):
-            return skill_ready(frame, key)
+            return self.combat.read_skill_ready(frame, key, skill_ready)
         return False
 
     def cast_skill_once(self, key: str, *, settle: float = 0.35) -> SkillCastResult:
@@ -153,6 +154,7 @@ class BaseChar:
         for frame in self.action_frames(1.0):
             if not self.skill_ready(key, frame=frame) or self.task.send_key(key) is False:
                 return SkillCastResult.NOT_SENT
+            self.combat.skill_key_sent(key)
             break
         else:
             return SkillCastResult.NOT_SENT
@@ -173,7 +175,8 @@ class BaseChar:
                 return last_press is not None
             now = self.task.active_time()
             if last_press is None or now - last_press >= 0.22:
-                self.task.send_key(key)
+                if self.task.send_key(key) is not False:
+                    self.combat.skill_key_sent(key)
                 last_press = now
         return False
 

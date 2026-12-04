@@ -1,13 +1,24 @@
 from __future__ import annotations
 
 import unittest
+from collections import deque
 from itertools import permutations
 from types import SimpleNamespace
-from unittest.mock import Mock, call, patch
+from unittest.mock import Mock, PropertyMock, call, patch
 
+import cv2
+import numpy as np
 from ok import TaskDisabledException, TriggerTask, WaitFailedException
 from ok.task.TaskExecutor import TaskExecutor
 
+from src.char.roles import (
+    RoleAmplify,
+    RoleAssault,
+    RoleBreak,
+    RoleBurst,
+    RoleEndow,
+    RoleProtagonist,
+)
 from src.char.starborn import Starborn
 from src.char.tushan_xiaoyu import TushanXiaoyu
 from src.combat import (
@@ -28,11 +39,23 @@ from src.combat import (
     SwitchPriority,
     TeamManager,
 )
+from src.combat.flash_response import FlashResponse
+from src.combat.frame_state_cache import FrameStateCache
+from src.combat.target_input_gate import TargetInputGate
 from src.combat.team_manager import TeamSlot
 from src.core.base_game_task import BaseGameTask
-from src.image.combat_hud import BossState
+from src.core.game_window import ManualCaptureError
+from src.image.combat_flash import read_combat_flash
+from src.image.combat_hud import BossState, battle_visible
 from src.image.element_marks import ELEMENTS
 from src.image.xiaoyu_fan import FanReading
+from src.tasks.test.test_combat_flash_capture_task import TestCombatFlashCaptureTask
+from src.tasks.trigger.auto_combat_task import (
+    COMBAT_LIMIT,
+    FLASH_DODGE_KEY,
+    FLASH_SAMPLE_HZ,
+    AutoCombatTask,
+)
 
 
 class GameTask(BaseGameTask):
@@ -74,6 +97,307 @@ def make_combat(task=None, *, meta=META):
     manager = TeamManager()
     manager.team_state = lambda frame: task.hud
     return Combat(task, meta, team_manager=manager)
+
+
+class TestStandaloneAutoCombatOptimizations(unittest.TestCase):
+    def test_flash_detector_recognizes_crosses_and_ignores_rings(self):
+        frame = np.zeros((540, 960, 3), np.uint8)
+        cv2.circle(frame, (480, 270), 100, (120, 190, 255), 2)
+        self.assertIsNone(read_combat_flash(frame))
+        for label, color in (("red", (100, 80, 255)), ("yellow", (130, 210, 255))):
+            with self.subTest(label=label):
+                frame[:] = 0
+                cv2.line(frame, (390, 270), (570, 270), color, 2)
+                cv2.line(frame, (480, 180), (480, 360), color, 2)
+                self.assertEqual(read_combat_flash(frame), label)
+
+    def test_flash_response_requires_two_distinct_samples_and_triggers_once(self):
+        response = FlashResponse(60)
+        red = object()
+        detect = Mock(return_value="red")
+        self.assertIsNone(response.observe(red, 0, detect))
+        self.assertIsNone(response.observe(red, 0.02, detect))
+        self.assertEqual(response.observe(object(), 0.04, detect), "red")
+        self.assertIsNone(response.observe(object(), 0.06, detect))
+        detect.return_value = "yellow"
+        self.assertIsNone(response.observe(object(), 0.08, detect))
+        detect.return_value = None
+        self.assertIsNone(response.observe(object(), 0.10, detect))
+        detect.return_value = "yellow"
+        self.assertIsNone(response.observe(object(), 0.12, detect))
+        self.assertEqual(response.observe(object(), 0.14, detect), "yellow")
+
+    def test_flash_uses_default_mouse_and_configured_keyboard_inputs(self):
+        host = GameTask()
+        task = AutoCombatTask(host.executor, SimpleNamespace(tr=str))
+        task.executor.interaction.hwnd_window = SimpleNamespace(hwnd=1, top_hwnd=1)
+        task._flash_response = Mock()
+        task._flash_response.observe.side_effect = ("yellow", "red")
+        task.default_config[FLASH_DODGE_KEY] = "space"
+        task.click = Mock()
+        task.send_key = Mock()
+        with patch("src.tasks.trigger.auto_combat_task.win32gui.GetForegroundWindow", return_value=1):
+            self.assertTrue(task._respond_to_flash())
+            self.assertTrue(task._respond_to_flash())
+        task.click.assert_called_once_with(key="right", down_time=0.08, after_sleep=0)
+        task.send_key.assert_called_once_with("space", down_time=0.08, after_sleep=0)
+
+    def test_flash_sample_rate_uses_gui_setting_and_bounds(self):
+        host = GameTask()
+        task = AutoCombatTask(host.executor, SimpleNamespace(tr=str))
+        self.assertEqual(task.flash_sample_hz(), 60)
+        task.default_config[FLASH_SAMPLE_HZ] = 90
+        self.assertEqual(task.flash_sample_hz(), 90)
+        task.default_config[FLASH_SAMPLE_HZ] = 240
+        self.assertEqual(task.flash_sample_hz(), task.config_type[FLASH_SAMPLE_HZ]["max"])
+
+    def test_flash_capture_keeps_fresh_frames_in_order(self):
+        host = GameTask()
+        task = TestCombatFlashCaptureTask(host.executor, SimpleNamespace(tr=str))
+        method = Mock()
+        type(method).frame_timestamp = PropertyMock(side_effect=(10.0, 10.0, 10.02))
+        window = SimpleNamespace(hwnd=1, top_hwnd=1)
+        device = SimpleNamespace(hwnd_window=window, capture_method=method)
+        task.loop = Mock(return_value=iter([None] * 3))
+        task.sleep = Mock()
+        frame = np.zeros((1080, 1920, 3), np.uint8)
+        task.executor.next_frame = Mock(return_value=frame)
+        samples = deque()
+        with patch("src.tasks.test.test_combat_flash_capture_task.win32gui.GetForegroundWindow", return_value=1):
+            task._capture(device, method, 60, samples)
+        self.assertEqual([timestamp for timestamp, _ in samples], [10.0, 10.02])
+        self.assertEqual(samples[0][1].shape, (540, 960, 3))
+
+    def test_flash_capture_preserves_verified_frames_when_later_frame_loses_focus(self):
+        host = GameTask()
+        task = TestCombatFlashCaptureTask(host.executor, SimpleNamespace(tr=str))
+        method = SimpleNamespace(frame_timestamp=10)
+        window = SimpleNamespace(hwnd=1, top_hwnd=1)
+        device = SimpleNamespace(hwnd_window=window, capture_method=method)
+        task.loop = Mock(return_value=iter([None] * 2))
+        task.sleep = Mock()
+        task.executor.next_frame = Mock(return_value=np.zeros((1080, 1920, 3), np.uint8))
+        samples = deque()
+        with (patch("src.tasks.test.test_combat_flash_capture_task.win32gui.GetForegroundWindow",
+                    side_effect=(1, 1, 1, 2)),
+              self.assertRaises(ManualCaptureError)):
+            task._capture(device, method, 60, samples)
+        self.assertEqual([timestamp for timestamp, _ in samples], [10])
+
+    def test_combat_timeout_requires_clear_screen_before_reentry(self):
+        host = GameTask()
+        task = AutoCombatTask(host.executor, SimpleNamespace(tr=str))
+        task.active_time = lambda: host.now
+        task.log_info = Mock()
+        task.default_config[COMBAT_LIMIT] = 4
+        task.combat.combat_once = Mock()
+        task.combat.detect_enter_combat = Mock(return_value=True)
+        task.combat.team_state = Mock(return_value=(True, 0, 3))
+
+        task.combat.state.started_at = host.now
+        task.run()
+        self.assertFalse(task.combat.combat_end_condition())
+        host.now += 4
+        self.assertTrue(task.combat.combat_end_condition())
+        task.run()
+        task.combat.combat_once.assert_called_once()
+        task.combat.detect_enter_combat.return_value = False
+        task.run()
+        host.now += 0.2
+        task.combat.detect_enter_combat.return_value = True
+        task.run()
+        task.combat.combat_once.assert_called_once()
+
+        task.combat.detect_enter_combat.return_value = False
+        task.run()
+        host.now += 1
+        task.run()
+        task.combat.detect_enter_combat.return_value = True
+        task.run()
+        self.assertEqual(task.combat.combat_once.call_count, 2)
+
+        task.default_config[COMBAT_LIMIT] = -1
+        task.run()
+        self.assertIsNone(task.combat.combat_end_condition)
+
+    def test_auto_combat_uses_default_scheduler(self):
+        host = GameTask()
+        task = AutoCombatTask(host.executor, SimpleNamespace(tr=str))
+        self.assertIs(task.combat.meta["scheduler"], DefaultScheduler)
+
+    def test_middle_click_marker_can_start_standalone_combat_without_health_bar(self):
+        host = GameTask()
+        task = AutoCombatTask(host.executor, SimpleNamespace(tr=str))
+        for name, locked in (("locked_butterfly", True), ("unlocked_butterfly", False)):
+            with self.subTest(name=name):
+                frame = np.zeros((1080, 1920, 3), np.uint8)
+                frame[246:334, 720:840] = cv2.imread(f"tests/fixtures/kibo/{name}.png")
+                host.executor.frame = frame
+                self.assertFalse(battle_visible(frame))
+                self.assertEqual(task.combat.detect_enter_combat(), locked)
+                self.assertEqual(task._target_visible(frame), locked)
+
+    def test_hud_cache_refreshes_each_state_at_its_own_interval(self):
+        cache = FrameStateCache(slot_refresh_frames=3, skill_refresh_frames=4)
+        team = Mock(return_value=(True, 0, 3))
+        skill = Mock(return_value=True)
+        frames = [object() for _ in range(5)]
+        cache.team(frames[0], team)
+        cache.skill(frames[0], "e", skill)
+        for frame in frames[:3]:
+            cache.team(frame, team)
+            cache.skill(frame, "e", skill)
+        team.assert_called_once()
+        skill.assert_called_once()
+
+        cache.team(frames[3], team)
+        cache.skill(frames[3], "e", skill)
+        self.assertEqual(team.call_count, 2)
+        skill.assert_called_once()
+        cache.skill(frames[4], "e", skill)
+        self.assertEqual(skill.call_count, 2)
+
+    def test_hud_cache_rechecks_after_inputs_and_discards_previous_slot_skills(self):
+        cache = FrameStateCache(slot_refresh_frames=10, skill_refresh_frames=10)
+        team = Mock(return_value=(True, 0, 3))
+        skill = Mock(return_value=True)
+        first, second, third = object(), object(), object()
+        cache.team(first, team)
+        self.assertTrue(cache.skill(first, "e", skill))
+        self.assertTrue(cache.skill(first, "q", skill))
+        cache.refresh_next_frame("e")
+        skill.return_value = False
+        self.assertTrue(cache.skill(first, "e", skill))
+        self.assertFalse(cache.skill(second, "e", skill))
+        self.assertTrue(cache.skill(second, "q", skill))
+
+        cache.refresh_next_frame("team")
+        team.return_value = (True, 1, 3)
+        self.assertEqual(cache.team(second, team), (True, 0, 3))
+        self.assertEqual(cache.team(third, team), (True, 1, 3))
+        self.assertFalse(cache.skill(third, "q", skill))
+
+    def test_target_loss_suppresses_frame_actions_and_fresh_frames_resume(self):
+        task = GameTask()
+        gate = TargetInputGate(pause_after_missing_ms=250, resume_after_visible_frames=2)
+        target = Mock(return_value=False)
+        combat = Combat(task, META, allow_input=lambda: gate.allows(task.frame, task.now, target))
+        combat.state.active = True
+        combat.frame_action = Mock(return_value=False)
+
+        self.assertFalse(combat.handle_frame_action())
+        task.now += 1
+        task.executor.frame = object()
+        self.assertFalse(combat.handle_frame_action())
+
+        target.return_value = True
+        task.executor.frame = object()
+        self.assertFalse(combat.handle_frame_action())
+        self.assertFalse(combat.handle_frame_action())
+        task.executor.frame = object()
+        self.assertFalse(combat.handle_frame_action())
+
+        target.return_value = False
+        task.executor.frame = object()
+        self.assertFalse(combat.handle_frame_action())
+        allowed_count = combat.frame_action.call_count
+        task.now += 0.25
+        task.executor.frame = object()
+        self.assertTrue(combat.handle_frame_action())
+        self.assertEqual(combat.frame_action.call_count, allowed_count)
+
+        target.return_value = True
+        task.executor.frame = object()
+        self.assertTrue(combat.handle_frame_action())
+        task.executor.frame = object()
+        self.assertFalse(combat.handle_frame_action())
+
+    def test_role_subclasses_are_discoverable_and_run_expected_rotations(self):
+        factory = CharFactory()
+        combat = make_combat()
+        combat.state.active = True
+        combat.state.reset_team(3)
+        combat.state.set_current(0, 100.0)
+        expected = [
+            (RoleEndow, "赋予", [call.cast_skill("r"), call.cast_skill("e"), call.cast_skill("q"),
+                                 call.normal_attack(4), call.hold_attack(0.6, settle=0.25)]),
+            (RoleAmplify, "增幅", [call.cast_skill("e"), call.cast_skill("q"),
+                                   call.normal_attack(4), call.hold_attack(0.85, settle=0.25), call.cast_skill("r")]),
+            (RoleProtagonist, "主角", [call.cast_skill("e"), call.cast_skill("q"),
+                                       call.normal_attack(4), call.hold_attack(0.55, settle=0.25), call.cast_skill("r")]),
+            (RoleBreak, "破坏", [call.cast_skill("e"), call.cast_skill("q"),
+                                 call.normal_attack(3), call.hold_attack(0.8, settle=0.25), call.cast_skill("r")]),
+            (RoleBurst, "爆发", [call.cast_skill("q"), call.cast_skill("r"), call.cast_skill("e"),
+                                 call.normal_attack(4), call.hold_attack(0.75, settle=0.25), call.normal_attack(4)]),
+        ]
+        for role_cls, display_name, calls in expected:
+            with self.subTest(role=role_cls.__name__):
+                spec = factory.get_spec(role_cls.__name__)
+                self.assertIsNotNone(spec)
+                self.assertIs(spec.cls, role_cls)
+                self.assertEqual(spec.display_msgid, display_name)
+                actor = factory.create(combat, 0, role_cls.__name__, 0.95)
+                self.assertIsInstance(actor, role_cls)
+                combat.chars = [actor, BaseChar(combat, 1), BaseChar(combat, 2)]
+                recorder = Mock()
+                recorder.normal_attack.return_value = True
+                recorder.hold_attack.return_value = True
+                with patch.multiple(actor, cast_skill=recorder.cast_skill,
+                                    normal_attack=recorder.normal_attack, hold_attack=recorder.hold_attack):
+                    actor.do_perform()
+                self.assertEqual(recorder.mock_calls, calls)
+
+    def test_role_assault_stays_on_field_through_action_frames(self):
+        factory = CharFactory()
+        spec = factory.get_spec("RoleAssault")
+        self.assertEqual(spec.display_msgid, "猛攻")
+        combat = make_combat()
+        combat.team_manager.observe = Mock(return_value=(
+            TeamSlot(char_name="RoleEndow"),
+            TeamSlot(char_name="RoleAssault"),
+            TeamSlot(char_name="RoleBreak"),
+        ))
+        self.assertTrue(combat.in_combat())
+        task = combat.task
+        task.hud = (True, 1, 3)
+        combat.update_state()
+        assault = combat.chars[1]
+        start = task.now
+        clicks = []
+        task.click = lambda down_time=0.045: clicks.append((round(task.now - start, 2), down_time))
+        held = []
+        task.executor.interaction.mouse_down.side_effect = lambda **kw: held.append(task.now - start)
+        task.executor.interaction.mouse_up.side_effect = lambda **kw: clicks.append((round(held[-1], 2), "hold"))
+        with patch("src.char.base_char.skill_ready", return_value=False):
+            assault.perform()
+        self.assertGreaterEqual(task.now - start, assault.FIELD_DURATION)
+        self.assertGreaterEqual(len([c for c in clicks if c[1] == 0.045]), 15)
+        self.assertGreaterEqual(len([c for c in clicks if c[1] == "hold"]), 3)
+        self.assertEqual(task.sent_keys, [])
+
+    def test_role_team_priorities_follow_support_break_burst_cadence(self):
+        combat = make_combat()
+        combat.team_manager.observe = Mock(return_value=(
+            TeamSlot(char_name="RoleEndow"),
+            TeamSlot(char_name="RoleBreak"),
+            TeamSlot(char_name="RoleBurst"),
+        ))
+        combat.task.hud = (True, 2, 3)
+        self.assertTrue(combat.in_combat())
+        endow, breaker, burst = combat.chars
+        scheduler = DefaultScheduler(combat)
+        self.assertIs(scheduler.choose_opener(burst), endow)
+        self.assertLess(breaker.get_switch_priority(endow), SwitchPriority.NORMAL)
+        self.assertLess(burst.get_switch_priority(endow), SwitchPriority.NORMAL)
+
+        combat.state.slots[0].last_perform_end = combat.task.active_time() + 1.0
+        self.assertGreater(breaker.get_switch_priority(endow), burst.get_switch_priority(endow))
+        self.assertIs(scheduler.choose_switch_target(endow), breaker)
+
+        combat.state.boss = BossState(broken=True)
+        self.assertEqual(breaker.get_switch_priority(endow), SwitchPriority.LOW)
+        self.assertGreater(burst.get_switch_priority(breaker), SwitchPriority.HIGH)
+        self.assertIs(scheduler.choose_switch_target(breaker), burst)
 
 
 class TestCombatState(unittest.TestCase):
@@ -627,7 +951,7 @@ class TestCharFactory(unittest.TestCase):
 
     def test_display_msgid_reads_own_class_display_name(self):
         factory = CharFactory()
-        self.assertEqual(len(factory.characters), 23)
+        self.assertEqual(len(factory.characters), 29)
         self.assertEqual(factory.display_msgid(None), "默认")
         self.assertEqual(factory.display_msgid("BaseChar"), "默认")
         self.assertEqual(factory.display_msgid("Abby"), "阿比")

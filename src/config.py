@@ -99,6 +99,7 @@ config = {
         ["src.tasks.onetime.home_order_task", "HomeOrderTask"],
         ["src.tasks.onetime.run_route_task", "RunRouteTask"],
         ["src.tasks.test.test_screenshot_task", "TestScreenshotTask"],
+        ["src.tasks.test.test_combat_flash_capture_task", "TestCombatFlashCaptureTask"],
         ["src.tasks.test.test_interaction_task", "TestInteractionTask"],
         ["src.tasks.test.test_treasure_band_task", "TestTreasureBandTask"],
         ["src.tasks.test.test_ui_navigate_task", "TestUINavigateTask"],

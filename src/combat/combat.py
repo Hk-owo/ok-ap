@@ -21,6 +21,7 @@ from src.image.team_portraits import SLOT_COUNT
 if TYPE_CHECKING:
     import numpy as np
 
+    from src.combat.frame_state_cache import FrameStateCache
     from src.core.base_game_task import BaseGameTask
 
 
@@ -62,6 +63,10 @@ class Combat:
         *,
         team_manager: TeamManager | None = None,
         detect_in_combat: Callable[[], bool] | None = None,
+        extra_battle_signal: Callable[[np.ndarray], bool] | None = None,
+        interrupt_action: Callable[[], bool] | None = None,
+        allow_input: Callable[[], bool] | None = None,
+        state_cache: FrameStateCache | None = None,
     ) -> None:
         self.task = task
         self.team_manager = team_manager if team_manager is not None else default_team_manager
@@ -79,11 +84,15 @@ class Combat:
         self._validate_scheduler_factory()
         self._scheduler: BaseScheduler | None = None
         self.frame_action: Callable[[], bool] | None = None
+        self._interrupt_action = interrupt_action
+        self._allow_input = allow_input
+        self._state_cache = state_cache
         self._dispatch_lock = Lock()
         self.state = CombatState()
         self.last_result: CombatResult | None = None
         self.chars: list[BaseChar] = []
         self._detector = detect_in_combat if detect_in_combat is not None else getattr(task, "detect_in_combat", None)
+        self._extra_battle_signal = extra_battle_signal
         self._last_battle_hud = -inf
         self.combat_end_condition: Callable[[], bool] | None = None
         self.sleep_check_interval = 0.4
@@ -162,13 +171,13 @@ class Combat:
             return self._detector()
         frame = self.task.frame
         now = self.task.active_time()
-        if battle_visible(frame):
+        if battle_visible(frame) or (self._extra_battle_signal is not None and self._extra_battle_signal(frame)):
             self._last_battle_hud = now
             return True
         if not self.state.active:
             return False
         # 星决技演出隐藏整个 HUD。队伍仍可见时只容忍短暂的转镜头和换波。
-        hud_visible, _, _ = self.team_manager.team_state(frame)
+        hud_visible, _, _ = self.team_state(frame)
         return now - self._last_battle_hud < (0.8 if hud_visible else 6.0)
 
     def detect_enter_combat(self) -> bool:
@@ -230,7 +239,7 @@ class Combat:
     def load_chars(self) -> bool:
         """从同一帧识别队伍并初始化所有槽位，只在配队变化时报告角色名。"""
         frame = self.task.frame
-        in_team, index, count = self.team_manager.team_state(frame)
+        in_team, index, count = self.team_state(frame)
         if not in_team or not 0 <= index < count <= SLOT_COUNT:
             return False
         previous = self.chars
@@ -281,11 +290,25 @@ class Combat:
             raise CombatTeamError(f"{name} uses {char.name}, expected {char_cls.__name__}")
         return char
 
+    def team_state(self, frame):
+        if self._state_cache is not None:
+            return self._state_cache.team(frame, self.team_manager.team_state)
+        return self.team_manager.team_state(frame)
+
+    def read_skill_ready(self, frame, key, probe):
+        if self._state_cache is not None:
+            return self._state_cache.skill(frame, key, probe)
+        return probe(frame, key)
+
+    def skill_key_sent(self, key):
+        if self._state_cache is not None:
+            self._state_cache.refresh_next_frame(key)
+
     def update_state(self, frame: np.ndarray | None = None) -> BaseChar | None:
         """从同一帧更新槽位、元素印记和首领状态。演出期间保留已确认的队员和印记。"""
         if frame is None:
             frame = self.task.frame
-        in_team, index, count = self.team_manager.team_state(frame)
+        in_team, index, count = self.team_state(frame)
         if not in_team or count != len(self.chars) or not 0 <= index < count:
             self.state.boss = BossState()
             return None
@@ -294,10 +317,18 @@ class Combat:
         return self.chars[index]
 
     def handle_frame_action(self) -> bool:
-        """调度器可以消费当前帧，在技能、普攻或切人之前插入优先动作。"""
-        return self.state.active and self.frame_action is not None and self.frame_action()
+        """在普通动作前检查输入许可，并允许调度器消费当前帧。"""
+        if not self.state.active:
+            return False
+        if self._interrupt_action is not None and self._interrupt_action():
+            return True
+        if self._allow_input is not None and not self._allow_input():
+            return True
+        return self.frame_action is not None and self.frame_action()
 
     def _leave(self, reason: str) -> bool:
+        if self._state_cache is not None:
+            self._state_cache.reset()
         self.state.active = False
         self.state.skip_combat_check = False
         self.state.end_reason = reason
@@ -401,6 +432,8 @@ class Combat:
             now = self.task.active_time()
             if last_send < 0 or now - last_send >= self.switch_key_interval:
                 self.send_switch_char_key(target)
+                if self._state_cache is not None:
+                    self._state_cache.refresh_next_frame("team")
                 last_send = now
         self.raise_not_in_combat(f"failed switch chars {current} -> {target}", error_type=SwitchTimeoutException)
 

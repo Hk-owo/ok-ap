@@ -741,3 +741,68 @@ msgstr "まだ開始地点にいます。次の地点まで移動してから保
 
 msgid "新终点离下一段起点太远，已保留原路段。请在下一段起点附近结束录制。"
 msgstr "新しい終点が次の区間の始点から離れすぎているため、元の区間を残しました。次の区間の始点付近で記録を終了してください。"
+
+#: src/char/roles.py
+msgid "爆发"
+msgstr "バースト"
+
+#: src/char/roles.py
+msgid "破坏"
+msgstr "ブレイク"
+
+#: src/char/roles.py
+msgid "猛攻"
+msgstr "アサルト"
+
+#: src/char/roles.py
+msgid "增幅"
+msgstr "アンプ"
+
+#: src/char/roles.py
+msgid "赋予"
+msgstr "エンチャント"
+
+#: src/char/roles.py
+msgid "主角"
+msgstr "主人公"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "单场战斗限时（秒）"
+msgstr "1戦の制限時間（秒）"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "-1 沿用正常脱战判定。超时后等待战斗信号消失，再接管下一场。"
+msgstr "-1 の場合は通常の戦闘終了判定を使います。時間切れ後は戦闘表示が消えるのを待ってから次の戦闘を引き継ぎます。"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "闪光采样频率（Hz）"
+msgstr "フラッシュ検出レート（Hz）"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "闪光采样的目标帧率，实际帧率取决于游戏和截图方式。"
+msgstr "フラッシュ検出の目標フレームレート。実際のレートはゲームとキャプチャ方式に依存します。"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "自动闪避与弹反"
+msgstr "自動回避・パリィ"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "红光闪避键"
+msgstr "赤閃光回避キー"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "黄光弹反键"
+msgstr "黄閃光パリィキー"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "游戏改键时填写对应键名。鼠标键用 mouse_left、mouse_right 或 mouse_middle。"
+msgstr "キー設定を変更している場合は対応するキー名を入力してください。マウスボタンは mouse_left、mouse_right、mouse_middle を使用します。"
+
+#: src/tasks/test/test_combat_flash_capture_task.py
+msgid "战斗闪光采样"
+msgstr "戦闘フラッシュ記録"
+
+#: src/tasks/test/test_combat_flash_capture_task.py
+msgid "连续采集三秒，用于检查格挡提示。"
+msgstr "パリィ・回避フラッシュ確認のため3秒間連続キャプチャします。"
+

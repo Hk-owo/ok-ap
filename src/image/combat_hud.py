@@ -76,6 +76,10 @@ def battle_visible(frame):
     return valid_frame(frame) and (_has_challenge_timer(frame) or _has_enemy_bar(frame))
 
 
+def enemy_health_bar_visible(frame):
+    return valid_frame(frame) and _has_enemy_bar(frame)
+
+
 @dataclass(frozen=True)
 class BossState:
     fury: bool = False

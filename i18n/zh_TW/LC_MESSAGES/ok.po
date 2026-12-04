@@ -644,3 +644,68 @@ msgstr "尚未離開起點，請移動到下一點後再儲存。"
 
 msgid "新终点离下一段起点太远，已保留原路段。请在下一段起点附近结束录制。"
 msgstr "新終點離下一段起點太遠，已保留原路段。請在下一段起點附近結束錄製。"
+
+#: src/char/roles.py
+msgid "爆发"
+msgstr "爆發"
+
+#: src/char/roles.py
+msgid "破坏"
+msgstr "破壞"
+
+#: src/char/roles.py
+msgid "猛攻"
+msgstr "猛攻"
+
+#: src/char/roles.py
+msgid "增幅"
+msgstr "增幅"
+
+#: src/char/roles.py
+msgid "赋予"
+msgstr "賦予"
+
+#: src/char/roles.py
+msgid "主角"
+msgstr "主角"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "单场战斗限时（秒）"
+msgstr "單場戰鬥限時（秒）"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "-1 沿用正常脱战判定。超时后等待战斗信号消失，再接管下一场。"
+msgstr "-1 沿用正常脫戰判定。超時後等待戰鬥訊號消失，再接管下一場。"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "闪光采样频率（Hz）"
+msgstr "閃光取樣頻率（Hz）"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "闪光采样的目标帧率，实际帧率取决于游戏和截图方式。"
+msgstr "閃光取樣的目標影格率，實際影格率取決於遊戲和截圖方式。"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "自动闪避与弹反"
+msgstr "自動閃避與彈反"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "红光闪避键"
+msgstr "紅光閃避鍵"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "黄光弹反键"
+msgstr "黃光彈反鍵"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "游戏改键时填写对应键名。鼠标键用 mouse_left、mouse_right 或 mouse_middle。"
+msgstr "遊戲改鍵時填寫對應鍵名。滑鼠鍵用 mouse_left、mouse_right 或 mouse_middle。"
+
+#: src/tasks/test/test_combat_flash_capture_task.py
+msgid "战斗闪光采样"
+msgstr "戰鬥閃光取樣"
+
+#: src/tasks/test/test_combat_flash_capture_task.py
+msgid "连续采集三秒，用于检查格挡提示。"
+msgstr "連續採集三秒，用於檢查格擋提示。"
+
