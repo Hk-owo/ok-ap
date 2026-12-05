@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import threading
+import time
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from src.combat import Combat, CombatScene, DefaultScheduler, TeamManager
-from src.combat.flash_response import FlashResponse
+from src.combat.flash_response import FlashDefenseMonitor, FlashResponse, FlashSignal, FlashSignalKind
 from src.combat.team_manager import TeamSlot
 from src.tasks.trigger.auto_combat_task import (
     FLASH_DEFENSE,
@@ -191,3 +193,127 @@ class TestCombatInterruptActionAndAutoCombatFlash(unittest.TestCase):
             task.executor.frame = object()
             self.assertTrue(task._respond_to_flash())
             task.send_key.assert_called_once_with("lshift", down_time=0.08, after_sleep=0)
+
+
+class TestAsyncFlashDefenseMonitor(unittest.TestCase):
+    def test_signals_control_pause_mode_and_manual_trigger(self):
+        triggered: list[str] = []
+        now = 1.0
+        frames = iter([object(), object(), object(), object(), object(), object()])
+
+        monitor = FlashDefenseMonitor(
+            FlashResponse(60),
+            get_frame=lambda: next(frames, None),
+            get_time=lambda: now,
+            detect=lambda _f: "red",
+            on_flash=lambda color: triggered.append(color) or True,
+        )
+
+        # Pause suppresses visual observation, resume restores it
+        monitor.pause("cutscene")
+        self.assertFalse(monitor.step_once())
+        self.assertTrue(monitor.paused)
+        self.assertEqual(triggered, [])
+
+        monitor.resume("done")
+        monitor.set_mode(allow_red=False, allow_yellow=True)
+        # Visual red is suppressed by mode
+        self.assertFalse(monitor.step_once())
+        now += 0.05
+        self.assertFalse(monitor.step_once())
+        self.assertEqual(triggered, [])
+
+        # Manual trigger respects mode: red ignored, yellow fires
+        monitor.trigger("red")
+        self.assertFalse(monitor.step_once())
+        monitor.trigger("yellow")
+        self.assertTrue(monitor.step_once())
+        self.assertEqual(triggered, ["yellow"])
+
+        # Re-enable red, reset, and observe two frames -> red fires
+        monitor.set_mode(allow_red=True)
+        monitor.reset()
+        now += 0.05
+        self.assertFalse(monitor.step_once())
+        now += 0.05
+        self.assertTrue(monitor.step_once())
+        self.assertEqual(triggered, ["yellow", "red"])
+
+    def test_auto_combat_runs_flash_defense_async_while_char_perform_is_blocked(self):
+        hwnd_window = SimpleNamespace(hwnd=1001, top_hwnd=1001)
+        executor = SimpleNamespace(
+            frame=object(),
+            scene=CombatScene(),
+            debug=False,
+            paused=False,
+            exit_event=threading.Event(),
+            interaction=SimpleNamespace(hwnd_window=hwnd_window),
+            reset_scene=Mock(),
+        )
+        task = AutoCombatTask(executor, SimpleNamespace(tr=str))
+        task.config = {
+            FLASH_DEFENSE: True,
+            FLASH_DODGE_KEY: "lshift",
+            FLASH_PARRY_KEY: "mouse_right",
+            "闪光采样频率（Hz）": 120,
+        }
+        task.send_key = Mock(return_value=True)
+        task.click = Mock(return_value=True)
+        task.active_time = time.monotonic
+
+        perform_started = threading.Event()
+        release_perform = threading.Event()
+        combat_active = True
+
+        def fake_combat_once(*, wait_combat_time=0.0, raise_if_not_found=True):
+            task.combat.state.active = True
+            task.combat.state.reset_team(3)
+            task.combat.state.set_current(0, task.active_time())
+            perform_started.set()
+            # Simulate a blocking character action
+            release_perform.wait(timeout=2.0)
+            task.combat.state.active = False
+            return True
+
+        task.combat.combat_once = fake_combat_once
+
+        def next_frame_gen():
+            while combat_active:
+                executor.frame = object()
+                yield "red"
+
+        colors = next_frame_gen()
+        with (
+            patch("src.tasks.trigger.auto_combat_task.win32gui.GetForegroundWindow", return_value=1001),
+            patch("src.tasks.trigger.auto_combat_task.read_combat_flash", side_effect=lambda _f: next(colors)),
+        ):
+            runner = threading.Thread(target=task.run, daemon=True)
+            runner.start()
+            self.assertTrue(perform_started.wait(timeout=1.0))
+
+            # Wait for background monitor to detect red flash while perform is blocked
+            deadline = time.monotonic() + 1.0
+            while task.send_key.call_count == 0 and time.monotonic() < deadline:
+                executor.frame = object()
+                time.sleep(0.01)
+
+            self.assertGreaterEqual(task.send_key.call_count, 1)
+            task.send_key.assert_called_with("lshift", down_time=0.08, after_sleep=0)
+
+            # Send an explicit parry signal into the running monitor while perform is still blocked
+            self.assertTrue(task.send_flash_signal(FlashSignal(FlashSignalKind.TRIGGER, color="yellow")))
+            deadline = time.monotonic() + 1.0
+            while task.click.call_count == 0 and time.monotonic() < deadline:
+                time.sleep(0.01)
+
+            task.click.assert_called_once_with(key="right", down_time=0.08, after_sleep=0)
+            events = [e.name for e in task.combat.state.events.drain()]
+            self.assertIn("combat.flash_red", events)
+            self.assertIn("combat.flash_yellow", events)
+
+            combat_active = False
+            release_perform.set()
+            runner.join(timeout=2.0)
+            self.assertFalse(runner.is_alive())
+            self.assertIsNone(task._flash_monitor)
+            self.assertIsNone(task.combat.flash_monitor)

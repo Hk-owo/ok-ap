@@ -10,6 +10,7 @@ from src.combat.combat_events import (
 from src.combat.combat_state import CombatOutcome, CombatResult, CombatState, SlotState
 from src.combat.combat_timers import CombatClock, CombatTimers, TimerEntry
 from src.combat.default_scheduler import DefaultScheduler
+from src.combat.flash_response import FlashDefenseMonitor, FlashResponse, FlashSignal, FlashSignalKind
 from src.combat.meta import META
 from src.combat.team_manager import TeamManager
 
@@ -32,6 +33,10 @@ __all__ = [
     "CombatTimers",
     "DefaultScheduler",
     "EventQueue",
+    "FlashDefenseMonitor",
+    "FlashResponse",
+    "FlashSignal",
+    "FlashSignalKind",
     "InterruptKind",
     "NotInCombatException",
     "PreemptBlockedError",

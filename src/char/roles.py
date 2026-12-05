@@ -180,7 +180,10 @@ class RoleAmplify(_RoleChar):
                     target=dps,
                     condition=lambda combat, _ev, t=dps: (
                         not combat.on_switch_cooldown(t)
-                        and t.get_switch_priority(current_char=self) >= SwitchPriority.HIGH
+                        and (
+                            combat.allies_acted_since(t, t.last_perform_end)
+                            or (isinstance(t, RoleBurst) and combat.state.boss.broken)
+                        )
                     ),
                     switch=True,
                     priority=6,
@@ -276,7 +279,10 @@ class RoleBreak(_RoleChar):
                     target=dps,
                     condition=lambda combat, _ev, t=dps: (
                         not combat.on_switch_cooldown(t)
-                        and t.get_switch_priority(current_char=self) >= SwitchPriority.HIGH
+                        and (
+                            combat.allies_acted_since(t, t.last_perform_end)
+                            or (isinstance(t, RoleBurst) and combat.state.boss.broken)
+                        )
                     ),
                     switch=True,
                     priority=6,

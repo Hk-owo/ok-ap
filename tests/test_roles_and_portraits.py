@@ -35,6 +35,7 @@ from src.char.symphoria import Symphoria
 from src.char.terara import Terara
 from src.char.tushan_xiaoyu import TushanXiaoyu
 from src.combat import CharFactory, Combat, CombatScene, DefaultScheduler, TeamManager
+from src.combat.event_scheduler import EventDrivenScheduler
 from src.combat.team_manager import TeamSlot
 from src.core.base_game_task import BaseGameTask
 from src.data.char_templates import BUILTIN_CHAR_PORTRAITS_DIR, CharTemplateStore, load_builtin_char_templates
@@ -89,7 +90,7 @@ def make_synergy_combat(slots, *, meta=None):
     manager.team_state = lambda frame: task.hud
     manager.observe = Mock(return_value=slots)
     if meta is None:
-        meta = {"scheduler": DefaultScheduler, "chars": (None, None, None)}
+        meta = {"scheduler": EventDrivenScheduler, "chars": (None, None, None)}
     return Combat(task, meta, team_manager=manager)
 
 
@@ -202,7 +203,7 @@ class TestRoleInheritanceAndSynergy(unittest.TestCase):
                 if len(order) >= 4:
                     self_char.task.battle_visible = False
 
-        scheduler = DefaultScheduler(combat)
+        scheduler = EventDrivenScheduler(combat)
         with (
             patch.object(Anais, "do_perform", fake_do_perform),
             patch.object(Lily, "do_perform", fake_do_perform),
@@ -234,7 +235,7 @@ class TestRoleInheritanceAndSynergy(unittest.TestCase):
         )
         self.assertTrue(combat.in_combat())
 
-        scheduler = DefaultScheduler(combat)
+        scheduler = EventDrivenScheduler(combat)
         scheduler._opening = False
         combat.frame_action = scheduler._on_frame
 
@@ -264,7 +265,7 @@ class TestRoleInheritanceAndSynergy(unittest.TestCase):
             return_value=(TeamSlot(), TeamSlot(char_name="Shalle"), TeamSlot(char_name="Anais"))
         )
         self.assertTrue(combat2.in_combat())
-        scheduler2 = DefaultScheduler(combat2)
+        scheduler2 = EventDrivenScheduler(combat2)
         scheduler2._opening = False
         combat2.frame_action = scheduler2._on_frame
         with patch("src.combat.combat_state.read_boss_state", return_value=boss_state):
@@ -317,7 +318,7 @@ class TestRoleInheritanceAndSynergy(unittest.TestCase):
         self.assertTrue(combat.in_combat())
         metsa = combat.chars[0]
         mitty = combat.chars[1]
-        scheduler = DefaultScheduler(combat)
+        scheduler = EventDrivenScheduler(combat)
         scheduler._opening = False
 
         def switch_during_hold(*args, **kwargs):
@@ -344,15 +345,15 @@ class TestRoleInheritanceAndSynergy(unittest.TestCase):
         )
         self.assertTrue(combat.in_combat())
         combat.state.boss = BossState(broken=True)
-        han, anais, shalle = combat.chars
-        self.assertLess(shalle.get_switch_priority(current_char=han), anais.get_switch_priority(current_char=han))
+        han, anais, _shalle = combat.chars
+        self.assertIs(DefaultScheduler(combat).choose_switch_target(han), anais)
 
     def test_boss_broken_does_not_reemit_after_hidden_hud_gap(self):
         combat = make_synergy_combat(
             (TeamSlot(char_name="Abby"), TeamSlot(char_name="Shalle"), TeamSlot(char_name="Anais"))
         )
         self.assertTrue(combat.in_combat())
-        scheduler = DefaultScheduler(combat)
+        scheduler = EventDrivenScheduler(combat)
 
         with patch("src.combat.combat_state.read_boss_state", return_value=BossState(broken=True)):
             combat.update_state()
@@ -381,7 +382,7 @@ class TestRoleInheritanceAndSynergy(unittest.TestCase):
         self.assertTrue(combat.in_combat())
         burst = combat.chars[0]
         anais = combat.chars[1]
-        scheduler = DefaultScheduler(combat)
+        scheduler = EventDrivenScheduler(combat)
         scheduler._opening = False
 
         def switch_on_post_attack(*args, **kwargs):
@@ -405,7 +406,7 @@ class TestRoleInheritanceAndSynergy(unittest.TestCase):
         self.assertTrue(combat2.in_combat())
         assault = combat2.chars[0]
         anais2 = combat2.chars[1]
-        scheduler2 = DefaultScheduler(combat2)
+        scheduler2 = EventDrivenScheduler(combat2)
         scheduler2._opening = False
 
         def switch_during_assault(*args, **kwargs):

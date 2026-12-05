@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import ExitStack
 from math import inf
-from threading import Lock
+from threading import Lock, RLock
 from typing import TYPE_CHECKING, Any, NoReturn, overload
 
 from ok import BaseScene, TaskDisabledException, WaitFailedException
@@ -17,13 +17,13 @@ from src.combat.meta import META
 from src.combat.registry import load_plan, selected_plan, validate_meta
 from src.combat.team_manager import TeamManager, TeamSlot
 from src.combat.team_manager import team_manager as default_team_manager
-from src.image.buff_bar import read_buff_bar
-from src.image.combat_hud import BossState, battle_visible
+from src.image.combat_hud import battle_visible
 from src.image.team_portraits import SLOT_COUNT
 
 if TYPE_CHECKING:
     import numpy as np
 
+    from src.combat.flash_response import FlashDefenseMonitor, FlashSignal
     from src.core.base_game_task import BaseGameTask
 
 
@@ -57,7 +57,6 @@ class Combat:
     """管理一支队伍的战斗。默认在入战时读取所选方案，显式传入 meta 可固定打法。"""
 
     FREEZE_HISTORY_WINDOW = 60.0
-    BUFF_SAMPLE_INTERVAL = 1.0
 
     def __init__(
         self,
@@ -76,14 +75,16 @@ class Combat:
         self._scheduler: BaseScheduler | None = None
         self.frame_action: Callable[[], bool] | None = None
         self._interrupt_action = interrupt_action
+        self.flash_monitor: FlashDefenseMonitor | None = None
         self._dispatch_lock = Lock()
+        self.input_lock = RLock()
+        self._state_lock = RLock()
         self.state = CombatState()
         self.state.clock.bind(self.task.active_time)
         self.last_result: CombatResult | None = None
         self.chars: list[BaseChar] = []
         self._detector = detect_in_combat if detect_in_combat is not None else getattr(task, "detect_in_combat", None)
         self._last_battle_hud = -inf
-        self._last_buff_sample = -inf
         self.combat_end_condition: Callable[[], bool] | None = None
         self.sleep_check_interval = 0.4
         self.switch_char_time_out = 5.0
@@ -155,11 +156,13 @@ class Combat:
 
     def acquire_target(self) -> np.ndarray:
         """大世界接敌时按一次中键索敌，返回镜头转向后的新帧。"""
-        self.task.middle_click(name="acquire target", down_time=0.05, after_sleep=0.20)
+        with self.input_lock:
+            self.task.middle_click(name="acquire target", down_time=0.05, after_sleep=0.20)
         return self.task.next_frame()
 
     def send_switch_char_key(self, target: BaseChar) -> None:
-        self.task.send_key(str(target.index + 1))
+        with self.input_lock:
+            self.task.send_key(str(target.index + 1))
 
     def add_freeze_duration(self, start: float, duration: float = -1.0, freeze_time: float = 0.1) -> None:
         now = self.task.active_time()
@@ -222,7 +225,6 @@ class Combat:
         now = self.task.active_time()
         self.chars = chars
         self.state.reset_team(count)
-        self._last_buff_sample = -inf
         self.state.end_reason = ""
         self.state.started_at = now
         self.state.set_current(index, now)
@@ -235,8 +237,10 @@ class Combat:
         return True
 
     def get_current_char(self) -> BaseChar | None:
-        index = self.state.current_index
-        return self.chars[index] if index is not None else None
+        with self._state_lock:
+            index = self.state.current_index
+            chars = self.chars
+            return chars[index] if index is not None and 0 <= index < len(chars) else None
 
     def has_char(self, char_cls: type[BaseChar] | str) -> BaseChar | None:
         for char in self.chars:
@@ -273,11 +277,10 @@ class Combat:
         in_team, index, count = self.team_manager.team_state(frame)
         hud_visible = in_team and count == len(self.chars) and 0 <= index < count
         self.state.hud_visible = hud_visible
-        clock_now = self.state.clock.advance(frozen=not hud_visible)
+        self.state.clock.advance(frozen=not hud_visible)
         self.state.timers.tick()
         if not hud_visible:
-            self.state.boss = BossState()
-            self.state.buff_icons = None
+            self.state.hide_hud()
             return None
         previous_index = self.state.current_index
         now = self.task.active_time()
@@ -286,14 +289,10 @@ class Combat:
             self.state.timers.clear_prefix(("action", previous_index))
             self.state.events.drop_source(previous_index)
             self.state.pending_preempt = None
-            self.state.buff_icons = None
             if self.switch_cd > 0:
                 self.state.slots[previous_index]._switch_cd_stamp = now
                 self.state.timers.set(("switch_cd", previous_index), self.switch_cd)
         self.state.read_hud(frame)
-        if clock_now - self._last_buff_sample >= self.BUFF_SAMPLE_INTERVAL:
-            self._last_buff_sample = clock_now
-            self.state.buff_icons = read_buff_bar(frame, count)
         return self.chars[index]
 
     def request_preempt(
@@ -306,31 +305,42 @@ class Combat:
         rule_name: str = "",
     ) -> bool:
         """登记一次待执行切轴请求；仅在更高或同级优先级时覆盖现有挂起请求。"""
-        current = self.state.pending_preempt
-        if current is not None and priority < current.priority:
-            return False
-        self.state.pending_preempt = PreemptRequest(
-            target=target,
-            reason=reason,
-            post_action=post_action,
-            priority=priority,
-            rule_name=rule_name,
-        )
-        return True
+        with self._state_lock:
+            current = self.state.pending_preempt
+            if current is not None and priority < current.priority:
+                return False
+            self.state.pending_preempt = PreemptRequest(
+                target=target,
+                reason=reason,
+                post_action=post_action,
+                priority=priority,
+                rule_name=rule_name,
+            )
+            return True
 
     def should_yield_perform(self, char: BaseChar | None = None) -> bool:
         """是否存在挂起抢占且当前角色未屏蔽 PREEMPT。"""
-        active_char = self.get_current_char() if char is None else char
-        return (
-            self.state.active
-            and self.state.pending_preempt is not None
-            and (active_char is None or not active_char.is_interrupt_blocked(InterruptKind.PREEMPT))
-        )
+        with self._state_lock:
+            active_char = self.get_current_char() if char is None else char
+            return (
+                self.state.active
+                and self.state.pending_preempt is not None
+                and (active_char is None or not active_char.is_interrupt_blocked(InterruptKind.PREEMPT))
+            )
 
     def consume_preempt(self) -> PreemptRequest | None:
-        request = self.state.pending_preempt
-        self.state.pending_preempt = None
-        return request
+        with self._state_lock:
+            request = self.state.pending_preempt
+            self.state.pending_preempt = None
+            return request
+
+    def send_flash_signal(self, signal: FlashSignal) -> bool:
+        """向异步闪避/弹反监控器发送控制或触发信号。"""
+        monitor = self.flash_monitor
+        if monitor is None:
+            return False
+        monitor.send_signal(signal)
+        return True
 
     def handle_frame_action(self) -> bool:
         """调度器可以消费当前帧，在技能、普攻或切人之前插入优先动作。"""

@@ -2,108 +2,25 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from src.char.base_char import BaseChar, PerformResult, SwitchPriority
+from src.char.base_char import SwitchPriority
 from src.combat.base_scheduler import BaseScheduler
-from src.combat.combat_events import AxisRule, CombatEvent
 
 if TYPE_CHECKING:
+    from src.char.base_char import BaseChar
     from src.combat.combat import Combat
 
 
 class DefaultScheduler(BaseScheduler):
-    """事件驱动的默认调度器：优先响应首领破盾与角色/外部轴规则，无命中时回退轮换。"""
+    """逐帧执行角色动作与轮换，优先响应首领破盾提示。"""
 
     def __init__(self, combat: Combat) -> None:
         super().__init__(combat)
         self._opening = True
         self._last_break_press = -float("inf")
-        self._was_boss_broken = False
-        self._rules_loaded = False
-        self._axis_rules: list[AxisRule] = []
-
-    def reload_axis_rules(self) -> list[AxisRule]:
-        """收集队员默认轴规则并合并 META['axis_rules'] 覆写，按优先级降序排列。"""
-        merged: list[AxisRule] = []
-        named_positions: dict[str, int] = {}
-
-        def add_rule(rule: AxisRule) -> None:
-            if rule.name and rule.name in named_positions:
-                merged[named_positions[rule.name]] = rule
-                return
-            if rule.name:
-                named_positions[rule.name] = len(merged)
-            merged.append(rule)
-
-        for char in self.combat.chars:
-            for rule in char.get_axis_rules():
-                add_rule(rule)
-        for rule in self.get_team_axis_rules():
-            add_rule(rule)
-        for rule in self.combat.meta.get("axis_rules", ()):
-            add_rule(rule)
-
-        self._axis_rules = sorted((rule for rule in merged if rule.enabled), key=lambda rule: -rule.priority)
-        self._rules_loaded = True
-        return self._axis_rules
-
-    def get_team_axis_rules(self) -> tuple[AxisRule, ...]:
-        """Rules for the selected team's rotation, before explicit META overrides."""
-        return ()
-
-    def _ensure_rules_loaded(self) -> None:
-        if not self._rules_loaded:
-            self.reload_axis_rules()
-
-    def process_events(self) -> bool:
-        """消费事件队列，匹配激活的轴规则。切人仅登记挂起请求，不在此处重入。"""
-        self._ensure_rules_loaded()
-        events = self.combat.state.events.drain()
-        if not events:
-            return False
-        consumed = False
-        for event in events:
-            for rule in self._axis_rules:
-                if rule.event not in ("*", event.name):
-                    continue
-                if rule.source_index is not None and rule.source_index != event.source_index:
-                    continue
-                if rule.condition is not None and not rule.condition(self.combat, event):
-                    continue
-                if rule.action is not None and rule.action(self.combat, event):
-                    consumed = True
-                if rule.switch:
-                    current = self.combat.get_current_char()
-                    if current is not None and self._resolve_switch_target(current, rule.target) is not None:
-                        self.combat.request_preempt(
-                            rule.target,
-                            reason=f"event:{event.name}",
-                            post_action=rule.post_action,
-                            priority=rule.priority,
-                            rule_name=rule.name,
-                        )
-        return consumed
-
-    def _on_frame(self) -> bool:
-        self._ensure_rules_loaded()
-        if self.combat.state.hud_visible:
-            boss_broken = self.combat.state.boss.broken
-            if boss_broken and not self._was_boss_broken:
-                self.combat.state.events.emit(
-                    CombatEvent(
-                        name="boss.broken",
-                        source_index=self.combat.state.current_index,
-                        timestamp=self.combat.state.clock.now,
-                    )
-                )
-            self._was_boss_broken = boss_broken
-        if self.try_break_shield():
-            return True
-        return self.process_events()
 
     def run(self) -> None:
-        self._ensure_rules_loaded()
         previous = self.combat.frame_action
-        self.combat.frame_action = self._on_frame
+        self.combat.frame_action = self.try_break_shield
         try:
             for _ in self.combat.frames():
                 self.step()
@@ -120,20 +37,7 @@ class DefaultScheduler(BaseScheduler):
             self.combat.task.send_key("f")
         return True
 
-    def _resolve_switch_target(
-        self,
-        current: BaseChar,
-        spec: type[BaseChar] | str | BaseChar | None,
-    ) -> BaseChar | None:
-        if spec is None:
-            return self.choose_switch_target(current)
-        if isinstance(spec, BaseChar):
-            return spec if any(ally is spec for ally in self.combat.chars) and spec is not current else None
-        resolved = self.combat.has_char(spec)
-        return resolved if resolved is not None and resolved is not current else None
-
     def step(self) -> None:
-        self._ensure_rules_loaded()
         combat = self.combat
         current = combat.get_current_char()
         if current is None:
@@ -144,23 +48,8 @@ class DefaultScheduler(BaseScheduler):
             if opener is not current:
                 combat.switch_to(opener)
                 return
-        self.process_events()
-        if (preempt := combat.consume_preempt()) is not None:
-            target = self._resolve_switch_target(current, preempt.target)
-            if target is not None:
-                combat.switch_to(target, post_action=preempt.post_action, abort_on_unexpected_switch=True)
-                return
-        result = current.perform()
+        current.perform()
         if not combat.state.active or combat.get_current_char() is not current:
-            return
-        self.process_events()
-        if (preempt := combat.consume_preempt()) is not None:
-            target = self._resolve_switch_target(current, preempt.target)
-            if target is not None:
-                combat.switch_to(target, post_action=preempt.post_action, abort_on_unexpected_switch=True)
-                return
-        if result is PerformResult.RETRY:
-            # 已处理显式切轴请求，当前角色可在下一帧重新判断动作。
             return
         target = self.choose_switch_target(current)
         if target is None:

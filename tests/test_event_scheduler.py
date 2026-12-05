@@ -15,14 +15,14 @@ from src.combat import (
     CharDeadException,
     Combat,
     CombatScene,
-    DefaultScheduler,
     InterruptKind,
     NotInCombatException,
     PreemptBlockedError,
     TeamManager,
 )
+from src.combat.event_scheduler import EventDrivenScheduler
+from src.combat.meta import META
 from src.combat.team_manager import TeamSlot
-from src.combat.peipei_axis import STAND_META, PeipeiStandScheduler
 from src.core.base_game_task import BaseGameTask
 from src.image.combat_hud import BossState
 from src.image.xiaoyu_fan import FanReading
@@ -77,7 +77,7 @@ def make_combat(meta=None, slots=None, task=None):
         slots = (TeamSlot(), TeamSlot(), TeamSlot(char_name="Starborn"))
     manager.observe = Mock(return_value=slots)
     if meta is None:
-        meta = {"scheduler": DefaultScheduler, "chars": (None, None, None)}
+        meta = META
     return Combat(task, meta, team_manager=manager)
 
 
@@ -120,7 +120,7 @@ class TestUninterruptibleAndGuards(unittest.TestCase):
         combat = make_combat()
         self.assertTrue(combat.in_combat())
         char = combat.chars[0]
-        scheduler = DefaultScheduler(combat)
+        scheduler = EventDrivenScheduler(combat)
         combat.frame_action = scheduler._on_frame
 
         with (
@@ -163,7 +163,7 @@ class TestUninterruptibleAndGuards(unittest.TestCase):
                     self.after_heavy_reached = True
 
         meta = {
-            "scheduler": DefaultScheduler,
+            "scheduler": EventDrivenScheduler,
             "chars": (None, None, None),
             "axis_rules": (
                 AxisRule(
@@ -178,7 +178,7 @@ class TestUninterruptibleAndGuards(unittest.TestCase):
         combat.team_manager.factory.default_char_cls = GuardedHeavyChar
         self.assertTrue(combat.in_combat())
         char = combat.chars[0]
-        scheduler = DefaultScheduler(combat)
+        scheduler = EventDrivenScheduler(combat)
         combat.frame_action = scheduler._on_frame
 
         combat.state.timers.set("trigger", 0.08, on_expire=lambda: char.emit("heavy_tick"))
@@ -226,7 +226,7 @@ class TestUninterruptibleAndGuards(unittest.TestCase):
                     pass
 
         meta = {
-            "scheduler": DefaultScheduler,
+            "scheduler": EventDrivenScheduler,
             "chars": (None, None, None),
             "axis_rules": (
                 AxisRule(name="swap_on_timer", event="timer_swap", target=Starborn, switch=True),
@@ -256,7 +256,7 @@ class TestUninterruptibleAndGuards(unittest.TestCase):
         combat.sleep_check = tracked_sleep_check
         combat.switch_to = tracked_switch_to
 
-        scheduler = DefaultScheduler(combat)
+        scheduler = EventDrivenScheduler(combat)
         combat.frame_action = scheduler._on_frame
         scheduler.step()
 
@@ -280,7 +280,7 @@ class TestUninterruptibleAndGuards(unittest.TestCase):
                 self.completed = True
 
         meta = {
-            "scheduler": DefaultScheduler,
+            "scheduler": EventDrivenScheduler,
             "chars": (None, None, None),
             "axis_rules": (
                 AxisRule(name="missing", event="missing_target_ev", target=Maple, switch=True),
@@ -291,7 +291,7 @@ class TestUninterruptibleAndGuards(unittest.TestCase):
         combat.team_manager.factory.default_char_cls = LoopChar
         self.assertTrue(combat.in_combat())
         char = combat.chars[0]
-        scheduler = DefaultScheduler(combat)
+        scheduler = EventDrivenScheduler(combat)
         combat.frame_action = scheduler._on_frame
         scheduler._opening = False
 
@@ -321,7 +321,7 @@ class TestUninterruptibleAndGuards(unittest.TestCase):
 
         combat = make_combat(slots=(TeamSlot(char_name="Starborn"), TeamSlot(), TeamSlot()))
         self.assertTrue(combat.in_combat())
-        scheduler = DefaultScheduler(combat)
+        scheduler = EventDrivenScheduler(combat)
         current = combat.chars[0]
         live_ally = combat.chars[1]
         stale_equal_ally = BaseChar(combat, live_ally.index, char_name=live_ally.char_name)
@@ -343,7 +343,7 @@ class TestUninterruptibleAndGuards(unittest.TestCase):
         post_action = Mock()
         combat = make_combat(slots=(TeamSlot(char_name="Starborn"), TeamSlot(), TeamSlot()))
         self.assertTrue(combat.in_combat())
-        scheduler = DefaultScheduler(combat)
+        scheduler = EventDrivenScheduler(combat)
         scheduler._opening = False
 
         # Event rule requests switching from slot 0 -> slot 2 with post_action
@@ -366,14 +366,12 @@ class TestPeipeiEventDrivenAxis(unittest.TestCase):
         combat = make_combat(slots=(TeamSlot(char_name="Nono"), TeamSlot(char_name="Peipei"), TeamSlot()))
         self.assertTrue(combat.in_combat())
         breaker, peipei, _ = combat.chars
-        scheduler = DefaultScheduler(combat)
+        scheduler = EventDrivenScheduler(combat)
         scheduler._opening = False
-        combat.state.boss = BossState(broken=True, present=True)
-        combat.state.hud_visible = True
-
-        with (patch.object(breaker, "perform") as perform,
+        with (patch("src.combat.combat_state.read_boss_state", return_value=BossState(broken=True, present=True)),
+              patch.object(breaker, "perform") as perform,
               patch.object(combat, "switch_to") as switch_to):
-            scheduler._on_frame()
+            combat.update_state()
             scheduler.step()
         perform.assert_not_called()
         switch_to.assert_called_once_with(peipei, post_action=None, abort_on_unexpected_switch=True)
@@ -403,7 +401,7 @@ class TestPeipeiEventDrivenAxis(unittest.TestCase):
         combat = make_combat(slots=(TeamSlot(char_name="Peipei"), TeamSlot(), TeamSlot(char_name="Starborn")))
         self.assertTrue(combat.in_combat())
         peipei = combat.chars[0]
-        scheduler = DefaultScheduler(combat)
+        scheduler = EventDrivenScheduler(combat)
         scheduler._opening = False
         events = []
         original_emit = peipei.emit
@@ -440,7 +438,7 @@ class TestPeipeiEventDrivenAxis(unittest.TestCase):
         combat = make_combat(slots=(TeamSlot(char_name="Peipei"), TeamSlot(), TeamSlot(char_name="Starborn")))
         self.assertTrue(combat.in_combat())
         peipei, _, target = combat.chars
-        scheduler = DefaultScheduler(combat)
+        scheduler = EventDrivenScheduler(combat)
         scheduler._opening = False
 
         def interrupted():
@@ -452,66 +450,6 @@ class TestPeipeiEventDrivenAxis(unittest.TestCase):
             scheduler.step()
         switch_to.assert_called_once_with(target, post_action=None, abort_on_unexpected_switch=True)
         self.assertEqual(peipei.last_perform_end, -1)
-
-
-class TestPeipeiStandAxis(unittest.TestCase):
-    def setUp(self):
-        self.combat = make_combat(meta=STAND_META, slots=(
-            TeamSlot(char_name="Luruka"), TeamSlot(char_name="Peipei"), TeamSlot(char_name="Abby"),
-        ))
-        self.assertTrue(self.combat.in_combat())
-        self.support, self.peipei, self.breaker = self.combat.chars
-        self.scheduler = PeipeiStandScheduler(self.combat)
-
-    def test_setup_hands_off_to_peipei_who_stays_when_no_other_work_is_due(self):
-        self.assertIs(self.scheduler.choose_opener(self.peipei), self.support)
-        self.support.emit("role.endow_ready")
-        self.scheduler.process_events()
-        self.assertIs(self.combat.consume_preempt().target, self.peipei)
-
-        self.combat.state.set_current(self.peipei.index, self.combat.task.active_time())
-        self.peipei.emit("peipei.burst_ended")
-        self.peipei.emit("role.dps_done")
-        self.scheduler.process_events()
-        self.scheduler.process_events()
-        self.assertIsNone(self.combat.consume_preempt())
-        self.assertIsNone(self.scheduler.choose_switch_target(self.peipei))
-
-    def test_fury_handoff_is_once_per_phase_and_returns_to_peipei(self):
-        self.combat.state.set_current(self.peipei.index, self.combat.task.active_time())
-        self.combat.state.hud_visible = True
-        self.combat.state.boss = BossState(present=True, fury=True)
-        self.peipei.emit("peipei.burst_ended")
-        self.scheduler.process_events()
-        self.scheduler.process_events()
-        self.assertIs(self.combat.consume_preempt().target, self.breaker)
-
-        self.combat.state.set_current(self.breaker.index, self.combat.task.active_time())
-        self.scheduler._on_frame()
-        self.combat.task.now += self.combat.switch_cd + 0.1
-        self.breaker.emit("role.break_done")
-        self.scheduler.process_events()
-        self.assertIs(self.combat.consume_preempt().target, self.peipei)
-
-        self.combat.state.set_current(self.peipei.index, self.combat.task.active_time())
-        self.peipei.emit("peipei.burst_ended")
-        self.scheduler.process_events()
-        self.scheduler.process_events()
-        self.assertIsNone(self.combat.consume_preempt())
-
-    def test_support_refresh_waits_for_the_break_window_to_end(self):
-        self.combat.state.set_current(self.peipei.index, self.combat.task.active_time())
-        self.combat.task.now += self.scheduler.SUPPORT_REFRESH_INTERVAL + 1
-        self.combat.state.boss = BossState(present=True, broken=True)
-        self.peipei.emit("peipei.burst_ended")
-        self.scheduler.process_events()
-        self.assertIsNone(self.combat.consume_preempt())
-
-        self.combat.state.boss = BossState(present=True)
-        self.peipei.emit("peipei.burst_ended")
-        self.scheduler.process_events()
-        self.scheduler.process_events()
-        self.assertIs(self.combat.consume_preempt().target, self.support)
 
 
 class TestXiaoyuEventDrivenAxis(unittest.TestCase):
@@ -544,7 +482,7 @@ class TestXiaoyuEventDrivenAxis(unittest.TestCase):
         def fake_cast_rotation():
             return True
 
-        scheduler = DefaultScheduler(combat)
+        scheduler = EventDrivenScheduler(combat)
         combat.frame_action = scheduler._on_frame
         combat.task.hud = (True, 0, 3)
 
@@ -573,7 +511,7 @@ class TestXiaoyuEventDrivenAxis(unittest.TestCase):
 
     def test_external_meta_axis_preempts_xiaoyu_on_bond_started_and_keeps_bond_timer_frozen_off_hud(self):
         meta = {
-            "scheduler": DefaultScheduler,
+            "scheduler": EventDrivenScheduler,
             "chars": (TushanXiaoyu, None, Starborn),
             "axis_rules": (
                 AxisRule(name="xiaoyu.default_bond_end", event="xiaoyu.bond_ended", enabled=False),
@@ -603,7 +541,7 @@ class TestXiaoyuEventDrivenAxis(unittest.TestCase):
         def next_fan(_frame):
             return fans.pop(0) if fans else FanReading(angle=45.0, lit=True)
 
-        scheduler = DefaultScheduler(combat)
+        scheduler = EventDrivenScheduler(combat)
         combat.frame_action = scheduler._on_frame
         scheduler._opening = False
 

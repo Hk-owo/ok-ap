@@ -4,6 +4,7 @@ from collections import deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from enum import Flag, auto
+from threading import RLock
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
@@ -85,33 +86,40 @@ class AxisRule:
 
 
 class EventQueue:
-    """单场战斗的 FIFO 事件队列，避免回调重入切人。"""
+    """单场战斗的线程安全 FIFO 事件队列，避免回调重入切人。"""
 
     def __init__(self) -> None:
         self._queue: deque[CombatEvent] = deque()
+        self._lock = RLock()
 
     def emit(self, event: CombatEvent) -> CombatEvent:
-        self._queue.append(event)
-        return event
+        with self._lock:
+            self._queue.append(event)
+            return event
 
     def drain(self) -> list[CombatEvent]:
-        if not self._queue:
-            return []
-        events = list(self._queue)
-        self._queue.clear()
-        return events
+        with self._lock:
+            if not self._queue:
+                return []
+            events = list(self._queue)
+            self._queue.clear()
+            return events
 
     def drop_source(self, source_index: int) -> None:
         """丢弃指定旧槽位尚未消费的残留事件，保留全局事件。"""
-        if not self._queue:
-            return
-        self._queue = deque(event for event in self._queue if event.source_index != source_index)
+        with self._lock:
+            if not self._queue:
+                return
+            self._queue = deque(event for event in self._queue if event.source_index != source_index)
 
     def clear(self) -> None:
-        self._queue.clear()
+        with self._lock:
+            self._queue.clear()
 
     def __bool__(self) -> bool:
-        return bool(self._queue)
+        with self._lock:
+            return bool(self._queue)
 
     def __len__(self) -> int:
-        return len(self._queue)
+        with self._lock:
+            return len(self._queue)

@@ -1,15 +1,13 @@
-"""内置战斗方案。自定义时将本文件复制到 user_data/combat/<方案目录>/meta.py。
+"""单一内置战斗方案。事件调度器从实机识别到的角色收集轴规则。
 
-修改名称、调度器和所需角色。None 表示该项不限角色。
-
-例如先导入 from src.char.starborn import Starborn，再把 chars 改为 (Starborn, None, None)。
-可以用相对导入加载同目录下的自定义实现，例如 from .rotation import MyScheduler。
+自定义调度器可在 user_data/combat/<方案目录>/meta.py 中引用，
+例如从同目录的 .rotation 导入 MyScheduler 并设为 scheduler。
 """
 
-from src.combat.default_scheduler import DefaultScheduler
+from src.combat.event_scheduler import EventDrivenScheduler
 
 META = {
     "name": "默认战斗方案",
-    "scheduler": DefaultScheduler,
+    "scheduler": EventDrivenScheduler,
     "chars": (None, None, None),
 }

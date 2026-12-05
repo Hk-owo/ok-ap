@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from contextlib import contextmanager
 from enum import Enum, IntEnum
 from math import isfinite
+from threading import RLock
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
@@ -69,6 +70,7 @@ class BaseChar:
         self.confidence = float(confidence)
         self.logger = Logger.get_logger(self.name)
         self._interrupt_masks: list[InterruptKind] = []
+        self._interrupt_lock = RLock()
 
     @property
     def task(self) -> BaseGameTask:
@@ -126,8 +128,9 @@ class BaseChar:
         from src.combat.combat_events import InterruptKind
 
         mask = InterruptKind.NONE
-        for entry in self._interrupt_masks:
-            mask |= entry
+        with self._interrupt_lock:
+            for entry in self._interrupt_masks:
+                mask |= entry
         return mask
 
     def is_interrupt_blocked(self, kind: InterruptKind) -> bool:
@@ -152,11 +155,13 @@ class BaseChar:
         from src.combat.combat_events import resolve_interrupt_mask
 
         mask = resolve_interrupt_mask(block, preempt=preempt, frame_action=frame_action, switch=switch)
-        self._interrupt_masks.append(mask)
+        with self._interrupt_lock:
+            self._interrupt_masks.append(mask)
         try:
             yield
         finally:
-            self._interrupt_masks.pop()
+            with self._interrupt_lock:
+                self._interrupt_masks.pop()
 
     def emit(self, name: str, **payload) -> CombatEvent:
         """向本场战斗事件队列投递事件，由调度器在安全时机统一消费。"""
@@ -230,8 +235,11 @@ class BaseChar:
         if key not in ("r", "e", "q") or not isfinite(settle) or settle < 0:
             raise ValueError("Expected r/e/q and a finite nonnegative settle time")
         for frame in self.action_frames(1.0):
-            if not self.skill_ready(key, frame=frame) or self.task.send_key(key) is False:
+            if not self.skill_ready(key, frame=frame):
                 return SkillCastResult.NOT_SENT
+            with self.combat.input_lock:
+                if self.task.send_key(key) is False:
+                    return SkillCastResult.NOT_SENT
             break
         else:
             return SkillCastResult.NOT_SENT
@@ -252,7 +260,8 @@ class BaseChar:
                 return last_press is not None
             now = self.task.active_time()
             if last_press is None or now - last_press >= 0.22:
-                self.task.send_key(key)
+                with self.combat.input_lock:
+                    self.task.send_key(key)
                 last_press = now
         return False
 
@@ -274,8 +283,9 @@ class BaseChar:
         for _ in self.action_frames(count * (interval + down_time) + 2.0):
             if self.task.active_time() < next_attack:
                 continue
-            if self.task.click(down_time=down_time) is False:
-                return False
+            with self.combat.input_lock:
+                if self.task.click(down_time=down_time) is False:
+                    return False
             count -= 1
             if not count:
                 return not interval or self.wait_action(interval)
@@ -290,7 +300,8 @@ class BaseChar:
             return False
         interaction = self.task.executor.interaction
         try:
-            interaction.mouse_down(key="left")
+            with self.combat.input_lock:
+                interaction.mouse_down(key="left")
             for frame in self.task.loop(time_out=duration, raise_if_time_out=False):
                 self.check_combat()
                 if (self.task.executor.interaction is not interaction or not self.state.active
@@ -298,17 +309,27 @@ class BaseChar:
                         or self.combat.should_yield_perform(self)):
                     return False
         finally:
-            interaction.mouse_up(key="left")
+            with self.combat.input_lock:
+                interaction.mouse_up(key="left")
         return not settle or self.wait_action(settle)
 
     def dodge(self) -> bool:
-        return self.wait_action() and self.task.send_key("lshift", down_time=0.08) is not False
+        if not self.wait_action():
+            return False
+        with self.combat.input_lock:
+            return self.task.send_key("lshift", down_time=0.08) is not False
 
     def jump(self) -> bool:
-        return self.wait_action() and self.task.send_key("space", down_time=0.08) is not False
+        if not self.wait_action():
+            return False
+        with self.combat.input_lock:
+            return self.task.send_key("space", down_time=0.08) is not False
 
     def block(self) -> bool:
-        return self.wait_action() and self.task.click(key="right", down_time=0.08) is not False
+        if not self.wait_action():
+            return False
+        with self.combat.input_lock:
+            return self.task.click(key="right", down_time=0.08) is not False
 
     def sleep(self, sec: float, check_combat: bool = True) -> None:
         self.combat.sleep(sec, check_combat=check_combat)

@@ -276,7 +276,8 @@ ok-script 维护安装根目录的 `configs/`（任务参数和界面设置）�
 
 首领架势条显示 FURY 时 `combat.state.boss.fury` 为真，显示 BREAK 时 `combat.state.boss.broken` 为真。
 首领血条可见，并出现带 F 键帽的金色破盾图标时，`combat.state.boss.can_break_shield` 为真。进入击破状态或队伍 HUD 消失时关闭破盾提示。
-`DefaultScheduler.run()` 在看到提示的当前帧优先按 F，连招、切人等待和战斗睡眠检查均可触发。提示持续时每隔至少 0.35 秒重试，消失后继续原动作。
+战斗底座在确认进入 BREAK 时向 `combat.state.events` 投递一次 `boss.broken`，并通过 `combat.state.buff_icons` 提供每秒采样的场上和队伍 Buff 栏读数。自定义调度器可直接读取这些状态和事件。HUD 暂时不可见时，底座清空当前 Buff 读数并保留破刃判定基准。
+内置事件调度器在看到提示的当前帧优先按 F，连招、切人等待和战斗睡眠检查均可触发。提示持续时每隔至少 0.35 秒重试，消失后继续原动作。
 
 `DefaultScheduler.step()` 调用出战角色的 `perform()`，动作返回后选择下一位。
 它排除优先级为 `SwitchPriority.NO` 的队员，在最高优先级中优先选择切人冷却已结束、最久未上场的角色。
