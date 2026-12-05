@@ -101,6 +101,12 @@ class EventQueue:
         self._queue.clear()
         return events
 
+    def drop_source(self, source_index: int) -> None:
+        """丢弃指定旧槽位尚未消费的残留事件，保留全局事件。"""
+        if not self._queue:
+            return
+        self._queue = deque(event for event in self._queue if event.source_index != source_index)
+
     def clear(self) -> None:
         self._queue.clear()
 

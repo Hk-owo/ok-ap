@@ -422,6 +422,31 @@ class TestRoleInheritanceAndSynergy(unittest.TestCase):
         self.assertIs(combat2.get_current_char(), anais2)
         self.assertEqual(combat2.state.events.drain(), [])
 
+    def test_peipei_ruby_shalle_morwyn_skip_completion_events_when_final_attack_fails(self):
+        for char_cls, completion_events in (
+            (Peipei, {"peipei.burst_ended", "role.dps_done"}),
+            (Ruby, {"ruby.rotation_ended", "role.dps_done"}),
+            (Shalle, {"shalle.burst_ended", "role.dps_done"}),
+            (Morwyn, {"morwyn.rotation_ended", "role.dps_done"}),
+        ):
+            with self.subTest(char=char_cls.__name__):
+                combat = make_synergy_combat(
+                    (TeamSlot(char_name=char_cls.__name__), TeamSlot(), TeamSlot())
+                )
+                self.assertTrue(combat.in_combat())
+                char = combat.chars[0]
+                combat.task.click = Mock(return_value=False)
+
+                with (
+                    patch.object(char, "cast_skill", return_value=True),
+                    patch.object(char, "hold_attack", return_value=True),
+                    patch("src.char.base_char.skill_ready", return_value=False),
+                ):
+                    char.perform()
+
+                emitted_names = {ev.name for ev in combat.state.events.drain()}
+                self.assertTrue(emitted_names.isdisjoint(completion_events), f"{char_cls.__name__} emitted {emitted_names}")
+
     def test_wiki_custom_rotations_emit_events_and_run_cleanly(self):
         for char_cls, expected_events in (
             (Ruby, ("ruby.rotation_ended", "role.dps_done")),

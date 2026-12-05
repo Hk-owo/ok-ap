@@ -24,7 +24,8 @@ class Peipei(RoleBurst):
             return
         with self.uninterruptible():
             self.cast_skill("r")
-        self.normal_attack(2)
+        if not self.normal_attack(2):
+            return
         if self.state.active and self.is_current_char and self.state.pending_preempt is None:
             self.emit("peipei.burst_ended")
             self.emit("role.dps_done")

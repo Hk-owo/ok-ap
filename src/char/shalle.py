@@ -20,7 +20,8 @@ class Shalle(RoleBurst):
             ok = self.hold_attack(self.HEAVY_DOWN_TIME, settle=0.25)
         if not ok:
             return
-        self.normal_attack(3)
+        if not self.normal_attack(3):
+            return
         if self.state.active and self.is_current_char and self.state.pending_preempt is None:
             self.emit("shalle.burst_ended")
             self.emit("role.dps_done")

@@ -122,7 +122,7 @@ class DefaultScheduler(BaseScheduler):
         if spec is None:
             return self.choose_switch_target(current)
         if isinstance(spec, BaseChar):
-            return spec if spec in self.combat.chars and spec is not current else None
+            return spec if any(ally is spec for ally in self.combat.chars) and spec is not current else None
         resolved = self.combat.has_char(spec)
         return resolved if resolved is not None and resolved is not current else None
 

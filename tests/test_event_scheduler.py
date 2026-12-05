@@ -314,6 +314,29 @@ class TestUninterruptibleAndGuards(unittest.TestCase):
             assault.perform()
         self.assertEqual(combat2.state.events.drain(), [])
 
+    def test_resolve_switch_target_requires_object_identity_and_slot_change_drops_stale_slot_events(self):
+        from src.combat.combat_events import CombatEvent
+
+        combat = make_combat(slots=(TeamSlot(char_name="Starborn"), TeamSlot(), TeamSlot()))
+        self.assertTrue(combat.in_combat())
+        scheduler = DefaultScheduler(combat)
+        current = combat.chars[0]
+        live_ally = combat.chars[1]
+        stale_equal_ally = BaseChar(combat, live_ally.index, char_name=live_ally.char_name)
+        self.assertEqual(stale_equal_ally, live_ally)
+        self.assertIsNot(stale_equal_ally, live_ally)
+
+        self.assertIs(scheduler._resolve_switch_target(current, live_ally), live_ally)
+        self.assertIsNone(scheduler._resolve_switch_target(current, stale_equal_ally))
+
+        # Slot change drops stale events from previous_index (0) but keeps global events (source_index=None)
+        current.emit("combat.flash_red")
+        combat.state.events.emit(CombatEvent(name="boss.broken", source_index=None, timestamp=1.0))
+        combat.task.hud = (True, 1, 3)
+        combat.update_state()
+        remaining_names = [ev.name for ev in combat.state.events.drain()]
+        self.assertEqual(remaining_names, ["boss.broken"])
+
 
 class TestXiaoyuEventDrivenAxis(unittest.TestCase):
     def test_xiaoyu_default_axis_emits_events_and_finishes_bond(self):
