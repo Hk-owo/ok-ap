@@ -13,7 +13,7 @@ if TYPE_CHECKING:
 class Mitty(RoleAmplify):
     display_name = "米蒂"
     # 蓄力至 3 段才会产生雷印记，按实机攻速可微调此按住时长（单位：秒）
-    HOLD_ATTACK_TIME = 1.4
+    HOLD_ATTACK_TIME = 2.0
     HOLD_SETTLE_TIME = 0.25
 
     def get_switch_priority(self, current_char: BaseChar | None = None) -> int:

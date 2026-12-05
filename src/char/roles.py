@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 from src.char.base_char import BaseChar, SwitchPriority
 
 if TYPE_CHECKING:
+    from src.combat.combat import Combat
     from src.combat.combat_events import AxisRule
 
 
@@ -421,3 +422,35 @@ class RoleAssault(_RoleChar):
                 priority=0,
             ),
         )
+
+
+def team_setup_tier(char: BaseChar, *, unbroken_boss: bool) -> int:
+    """主输出入场前的通用职业铺场顺序。未知职业按普通槽位参与。"""
+    if isinstance(char, RoleBreak) and unbroken_boss:
+        return 0
+    if isinstance(char, RoleEndow):
+        return 1
+    if isinstance(char, RoleAmplify):
+        return 2
+    if isinstance(char, (RoleBreak, RoleBurst, RoleAssault)):
+        return 3
+    return 4
+
+
+def perform_fallback_turn(combat: Combat) -> None:
+    """自定义方案未匹配到可执行队伍轴时，按可用槽位执行常规轮转。"""
+    current = combat.get_current_char()
+    if current is None or not combat.state.hud_visible:
+        return
+
+    BaseChar.cast_rotation(current)
+    if not combat.state.active or combat.get_current_char() is not current:
+        return
+    current.normal_attack(3)
+    if not combat.state.active or combat.get_current_char() is not current or not combat.state.hud_visible:
+        return
+
+    candidates = (char for char in combat.chars if char is not current and not combat.on_switch_cooldown(char))
+    target = min(candidates, key=lambda char: (char.last_switch_in_time, char.index), default=None)
+    if target is not None:
+        combat.switch_to(target, abort_on_unexpected_switch=True)

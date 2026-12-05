@@ -19,6 +19,7 @@ class EventDrivenScheduler(BaseScheduler):
         self._last_break_press = -float("inf")
         self._rules_loaded = False
         self._axis_rules: list[AxisRule] = []
+        self._stay_index: int | None = None
 
     def reload_axis_rules(self) -> list[AxisRule]:
         """收集队员默认轴规则并合并 META['axis_rules'] 覆写，按优先级降序排列。"""
@@ -64,6 +65,8 @@ class EventDrivenScheduler(BaseScheduler):
                     continue
                 if rule.action is not None and rule.action(self.combat, event):
                     consumed = True
+                if rule.stay and event.source_index == self.combat.state.current_index:
+                    self._stay_index = event.source_index
                 if rule.switch:
                     current = self.combat.get_current_char()
                     if current is not None and self._resolve_switch_target(current, rule.target) is not None:
@@ -115,6 +118,7 @@ class EventDrivenScheduler(BaseScheduler):
 
     def step(self) -> None:
         self._ensure_rules_loaded()
+        self._stay_index = None
         combat = self.combat
         current = combat.get_current_char()
         if current is None:
@@ -131,7 +135,9 @@ class EventDrivenScheduler(BaseScheduler):
             if target is not None:
                 combat.switch_to(target, post_action=preempt.post_action, abort_on_unexpected_switch=True)
                 return
-        result = current.perform()
+        team_actions = [action for ally in combat.chars if ally is not current
+                        if (action := ally.team_action_for(current)) is not None]
+        result = current.perform(team_actions[0]) if len(team_actions) == 1 else current.perform()
         if not combat.state.active or combat.get_current_char() is not current:
             return
         self.process_events()
@@ -140,8 +146,8 @@ class EventDrivenScheduler(BaseScheduler):
             if target is not None:
                 combat.switch_to(target, post_action=preempt.post_action, abort_on_unexpected_switch=True)
                 return
-        if result is PerformResult.RETRY:
-            # 已处理显式切轴请求，当前角色可在下一帧重新判断动作。
+        if result is PerformResult.RETRY or self._stay_index == current.index:
+            # 显式切轴请求仍优先。只跳过当前回合的默认轮换。
             return
         target = self.choose_switch_target(current)
         if target is None:
@@ -151,6 +157,10 @@ class EventDrivenScheduler(BaseScheduler):
 
     def choose_opener(self, current: BaseChar) -> BaseChar:
         """只在本场第一次行动前选首发；固定配队可直接返回 require_char() 的结果。"""
+        openers = {opener.index: opener for char in self.combat.chars
+                   if (opener := char.team_opener()) is not None}
+        if len(openers) == 1:
+            return next(iter(openers.values()))
         if current.defer_opening:
             target = self.choose_switch_target(current)
             if target is not None and not target.defer_opening:

@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from src.char.base_char import SwitchPriority
+from src.char.roles import perform_fallback_turn
 from src.combat.base_scheduler import BaseScheduler
 
 if TYPE_CHECKING:
@@ -76,3 +77,10 @@ class DefaultScheduler(BaseScheduler):
                 rank = (-priority, self.combat.on_switch_cooldown(char), char.last_switch_in_time, char.index)
                 candidates.append((rank, char))
         return min(candidates, key=lambda candidate: candidate[0])[1] if candidates else None
+
+
+class ConventionalScheduler(DefaultScheduler):
+    """按可操作的实机槽位轮转，供未匹配到自定义轴的队伍使用。"""
+
+    def step(self) -> None:
+        perform_fallback_turn(self.combat)

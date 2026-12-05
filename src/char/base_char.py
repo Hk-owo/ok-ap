@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from contextlib import contextmanager
 from enum import Enum, IntEnum
 from math import isfinite
@@ -15,6 +15,8 @@ from ok import Logger
 from src.image.combat_hud import skill_ready
 
 if TYPE_CHECKING:
+    import numpy as np
+
     from src.combat.combat import Combat
     from src.combat.combat_events import AxisRule, CombatEvent, InterruptKind
     from src.combat.combat_state import CombatState
@@ -179,10 +181,18 @@ class BaseChar:
         """返回角色默认提供的事件-轴规则。默认为空，旧角色无需实现。"""
         return ()
 
-    def perform(self) -> PerformResult | None:
+    def team_action_for(self, current: BaseChar) -> Callable[[], PerformResult | None] | None:
+        """返回本队为当前出战者指定的本轮动作。"""
+        return None
+
+    def team_opener(self) -> BaseChar | None:
+        """返回匹配的队伍轴首发角色。"""
+        return None
+
+    def perform(self, action: Callable[[], PerformResult | None] | None = None) -> PerformResult | None:
         """记录行动起点，仍在场且完整执行专属动作时再记录终点。"""
         self.combat.record_perform(self)
-        result = self.do_perform()
+        result = (action or self.do_perform)()
         if (result is not PerformResult.RETRY and self.state.active and self.is_current_char
                 and self.state.pending_preempt is None):
             self.combat.slot_state(self).last_perform_end = self.task.active_time()
@@ -292,8 +302,9 @@ class BaseChar:
             next_attack = self.task.active_time() + interval
         return False
 
-    def hold_attack(self, duration: float, *, settle: float = 0.0) -> bool:
-        """保持左键，失去当前角色、破盾抢占或任务中断时在原来的输入设备上松开。"""
+    def hold_attack(self, duration: float, *, settle: float = 0.0,
+                    stop_when: Callable[[np.ndarray], bool] | None = None) -> bool:
+        """保持左键，直到满足停手条件、超时或动作被打断，再在原输入设备上松开。"""
         if any(t < 0 or not isfinite(t) for t in (duration, settle)):
             raise ValueError("Hold and settle times must be finite and nonnegative")
         if not self.wait_action():
@@ -308,6 +319,8 @@ class BaseChar:
                         or self.combat.update_state(frame) is not self or self.combat.handle_frame_action()
                         or self.combat.should_yield_perform(self)):
                     return False
+                if stop_when is not None and stop_when(frame):
+                    break
         finally:
             with self.combat.input_lock:
                 interaction.mouse_up(key="left")

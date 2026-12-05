@@ -83,6 +83,7 @@ class AxisRule:
     post_action: Callable[[BaseChar], object] | None = None
     priority: int = 0
     enabled: bool = True
+    stay: bool = False
 
 
 class EventQueue:

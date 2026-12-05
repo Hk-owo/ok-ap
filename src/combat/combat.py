@@ -13,11 +13,12 @@ from src.char.base_char import BaseChar
 from src.combat.base_scheduler import BaseScheduler
 from src.combat.combat_events import InterruptKind, PreemptBlockedError, PreemptRequest
 from src.combat.combat_state import CombatOutcome, CombatResult, CombatState, SlotState
+from src.combat.default_scheduler import ConventionalScheduler
 from src.combat.meta import META
 from src.combat.registry import load_plan, selected_plan, validate_meta
 from src.combat.team_manager import TeamManager, TeamSlot
 from src.combat.team_manager import team_manager as default_team_manager
-from src.image.combat_hud import battle_visible
+from src.image.combat_hud import battle_visible, read_boss_state
 from src.image.team_portraits import SLOT_COUNT
 
 if TYPE_CHECKING:
@@ -57,6 +58,8 @@ class Combat:
     """管理一支队伍的战斗。默认在入战时读取所选方案，显式传入 meta 可固定打法。"""
 
     FREEZE_HISTORY_WINDOW = 60.0
+    BATTLE_HUD_GRACE = 1.5
+    HIDDEN_BATTLE_HUD_GRACE = 6.0
 
     def __init__(
         self,
@@ -85,6 +88,8 @@ class Combat:
         self.chars: list[BaseChar] = []
         self._detector = detect_in_combat if detect_in_combat is not None else getattr(task, "detect_in_combat", None)
         self._last_battle_hud = -inf
+        self._battle_hud_was_hidden = False
+        self._battle_hud_return_until = -inf
         self.combat_end_condition: Callable[[], bool] | None = None
         self.sleep_check_interval = 0.4
         self.switch_char_time_out = 5.0
@@ -109,8 +114,8 @@ class Combat:
         scheduler._dispatched = True
         return scheduler
 
-    def validate_team(self, slots: Sequence[TeamSlot]) -> None:
-        """在实例化队员前检查实机队伍是否与元数据匹配。"""
+    def resolve_team_plan(self, slots: Sequence[TeamSlot]) -> None:
+        """用入战时同一组头像匹配结果检查队伍，并确定本场打法。"""
         if len(slots) == SLOT_COUNT and all(slot.char_name == BASE_CHAR_NAME for slot in slots):
             raise CombatTeamError(
                 self.task.tr("队伍中的三名角色均为「默认」，任务已停止。请在「角色管理」中截图并绑定至少一名角色后重试。")
@@ -124,8 +129,14 @@ class Combat:
                 raise CombatTeamError(f"Duplicate character in detected team: {identity}")
             recognized.add(identity)
         missing = self.char_overrides.keys() - recognized
-        if missing:
+        if missing and not self._use_selected_plan:
             raise CombatTeamError(f"Required character missing from detected team: {', '.join(sorted(missing))}")
+        matches_team = self.meta.get("matches_team")
+        if missing or (matches_team is not None and not matches_team(tuple(slot.char_name for slot in slots))):
+            self.task.logger.info("战斗方案与当前队伍不匹配，使用常规战斗轴")
+            self.meta, self.char_overrides = validate_meta(
+                META | {"scheduler": ConventionalScheduler}, self.team_manager.factory,
+            )
 
     def detect_in_combat(self) -> bool:
         """场景可覆盖默认的委托倒计时与敌方血条判据。"""
@@ -133,14 +144,28 @@ class Combat:
             return self._detector()
         frame = self.task.frame
         now = self.task.active_time()
-        if battle_visible(frame):
+        enemy_hud = battle_visible(frame)
+        hud_visible = False
+        if not enemy_hud:
+            if not self.state.active:
+                return False
+            hud_visible, index, count = self.team_manager.team_state(frame)
+            # 残血或扣血白条会让红色填充变短，顶部首领血条外框仍可维持已开始的战斗。
+            enemy_hud = hud_visible and 0 <= index < count == len(self.chars) and read_boss_state(frame).present
+        if enemy_hud:
             self._last_battle_hud = now
+            self._battle_hud_was_hidden = False
+            self._battle_hud_return_until = -inf
             return True
-        if not self.state.active:
-            return False
-        # 星决技演出隐藏整个 HUD。队伍仍可见时只容忍短暂的转镜头和换波。
-        hud_visible, _, _ = self.team_manager.team_state(frame)
-        return now - self._last_battle_hud < (0.8 if hud_visible else 6.0)
+        # 演出后队伍栏可能先于敌方 HUD 恢复。每次确认敌方 HUD 后只给一次恢复宽限。
+        elapsed = now - self._last_battle_hud
+        if not hud_visible:
+            self._battle_hud_was_hidden = True
+            return elapsed < self.HIDDEN_BATTLE_HUD_GRACE
+        if self._battle_hud_was_hidden and self._battle_hud_return_until == -inf:
+            if elapsed < self.HIDDEN_BATTLE_HUD_GRACE:
+                self._battle_hud_return_until = now + self.BATTLE_HUD_GRACE
+        return elapsed < self.BATTLE_HUD_GRACE or now < self._battle_hud_return_until
 
     def detect_enter_combat(self) -> bool:
         return self.detect_in_combat()

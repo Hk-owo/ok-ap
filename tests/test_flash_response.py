@@ -18,32 +18,34 @@ from src.tasks.trigger.auto_combat_task import (
 
 
 class TestFlashResponseUnit(unittest.TestCase):
-    def test_requires_two_distinct_frames_and_fires_once_per_flash(self):
+    def test_fires_on_first_frame_and_ignores_repeated_frames_and_cues(self):
         resp = FlashResponse(60)
         f1, f2, f3, f4 = object(), object(), object(), object()
         detect = Mock(side_effect=["red", "red", "red", None, "yellow", "yellow"])
 
-        self.assertIsNone(resp.observe(f1, 1.00, detect))
+        self.assertEqual(resp.observe(f1, 1.00, detect), "red")
+        self.assertIsNone(resp.observe(object(), 1.01, detect))
         # Same frame object ignored
         self.assertIsNone(resp.observe(f1, 1.03, detect))
-        # Second distinct frame confirms red
-        self.assertEqual(resp.observe(f2, 1.03, detect), "red")
-        # Third frame of same flash does not re-trigger
+        # Later samples of the same flash do not re-trigger.
+        self.assertIsNone(resp.observe(f2, 1.03, detect))
         self.assertIsNone(resp.observe(f3, 1.06, detect))
         # Single None then gap resets for next flash
         self.assertIsNone(resp.observe(f4, 1.10, detect))
         f5, f6 = object(), object()
-        self.assertIsNone(resp.observe(f5, 1.35, detect))
-        self.assertEqual(resp.observe(f6, 1.38, detect), "yellow")
+        self.assertEqual(resp.observe(f5, 1.35, detect), "yellow")
+        self.assertIsNone(resp.observe(f6, 1.38, detect))
+        self.assertEqual(detect.call_count, 6)
 
-    def test_low_sample_rate_1hz_confirms_within_adaptive_window(self):
+    def test_low_sample_rate_1hz_suppresses_repeats_within_adaptive_window(self):
         resp = FlashResponse(1)
         f1, f2, f3 = object(), object(), object()
-        detect = Mock(side_effect=["red", "red", "red"])
+        detect = Mock(return_value="red")
 
-        self.assertIsNone(resp.observe(f1, 1.0, detect))
-        self.assertEqual(resp.observe(f2, 2.05, detect), "red")
+        self.assertEqual(resp.observe(f1, 1.0, detect), "red")
+        self.assertIsNone(resp.observe(f2, 2.05, detect))
         self.assertIsNone(resp.observe(f3, 3.10, detect))
+        self.assertEqual(resp.observe(object(), 5.0, detect), "red")
 
 
 class TestCombatInterruptActionAndAutoCombatFlash(unittest.TestCase):
@@ -101,12 +103,8 @@ class TestCombatInterruptActionAndAutoCombatFlash(unittest.TestCase):
 
         with (
             patch("src.tasks.trigger.auto_combat_task.win32gui.GetForegroundWindow", return_value=1001),
-            patch("src.tasks.trigger.auto_combat_task.read_combat_flash", side_effect=["red", "red", "yellow", "yellow"]),
+            patch("src.tasks.trigger.auto_combat_task.read_combat_flash", side_effect=["red", "yellow"]),
         ):
-            # Red flash -> 2 frames -> dodge key + combat.flash_red
-            task.executor.frame = object()
-            self.assertFalse(task._respond_to_flash())
-            task.now += 0.03
             task.executor.frame = object()
             self.assertTrue(task._respond_to_flash())
             task.send_key.assert_called_once_with("lshift", down_time=0.08, after_sleep=0)
@@ -114,11 +112,7 @@ class TestCombatInterruptActionAndAutoCombatFlash(unittest.TestCase):
             events = task.combat.state.events.drain()
             self.assertEqual([e.name for e in events], ["combat.flash_red"])
 
-            # Gap > 0.2s then Yellow flash -> mouse_right + combat.flash_yellow
             task.now += 0.25
-            task.executor.frame = object()
-            self.assertFalse(task._respond_to_flash())
-            task.now += 0.03
             task.executor.frame = object()
             self.assertTrue(task._respond_to_flash())
             task.click.assert_called_once_with(key="right", down_time=0.08, after_sleep=0)
@@ -143,18 +137,14 @@ class TestCombatInterruptActionAndAutoCombatFlash(unittest.TestCase):
             patch("src.tasks.trigger.auto_combat_task.win32gui.GetForegroundWindow", return_value=1001),
             patch("src.tasks.trigger.auto_combat_task.read_combat_flash", return_value="red"),
         ):
-            # Sample 1: seen, not confirmed
+            # Sample 1: send fails; allow a retry on a new frame.
             task.executor.frame = object()
             self.assertFalse(task._respond_to_flash())
-            # Sample 2: confirmed, send_key returns False -> resets confirmation for retry
-            task.now += 0.03
-            task.executor.frame = object()
-            self.assertFalse(task._respond_to_flash())
-            # Sample 3: same flash still visible -> retries and succeeds
+            # Sample 2: same flash still visible; retry succeeds.
             task.now += 0.03
             task.executor.frame = object()
             self.assertTrue(task._respond_to_flash())
-            # Sample 4: already responded successfully -> does not re-trigger
+            # Sample 3: successful response is not repeated.
             task.now += 0.03
             task.executor.frame = object()
             self.assertFalse(task._respond_to_flash())
@@ -174,21 +164,16 @@ class TestCombatInterruptActionAndAutoCombatFlash(unittest.TestCase):
         task.combat.state.reset_team(3)
         task.combat.state.set_current(0, 10.0)
 
-        fg_values = iter([1001, 1001, 9999, 1001, 1001])
+        fg_values = iter([1001, 9999, 1001, 1001])
 
         with (
             patch("src.tasks.trigger.auto_combat_task.win32gui.GetForegroundWindow", side_effect=lambda: next(fg_values)),
             patch("src.tasks.trigger.auto_combat_task.read_combat_flash", return_value="red"),
         ):
-            # Sample 1: foreground ok
-            task.executor.frame = object()
-            self.assertFalse(task._respond_to_flash())
-            # Sample 2: foreground ok before observe, lost (9999) right before send -> withheld & reset
-            task.now += 0.03
+            # Focus is lost before input and then restored on the next frame.
             task.executor.frame = object()
             self.assertFalse(task._respond_to_flash())
             task.send_key.assert_not_called()
-            # Sample 3: foreground back (1001) -> retries and succeeds
             task.now += 0.03
             task.executor.frame = object()
             self.assertTrue(task._respond_to_flash())
@@ -230,11 +215,9 @@ class TestAsyncFlashDefenseMonitor(unittest.TestCase):
         self.assertTrue(monitor.step_once())
         self.assertEqual(triggered, ["yellow"])
 
-        # Re-enable red, reset, and observe two frames -> red fires
+        # Re-enable red and fire on the first frame after reset.
         monitor.set_mode(allow_red=True)
         monitor.reset()
-        now += 0.05
-        self.assertFalse(monitor.step_once())
         now += 0.05
         self.assertTrue(monitor.step_once())
         self.assertEqual(triggered, ["yellow", "red"])

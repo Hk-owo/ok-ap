@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sys
 import unittest
+from contextlib import nullcontext
 from itertools import permutations
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -33,6 +34,7 @@ from src.combat import (
     TeamManager,
 )
 from src.combat import registry
+from src.combat.default_scheduler import ConventionalScheduler
 from src.combat.event_scheduler import EventDrivenScheduler
 from src.combat.team_manager import TeamSlot
 from src.core.base_game_task import BaseGameTask
@@ -343,6 +345,47 @@ class TestCombatState(unittest.TestCase):
         combat = Combat(task, META, detect_in_combat=detector)
         self.assertFalse(combat.in_combat())
         detector.assert_called_once_with()
+
+    def test_battle_detector_waits_for_enemy_hud_after_team_hud_returns(self):
+        combat = make_combat()
+        combat._detector = None
+        task = combat.task
+        started = task.now
+        with patch("src.combat.combat.battle_visible", return_value=True) as visible:
+            self.assertTrue(combat.in_combat())
+            visible.return_value = False
+            task.now = started + 2.0
+            task.hud = (False, -1, 0)
+            self.assertTrue(combat.detect_in_combat())
+            task.now = started + 4.0
+            task.hud = (True, 0, 3)
+            self.assertTrue(combat.detect_in_combat())
+
+            # 队伍栏闪烁不会继续延长这次宽限。
+            task.now = started + 5.0
+            task.hud = (False, -1, 0)
+            self.assertTrue(combat.detect_in_combat())
+            task.now = started + 5.6
+            task.hud = (True, 0, 3)
+            self.assertFalse(combat.detect_in_combat())
+
+    def test_battle_detector_keeps_active_boss_fight_when_only_bar_outline_is_visible(self):
+        combat = make_combat()
+        combat._detector = None
+        with (
+            patch("src.combat.combat.battle_visible", return_value=False) as enemy_hud,
+            patch("src.combat.combat.read_boss_state", return_value=BossState(present=True)) as boss_hud,
+        ):
+            self.assertFalse(combat.detect_in_combat())
+            boss_hud.assert_not_called()
+            enemy_hud.return_value = True
+            self.assertTrue(combat.in_combat())
+            enemy_hud.return_value = False
+            combat.task.now += 7.0
+            self.assertTrue(combat.detect_in_combat())
+            boss_hud.return_value = BossState()
+            combat.task.now += 2.0
+            self.assertFalse(combat.detect_in_combat())
 
     def test_exit_and_death_checks(self):
         combat = make_combat()
@@ -776,6 +819,34 @@ class TestMetadataDictionary(unittest.TestCase):
         with self.assertRaisesRegex(CombatTeamError, "meta.py"):
             combat.combat_once()
         self.assertEqual(combat.last_result.outcome, CombatOutcome.INTERRUPTED)
+
+    def test_selected_plan_without_matching_axis_uses_conventional_rotation(self):
+        combat = make_combat(meta=None)
+        observe = combat.team_manager.observe = Mock(return_value=(TeamSlot(char_name="TushanXiaoyu"), TeamSlot()))
+        combat.task.hud = (True, 0, 2)
+        factory = Mock(return_value=None)
+        match = Mock(return_value=False)
+        selected = {"scheduler": factory, "chars": (Starborn, None, None), "matches_team": match}
+        with patch("src.combat.combat.load_plan", side_effect=lambda _: nullcontext(selected)):
+            self.assertTrue(combat.load_chars())
+            match.assert_not_called()
+            self.assertIsInstance(combat._create_scheduler(), ConventionalScheduler)
+
+            selected["chars"] = (TushanXiaoyu, None, None)
+            self.assertTrue(combat.load_chars())
+            match.assert_called_once_with(("TushanXiaoyu", "BaseChar"))
+            scheduler = combat._create_scheduler()
+
+        self.assertEqual(observe.call_count, 2)
+        factory.assert_not_called()
+        combat.state.active = True
+        current = combat.get_current_char()
+        self.assertIsInstance(current, TushanXiaoyu)
+        with patch.object(current, "cast_skill") as cast, patch.object(current, "normal_attack") as attack:
+            scheduler.step()
+        self.assertEqual(cast.call_args_list, [call("r"), call("e"), call("q")])
+        attack.assert_called_once_with(3)
+        self.assertEqual(combat.task.sent_keys, ["2"])
 
     def test_explicit_metadata_validates_its_declarations(self):
         task = GameTask()

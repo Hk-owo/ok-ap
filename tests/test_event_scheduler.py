@@ -362,6 +362,108 @@ class TestUninterruptibleAndGuards(unittest.TestCase):
 
 
 class TestPeipeiEventDrivenAxis(unittest.TestCase):
+    def test_scheduler_dispatches_named_team_actions_through_perform(self):
+        for slot_index, expected_skills in ((0, ["e", "r"]), (1, ["e", "q", "r"])):
+            with self.subTest(slot=slot_index):
+                combat = make_combat(slots=(TeamSlot(char_name="Luruka"), TeamSlot(char_name="Nono"),
+                                            TeamSlot(char_name="Peipei")))
+                self.assertTrue(combat.in_combat())
+                char, peipei = combat.chars[slot_index], combat.chars[2]
+                combat.state.set_current(slot_index, combat.task.active_time())
+                combat.state.boss = BossState(present=True)
+                scheduler = EventDrivenScheduler(combat)
+                scheduler._opening = False
+
+                with (patch.object(char, "do_perform") as default_action,
+                      patch.object(char, "cast_skill_once", return_value=SkillCastResult.CONFIRMED) as cast,
+                      patch.object(char, "normal_attack", return_value=True),
+                      patch.object(char, "hold_attack", return_value=True),
+                      patch.object(combat, "switch_to") as switch_to):
+                    scheduler.step()
+                default_action.assert_not_called()
+                self.assertEqual([call.args[0] for call in cast.call_args_list], expected_skills)
+                self.assertGreaterEqual(char.last_perform_end, char.last_switch_in_time)
+                self.assertIs(switch_to.call_args.args[0], peipei)
+
+    def test_exact_team_hands_off_and_stays_on_peipei_after_one_breaker_turn(self):
+        combat = make_combat(slots=(TeamSlot(char_name="Luruka"), TeamSlot(char_name="Nono"),
+                                    TeamSlot(char_name="Peipei")))
+        self.assertTrue(combat.in_combat())
+        support, breaker, peipei = combat.chars
+        scheduler = EventDrivenScheduler(combat)
+        scheduler._opening = False
+        support.emit("role.endow_ready")
+        scheduler.process_events()
+        self.assertIs(combat.consume_preempt().target, peipei)
+
+        def complete():
+            peipei.emit("peipei.burst_ended")
+            peipei.emit("role.dps_done")
+            return PerformResult.COMPLETE
+
+        combat.state.set_current(peipei.index, combat.task.active_time())
+        combat.state.boss = BossState(present=True)
+        with (patch.object(peipei, "do_perform", side_effect=complete),
+              patch.object(combat, "switch_to") as switch_to):
+            scheduler.step()
+            self.assertIs(switch_to.call_args.args[0], breaker)
+
+            combat.task.now += 2
+            combat.state.set_current(breaker.index, combat.task.active_time())
+            combat.task.now += 2
+            breaker.emit("role.break_done")
+            scheduler.process_events()
+            self.assertIs(combat.consume_preempt().target, peipei)
+            combat.state.set_current(peipei.index, combat.task.active_time())
+
+            switch_to.reset_mock()
+            scheduler.step()
+            switch_to.assert_not_called()
+
+            combat.task.now += peipei.SUPPORT_REFRESH_INTERVAL
+            combat.state.boss = BossState(broken=True, present=True)
+            scheduler.step()
+            switch_to.assert_not_called()
+
+            combat.state.boss = BossState(present=True)
+            scheduler.step()
+            self.assertIs(switch_to.call_args.args[0], support)
+
+    def test_other_known_teammates_use_the_role_handoff(self):
+        for partner, partner_event in (("Abby", "role.break_done"), ("Starborn", "role.amplify_ready")):
+            with self.subTest(partner=partner):
+                combat = make_combat(slots=(TeamSlot(char_name="Anais"), TeamSlot(char_name=partner),
+                                            TeamSlot(char_name="Peipei")))
+                self.assertTrue(combat.in_combat())
+                support, next_ally, peipei = combat.chars
+                self.assertIsNone(peipei.team_action_for(support))
+                self.assertIsNone(peipei.team_action_for(next_ally))
+                scheduler = EventDrivenScheduler(combat)
+                combat.state.boss = BossState(present=True)
+                combat.slot_state(support).last_perform_end = combat.task.active_time()
+                support.emit("role.endow_ready")
+                scheduler.process_events()
+                handoff = combat.consume_preempt()
+                self.assertIs(handoff.target, next_ally)
+                self.assertTrue(handoff.rule_name.startswith("peipei.role_handoff:"))
+
+                combat.state.set_current(next_ally.index, combat.task.active_time())
+                next_ally.emit(partner_event)
+                scheduler.process_events()
+                self.assertIs(combat.consume_preempt().target, peipei)
+
+    def test_unknown_teammates_keep_default_rotation(self):
+        combat = make_combat(slots=(TeamSlot(), TeamSlot(),
+                                    TeamSlot(char_name="Peipei")))
+        self.assertTrue(combat.in_combat())
+        peipei = combat.chars[2]
+        scheduler = EventDrivenScheduler(combat)
+        self.assertFalse(any(rule.name.startswith("peipei.") for rule in scheduler.reload_axis_rules()))
+        combat.state.set_current(peipei.index, combat.task.active_time())
+        peipei.emit("role.dps_done")
+        scheduler.process_events()
+        self.assertIsNotNone(combat.consume_preempt())
+
     def test_team_scheduler_hands_off_from_breaker_to_peipei(self):
         combat = make_combat(slots=(TeamSlot(char_name="Nono"), TeamSlot(char_name="Peipei"), TeamSlot()))
         self.assertTrue(combat.in_combat())
@@ -507,7 +609,7 @@ class TestXiaoyuEventDrivenAxis(unittest.TestCase):
         self.assertIn("xiaoyu.bond_started", emitted)
         self.assertIn("xiaoyu.bond_ended", emitted)
         self.assertGreater(xiaoyu.last_perform_end, 0)
-        self.assertIs(combat.get_current_char(), combat.chars[1])
+        self.assertIs(combat.get_current_char(), combat.chars[2])  # 星临者的职业铺场优先于默认角色。
 
     def test_external_meta_axis_preempts_xiaoyu_on_bond_started_and_keeps_bond_timer_frozen_off_hud(self):
         meta = {

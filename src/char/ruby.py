@@ -1,46 +1,177 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
-from typing import TYPE_CHECKING
+from collections.abc import Callable, Sequence
+from functools import partial
 
-from src.char.roles import RoleAssault
-
-if TYPE_CHECKING:
-    from src.combat.combat_events import AxisRule
+from src.char.base_char import BaseChar, PerformResult
+from src.char.luruka import Luruka
+from src.char.roles import RoleAssault, RoleBreak, team_setup_tier
+from src.combat.combat_events import AxisRule, CombatEvent
+from src.image.ruby_ammo import ruby_ammo_empty
 
 
 class Ruby(RoleAssault):
     display_name = "红宝石"
     HEAVY_DOWN_TIME = 0.65
+    MAGAZINE_FIRE_TIME = 4.0
+    BURST_FIRE_TIME_PER_MARK = 5.0
+    FIRE_SUPPLIERS = ("HanYouyou", "Terara")
+    BREAKERS = ("Faridah", "Cathbelle", "Abby")
+    BREAK_SUPPORTS = ("Luruka", "Starborn", "LanXiangzi", "Pengpeng", "Anais")
+    SHORT_SUPPORTS = (*FIRE_SUPPLIERS, "Starborn", "Anais", "LanXiangzi", "Faridah")
 
-    def do_perform(self) -> None:
-        # 进场先 E（获取霸体与仇恨）+ Q（奇波协同），随后 4A 消耗火印记并衔接重击与大招
-        self._cast_skills("e", "q")
-        if not self.normal_attack(4):
-            return
-        with self.uninterruptible():
-            ok = self.hold_attack(self.HEAVY_DOWN_TIME, settle=0.25)
-        if not ok:
-            return
-        with self.uninterruptible():
-            self.cast_skill("r")
-        if not self.normal_attack(2):
-            return
-        if self.state.active and self.is_current_char and self.state.pending_preempt is None:
-            self.emit("ruby.rotation_ended")
-            self.emit("role.dps_done")
+    def _team_order(self) -> tuple[BaseChar, ...]:
+        allies = [ally for ally in self.combat.chars if ally is not self]
+        teammates = {ally.char_name: ally for ally in allies}
+        if len(teammates) == 2:
+            for name in self.BREAKERS:
+                if name in teammates:
+                    for support in self.BREAK_SUPPORTS:
+                        if support in teammates:
+                            return teammates[support], teammates[name]
+            for name in self.FIRE_SUPPLIERS:
+                if name in teammates:
+                    for support in ("Starborn", "Anais"):
+                        if support in teammates:
+                            return teammates[name], teammates[support]
+
+        # 有另一位提供专属队伍动作的主 C 时，沿用通用轮换，避免覆盖对方的轴。
+        if any(ally.char_name in ("Morwyn", "TushanXiaoyu", "Peipei", "Ruby") for ally in allies):
+            return ()
+        return tuple(sorted(allies, key=lambda ally: (
+            isinstance(ally, RoleBreak),
+            team_setup_tier(ally, unbroken_boss=False),
+            ally.index,
+        )))
+
+    def team_opener(self) -> BaseChar | None:
+        order = self._team_order()
+        return order[0] if order else None
+
+    def team_action_for(self, current: BaseChar) -> Callable[[], PerformResult | None] | None:
+        if current not in self._team_order():
+            return None
+        if current.char_name in self.SHORT_SUPPORTS:
+            return partial(self._support_turn, current)
+        action = current.prepare_support_turn if isinstance(current, Luruka) else current.do_perform
+        return partial(self._complete_support_turn, current, action)
+
+    def _complete_support_turn(
+        self, char: BaseChar, action: Callable[[], PerformResult | None],
+    ) -> PerformResult | None:
+        result = action()
+        if (result is not PerformResult.RETRY and self.state.active and char.is_current_char
+                and self.state.pending_preempt is None):
+            char.emit("ruby.support_done")
+        return result
+
+    def _support_turn(self, char: BaseChar) -> PerformResult:
+        if not char.wait_action():
+            return PerformResult.RETRY
+        char.cast_skill_once("q")
+        if char.char_name == "Faridah":
+            char.cast_skill_once("r")
+            # 战技后的追击窗口允许直接连点。
+            if char.cast_skill_once("e").sent and not char.normal_attack(4, interval=0.2):
+                return PerformResult.RETRY
+        else:
+            char.cast_skill_once("e")
+            # 忒拉拉的星决最多会吃两枚火印，先留给红宝石续弹。
+            if char.char_name != "Terara" or self.state.element_marks["fire"] >= 4:
+                char.cast_skill_once("r")
+        if not char.wait_action():
+            return PerformResult.RETRY
+        char.emit("ruby.support_done")
+        return PerformResult.COMPLETE
 
     def get_axis_rules(self) -> Sequence[AxisRule]:
-        from src.combat.combat_events import AxisRule
-
-        return (
-            *super().get_axis_rules(),
-            AxisRule(
-                name=f"ruby.rotation_ended:{self.index}",
-                event="ruby.rotation_ended",
-                source_index=self.index,
-                target=None,
-                switch=True,
-                priority=0,
-            ),
+        order = self._team_order()
+        rotation_ended = AxisRule(
+            name=f"ruby.rotation_ended:{self.index}",
+            event="ruby.rotation_ended",
+            source_index=self.index,
+            action=partial(self._handoff, order=order) if order else None,
+            switch=not order,
         )
+        if not order:
+            return (*super().get_axis_rules(), rotation_ended)
+        return (
+            AxisRule(
+                name="ruby.on_boss_break",
+                event="boss.broken",
+                target=self,
+                condition=lambda combat, _event: not combat.on_switch_cooldown(self),
+                priority=25,
+            ),
+            AxisRule(
+                name="ruby.team_handoff",
+                event="*",
+                condition=lambda _combat, event: event.name == "ruby.support_done",
+                action=partial(self._handoff, order=order),
+                switch=False,
+            ),
+            rotation_ended,
+        )
+
+    def _handoff(self, combat, event: CombatEvent, *, order: tuple[BaseChar, ...]) -> None:
+        current = combat.get_current_char()
+        if current is None or current.index != event.source_index or not self.state.hud_visible:
+            return
+        cycle = (*order, self)
+        if current not in cycle:
+            return
+        if self.state.boss.broken and current is not self and not combat.on_switch_cooldown(self):
+            target = self
+        else:
+            target = cycle[(cycle.index(current) + 1) % len(cycle)]
+        combat.request_preempt(target, reason=f"event:{event.name}", priority=9)
+
+    def _shoot_magazine(self, *, use_existing: bool = False) -> bool:
+        if use_existing:
+            for frame in self.action_frames(1.0):
+                if ruby_ammo_empty(frame) is False:
+                    return self.hold_attack(self.MAGAZINE_FIRE_TIME, stop_when=ruby_ammo_empty)
+                break
+            else:
+                return False
+
+        if use_existing and not self.state.element_marks["fire"] and not self.state.boss.broken:
+            if not self.hold_attack(self.HEAVY_DOWN_TIME, settle=0.25):
+                return False
+            if not self.state.element_marks["fire"]:
+                return self.normal_attack(3)
+        if not self.state.element_marks["fire"] or not self.cast_skill_once("e").sent:
+            return True
+        return self.hold_attack(self.MAGAZINE_FIRE_TIME, stop_when=ruby_ammo_empty)
+
+    def _burst_fire_time(self) -> float:
+        marks = self.state.element_marks
+        mark_count = int(bool(marks["fire"])) + int(bool(marks["lightning"]))
+        if (mark_count or self.state.boss.broken) and self.cast_skill("r"):
+            return self.BURST_FIRE_TIME_PER_MARK * mark_count
+        return 0.0
+
+    def do_perform(self) -> PerformResult:
+        if not self.wait_action():
+            return PerformResult.RETRY
+        order = self._team_order()
+        break_team = any(isinstance(ally, RoleBreak) for ally in order)
+        self.cast_skill_once("q")
+
+        broken_on_entry = self.state.boss.broken
+        if not broken_on_entry and not self._shoot_magazine(use_existing=True):
+            return PerformResult.RETRY
+        if self.state.boss.broken or not (break_team and self.state.boss.present):
+            burst_fire_time = self._burst_fire_time()
+            if burst_fire_time and (not self.wait_action(0.45) or not self.hold_attack(burst_fire_time)):
+                return PerformResult.RETRY
+            if (broken_on_entry or burst_fire_time) and not self._shoot_magazine(
+                use_existing=broken_on_entry and not burst_fire_time,
+            ):
+                return PerformResult.RETRY
+
+        if not self.wait_action():
+            return PerformResult.RETRY
+        self.emit("ruby.rotation_ended")
+        self.emit("role.dps_done")
+        return PerformResult.COMPLETE

@@ -7,11 +7,53 @@ from src.char.mitty import Mitty
 from src.char.morwyn import Morwyn
 from src.combat.combat import NotInCombatException
 from src.combat.default_scheduler import DefaultScheduler
+from src.combat.event_scheduler import EventDrivenScheduler
 from src.combat.team_manager import TeamSlot
+from src.image.combat_hud import BossState
 from tests.test_combat_framework import make_combat, make_rotation_combat
 
 
 class TestMorwynTeam(unittest.TestCase):
+    def test_starborn_uses_q_first_only_in_matching_morwyn_team(self):
+        for partner, matched in (("Mitty", True), ("Maple", False)):
+            with self.subTest(partner=partner):
+                combat = make_combat()
+                combat.team_manager.observe.return_value = tuple(
+                    TeamSlot(char_name=name) for name in ("Starborn", "Morwyn", partner)
+                )
+                self.assertTrue(combat.in_combat())
+                starborn, _, _ = combat.chars
+                with (patch.object(starborn, "wait_action", return_value=True),
+                      patch.object(starborn, "cast_skill_once") as cast,
+                      patch.object(starborn, "do_perform") as own_action):
+                    EventDrivenScheduler(combat).step()
+
+                if matched:
+                    self.assertEqual([call.args for call in cast.call_args_list], [("q",), ("e",)])
+                    own_action.assert_not_called()
+                else:
+                    cast.assert_not_called()
+                    own_action.assert_called_once_with()
+
+    def test_default_event_axis_uses_wind_support_until_boss_breaks(self):
+        combat = make_combat()
+        combat.team_manager.observe.return_value = tuple(
+            TeamSlot(char_name=name) for name in ("Mitty", "Morwyn", "Lily")
+        )
+        self.assertTrue(combat.in_combat())
+        scheduler = EventDrivenScheduler(combat)
+        mitty, morwyn, lily = combat.chars
+        combat.state.boss = BossState(present=True)
+        combat.state.element_marks["lightning"] = 2
+
+        mitty.emit("mitty.marks_ready")
+        scheduler.process_events()
+        self.assertIs(combat.consume_preempt().target, lily)
+
+        mitty.emit("boss.broken")
+        scheduler.process_events()
+        self.assertIs(combat.consume_preempt().target, morwyn)
+
     def test_morwyn_burst_rotation_uses_single_e_charges_around_r(self):
         combat = make_rotation_combat(Morwyn)
         self.assertTrue(combat.in_combat())
@@ -20,19 +62,20 @@ class TestMorwynTeam(unittest.TestCase):
 
         def ready(frame, key):
             if key == "e":
-                # 模拟 2 层充能：施放第 1 次 E 后图标依然处于就绪状态
-                return True
+                # 进场只有一层 E，R 施放后再补回一层。
+                return task.sent_keys.count("e") <= task.sent_keys.count("r")
             return key not in task.sent_keys
 
-        with patch("src.char.base_char.skill_ready", side_effect=ready):
+        with (patch("src.char.base_char.skill_ready", side_effect=ready),
+              patch("src.combat.combat_state.read_element_marks", return_value={"lightning": 2})):
             DefaultScheduler(combat).step()
 
-        self.assertEqual(task.sent_keys, ["q", "e", "r", "e", "2"])
-        self.assertEqual(task.click.call_count, 9)
+        self.assertEqual(task.sent_keys, ["e", "r", "e", "2"])
+        self.assertEqual(task.click.call_count, 7)
         for call in task.click.call_args_list:
             self.assertEqual(call.kwargs.get("down_time"), Morwyn.ATTACK_DOWN_TIME)
 
-    def test_morwyn_sustain_rotation_spends_two_e_and_finishes_five_hit_combo(self):
+    def test_morwyn_sustain_rotation_spends_two_e_without_forcing_filler(self):
         combat = make_rotation_combat(Morwyn)
         self.assertTrue(combat.in_combat())
         task = combat.task
@@ -45,11 +88,12 @@ class TestMorwynTeam(unittest.TestCase):
                 return True
             return key not in task.sent_keys
 
-        with patch("src.char.base_char.skill_ready", side_effect=ready):
+        with (patch("src.char.base_char.skill_ready", side_effect=ready),
+              patch("src.combat.combat_state.read_element_marks", return_value={"lightning": 2})):
             DefaultScheduler(combat).step()
 
-        self.assertEqual(task.sent_keys, ["q", "e", "e", "2"])
-        self.assertEqual(task.click.call_count, 11)
+        self.assertEqual(task.sent_keys, ["e", "e", "2"])
+        self.assertEqual(task.click.call_count, 7)
 
     def test_morwyn_stops_on_external_switch_or_combat_end(self):
         for end_battle in (False, True):
@@ -172,8 +216,7 @@ class TestMorwynTeam(unittest.TestCase):
             if len(order) == 6:
                 char.task.battle_visible = False
 
-        with (patch.object(Metsa, "do_perform", record_turn),
-              patch.object(Mitty, "do_perform", record_turn),
+        with (patch.object(Morwyn, "_support_turn", lambda _morwyn, char: record_turn(char)),
               patch.object(Morwyn, "do_perform", record_turn)):
             self.assertTrue(combat.combat_once())
 

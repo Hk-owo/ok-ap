@@ -12,6 +12,7 @@ import numpy as np
 
 from src.char.abby import Abby
 from src.char.anais import Anais
+from src.char.base_char import PerformResult
 from src.char.cathbelle import Cathbelle
 from src.char.faridah import Faridah
 from src.char.han_youyou import HanYouyou
@@ -285,14 +286,15 @@ class TestRoleInheritanceAndSynergy(unittest.TestCase):
                 self_char.emit("role.dps_done")
             elif isinstance(self_char, (Maple, Starborn)):
                 self_char.timers.set(("team", "amplify_buff"), 10.0)
-                self_char.emit("role.amplify_ready")
+                self_char.emit("xiaoyu.support_done")
             if len(order) >= 6:
                 self_char.task.battle_visible = False
 
         with (
             patch.object(TushanXiaoyu, "do_perform", fake_do_perform),
-            patch.object(Maple, "do_perform", fake_do_perform),
-            patch.object(Starborn, "do_perform", fake_do_perform),
+            patch.object(TushanXiaoyu, "_support_turn", lambda _xiaoyu, char: fake_do_perform(char)),
+            patch.object(Maple, "do_perform", side_effect=AssertionError("expected Xiaoyu's support action")),
+            patch.object(Starborn, "do_perform", side_effect=AssertionError("expected Xiaoyu's support action")),
         ):
             self.assertTrue(combat.combat_once())
 
@@ -301,6 +303,22 @@ class TestRoleInheritanceAndSynergy(unittest.TestCase):
         self.assertEqual(order[2], "TushanXiaoyu")
         self.assertCountEqual(order[3:6], ["Maple", "Starborn", "TushanXiaoyu"])
         self.assertEqual(order[5], "TushanXiaoyu")
+
+    def test_xiaoyu_makes_progress_when_maple_heavy_is_interrupted(self):
+        combat = make_synergy_combat(
+            (TeamSlot(char_name="Maple"), TeamSlot(char_name="TushanXiaoyu"), TeamSlot(char_name="Starborn"))
+        )
+        self.assertTrue(combat.in_combat())
+        maple, xiaoyu, _ = combat.chars
+        with (
+            patch.object(maple, "wait_action", return_value=True),
+            patch.object(maple, "cast_skill", return_value=False),
+            patch.object(maple, "hold_attack", return_value=False),
+            patch.object(maple, "normal_attack", return_value=True) as attack,
+        ):
+            self.assertIs(xiaoyu._support_turn(maple), PerformResult.COMPLETE)
+        attack.assert_called_once_with(interval=0)
+        self.assertIn("xiaoyu.support_done", [event.name for event in combat.state.events.drain()])
 
     def test_role_classes_excluded_from_char_factory_and_bindings(self):
         factory = CharFactory()
@@ -423,12 +441,11 @@ class TestRoleInheritanceAndSynergy(unittest.TestCase):
         self.assertIs(combat2.get_current_char(), anais2)
         self.assertEqual(combat2.state.events.drain(), [])
 
-    def test_peipei_ruby_shalle_morwyn_skip_completion_events_when_final_attack_fails(self):
+    def test_peipei_shalle_morwyn_skip_completion_events_when_final_attack_fails(self):
         for char_cls, expected_counts, click_results, completion_events in (
             (Peipei, [2], [True, False], {"peipei.burst_ended", "role.dps_done"}),
-            (Ruby, [4, 2], [True, True, True, True, True, False], {"ruby.rotation_ended", "role.dps_done"}),
             (Shalle, [3], [True, True, False], {"shalle.burst_ended", "role.dps_done"}),
-            (Morwyn, [2, 5], [True] * 6 + [False], {"morwyn.rotation_ended", "role.dps_done"}),
+            (Morwyn, [1, 5], [True] * 5 + [False], {"morwyn.rotation_ended", "role.dps_done"}),
         ):
             with self.subTest(char=char_cls.__name__):
                 combat = make_synergy_combat(
