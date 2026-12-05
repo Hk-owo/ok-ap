@@ -1,0 +1,111 @@
+from __future__ import annotations
+
+from collections import deque
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from enum import Flag, auto
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from src.char.base_char import BaseChar
+    from src.combat.combat import Combat
+
+
+class InterruptKind(Flag):
+    """不可抢占区间可屏蔽的中断类型。默认屏蔽全部，各项可按需单独放行或屏蔽。"""
+
+    NONE = 0
+    PREEMPT = auto()
+    FRAME_ACTION = auto()
+    SWITCH = auto()
+    ALL = PREEMPT | FRAME_ACTION | SWITCH
+
+
+def resolve_interrupt_mask(
+    block: InterruptKind | None = None,
+    *,
+    preempt: bool | None = None,
+    frame_action: bool | None = None,
+    switch: bool | None = None,
+) -> InterruptKind:
+    """按基础掩码与逐项开关合成最终屏蔽位。未显式传入时默认屏蔽 ALL。"""
+    mask = InterruptKind.ALL if block is None else block
+    for flag, enabled in (
+        (InterruptKind.PREEMPT, preempt),
+        (InterruptKind.FRAME_ACTION, frame_action),
+        (InterruptKind.SWITCH, switch),
+    ):
+        if enabled is True:
+            mask |= flag
+        elif enabled is False:
+            mask &= ~flag
+    return mask
+
+
+class PreemptBlockedError(RuntimeError):
+    """当前出战角色声明了不可切出保护时，拒绝直接执行切人。"""
+
+
+@dataclass(frozen=True)
+class CombatEvent:
+    """战斗中角色、定时器或外部条件发出的事件快照。"""
+
+    name: str
+    source_index: int | None = None
+    timestamp: float = 0.0
+    payload: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
+
+
+@dataclass(frozen=True)
+class PreemptRequest:
+    """挂起的切轴请求，由协作让出点安全消费后再由调度器执行 switch_to。"""
+
+    target: type[BaseChar] | str | BaseChar | None = None
+    reason: str = ""
+    post_action: Callable[[BaseChar], object] | None = None
+    priority: int = 0
+    rule_name: str = ""
+
+
+@dataclass(frozen=True)
+class AxisRule:
+    """事件到动作或切轴的声明式规则，可由角色默认提供或由外部 META 覆写。"""
+
+    event: str
+    name: str = ""
+    source_index: int | None = None
+    target: type[BaseChar] | str | BaseChar | None = None
+    condition: Callable[[Combat, CombatEvent], bool] | None = None
+    action: Callable[[Combat, CombatEvent], bool | None] | None = None
+    switch: bool = True
+    post_action: Callable[[BaseChar], object] | None = None
+    priority: int = 0
+    enabled: bool = True
+
+
+class EventQueue:
+    """单场战斗的 FIFO 事件队列，避免回调重入切人。"""
+
+    def __init__(self) -> None:
+        self._queue: deque[CombatEvent] = deque()
+
+    def emit(self, event: CombatEvent) -> CombatEvent:
+        self._queue.append(event)
+        return event
+
+    def drain(self) -> list[CombatEvent]:
+        if not self._queue:
+            return []
+        events = list(self._queue)
+        self._queue.clear()
+        return events
+
+    def clear(self) -> None:
+        self._queue.clear()
+
+    def __bool__(self) -> bool:
+        return bool(self._queue)
+
+    def __len__(self) -> int:
+        return len(self._queue)

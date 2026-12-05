@@ -11,6 +11,7 @@ from ok import BaseScene, TaskDisabledException, WaitFailedException
 from src.char import BASE_CHAR_NAME
 from src.char.base_char import BaseChar
 from src.combat.base_scheduler import BaseScheduler
+from src.combat.combat_events import InterruptKind, PreemptBlockedError, PreemptRequest
 from src.combat.combat_state import CombatOutcome, CombatResult, CombatState, SlotState
 from src.combat.meta import META
 from src.combat.registry import load_plan, selected_plan, validate_meta
@@ -63,6 +64,7 @@ class Combat:
         *,
         team_manager: TeamManager | None = None,
         detect_in_combat: Callable[[], bool] | None = None,
+        interrupt_action: Callable[[], bool] | None = None,
     ) -> None:
         self.task = task
         self.team_manager = team_manager if team_manager is not None else default_team_manager
@@ -71,6 +73,7 @@ class Combat:
         self.meta, self.char_overrides = validate_meta(META if meta is None else meta, self.team_manager.factory)
         self._scheduler: BaseScheduler | None = None
         self.frame_action: Callable[[], bool] | None = None
+        self._interrupt_action = interrupt_action
         self._dispatch_lock = Lock()
         self.state = CombatState()
         self.state.clock.bind(self.task.active_time)
@@ -281,15 +284,60 @@ class Combat:
         self.state.read_hud(frame)
         return self.chars[index]
 
+    def request_preempt(
+        self,
+        target: type[BaseChar] | str | BaseChar | None = None,
+        *,
+        reason: str = "",
+        post_action: Callable[[BaseChar], object] | None = None,
+        priority: int = 0,
+        rule_name: str = "",
+    ) -> bool:
+        """登记一次待执行切轴请求；仅在更高或同级优先级时覆盖现有挂起请求。"""
+        current = self.state.pending_preempt
+        if current is not None and priority < current.priority:
+            return False
+        self.state.pending_preempt = PreemptRequest(
+            target=target,
+            reason=reason,
+            post_action=post_action,
+            priority=priority,
+            rule_name=rule_name,
+        )
+        return True
+
+    def should_yield_perform(self, char: BaseChar | None = None) -> bool:
+        """是否存在挂起抢占且当前角色未屏蔽 PREEMPT。"""
+        active_char = self.get_current_char() if char is None else char
+        return (
+            self.state.active
+            and self.state.pending_preempt is not None
+            and (active_char is None or not active_char.is_interrupt_blocked(InterruptKind.PREEMPT))
+        )
+
+    def consume_preempt(self) -> PreemptRequest | None:
+        request = self.state.pending_preempt
+        self.state.pending_preempt = None
+        return request
+
     def handle_frame_action(self) -> bool:
         """调度器可以消费当前帧，在技能、普攻或切人之前插入优先动作。"""
-        return self.state.active and self.frame_action is not None and self.frame_action()
+        current = self.get_current_char()
+        if current is not None and current.is_interrupt_blocked(InterruptKind.FRAME_ACTION):
+            return False
+        if not self.state.active:
+            return False
+        if self._interrupt_action is not None and self._interrupt_action():
+            return True
+        return self.frame_action is not None and self.frame_action()
 
     def _leave(self, reason: str) -> bool:
         self.state.active = False
         self.state.skip_combat_check = False
         self.state.end_reason = reason
         self.state.timers.clear()
+        self.state.events.clear()
+        self.state.pending_preempt = None
         self.state.clear_hud()
         if isinstance(scene := self.task.scene, CombatScene):
             scene.checked.discard(self)
@@ -372,6 +420,8 @@ class Combat:
         """切到指定队员，等待 HUD 确认后再返回。调度器决定目标与后续动作。"""
         self.slot_state(target)
         current = self.get_current_char()
+        if current is not None and current is not target and current.is_interrupt_blocked(InterruptKind.SWITCH):
+            raise PreemptBlockedError(f"Cannot switch out while {current.name} blocks SWITCH")
         last_send = -1.0
         for frame in self.task.loop(time_out=self.switch_char_time_out, raise_if_time_out=False):
             observed = self.update_state(frame)

@@ -653,7 +653,7 @@ class TestCharFactory(unittest.TestCase):
 
     def test_display_msgid_reads_own_class_display_name(self):
         factory = CharFactory()
-        self.assertEqual(len(factory.characters), 23)
+        self.assertEqual(len(factory.characters), 29)
         self.assertEqual(factory.display_msgid(None), "默认")
         self.assertEqual(factory.display_msgid("BaseChar"), "默认")
         self.assertEqual(factory.display_msgid("Abby"), "阿比")
@@ -968,7 +968,11 @@ class TestCombatScheduling(unittest.TestCase):
             events.append(("end", char.index, len(chars)))
 
         combat = make_combat()
-        with patch.object(BaseChar, "do_perform", perform), patch.object(BaseChar, "on_combat_end", end):
+        with (
+            patch.object(BaseChar, "do_perform", perform),
+            patch.object(Starborn, "do_perform", perform),
+            patch.object(BaseChar, "on_combat_end", end),
+        ):
             self.assertTrue(combat.combat_once(wait_combat_time=1))
         self.assertIs(type(schedulers[0]), DefaultScheduler)
         self.assertTrue(all(scheduler is schedulers[0] for scheduler in schedulers))
@@ -1053,7 +1057,7 @@ class TestCombatScheduling(unittest.TestCase):
                 char.task.battle_visible = False
 
         combat = make_combat(meta=META | {"scheduler": ReverseScheduler})
-        with patch.object(BaseChar, "do_perform", perform):
+        with patch.object(BaseChar, "do_perform", perform), patch.object(Starborn, "do_perform", perform):
             self.assertTrue(combat.combat_once())
         self.assertEqual(events, [0, 2, 1])
         self.assertEqual(combat.task.sent_keys, ["3", "2"])

@@ -1,8 +1,23 @@
-from ok import TriggerTask
+from types import MappingProxyType
 
-from src.combat import Combat
+import win32gui
+from ok import TriggerTask
+from ok.task.exceptions import HotkeyConfigException
+
+from src.combat import Combat, CombatEvent
+from src.combat.flash_response import FlashResponse
 from src.core.base_game_task import BaseGameTask
 from src.icons import Icons
+from src.image.combat_flash import read_combat_flash
+
+FLASH_SAMPLE_HZ = "闪光采样频率（Hz）"
+FLASH_DEFENSE = "自动闪避与弹反"
+FLASH_DODGE_KEY = "红光闪避键"
+FLASH_PARRY_KEY = "黄光弹反键"
+FLASH_KEY_DEFAULTS = {FLASH_DODGE_KEY: "lshift", FLASH_PARRY_KEY: "mouse_right"}
+MOUSE_BUTTONS = {"mouse_left": "left", "mouse_right": "right", "mouse_middle": "middle"}
+DEFAULT_FLASH_SAMPLE_HZ = 60
+MAX_FLASH_SAMPLE_HZ = 120
 
 
 class AutoCombatTask(BaseGameTask, TriggerTask):
@@ -11,7 +26,73 @@ class AutoCombatTask(BaseGameTask, TriggerTask):
         self.name = self.tr("自动战斗")
         self.description = self.tr("检测到进入战斗时自动战斗。")
         self.icon = Icons.Trigger
-        self.combat = Combat(self)
+        self.default_config[FLASH_SAMPLE_HZ] = DEFAULT_FLASH_SAMPLE_HZ
+        self.config_type[FLASH_SAMPLE_HZ] = {"min": 1, "max": MAX_FLASH_SAMPLE_HZ, "step": 1}
+        self.config_description[FLASH_SAMPLE_HZ] = self.tr(
+            "闪光采样的目标帧率，实际帧率取决于游戏和截图方式。"
+        )
+        self.default_config.update({FLASH_DEFENSE: False, **FLASH_KEY_DEFAULTS})
+        for key in FLASH_KEY_DEFAULTS:
+            self.config_description[key] = self.tr(
+                "游戏改键时填写对应键名。鼠标键用 mouse_left、mouse_right 或 mouse_middle。"
+            )
+        self._flash_response = None
+        self.combat = Combat(self, interrupt_action=self._respond_to_flash)
+
+    def flash_sample_hz(self):
+        options = self.config or self.default_config
+        return max(1, min(MAX_FLASH_SAMPLE_HZ, int(options.get(FLASH_SAMPLE_HZ, DEFAULT_FLASH_SAMPLE_HZ))))
+
+    def _flash_key(self, option):
+        options = self.config or self.default_config
+        key = options.get(option, FLASH_KEY_DEFAULTS[option]).strip().lower() or FLASH_KEY_DEFAULTS[option]
+        if key in MOUSE_BUTTONS:
+            return key
+        if key in ("mouse4", "mouse5", "xbutton1", "xbutton2"):
+            raise HotkeyConfigException(key)
+        return self.validate_key(key)
+
+    def _respond_to_flash(self):
+        if self._flash_response is None:
+            return False
+        interaction = self.executor.interaction
+        window = getattr(interaction, "hwnd_window", None)
+        foreground = win32gui.GetForegroundWindow()
+        if not window or not foreground or foreground not in (window.hwnd, window.top_hwnd):
+            return False
+        color = self._flash_response.observe(self.frame, self.active_time(), read_combat_flash)
+        if color is None:
+            return False
+        try:
+            key = self._flash_key(FLASH_DODGE_KEY if color == "red" else FLASH_PARRY_KEY)
+        except HotkeyConfigException as error:
+            self.log_warning(str(error))
+            return False
+        if key in MOUSE_BUTTONS:
+            sent = self.click(key=MOUSE_BUTTONS[key], down_time=0.08, after_sleep=0)
+        else:
+            sent = self.send_key(key, down_time=0.08, after_sleep=0)
+        if sent is False:
+            return False
+        self.combat.state.events.emit(
+            CombatEvent(
+                name=f"combat.flash_{color}",
+                source_index=self.combat.state.current_index,
+                timestamp=self.combat.state.clock.now,
+                payload=MappingProxyType({"color": color, "key": key}),
+            )
+        )
+        self.log_info(f"Combat flash: {color}, input: {key}")
+        return True
 
     def run(self):
-        self.combat.combat_once(raise_if_not_found=False)
+        options = self.config or self.default_config
+        previous_interval = self.combat.sleep_check_interval
+        if options.get(FLASH_DEFENSE, False):
+            self._flash_response = FlashResponse(self.flash_sample_hz())
+            self.combat.sleep_check_interval = self._flash_response.interval
+        try:
+            self.combat.combat_once(raise_if_not_found=False)
+        finally:
+            self._flash_response = None
+            self.combat.sleep_check_interval = previous_interval

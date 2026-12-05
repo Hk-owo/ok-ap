@@ -1,6 +1,7 @@
 from dataclasses import dataclass, field
 from enum import StrEnum
 
+from src.combat.combat_events import EventQueue, PreemptRequest
 from src.combat.combat_timers import CombatClock, CombatTimers
 from src.image.combat_hud import BossState, read_boss_state
 from src.image.element_marks import ELEMENTS, read_element_marks
@@ -52,6 +53,8 @@ class CombatState:
     boss: BossState = field(default_factory=BossState)
     clock: CombatClock = field(default_factory=CombatClock)
     timers: CombatTimers = field(init=False, repr=False, compare=False)
+    events: EventQueue = field(default_factory=EventQueue, repr=False, compare=False)
+    pending_preempt: PreemptRequest | None = field(default=None, repr=False, compare=False)
     _previous_marks: dict[str, int] | None = field(default=None, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -81,6 +84,8 @@ class CombatState:
         self.freeze_durations.clear()
         self.clock.reset()
         self.timers.clear()
+        self.events.clear()
+        self.pending_preempt = None
         self.clear_hud()
 
     def set_current(self, index: int, now: float) -> None:

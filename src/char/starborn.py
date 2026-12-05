@@ -1,5 +1,5 @@
-from src.char.base_char import BaseChar
+from src.char.roles import RoleProtagonist
 
 
-class Starborn(BaseChar):
+class Starborn(RoleProtagonist):
     display_name = "星临者"

@@ -4,6 +4,9 @@ from src.combat.char_factory import CharFactory, CharSpec
 from src.combat.combat import (
     CharDeadException, Combat, CombatScene, CombatTeamError, NotInCombatException, SwitchTimeoutException,
 )
+from src.combat.combat_events import (
+    AxisRule, CombatEvent, EventQueue, InterruptKind, PreemptBlockedError, PreemptRequest,
+)
 from src.combat.combat_state import CombatOutcome, CombatResult, CombatState, SlotState
 from src.combat.combat_timers import CombatClock, CombatTimers, TimerEntry
 from src.combat.default_scheduler import DefaultScheduler
@@ -12,6 +15,7 @@ from src.combat.team_manager import TeamManager
 
 __all__ = [
     "META",
+    "AxisRule",
     "BaseChar",
     "BaseScheduler",
     "CharDeadException",
@@ -19,6 +23,7 @@ __all__ = [
     "CharSpec",
     "Combat",
     "CombatClock",
+    "CombatEvent",
     "CombatOutcome",
     "CombatResult",
     "CombatScene",
@@ -26,7 +31,11 @@ __all__ = [
     "CombatTeamError",
     "CombatTimers",
     "DefaultScheduler",
+    "EventQueue",
+    "InterruptKind",
     "NotInCombatException",
+    "PreemptBlockedError",
+    "PreemptRequest",
     "SkillCastResult",
     "SlotState",
     "SwitchPriority",

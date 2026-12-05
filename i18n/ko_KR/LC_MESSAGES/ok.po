@@ -1053,3 +1053,27 @@ msgstr "새 버전의 작품 유형은 원래 작품과 같아야 합니다."
 
 msgid "本地文件摘要"
 msgstr "로컬 파일 해시"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "闪光采样频率（Hz）"
+msgstr "섬광 샘플링 주파수(Hz)"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "闪光采样的目标帧率，实际帧率取决于游戏和截图方式。"
+msgstr "섬광 감지의 목표 프레임 속도이며, 실제 속도는 게임과 캡처 방식에 따라 달라집니다."
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "自动闪避与弹反"
+msgstr "자동 회피 및 패링"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "红光闪避键"
+msgstr "적색 섬광 회피 키"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "黄光弹反键"
+msgstr "황색 섬광 패링 키"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "游戏改键时填写对应键名。鼠标键用 mouse_left、mouse_right 或 mouse_middle。"
+msgstr "게임 키 설정을 변경한 경우 해당 키 이름을 입력하세요. 마우스 버튼은 mouse_left, mouse_right, mouse_middle을 사용합니다."

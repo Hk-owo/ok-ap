@@ -1,5 +1,5 @@
-from src.char.base_char import BaseChar
+from src.char.roles import RoleEndow
 
 
-class Luruka(BaseChar):
+class Luruka(RoleEndow):
     display_name = "璐璐卡"

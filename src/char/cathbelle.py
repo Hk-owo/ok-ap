@@ -1,5 +1,5 @@
-from src.char.base_char import BaseChar
+from src.char.roles import RoleBreak
 
 
-class Cathbelle(BaseChar):
+class Cathbelle(RoleBreak):
     display_name = "姬瑟贝露"

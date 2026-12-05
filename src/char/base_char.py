@@ -1,7 +1,12 @@
 from __future__ import annotations
 
+from __future__ import annotations
+
+from collections.abc import Sequence
+from contextlib import contextmanager
 from enum import Enum, IntEnum
 from math import isfinite
+from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 from ok import Logger
@@ -10,6 +15,7 @@ from src.image.combat_hud import skill_ready
 
 if TYPE_CHECKING:
     from src.combat.combat import Combat
+    from src.combat.combat_events import AxisRule, CombatEvent, InterruptKind
     from src.combat.combat_state import CombatState
     from src.core.base_game_task import BaseGameTask
 
@@ -57,6 +63,7 @@ class BaseChar:
         self.char_name = char_name or self.__class__.__name__
         self.confidence = float(confidence)
         self.logger = Logger.get_logger(self.name)
+        self._interrupt_masks: list[InterruptKind] = []
 
     @property
     def task(self) -> BaseGameTask:
@@ -109,11 +116,64 @@ class BaseChar:
             return self.char_name == other.char_name and self.name == other.name and self.index == other.index
         return False
 
+    @property
+    def blocked_interrupts(self) -> InterruptKind:
+        from src.combat.combat_events import InterruptKind
+
+        mask = InterruptKind.NONE
+        for entry in self._interrupt_masks:
+            mask |= entry
+        return mask
+
+    def is_interrupt_blocked(self, kind: InterruptKind) -> bool:
+        return bool(self.blocked_interrupts & kind)
+
+    @property
+    def is_uninterruptible(self) -> bool:
+        from src.combat.combat_events import InterruptKind
+
+        return self.is_interrupt_blocked(InterruptKind.PREEMPT)
+
+    @contextmanager
+    def uninterruptible(
+        self,
+        block: InterruptKind | None = None,
+        *,
+        preempt: bool | None = None,
+        frame_action: bool | None = None,
+        switch: bool | None = None,
+    ):
+        """声明不可抢占区间。默认屏蔽全部中断类型，可按需单独放行或屏蔽。"""
+        from src.combat.combat_events import resolve_interrupt_mask
+
+        mask = resolve_interrupt_mask(block, preempt=preempt, frame_action=frame_action, switch=switch)
+        self._interrupt_masks.append(mask)
+        try:
+            yield
+        finally:
+            self._interrupt_masks.pop()
+
+    def emit(self, name: str, **payload) -> CombatEvent:
+        """向本场战斗事件队列投递事件，由调度器在安全时机统一消费。"""
+        from src.combat.combat_events import CombatEvent
+
+        event = CombatEvent(
+            name=name,
+            source_index=self.index,
+            timestamp=self.clock.now,
+            payload=MappingProxyType(payload),
+        )
+        return self.state.events.emit(event)
+
+    def get_axis_rules(self) -> Sequence[AxisRule]:
+        """返回角色默认提供的事件-轴规则。默认为空，旧角色无需实现。"""
+        return ()
+
     def perform(self) -> None:
         """记录行动起点，仍在场且完整执行专属动作时再记录终点。"""
         self.combat.record_perform(self)
         self.do_perform()
-        if self.state.active and self.is_current_char:
+        if self.state.active and self.is_current_char and self.state.pending_preempt is None:
             self.combat.slot_state(self).last_perform_end = self.task.active_time()
         self.logger.debug(f"perform finished char={self.name} index={self.index}")
 
@@ -128,8 +188,12 @@ class BaseChar:
             observed = self.combat.update_state(frame)
             if not self.is_current_char or not self.state.active:
                 return
-            if observed is self and not self.combat.handle_frame_action():
-                yield frame
+            if observed is self:
+                consumed = self.combat.handle_frame_action()
+                if self.combat.should_yield_perform(self):
+                    return
+                if not consumed:
+                    yield frame
             self.sleep(0.06)
 
     def wait_action(self, duration: float = 0.0) -> bool:
@@ -223,7 +287,8 @@ class BaseChar:
             for frame in self.task.loop(time_out=duration, raise_if_time_out=False):
                 self.check_combat()
                 if (self.task.executor.interaction is not interaction or not self.state.active
-                        or self.combat.update_state(frame) is not self or self.combat.handle_frame_action()):
+                        or self.combat.update_state(frame) is not self or self.combat.handle_frame_action()
+                        or self.combat.should_yield_perform(self)):
                     return False
         finally:
             interaction.mouse_up(key="left")
