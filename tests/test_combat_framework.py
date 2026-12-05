@@ -653,7 +653,7 @@ class TestCharFactory(unittest.TestCase):
 
     def test_display_msgid_reads_own_class_display_name(self):
         factory = CharFactory()
-        self.assertEqual(len(factory.characters), 29)
+        self.assertEqual(len(factory.characters), 23)
         self.assertEqual(factory.display_msgid(None), "默认")
         self.assertEqual(factory.display_msgid("BaseChar"), "默认")
         self.assertEqual(factory.display_msgid("Abby"), "阿比")

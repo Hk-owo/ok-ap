@@ -51,6 +51,7 @@ class CombatState:
     freeze_durations: list[tuple[float, float, float]] = field(default_factory=list)
     element_marks: dict[str, int] = field(default_factory=lambda: dict.fromkeys(ELEMENTS, 0))
     boss: BossState = field(default_factory=BossState)
+    hud_visible: bool = False
     clock: CombatClock = field(default_factory=CombatClock)
     timers: CombatTimers = field(init=False, repr=False, compare=False)
     events: EventQueue = field(default_factory=EventQueue, repr=False, compare=False)
@@ -76,6 +77,7 @@ class CombatState:
         self.element_marks = dict.fromkeys(ELEMENTS, 0)
         self._previous_marks = None
         self.boss = BossState()
+        self.hud_visible = False
 
     def reset_team(self, team_size: int) -> None:
         self.current_index = None

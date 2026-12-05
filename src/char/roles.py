@@ -60,7 +60,10 @@ class RoleEndow(_RoleChar):
 
     def do_perform(self) -> None:
         self._cast_skills("r", "e", "q")
-        self._combo_attacks(self.ATTACK_COUNT, self.HEAVY_DOWN_TIME)
+        if not self._combo_attacks(self.ATTACK_COUNT, self.HEAVY_DOWN_TIME):
+            return
+        if not self.state.active or not self.is_current_char:
+            return
         self.timers.set(("team", "endow_buff"), self.BUFF_DURATION)
         self.emit("role.endow_ready")
 
@@ -296,6 +299,7 @@ class RoleBurst(_RoleChar):
 
     def get_switch_priority(self, current_char: BaseChar | None = None) -> int:
         if (self.state.boss.broken
+                and (not self._has_openers() or self._openers_acted())
                 and (self.last_perform_end < 0
                      or self.combat.time_elapsed_accounting_for_freeze(self.last_perform_end) >= 4.0)):
             return SwitchPriority.HIGH + 20

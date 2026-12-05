@@ -66,6 +66,7 @@ class AutoCombatTask(BaseGameTask, TriggerTask):
         try:
             key = self._flash_key(FLASH_DODGE_KEY if color == "red" else FLASH_PARRY_KEY)
         except HotkeyConfigException as error:
+            self._flash_response.reset_confirmation()
             self.log_warning(str(error))
             return False
         if key in MOUSE_BUTTONS:
@@ -73,6 +74,7 @@ class AutoCombatTask(BaseGameTask, TriggerTask):
         else:
             sent = self.send_key(key, down_time=0.08, after_sleep=0)
         if sent is False:
+            self._flash_response.reset_confirmation()
             return False
         self.combat.state.events.emit(
             CombatEvent(

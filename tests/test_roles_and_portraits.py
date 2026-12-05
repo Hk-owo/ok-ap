@@ -34,7 +34,7 @@ from src.char.starborn import Starborn
 from src.char.symphoria import Symphoria
 from src.char.terara import Terara
 from src.char.tushan_xiaoyu import TushanXiaoyu
-from src.combat import Combat, CombatScene, DefaultScheduler, TeamManager
+from src.combat import CharFactory, Combat, CombatScene, DefaultScheduler, TeamManager
 from src.combat.team_manager import TeamSlot
 from src.core.base_game_task import BaseGameTask
 from src.data.char_templates import BUILTIN_CHAR_PORTRAITS_DIR, CharTemplateStore, load_builtin_char_templates
@@ -300,6 +300,78 @@ class TestRoleInheritanceAndSynergy(unittest.TestCase):
         self.assertEqual(order[2], "TushanXiaoyu")
         self.assertCountEqual(order[3:6], ["Maple", "Starborn", "TushanXiaoyu"])
         self.assertEqual(order[5], "TushanXiaoyu")
+
+    def test_role_classes_excluded_from_char_factory_and_bindings(self):
+        factory = CharFactory()
+        names = {spec.canonical_name for spec in factory.characters}
+        self.assertEqual(len(names), 23)
+        for role_name in ("RoleEndow", "RoleAmplify", "RoleProtagonist", "RoleBreak", "RoleBurst", "RoleAssault"):
+            self.assertNotIn(role_name, names)
+            self.assertIsNone(factory.get_spec(role_name))
+        self.assertEqual(factory.name_for_behavior(Shalle), "Shalle")
+
+    def test_metsa_does_not_emit_or_switch_after_manual_switch_interrupts_hold(self):
+        combat = make_synergy_combat(
+            (TeamSlot(char_name="Metsa"), TeamSlot(char_name="Mitty"), TeamSlot(char_name="Morwyn"))
+        )
+        self.assertTrue(combat.in_combat())
+        metsa = combat.chars[0]
+        mitty = combat.chars[1]
+        scheduler = DefaultScheduler(combat)
+        scheduler._opening = False
+
+        def switch_during_hold(*args, **kwargs):
+            combat.task.hud = (True, 1, 3)
+            return False
+
+        with (
+            patch.object(metsa, "cast_rotation"),
+            patch.object(metsa, "hold_attack", side_effect=switch_during_hold),
+        ):
+            scheduler.step()
+
+        self.assertIs(combat.get_current_char(), mitty)
+        self.assertEqual(combat.state.events.drain(), [])
+
+        # Even if metsa.buff_ready were emitted externally while mitty is active, the rule will not fire
+        metsa.emit("metsa.buff_ready")
+        scheduler.process_events()
+        self.assertIsNone(combat.state.pending_preempt)
+
+    def test_role_burst_does_not_skip_unacted_opener_when_boss_already_broken(self):
+        combat = make_synergy_combat(
+            (TeamSlot(char_name="HanYouyou"), TeamSlot(char_name="Anais"), TeamSlot(char_name="Shalle"))
+        )
+        self.assertTrue(combat.in_combat())
+        combat.state.boss = BossState(broken=True)
+        han, anais, shalle = combat.chars
+        self.assertLess(shalle.get_switch_priority(current_char=han), anais.get_switch_priority(current_char=han))
+
+    def test_boss_broken_does_not_reemit_after_hidden_hud_gap(self):
+        combat = make_synergy_combat(
+            (TeamSlot(char_name="Abby"), TeamSlot(char_name="Shalle"), TeamSlot(char_name="Anais"))
+        )
+        self.assertTrue(combat.in_combat())
+        scheduler = DefaultScheduler(combat)
+
+        with patch("src.combat.combat_state.read_boss_state", return_value=BossState(broken=True)):
+            combat.update_state()
+            self.assertFalse(scheduler._on_frame())
+            self.assertIsNotNone(combat.consume_preempt())
+
+            # Hide HUD (e.g. cutscene): boss.broken becomes False on CombatState, must NOT reset edge tracker
+            combat.task.hud = (False, -1, 0)
+            combat.update_state()
+            self.assertFalse(combat.state.hud_visible)
+            self.assertFalse(scheduler._on_frame())
+            self.assertIsNone(combat.consume_preempt())
+
+            # HUD returns during the SAME broken window: must NOT emit duplicate boss.broken
+            combat.task.hud = (True, 0, 3)
+            combat.update_state()
+            self.assertTrue(combat.state.hud_visible)
+            self.assertFalse(scheduler._on_frame())
+            self.assertIsNone(combat.consume_preempt())
 
     def test_wiki_custom_rotations_emit_events_and_run_cleanly(self):
         for char_cls, expected_events in (

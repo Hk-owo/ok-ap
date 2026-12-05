@@ -34,6 +34,15 @@ class TestFlashResponseUnit(unittest.TestCase):
         self.assertIsNone(resp.observe(f5, 1.35, detect))
         self.assertEqual(resp.observe(f6, 1.38, detect), "yellow")
 
+    def test_low_sample_rate_1hz_confirms_within_adaptive_window(self):
+        resp = FlashResponse(1)
+        f1, f2, f3 = object(), object(), object()
+        detect = Mock(side_effect=["red", "red", "red"])
+
+        self.assertIsNone(resp.observe(f1, 1.0, detect))
+        self.assertEqual(resp.observe(f2, 2.05, detect), "red")
+        self.assertIsNone(resp.observe(f3, 3.10, detect))
+
 
 class TestCombatInterruptActionAndAutoCombatFlash(unittest.TestCase):
     def _make_task(self):
@@ -114,3 +123,39 @@ class TestCombatInterruptActionAndAutoCombatFlash(unittest.TestCase):
 
             events = task.combat.state.events.drain()
             self.assertEqual([e.name for e in events], ["combat.flash_yellow"])
+
+    def test_respond_to_flash_retries_when_input_send_fails_and_blocks_after_success(self):
+        task = self._make_task()
+        task.config = {
+            FLASH_DEFENSE: True,
+            FLASH_DODGE_KEY: "lshift",
+            FLASH_PARRY_KEY: "mouse_right",
+        }
+        task._flash_response = FlashResponse(60)
+        task.combat.state.active = True
+        task.combat.state.reset_team(3)
+        task.combat.state.set_current(0, 10.0)
+        task.send_key = Mock(side_effect=[False, True, True])
+
+        with (
+            patch("src.tasks.trigger.auto_combat_task.win32gui.GetForegroundWindow", return_value=1001),
+            patch("src.tasks.trigger.auto_combat_task.read_combat_flash", return_value="red"),
+        ):
+            # Sample 1: seen, not confirmed
+            task.executor.frame = object()
+            self.assertFalse(task._respond_to_flash())
+            # Sample 2: confirmed, send_key returns False -> resets confirmation for retry
+            task.now += 0.03
+            task.executor.frame = object()
+            self.assertFalse(task._respond_to_flash())
+            # Sample 3: same flash still visible -> retries and succeeds
+            task.now += 0.03
+            task.executor.frame = object()
+            self.assertTrue(task._respond_to_flash())
+            # Sample 4: already responded successfully -> does not re-trigger
+            task.now += 0.03
+            task.executor.frame = object()
+            self.assertFalse(task._respond_to_flash())
+
+        self.assertEqual(task.send_key.call_count, 2)
+        self.assertEqual([e.name for e in task.combat.state.events.drain()], ["combat.flash_red"])

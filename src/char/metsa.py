@@ -19,7 +19,9 @@ class Metsa(RoleEndow):
         with self.uninterruptible():
             self.cast_rotation()
         with self.uninterruptible():
-            self.hold_attack(self.HEAVY_DOWN_TIME, settle=self.HEAVY_SETTLE_TIME)
+            ok = self.hold_attack(self.HEAVY_DOWN_TIME, settle=self.HEAVY_SETTLE_TIME)
+        if not ok or not self.state.active or not self.is_current_char:
+            return
         self.timers.set(("team", "endow_buff"), self.BUFF_DURATION)
         self.emit("metsa.buff_ready")
         self.emit("role.endow_ready")
@@ -32,6 +34,7 @@ class Metsa(RoleEndow):
                 name=f"metsa.buff_ready:{self.index}",
                 event="metsa.buff_ready",
                 source_index=self.index,
+                condition=lambda combat, _ev: combat.get_current_char() is self,
                 target=None,
                 switch=True,
                 priority=0,

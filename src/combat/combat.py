@@ -268,6 +268,7 @@ class Combat:
             frame = self.task.frame
         in_team, index, count = self.team_manager.team_state(frame)
         hud_visible = in_team and count == len(self.chars) and 0 <= index < count
+        self.state.hud_visible = hud_visible
         self.state.clock.advance(frozen=not hud_visible)
         self.state.timers.tick()
         if not hud_visible:

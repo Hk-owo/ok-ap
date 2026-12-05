@@ -77,16 +77,17 @@ class DefaultScheduler(BaseScheduler):
 
     def _on_frame(self) -> bool:
         self._ensure_rules_loaded()
-        boss_broken = self.combat.state.boss.broken
-        if boss_broken and not self._was_boss_broken:
-            self.combat.state.events.emit(
-                CombatEvent(
-                    name="boss.broken",
-                    source_index=self.combat.state.current_index,
-                    timestamp=self.combat.state.clock.now,
+        if self.combat.state.hud_visible:
+            boss_broken = self.combat.state.boss.broken
+            if boss_broken and not self._was_boss_broken:
+                self.combat.state.events.emit(
+                    CombatEvent(
+                        name="boss.broken",
+                        source_index=self.combat.state.current_index,
+                        timestamp=self.combat.state.clock.now,
+                    )
                 )
-            )
-        self._was_boss_broken = boss_broken
+            self._was_boss_broken = boss_broken
         if self.try_break_shield():
             return True
         return self.process_events()
