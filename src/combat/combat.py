@@ -419,7 +419,13 @@ class Combat:
         finally:
             self.state.skip_combat_check = previous
 
-    def switch_to(self, target: BaseChar, post_action: Callable[[BaseChar], object] | None = None) -> BaseChar:
+    def switch_to(
+        self,
+        target: BaseChar,
+        post_action: Callable[[BaseChar], object] | None = None,
+        *,
+        abort_on_unexpected_switch: bool = False,
+    ) -> BaseChar:
         """切到指定队员，等待 HUD 确认后再返回。调度器决定目标与后续动作。"""
         self.slot_state(target)
         current = self.get_current_char()
@@ -438,6 +444,8 @@ class Combat:
             self.check_combat()
             if observed is None:
                 continue
+            if abort_on_unexpected_switch and current is not None and observed is not current:
+                return observed
             if target.wait_switch():
                 self.sleep(self.switch_poll_interval)
                 continue

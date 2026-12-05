@@ -337,6 +337,27 @@ class TestUninterruptibleAndGuards(unittest.TestCase):
         remaining_names = [ev.name for ev in combat.state.events.drain()]
         self.assertEqual(remaining_names, ["boss.broken"])
 
+    def test_event_switch_to_cancels_when_manual_override_takes_third_slot(self):
+        post_action = Mock()
+        combat = make_combat(slots=(TeamSlot(char_name="Starborn"), TeamSlot(), TeamSlot()))
+        self.assertTrue(combat.in_combat())
+        scheduler = DefaultScheduler(combat)
+        scheduler._opening = False
+
+        # Event rule requests switching from slot 0 -> slot 2 with post_action
+        combat.request_preempt(combat.chars[2], reason="event", post_action=post_action)
+
+        # Simulate operator manually switching to slot 1 before slot 2 appears
+        def manual_override_on_key(key, down_time=0.02):
+            combat.task.sent_keys.append(key)
+            combat.task.hud = (True, 1, 3)
+
+        combat.task.send_key = manual_override_on_key
+        scheduler.step()
+
+        self.assertIs(combat.get_current_char(), combat.chars[1])
+        post_action.assert_not_called()
+
 
 class TestXiaoyuEventDrivenAxis(unittest.TestCase):
     def test_xiaoyu_default_axis_emits_events_and_finishes_bond(self):

@@ -423,11 +423,11 @@ class TestRoleInheritanceAndSynergy(unittest.TestCase):
         self.assertEqual(combat2.state.events.drain(), [])
 
     def test_peipei_ruby_shalle_morwyn_skip_completion_events_when_final_attack_fails(self):
-        for char_cls, completion_events in (
-            (Peipei, {"peipei.burst_ended", "role.dps_done"}),
-            (Ruby, {"ruby.rotation_ended", "role.dps_done"}),
-            (Shalle, {"shalle.burst_ended", "role.dps_done"}),
-            (Morwyn, {"morwyn.rotation_ended", "role.dps_done"}),
+        for char_cls, expected_counts, click_results, completion_events in (
+            (Peipei, [3, 2], [True, True, True, True, False], {"peipei.burst_ended", "role.dps_done"}),
+            (Ruby, [4, 2], [True, True, True, True, True, False], {"ruby.rotation_ended", "role.dps_done"}),
+            (Shalle, [3], [True, True, False], {"shalle.burst_ended", "role.dps_done"}),
+            (Morwyn, [2, 5], [True] * 6 + [False], {"morwyn.rotation_ended", "role.dps_done"}),
         ):
             with self.subTest(char=char_cls.__name__):
                 combat = make_synergy_combat(
@@ -435,17 +435,44 @@ class TestRoleInheritanceAndSynergy(unittest.TestCase):
                 )
                 self.assertTrue(combat.in_combat())
                 char = combat.chars[0]
-                combat.task.click = Mock(return_value=False)
+                attack_counts: list[int] = []
+                orig_normal_attack = char.normal_attack
+
+                def tracked_normal_attack(count=1, **kwargs):
+                    attack_counts.append(count)
+                    return orig_normal_attack(count, **kwargs)
+
+                combat.task.click = Mock(side_effect=click_results)
 
                 with (
+                    patch.object(char, "normal_attack", side_effect=tracked_normal_attack),
                     patch.object(char, "cast_skill", return_value=True),
                     patch.object(char, "hold_attack", return_value=True),
                     patch("src.char.base_char.skill_ready", return_value=False),
                 ):
                     char.perform()
 
+                self.assertEqual(attack_counts, expected_counts)
                 emitted_names = {ev.name for ev in combat.state.events.drain()}
                 self.assertTrue(emitted_names.isdisjoint(completion_events), f"{char_cls.__name__} emitted {emitted_names}")
+
+    def test_support_roles_do_not_set_buff_timer_when_skills_unconfirmed(self):
+        for char_cls, timer_key in (
+            (Anais, ("team", "endow_buff")),
+            (Lily, ("team", "amplify_buff")),
+        ):
+            with self.subTest(char=char_cls.__name__):
+                combat = make_synergy_combat(
+                    (TeamSlot(char_name=char_cls.__name__), TeamSlot(), TeamSlot())
+                )
+                self.assertTrue(combat.in_combat())
+                char = combat.chars[0]
+                with (
+                    patch.object(char, "cast_skill", return_value=False),
+                    patch.object(char, "hold_attack", return_value=True),
+                ):
+                    char.perform()
+                self.assertFalse(combat.state.timers.is_active(timer_key))
 
     def test_wiki_custom_rotations_emit_events_and_run_cleanly(self):
         for char_cls, expected_events in (

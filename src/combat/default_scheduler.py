@@ -142,7 +142,7 @@ class DefaultScheduler(BaseScheduler):
         if (preempt := combat.consume_preempt()) is not None:
             target = self._resolve_switch_target(current, preempt.target)
             if target is not None:
-                combat.switch_to(target, post_action=preempt.post_action)
+                combat.switch_to(target, post_action=preempt.post_action, abort_on_unexpected_switch=True)
                 return
         current.perform()
         if not combat.state.active or combat.get_current_char() is not current:
@@ -151,7 +151,7 @@ class DefaultScheduler(BaseScheduler):
         if (preempt := combat.consume_preempt()) is not None:
             target = self._resolve_switch_target(current, preempt.target)
             if target is not None:
-                combat.switch_to(target, post_action=preempt.post_action)
+                combat.switch_to(target, post_action=preempt.post_action, abort_on_unexpected_switch=True)
                 return
         target = self.choose_switch_target(current)
         if target is None:
