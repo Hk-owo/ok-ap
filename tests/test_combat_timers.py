@@ -1,6 +1,7 @@
 import unittest
 
 from src.combat.combat_timers import CombatClock, CombatTimers
+from tests.test_combat_framework import make_combat
 
 
 class FakeTime:
@@ -139,6 +140,82 @@ class TestCombatTimers(unittest.TestCase):
         timers.tick()
         self.assertEqual(triggered, ["a"])
         self.assertTrue(timers.is_active("c"))
+
+    def test_cas_version_not_reused_after_cancel_expiry_or_clear(self):
+        raw = FakeTime(0.0)
+        clock = CombatClock(raw)
+        clock.reset()
+        timers = CombatTimers(clock)
+
+        # 1. cancel 后重建同 key，旧版本号不得匹配
+        timers.set("bond", 10.0)
+        v_cancel = timers.version("bond")
+        timers.cancel("bond")
+        timers.set("bond", 10.0)
+        self.assertNotEqual(timers.version("bond"), v_cancel)
+        self.assertFalse(timers.cas_set("bond", v_cancel, 1.0))
+
+        # 2. tick 到期删除后重建同 key，旧版本号不得匹配
+        v_expire = timers.version("bond")
+        raw.now = 11.0
+        clock.advance()
+        timers.tick()
+        timers.set("bond", 10.0)
+        self.assertNotEqual(timers.version("bond"), v_expire)
+        self.assertFalse(timers.cas_set("bond", v_expire, 1.0))
+
+        # 3. clear 后重建同 key，旧版本号不得匹配
+        v_clear = timers.version("bond")
+        timers.clear()
+        timers.set("bond", 10.0)
+        self.assertNotEqual(timers.version("bond"), v_clear)
+        self.assertFalse(timers.cas_set("bond", v_clear, 1.0))
+
+    def test_interval_large_jump_and_precision_limit_no_hang(self):
+        raw = FakeTime(0.0)
+        clock = CombatClock(raw)
+        clock.reset()
+        timers = CombatTimers(clock)
+
+        timers.set("tiny", 1e-16, interval=1e-16)
+        raw.now = 1000.0
+        clock.advance()
+        timers.tick()
+        self.assertTrue(timers.is_active("tiny"))
+        self.assertGreater(timers.remaining("tiny"), 0.0)
+
+
+class TestCombatTimerIntegration(unittest.TestCase):
+    def test_update_state_freezes_clock_during_hud_gap(self):
+        combat = make_combat()
+        combat.load_chars()
+        task = combat.task
+        combat.state.timers.set(("buff", 0, "bond"), 5.0)
+
+        # 正常推进 1.0s
+        task.now += 1.0
+        combat.update_state()
+        self.assertAlmostEqual(combat.state.clock.now, 1.0)
+        self.assertAlmostEqual(combat.state.timers.remaining(("buff", 0, "bond")), 4.0)
+
+        # HUD 消失 3.0s（模拟大招演出），时钟冻结
+        task.hud = (False, -1, 0)
+        task.now += 3.0
+        self.assertIsNone(combat.update_state())
+        self.assertAlmostEqual(combat.state.clock.now, 1.0)
+        self.assertAlmostEqual(combat.state.timers.remaining(("buff", 0, "bond")), 4.0)
+
+        # 恢复首帧不补加冻结时长
+        task.hud = (True, 0, 3)
+        task.now += 0.5
+        self.assertIs(combat.update_state(), combat.chars[0])
+        self.assertAlmostEqual(combat.state.clock.now, 1.0)
+
+        # 恢复后的下一帧恢复正常推进
+        task.now += 0.5
+        combat.update_state()
+        self.assertAlmostEqual(combat.state.clock.now, 1.5)
+        self.assertAlmostEqual(combat.state.timers.remaining(("buff", 0, "bond")), 3.5)
 
 
 if __name__ == "__main__":

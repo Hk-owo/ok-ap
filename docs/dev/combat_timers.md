@@ -35,6 +35,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from math import inf, nextafter
 from typing import Callable, Hashable
 
 
@@ -77,6 +78,8 @@ class CombatClock:
 @dataclass
 class TimerEntry:
     expires_at: float
+    interval: float | None = None
+    version: int = 0
     on_expire: Callable[[], None] | None = None
 
 
@@ -86,12 +89,19 @@ class CombatTimers:
     def __init__(self, clock: CombatClock) -> None:
         self._clock = clock
         self._entries: dict[Hashable, TimerEntry] = {}
+        self._next_version: int = 0
+
+    def _alloc_version(self) -> int:
+        version = self._next_version
+        self._next_version += 1
+        return version
 
     def set(
         self,
         key: Hashable,
         duration: float,
         *,
+        interval: float | None = None,
         on_expire: Callable[[], None] | None = None,
         mode: str = "replace",  # "replace" | "max" | "extend"
     ) -> float:
@@ -104,24 +114,53 @@ class CombatTimers:
                 target = max(existing.expires_at, target)
             elif mode == "extend":
                 target = max(existing.expires_at, self._clock.now) + duration
-        return self.set_until(key, target, on_expire=on_expire)
+        return self.set_until(key, target, interval=interval, on_expire=on_expire)
 
     def set_until(
         self,
         key: Hashable,
         expires_at: float,
         *,
+        interval: float | None = None,
         on_expire: Callable[[], None] | None = None,
     ) -> float:
         """按绝对逻辑时间原地覆盖（适用于视觉进度动态重算）。"""
         entry = self._entries.get(key)
         if entry is None:
-            self._entries[key] = TimerEntry(expires_at=expires_at, on_expire=on_expire)
+            self._entries[key] = TimerEntry(
+                expires_at=expires_at,
+                interval=interval,
+                version=self._alloc_version(),
+                on_expire=on_expire,
+            )
         else:
             entry.expires_at = expires_at
+            entry.interval = interval
+            entry.version = self._alloc_version()
             if on_expire is not None:
                 entry.on_expire = on_expire
         return expires_at
+
+    def cas_set(
+        self,
+        key: Hashable,
+        expected_version: int,
+        new_expires_at: float,
+        *,
+        interval: float | None = None,
+        on_expire: Callable[[], None] | None = None,
+    ) -> bool:
+        """仅在条目存在且版本号匹配时原地更新，防止旧快照覆写。"""
+        entry = self._entries.get(key)
+        if entry is None or entry.version != expected_version:
+            return False
+        entry.expires_at = new_expires_at
+        if interval is not None:
+            entry.interval = interval
+        if on_expire is not None:
+            entry.on_expire = on_expire
+        entry.version = self._alloc_version()
+        return True
 
     def is_active(self, key: Hashable) -> bool:
         entry = self._entries.get(key)
@@ -150,13 +189,27 @@ class CombatTimers:
         self._entries.clear()
 
     def tick(self) -> None:
-        """每帧扫描清理到期条目；先收集 Key 再执行回调，防止迭代期间修改 dict。"""
+        """每帧扫描到期条目；先收集 Key 并二次复核截止时间，防止回调期间修改导致误删。"""
         now = self._clock.now
-        expired_keys = [k for k, v in self._entries.items() if v.expires_at <= now]
-        for key in expired_keys:
-            entry = self._entries.pop(key, None)
-            if entry is not None and entry.on_expire is not None:
-                entry.on_expire()
+        due_keys = [k for k, v in self._entries.items() if v.expires_at <= now]
+        for key in due_keys:
+            entry = self._entries.get(key)
+            if entry is None or entry.expires_at > now:
+                continue
+
+            callback = entry.on_expire
+            if entry.interval is None:
+                self._entries.pop(key, None)
+            else:
+                steps = int((now - entry.expires_at) // entry.interval) + 1
+                next_at = entry.expires_at + steps * entry.interval
+                if next_at <= now:
+                    next_at = max(now + entry.interval, nextafter(now, inf))
+                entry.expires_at = next_at
+                entry.version = self._alloc_version()
+
+            if callback is not None:
+                callback()
 ```
 
 ---

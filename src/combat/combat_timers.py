@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Hashable
 from dataclasses import dataclass
+from math import inf, nextafter
 
 
 class CombatClock:
@@ -56,6 +57,12 @@ class CombatTimers:
     def __init__(self, clock: CombatClock) -> None:
         self._clock = clock
         self._entries: dict[Hashable, TimerEntry] = {}
+        self._next_version: int = 0
+
+    def _alloc_version(self) -> int:
+        version = self._next_version
+        self._next_version += 1
+        return version
 
     def set(
         self,
@@ -106,12 +113,13 @@ class CombatTimers:
             self._entries[key] = TimerEntry(
                 expires_at=expires_at,
                 interval=interval,
+                version=self._alloc_version(),
                 on_expire=on_expire,
             )
         else:
             entry.expires_at = expires_at
             entry.interval = interval
-            entry.version += 1
+            entry.version = self._alloc_version()
             if on_expire is not None:
                 entry.on_expire = on_expire
         return expires_at
@@ -136,7 +144,7 @@ class CombatTimers:
             entry.interval = interval
         if on_expire is not None:
             entry.on_expire = on_expire
-        entry.version += 1
+        entry.version = self._alloc_version()
         return True
 
     def version(self, key: Hashable) -> int | None:
@@ -182,9 +190,12 @@ class CombatTimers:
             if entry.interval is None:
                 self._entries.pop(key, None)
             else:
-                while entry.expires_at <= now:
-                    entry.expires_at += entry.interval
-                entry.version += 1
+                steps = int((now - entry.expires_at) // entry.interval) + 1
+                next_at = entry.expires_at + steps * entry.interval
+                if next_at <= now:
+                    next_at = max(now + entry.interval, nextafter(now, inf))
+                entry.expires_at = next_at
+                entry.version = self._alloc_version()
 
             if callback is not None:
                 callback()

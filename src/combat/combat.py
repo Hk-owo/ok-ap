@@ -263,10 +263,11 @@ class Combat:
         """从同一帧更新槽位、元素印记、首领状态，并推进逻辑时钟与定时器。"""
         if frame is None:
             frame = self.task.frame
-        self.state.clock.advance(frozen=False)
-        self.state.timers.tick()
         in_team, index, count = self.team_manager.team_state(frame)
-        if not in_team or count != len(self.chars) or not 0 <= index < count:
+        hud_visible = in_team and count == len(self.chars) and 0 <= index < count
+        self.state.clock.advance(frozen=not hud_visible)
+        self.state.timers.tick()
+        if not hud_visible:
             self.state.boss = BossState()
             return None
         previous_index = self.state.current_index
