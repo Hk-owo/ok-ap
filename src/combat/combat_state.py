@@ -1,10 +1,14 @@
 from dataclasses import dataclass, field
 from enum import StrEnum
+from typing import TYPE_CHECKING
 
 from src.combat.combat_events import EventQueue, PreemptRequest
 from src.combat.combat_timers import CombatClock, CombatTimers
 from src.image.combat_hud import BossState, read_boss_state
 from src.image.element_marks import ELEMENTS, read_element_marks
+
+if TYPE_CHECKING:
+    from src.image.buff_bar import BuffBarReading
 
 
 class CombatOutcome(StrEnum):
@@ -51,6 +55,7 @@ class CombatState:
     freeze_durations: list[tuple[float, float, float]] = field(default_factory=list)
     element_marks: dict[str, int] = field(default_factory=lambda: dict.fromkeys(ELEMENTS, 0))
     boss: BossState = field(default_factory=BossState)
+    buff_icons: "BuffBarReading | None" = None
     hud_visible: bool = False
     clock: CombatClock = field(default_factory=CombatClock)
     timers: CombatTimers = field(init=False, repr=False, compare=False)
@@ -77,6 +82,7 @@ class CombatState:
         self.element_marks = dict.fromkeys(ELEMENTS, 0)
         self._previous_marks = None
         self.boss = BossState()
+        self.buff_icons = None
         self.hud_visible = False
 
     def reset_team(self, team_size: int) -> None:

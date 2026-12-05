@@ -81,6 +81,7 @@ class BossState:
     fury: bool = False
     can_break_shield: bool = False
     broken: bool = False
+    present: bool = False
 
 
 def _shield_prompt(frame):
@@ -122,7 +123,7 @@ def read_boss_state(frame) -> BossState:
     letters = [(x, x + w) for x, y, w, h, area in glyphs
                if y <= 2 and 4 <= w <= 20 and h >= 7 and 16 <= area <= 145]
     broken = len(letters) >= 3 and max(right for _, right in letters) - min(left for left, _ in letters) >= 34
-    return BossState(fury=fury, can_break_shield=not broken and _shield_prompt(frame), broken=bool(broken))
+    return BossState(fury=fury, can_break_shield=not broken and _shield_prompt(frame), broken=bool(broken), present=True)
 
 
 _RING_ANGLES = np.linspace(0, 2 * np.pi, 32, endpoint=False)

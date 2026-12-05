@@ -66,8 +66,8 @@ class TestCombatHud(unittest.TestCase):
 
     def test_boss_labels_and_shield_prompt(self):
         # 含击破瞬间尚未消失的 F 徽章，以及回光遮住 BREAK 尾字的画面。
-        expected = [BossState(), BossState(), BossState(can_break_shield=True), BossState(fury=True),
-                    BossState(broken=True), BossState(broken=True), BossState(broken=True)]
+        expected = [BossState(), BossState(present=True), BossState(can_break_shield=True, present=True),
+                    BossState(fury=True, present=True), *[BossState(broken=True, present=True)] * 3]
         bars = hud_frames("boss_states.png", len(expected), 640, 72)
         prompts = hud_frames("shield_prompts.png", len(expected), 1005, 389)
         for bar, prompt, state in zip(bars, prompts, expected, strict=True):

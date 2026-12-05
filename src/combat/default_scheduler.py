@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from src.char.base_char import BaseChar, SwitchPriority
+from src.char.base_char import BaseChar, PerformResult, SwitchPriority
 from src.combat.base_scheduler import BaseScheduler
 from src.combat.combat_events import AxisRule, CombatEvent
 
@@ -37,12 +37,18 @@ class DefaultScheduler(BaseScheduler):
         for char in self.combat.chars:
             for rule in char.get_axis_rules():
                 add_rule(rule)
+        for rule in self.get_team_axis_rules():
+            add_rule(rule)
         for rule in self.combat.meta.get("axis_rules", ()):
             add_rule(rule)
 
         self._axis_rules = sorted((rule for rule in merged if rule.enabled), key=lambda rule: -rule.priority)
         self._rules_loaded = True
         return self._axis_rules
+
+    def get_team_axis_rules(self) -> tuple[AxisRule, ...]:
+        """Rules for the selected team's rotation, before explicit META overrides."""
+        return ()
 
     def _ensure_rules_loaded(self) -> None:
         if not self._rules_loaded:
@@ -144,7 +150,7 @@ class DefaultScheduler(BaseScheduler):
             if target is not None:
                 combat.switch_to(target, post_action=preempt.post_action, abort_on_unexpected_switch=True)
                 return
-        current.perform()
+        result = current.perform()
         if not combat.state.active or combat.get_current_char() is not current:
             return
         self.process_events()
@@ -153,6 +159,9 @@ class DefaultScheduler(BaseScheduler):
             if target is not None:
                 combat.switch_to(target, post_action=preempt.post_action, abort_on_unexpected_switch=True)
                 return
+        if result is PerformResult.RETRY:
+            # 已处理显式切轴请求，当前角色可在下一帧重新判断动作。
+            return
         target = self.choose_switch_target(current)
         if target is None:
             combat.sleep(0.1)

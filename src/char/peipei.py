@@ -1,46 +1,96 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
-from typing import TYPE_CHECKING
+from math import inf
 
+from src.char.base_char import PerformResult, SkillCastResult
 from src.char.roles import RoleBurst
-
-if TYPE_CHECKING:
-    from src.combat.combat_events import AxisRule
 
 
 class Peipei(RoleBurst):
     display_name = "佩佩"
-    HEAVY_DOWN_TIME = 0.65
+    HEAVY_DOWN_TIME = 0.70
+    HEAVY_SETTLE = 0.25
+    ENHANCEMENT_DURATION = 15.0
+    RECOVERY_CHECK = 0.15
 
-    def do_perform(self) -> None:
-        # 奇波技 Q 接战技 E 加速真气运转，A*3 + 重击叠满后开大招收尾
-        self._cast_skills("q", "e")
-        if not self.normal_attack(3):
-            return
-        with self.uninterruptible():
-            ok = self.hold_attack(self.HEAVY_DOWN_TIME, settle=0.25)
-        if not ok:
-            return
-        with self.uninterruptible():
-            self.cast_skill("r")
-        if not self.normal_attack(2):
-            return
-        if self.state.active and self.is_current_char and self.state.pending_preempt is None:
-            self.emit("peipei.burst_ended")
-            self.emit("role.dps_done")
+    def do_perform(self) -> PerformResult:
+        window = ("buff", self.index, "peipei.enhancement")
+        recovery = ("action", self.index, "peipei.recovery")
+        if self.timers.is_active(recovery):
+            if not self.wait_action(self.RECOVERY_CHECK):
+                return PerformResult.RETRY
+            self.timers.cancel(recovery)
+            self.emit("action.recovered")
+            if not self.wait_action():
+                return self._interrupted(recovery)
+        elif not self.state.boss.broken:
+            self.cast_skill_once("q")
 
-    def get_axis_rules(self) -> Sequence[AxisRule]:
-        from src.combat.combat_events import AxisRule
+        if not self._can_continue():
+            return self._interrupted(recovery)
+        if not self.timers.is_active(window):
+            self._cast_enhancement("e", window)
 
-        return (
-            *super().get_axis_rules(),
-            AxisRule(
-                name=f"peipei.burst_ended:{self.index}",
-                event="peipei.burst_ended",
-                source_index=self.index,
-                target=None,
-                switch=True,
-                priority=0,
-            ),
-        )
+        on_break = self.state.boss.broken
+        enhanced = self.timers.is_active(window)
+        if enhanced and not self._attack_window(window, on_break):
+            return self._interrupted(recovery)
+
+        if not self._can_continue():
+            return self._interrupted(recovery)
+        if not (on_break and self.state.boss.present and not self.state.boss.broken):
+            refreshed = self._cast_enhancement("r", window)
+            if refreshed and not self._attack_window(window, self.state.boss.broken):
+                return self._interrupted(recovery)
+            if not enhanced and not refreshed and not self.normal_attack(2):
+                return self._interrupted(recovery)
+
+        if not self._can_continue():
+            return self._interrupted(recovery)
+        self.emit("peipei.burst_ended")
+        self.emit("role.dps_done")
+        return PerformResult.COMPLETE
+
+    def _can_continue(self) -> bool:
+        return self.state.active and self.is_current_char and self.state.pending_preempt is None
+
+    def _interrupted(self, recovery: tuple[str, int, str]) -> PerformResult:
+        if self._can_continue():
+            self.timers.set(recovery, inf)
+            self.emit("action.interrupted")
+        return PerformResult.RETRY
+
+    def _cast_enhancement(self, key: str, window: tuple[str, int, str]) -> bool:
+        result = self.cast_skill_once(key)
+        if result is SkillCastResult.SENT and self._can_continue() and self.wait_action(self.RECOVERY_CHECK):
+            result = self.cast_skill_once(key)
+        if result is SkillCastResult.CONFIRMED:
+            self.timers.set(window, self.ENHANCEMENT_DURATION)
+            return True
+        return False
+
+    def _attack_window(self, window: tuple[str, int, str], on_break: bool) -> bool:
+        for _ in range(2 if on_break else 4):
+            if not self._can_continue():
+                return False
+            boss = self.state.boss
+            if on_break and boss.present and not boss.broken:
+                return True
+            if self.timers.remaining(window) < self.HEAVY_DOWN_TIME:
+                return True
+
+            short_window = on_break or boss.broken
+            normal_count = 2 if short_window else 0 if boss.present else 3
+            if normal_count and not self.normal_attack(normal_count):
+                return False
+            for _ in range(2 if short_window else 1):
+                if not self._can_continue():
+                    return False
+                boss = self.state.boss
+                if on_break and boss.present and not boss.broken:
+                    return True
+                if self.timers.remaining(window) < self.HEAVY_DOWN_TIME:
+                    return True
+                if not self.hold_attack(self.HEAVY_DOWN_TIME, settle=self.HEAVY_SETTLE):
+                    return False
+        return True

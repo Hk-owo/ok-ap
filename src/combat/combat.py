@@ -17,6 +17,7 @@ from src.combat.meta import META
 from src.combat.registry import load_plan, selected_plan, validate_meta
 from src.combat.team_manager import TeamManager, TeamSlot
 from src.combat.team_manager import team_manager as default_team_manager
+from src.image.buff_bar import read_buff_bar
 from src.image.combat_hud import BossState, battle_visible
 from src.image.team_portraits import SLOT_COUNT
 
@@ -56,6 +57,7 @@ class Combat:
     """管理一支队伍的战斗。默认在入战时读取所选方案，显式传入 meta 可固定打法。"""
 
     FREEZE_HISTORY_WINDOW = 60.0
+    BUFF_SAMPLE_INTERVAL = 1.0
 
     def __init__(
         self,
@@ -81,6 +83,7 @@ class Combat:
         self.chars: list[BaseChar] = []
         self._detector = detect_in_combat if detect_in_combat is not None else getattr(task, "detect_in_combat", None)
         self._last_battle_hud = -inf
+        self._last_buff_sample = -inf
         self.combat_end_condition: Callable[[], bool] | None = None
         self.sleep_check_interval = 0.4
         self.switch_char_time_out = 5.0
@@ -219,6 +222,7 @@ class Combat:
         now = self.task.active_time()
         self.chars = chars
         self.state.reset_team(count)
+        self._last_buff_sample = -inf
         self.state.end_reason = ""
         self.state.started_at = now
         self.state.set_current(index, now)
@@ -269,10 +273,11 @@ class Combat:
         in_team, index, count = self.team_manager.team_state(frame)
         hud_visible = in_team and count == len(self.chars) and 0 <= index < count
         self.state.hud_visible = hud_visible
-        self.state.clock.advance(frozen=not hud_visible)
+        clock_now = self.state.clock.advance(frozen=not hud_visible)
         self.state.timers.tick()
         if not hud_visible:
             self.state.boss = BossState()
+            self.state.buff_icons = None
             return None
         previous_index = self.state.current_index
         now = self.task.active_time()
@@ -281,10 +286,14 @@ class Combat:
             self.state.timers.clear_prefix(("action", previous_index))
             self.state.events.drop_source(previous_index)
             self.state.pending_preempt = None
+            self.state.buff_icons = None
             if self.switch_cd > 0:
                 self.state.slots[previous_index]._switch_cd_stamp = now
                 self.state.timers.set(("switch_cd", previous_index), self.switch_cd)
         self.state.read_hud(frame)
+        if clock_now - self._last_buff_sample >= self.BUFF_SAMPLE_INTERVAL:
+            self._last_buff_sample = clock_now
+            self.state.buff_icons = read_buff_bar(frame, count)
         return self.chars[index]
 
     def request_preempt(

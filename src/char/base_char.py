@@ -43,6 +43,11 @@ class SkillCastResult(Enum):
         return self.sent
 
 
+class PerformResult(Enum):
+    COMPLETE = "complete"
+    RETRY = "retry"
+
+
 class BaseChar:
     """角色的身份和专属动作。战斗信息从所属 Combat 的共享状态读取。"""
 
@@ -169,15 +174,17 @@ class BaseChar:
         """返回角色默认提供的事件-轴规则。默认为空，旧角色无需实现。"""
         return ()
 
-    def perform(self) -> None:
+    def perform(self) -> PerformResult | None:
         """记录行动起点，仍在场且完整执行专属动作时再记录终点。"""
         self.combat.record_perform(self)
-        self.do_perform()
-        if self.state.active and self.is_current_char and self.state.pending_preempt is None:
+        result = self.do_perform()
+        if (result is not PerformResult.RETRY and self.state.active and self.is_current_char
+                and self.state.pending_preempt is None):
             self.combat.slot_state(self).last_perform_end = self.task.active_time()
         self.logger.debug(f"perform finished char={self.name} index={self.index}")
+        return result
 
-    def do_perform(self) -> None:
+    def do_perform(self) -> PerformResult | None:
         """用完本轮可用的技能后交回调度器。"""
         self.cast_rotation()
 

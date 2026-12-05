@@ -424,7 +424,7 @@ class TestRoleInheritanceAndSynergy(unittest.TestCase):
 
     def test_peipei_ruby_shalle_morwyn_skip_completion_events_when_final_attack_fails(self):
         for char_cls, expected_counts, click_results, completion_events in (
-            (Peipei, [3, 2], [True, True, True, True, False], {"peipei.burst_ended", "role.dps_done"}),
+            (Peipei, [2], [True, False], {"peipei.burst_ended", "role.dps_done"}),
             (Ruby, [4, 2], [True, True, True, True, True, False], {"ruby.rotation_ended", "role.dps_done"}),
             (Shalle, [3], [True, True, False], {"shalle.burst_ended", "role.dps_done"}),
             (Morwyn, [2, 5], [True] * 6 + [False], {"morwyn.rotation_ended", "role.dps_done"}),

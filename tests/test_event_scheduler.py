@@ -6,6 +6,7 @@ from unittest.mock import Mock, patch
 
 from ok import TaskDisabledException
 
+from src.char.base_char import PerformResult, SkillCastResult
 from src.char.starborn import Starborn
 from src.char.tushan_xiaoyu import TushanXiaoyu
 from src.combat import (
@@ -21,6 +22,7 @@ from src.combat import (
     TeamManager,
 )
 from src.combat.team_manager import TeamSlot
+from src.combat.peipei_axis import STAND_META, PeipeiStandScheduler
 from src.core.base_game_task import BaseGameTask
 from src.image.combat_hud import BossState
 from src.image.xiaoyu_fan import FanReading
@@ -357,6 +359,159 @@ class TestUninterruptibleAndGuards(unittest.TestCase):
 
         self.assertIs(combat.get_current_char(), combat.chars[1])
         post_action.assert_not_called()
+
+
+class TestPeipeiEventDrivenAxis(unittest.TestCase):
+    def test_team_scheduler_hands_off_from_breaker_to_peipei(self):
+        combat = make_combat(slots=(TeamSlot(char_name="Nono"), TeamSlot(char_name="Peipei"), TeamSlot()))
+        self.assertTrue(combat.in_combat())
+        breaker, peipei, _ = combat.chars
+        scheduler = DefaultScheduler(combat)
+        scheduler._opening = False
+        combat.state.boss = BossState(broken=True, present=True)
+        combat.state.hud_visible = True
+
+        with (patch.object(breaker, "perform") as perform,
+              patch.object(combat, "switch_to") as switch_to):
+            scheduler._on_frame()
+            scheduler.step()
+        perform.assert_not_called()
+        switch_to.assert_called_once_with(peipei, post_action=None, abort_on_unexpected_switch=True)
+
+    def test_confirmed_break_uses_short_combo_and_unconfirmed_cast_does_not_open_window(self):
+        for result, expected_combo, heavy_count in (
+            (SkillCastResult.CONFIRMED, [2, 2], 4),
+            (SkillCastResult.SENT, [2], 0),
+        ):
+            with self.subTest(result=result):
+                combat = make_combat(slots=(TeamSlot(char_name="Peipei"), TeamSlot(), TeamSlot(char_name="Starborn")))
+                self.assertTrue(combat.in_combat())
+                combat.state.boss = BossState(broken=True, present=True)
+                peipei = combat.chars[0]
+                casts = [result, SkillCastResult.NOT_SENT]
+                if result is SkillCastResult.SENT:
+                    casts.append(SkillCastResult.NOT_SENT)
+                with (patch.object(peipei, "cast_skill_once", side_effect=casts),
+                      patch.object(peipei, "wait_action", return_value=True),
+                      patch.object(peipei, "normal_attack", return_value=True) as normal,
+                      patch.object(peipei, "hold_attack", return_value=True) as heavy):
+                    self.assertIs(peipei.perform(), PerformResult.COMPLETE)
+                self.assertEqual([call.args[0] for call in normal.call_args_list], expected_combo)
+                self.assertEqual(heavy.call_count, heavy_count)
+
+    def test_interrupted_heavy_retries_and_keeps_confirmed_enhancement(self):
+        combat = make_combat(slots=(TeamSlot(char_name="Peipei"), TeamSlot(), TeamSlot(char_name="Starborn")))
+        self.assertTrue(combat.in_combat())
+        peipei = combat.chars[0]
+        scheduler = DefaultScheduler(combat)
+        scheduler._opening = False
+        events = []
+        original_emit = peipei.emit
+
+        def emit(name, **payload):
+            events.append(name)
+            return original_emit(name, **payload)
+
+        def cast(key):
+            return SkillCastResult.CONFIRMED if key == "e" else SkillCastResult.NOT_SENT
+
+        window = ("buff", peipei.index, "peipei.enhancement")
+        with (patch.object(peipei, "emit", side_effect=emit),
+              patch.object(peipei, "cast_skill_once", side_effect=cast) as cast_skill,
+              patch.object(peipei, "normal_attack", return_value=True) as normal,
+              patch.object(peipei, "hold_attack", side_effect=[False, True, True, True, True]),
+              patch.object(peipei, "wait_action", return_value=True),
+              patch.object(combat, "switch_to") as switch_to):
+            scheduler.step()
+            switch_to.assert_not_called()
+            self.assertEqual(peipei.last_perform_end, -1)
+            self.assertTrue(peipei.timers.is_active(window))
+            self.assertEqual(events, ["action.interrupted"])
+
+            scheduler.step()
+            switch_to.assert_called_once()
+            self.assertGreater(peipei.last_perform_end, 0)
+            self.assertEqual([call.args[0] for call in cast_skill.call_args_list], ["q", "e", "r"])
+            self.assertEqual([call.args[0] for call in normal.call_args_list], [3] * 5)
+            self.assertEqual(events, ["action.interrupted", "action.recovered",
+                                      "peipei.burst_ended", "role.dps_done"])
+
+    def test_pending_event_switch_takes_precedence_over_retry(self):
+        combat = make_combat(slots=(TeamSlot(char_name="Peipei"), TeamSlot(), TeamSlot(char_name="Starborn")))
+        self.assertTrue(combat.in_combat())
+        peipei, _, target = combat.chars
+        scheduler = DefaultScheduler(combat)
+        scheduler._opening = False
+
+        def interrupted():
+            combat.request_preempt(target, priority=20)
+            return PerformResult.RETRY
+
+        with (patch.object(peipei, "do_perform", side_effect=interrupted),
+              patch.object(combat, "switch_to") as switch_to):
+            scheduler.step()
+        switch_to.assert_called_once_with(target, post_action=None, abort_on_unexpected_switch=True)
+        self.assertEqual(peipei.last_perform_end, -1)
+
+
+class TestPeipeiStandAxis(unittest.TestCase):
+    def setUp(self):
+        self.combat = make_combat(meta=STAND_META, slots=(
+            TeamSlot(char_name="Luruka"), TeamSlot(char_name="Peipei"), TeamSlot(char_name="Abby"),
+        ))
+        self.assertTrue(self.combat.in_combat())
+        self.support, self.peipei, self.breaker = self.combat.chars
+        self.scheduler = PeipeiStandScheduler(self.combat)
+
+    def test_setup_hands_off_to_peipei_who_stays_when_no_other_work_is_due(self):
+        self.assertIs(self.scheduler.choose_opener(self.peipei), self.support)
+        self.support.emit("role.endow_ready")
+        self.scheduler.process_events()
+        self.assertIs(self.combat.consume_preempt().target, self.peipei)
+
+        self.combat.state.set_current(self.peipei.index, self.combat.task.active_time())
+        self.peipei.emit("peipei.burst_ended")
+        self.peipei.emit("role.dps_done")
+        self.scheduler.process_events()
+        self.scheduler.process_events()
+        self.assertIsNone(self.combat.consume_preempt())
+        self.assertIsNone(self.scheduler.choose_switch_target(self.peipei))
+
+    def test_fury_handoff_is_once_per_phase_and_returns_to_peipei(self):
+        self.combat.state.set_current(self.peipei.index, self.combat.task.active_time())
+        self.combat.state.hud_visible = True
+        self.combat.state.boss = BossState(present=True, fury=True)
+        self.peipei.emit("peipei.burst_ended")
+        self.scheduler.process_events()
+        self.scheduler.process_events()
+        self.assertIs(self.combat.consume_preempt().target, self.breaker)
+
+        self.combat.state.set_current(self.breaker.index, self.combat.task.active_time())
+        self.scheduler._on_frame()
+        self.combat.task.now += self.combat.switch_cd + 0.1
+        self.breaker.emit("role.break_done")
+        self.scheduler.process_events()
+        self.assertIs(self.combat.consume_preempt().target, self.peipei)
+
+        self.combat.state.set_current(self.peipei.index, self.combat.task.active_time())
+        self.peipei.emit("peipei.burst_ended")
+        self.scheduler.process_events()
+        self.scheduler.process_events()
+        self.assertIsNone(self.combat.consume_preempt())
+
+    def test_support_refresh_waits_for_the_break_window_to_end(self):
+        self.combat.state.set_current(self.peipei.index, self.combat.task.active_time())
+        self.combat.task.now += self.scheduler.SUPPORT_REFRESH_INTERVAL + 1
+        self.combat.state.boss = BossState(present=True, broken=True)
+        self.peipei.emit("peipei.burst_ended")
+        self.scheduler.process_events()
+        self.assertIsNone(self.combat.consume_preempt())
+
+        self.combat.state.boss = BossState(present=True)
+        self.peipei.emit("peipei.burst_ended")
+        self.scheduler.process_events()
+        self.scheduler.process_events()
+        self.assertIs(self.combat.consume_preempt().target, self.support)
 
 
 class TestXiaoyuEventDrivenAxis(unittest.TestCase):
