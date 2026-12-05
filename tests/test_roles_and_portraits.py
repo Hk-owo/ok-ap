@@ -373,6 +373,55 @@ class TestRoleInheritanceAndSynergy(unittest.TestCase):
             self.assertFalse(scheduler._on_frame())
             self.assertIsNone(combat.consume_preempt())
 
+    def test_role_burst_and_assault_do_not_emit_dps_done_after_manual_switch(self):
+        # RoleBurst switched out during POST_HEAVY_ATTACKS
+        combat = make_synergy_combat(
+            (TeamSlot(char_name="MinamotoChiyo"), TeamSlot(char_name="Anais"), TeamSlot(char_name="Lily"))
+        )
+        self.assertTrue(combat.in_combat())
+        burst = combat.chars[0]
+        anais = combat.chars[1]
+        scheduler = DefaultScheduler(combat)
+        scheduler._opening = False
+
+        def switch_on_post_attack(*args, **kwargs):
+            combat.task.hud = (True, 1, 3)
+            return False
+
+        with (
+            patch.object(burst, "_cast_skills"),
+            patch.object(burst, "_combo_attacks", return_value=True),
+            patch.object(burst, "normal_attack", side_effect=switch_on_post_attack),
+        ):
+            scheduler.step()
+
+        self.assertIs(combat.get_current_char(), anais)
+        self.assertEqual(combat.state.events.drain(), [])
+
+        # RoleAssault switched out during action_frames loop
+        combat2 = make_synergy_combat(
+            (TeamSlot(char_name="Symphoria"), TeamSlot(char_name="Anais"), TeamSlot(char_name="Lily"))
+        )
+        self.assertTrue(combat2.in_combat())
+        assault = combat2.chars[0]
+        anais2 = combat2.chars[1]
+        scheduler2 = DefaultScheduler(combat2)
+        scheduler2._opening = False
+
+        def switch_during_assault(*args, **kwargs):
+            combat2.task.hud = (True, 1, 3)
+            combat2.update_state()
+            return iter(())
+
+        with (
+            patch.object(assault, "cast_rotation"),
+            patch.object(assault, "action_frames", side_effect=switch_during_assault),
+        ):
+            scheduler2.step()
+
+        self.assertIs(combat2.get_current_char(), anais2)
+        self.assertEqual(combat2.state.events.drain(), [])
+
     def test_wiki_custom_rotations_emit_events_and_run_cleanly(self):
         for char_cls, expected_events in (
             (Ruby, ("ruby.rotation_ended", "role.dps_done")),

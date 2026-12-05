@@ -132,6 +132,8 @@ class RoleAmplify(_RoleChar):
         if not self._combo_attacks(self.ATTACK_COUNT, self.HEAVY_DOWN_TIME):
             return
         self._cast_skills("r")
+        if not self.state.active or not self.is_current_char:
+            return
         self.timers.set(("team", "amplify_buff"), self.BUFF_DURATION)
         self.emit("role.amplify_ready")
 
@@ -226,6 +228,8 @@ class RoleProtagonist(RoleAmplify):
         if not self._combo_attacks(self.ATTACK_COUNT, self.HEAVY_DOWN_TIME):
             return
         self._cast_skills("r")
+        if not self.state.active or not self.is_current_char:
+            return
         self.timers.set(("team", "amplify_buff"), self.BUFF_DURATION)
         self.emit("role.amplify_ready")
 
@@ -255,6 +259,8 @@ class RoleBreak(_RoleChar):
         if not self._combo_attacks(self.ATTACK_COUNT, self.HEAVY_DOWN_TIME):
             return
         self._cast_skills("r")
+        if not self.state.active or not self.is_current_char:
+            return
         self.emit("role.break_done")
 
     def get_axis_rules(self) -> Sequence[AxisRule]:
@@ -313,7 +319,8 @@ class RoleBurst(_RoleChar):
             return
         if not self.state.active or not self.is_current_char:
             return
-        self.normal_attack(self.POST_HEAVY_ATTACKS)
+        if not self.normal_attack(self.POST_HEAVY_ATTACKS) or not self.state.active or not self.is_current_char:
+            return
         self.emit("role.dps_done")
 
     def get_axis_rules(self) -> Sequence[AxisRule]:
@@ -389,7 +396,8 @@ class RoleAssault(_RoleChar):
             elif not self.normal_attack(interval=0):
                 return
             self.timers.set(attack_key, self.ATTACK_STEP_INTERVAL)
-        self.emit("role.dps_done")
+        if self.state.active and self.is_current_char:
+            self.emit("role.dps_done")
 
     def get_axis_rules(self) -> Sequence[AxisRule]:
         from src.combat.combat_events import AxisRule

@@ -33,6 +33,8 @@ class Mitty(RoleAmplify):
             return
         with self.uninterruptible():
             self.cast_skill("r")
+        if not self.state.active or not self.is_current_char:
+            return
         self.timers.set(("team", "amplify_buff"), self.BUFF_DURATION)
         self.emit("mitty.marks_ready")
         self.emit("role.amplify_ready")
