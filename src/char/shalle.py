@@ -21,7 +21,7 @@ class Shalle(RoleBurst):
         if not ok:
             return
         self.normal_attack(3)
-        if self.state.active and self.is_current_char:
+        if self.state.active and self.is_current_char and self.state.pending_preempt is None:
             self.emit("shalle.burst_ended")
             self.emit("role.dps_done")
 

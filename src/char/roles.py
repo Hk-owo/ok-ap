@@ -396,7 +396,7 @@ class RoleAssault(_RoleChar):
             elif not self.normal_attack(interval=0):
                 return
             self.timers.set(attack_key, self.ATTACK_STEP_INTERVAL)
-        if self.state.active and self.is_current_char:
+        if self.state.active and self.is_current_char and self.state.pending_preempt is None:
             self.emit("role.dps_done")
 
     def get_axis_rules(self) -> Sequence[AxisRule]:

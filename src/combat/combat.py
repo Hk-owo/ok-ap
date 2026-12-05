@@ -279,6 +279,7 @@ class Combat:
         self.state.set_current(index, now)
         if previous_index is not None and previous_index != index:
             self.state.timers.clear_prefix(("action", previous_index))
+            self.state.pending_preempt = None
             if self.switch_cd > 0:
                 self.state.slots[previous_index]._switch_cd_stamp = now
                 self.state.timers.set(("switch_cd", previous_index), self.switch_cd)

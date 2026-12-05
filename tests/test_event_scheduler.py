@@ -261,6 +261,59 @@ class TestUninterruptibleAndGuards(unittest.TestCase):
         self.assertEqual(switch_calls_during_sleep, [False])
         self.assertIs(combat.get_current_char(), combat.chars[2])
 
+    def test_absent_or_current_rule_target_does_not_interrupt_and_slot_change_clears_stale_preempt(self):
+        from src.char.maple import Maple
+        from src.char.symphoria import Symphoria
+
+        class LoopChar(BaseChar):
+            def __init__(self, combat, index, **kwargs):
+                super().__init__(combat, index, **kwargs)
+                self.completed = False
+
+            def do_perform(self) -> None:
+                self.emit("missing_target_ev")
+                self.emit("self_target_ev")
+                for _ in self.action_frames(0.1):
+                    pass
+                self.completed = True
+
+        meta = {
+            "scheduler": DefaultScheduler,
+            "chars": (None, None, None),
+            "axis_rules": (
+                AxisRule(name="missing", event="missing_target_ev", target=Maple, switch=True),
+                AxisRule(name="self", event="self_target_ev", target=LoopChar, switch=True),
+            ),
+        }
+        combat = make_combat(meta=meta)
+        combat.team_manager.factory.default_char_cls = LoopChar
+        self.assertTrue(combat.in_combat())
+        char = combat.chars[0]
+        scheduler = DefaultScheduler(combat)
+        combat.frame_action = scheduler._on_frame
+        scheduler._opening = False
+
+        scheduler.step()
+        self.assertTrue(char.completed)
+        self.assertIsNone(combat.state.pending_preempt)
+
+        # Changing slots clears stale pending_preempt
+        combat.request_preempt(combat.chars[2], reason="stale")
+        self.assertIsNotNone(combat.state.pending_preempt)
+        combat.task.hud = (True, 2, 3)
+        combat.update_state()
+        self.assertIsNone(combat.state.pending_preempt)
+
+        # Preempted RoleAssault must NOT emit role.dps_done
+        combat2 = make_combat(slots=(TeamSlot(char_name="Symphoria"), TeamSlot(), TeamSlot(char_name="Starborn")))
+        self.assertTrue(combat2.in_combat())
+        assault = combat2.chars[0]
+        self.assertIsInstance(assault, Symphoria)
+        combat2.request_preempt(combat2.chars[2], reason="preempt")
+        with patch.object(assault, "cast_rotation"):
+            assault.perform()
+        self.assertEqual(combat2.state.events.drain(), [])
+
 
 class TestXiaoyuEventDrivenAxis(unittest.TestCase):
     def test_xiaoyu_default_axis_emits_events_and_finishes_bond(self):

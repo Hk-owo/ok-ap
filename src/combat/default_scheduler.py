@@ -66,13 +66,15 @@ class DefaultScheduler(BaseScheduler):
                 if rule.action is not None and rule.action(self.combat, event):
                     consumed = True
                 if rule.switch:
-                    self.combat.request_preempt(
-                        rule.target,
-                        reason=f"event:{event.name}",
-                        post_action=rule.post_action,
-                        priority=rule.priority,
-                        rule_name=rule.name,
-                    )
+                    current = self.combat.get_current_char()
+                    if current is not None and self._resolve_switch_target(current, rule.target) is not None:
+                        self.combat.request_preempt(
+                            rule.target,
+                            reason=f"event:{event.name}",
+                            post_action=rule.post_action,
+                            priority=rule.priority,
+                            rule_name=rule.name,
+                        )
         return consumed
 
     def _on_frame(self) -> bool:
@@ -148,11 +150,9 @@ class DefaultScheduler(BaseScheduler):
         self.process_events()
         if (preempt := combat.consume_preempt()) is not None:
             target = self._resolve_switch_target(current, preempt.target)
-            if target is None:
-                combat.sleep(0.1)
-            else:
+            if target is not None:
                 combat.switch_to(target, post_action=preempt.post_action)
-            return
+                return
         target = self.choose_switch_target(current)
         if target is None:
             combat.sleep(0.1)

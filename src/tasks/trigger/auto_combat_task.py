@@ -52,13 +52,14 @@ class AutoCombatTask(BaseGameTask, TriggerTask):
             raise HotkeyConfigException(key)
         return self.validate_key(key)
 
-    def _respond_to_flash(self):
-        if self._flash_response is None:
-            return False
+    def _is_game_foreground(self) -> bool:
         interaction = self.executor.interaction
         window = getattr(interaction, "hwnd_window", None)
         foreground = win32gui.GetForegroundWindow()
-        if not window or not foreground or foreground not in (window.hwnd, window.top_hwnd):
+        return bool(window and foreground and foreground in (window.hwnd, window.top_hwnd))
+
+    def _respond_to_flash(self):
+        if self._flash_response is None or not self._is_game_foreground():
             return False
         color = self._flash_response.observe(self.frame, self.active_time(), read_combat_flash)
         if color is None:
@@ -68,6 +69,9 @@ class AutoCombatTask(BaseGameTask, TriggerTask):
         except HotkeyConfigException as error:
             self._flash_response.reset_confirmation()
             self.log_warning(str(error))
+            return False
+        if not self._is_game_foreground():
+            self._flash_response.reset_confirmation()
             return False
         if key in MOUSE_BUTTONS:
             sent = self.click(key=MOUSE_BUTTONS[key], down_time=0.08, after_sleep=0)

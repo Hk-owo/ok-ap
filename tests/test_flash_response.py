@@ -159,3 +159,35 @@ class TestCombatInterruptActionAndAutoCombatFlash(unittest.TestCase):
 
         self.assertEqual(task.send_key.call_count, 2)
         self.assertEqual([e.name for e in task.combat.state.events.drain()], ["combat.flash_red"])
+
+    def test_respond_to_flash_withholds_input_and_resets_if_focus_lost_before_send(self):
+        task = self._make_task()
+        task.config = {
+            FLASH_DEFENSE: True,
+            FLASH_DODGE_KEY: "lshift",
+            FLASH_PARRY_KEY: "mouse_right",
+        }
+        task._flash_response = FlashResponse(60)
+        task.combat.state.active = True
+        task.combat.state.reset_team(3)
+        task.combat.state.set_current(0, 10.0)
+
+        fg_values = iter([1001, 1001, 9999, 1001, 1001])
+
+        with (
+            patch("src.tasks.trigger.auto_combat_task.win32gui.GetForegroundWindow", side_effect=lambda: next(fg_values)),
+            patch("src.tasks.trigger.auto_combat_task.read_combat_flash", return_value="red"),
+        ):
+            # Sample 1: foreground ok
+            task.executor.frame = object()
+            self.assertFalse(task._respond_to_flash())
+            # Sample 2: foreground ok before observe, lost (9999) right before send -> withheld & reset
+            task.now += 0.03
+            task.executor.frame = object()
+            self.assertFalse(task._respond_to_flash())
+            task.send_key.assert_not_called()
+            # Sample 3: foreground back (1001) -> retries and succeeds
+            task.now += 0.03
+            task.executor.frame = object()
+            self.assertTrue(task._respond_to_flash())
+            task.send_key.assert_called_once_with("lshift", down_time=0.08, after_sleep=0)

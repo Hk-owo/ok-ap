@@ -30,7 +30,7 @@ class Morwyn(RoleAssault):
             self._perform_burst_rotation()
         else:
             self._perform_sustain_rotation()
-        if self.state.active and self.is_current_char:
+        if self.state.active and self.is_current_char and self.state.pending_preempt is None:
             self.emit("morwyn.rotation_ended")
             self.emit("role.dps_done")
 
