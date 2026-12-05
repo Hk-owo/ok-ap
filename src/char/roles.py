@@ -12,15 +12,15 @@ if TYPE_CHECKING:
 class _RoleChar(BaseChar):
     """通用职业派生基类。以下划线命名，避免被 CharFactory 注册为可选角色。"""
 
-    def _cast_skills(self, *keys: str) -> bool:
-        cast_any = False
+    BUFF_DURATION: float
+
+    def _cast_skills(self, *keys: str, buff: str | None = None) -> None:
         for key in keys:
             if not self.state.active or not self.is_current_char:
-                return cast_any
+                return
             with self.uninterruptible():
-                if self.cast_skill(key):
-                    cast_any = True
-        return cast_any
+                if self.cast_skill(key) and buff is not None:
+                    self.timers.set(("team", buff), self.BUFF_DURATION)
 
     def _combo_attacks(self, count: int, heavy_time: float = 0.0, *, settle: float = 0.25) -> bool:
         if count > 0 and not self.normal_attack(count):
@@ -62,13 +62,11 @@ class RoleEndow(_RoleChar):
     BUFF_DURATION = 12.0
 
     def do_perform(self) -> None:
-        buff_applied = self._cast_skills("r", "e", "q")
+        self._cast_skills("r", "e", "q", buff="endow_buff")
         if not self._combo_attacks(self.ATTACK_COUNT, self.HEAVY_DOWN_TIME):
             return
         if not self.state.active or not self.is_current_char:
             return
-        if buff_applied:
-            self.timers.set(("team", "endow_buff"), self.BUFF_DURATION)
         self.emit("role.endow_ready")
 
     def get_axis_rules(self) -> Sequence[AxisRule]:
@@ -132,14 +130,12 @@ class RoleAmplify(_RoleChar):
         return SwitchPriority.NORMAL if other_openers_acted else SwitchPriority.NORMAL - 10
 
     def do_perform(self) -> None:
-        skill_cast = self._cast_skills("e", "q")
+        self._cast_skills("e", "q", buff="amplify_buff")
         if not self._combo_attacks(self.ATTACK_COUNT, self.HEAVY_DOWN_TIME):
             return
-        burst_cast = self._cast_skills("r")
+        self._cast_skills("r", buff="amplify_buff")
         if not self.state.active or not self.is_current_char:
             return
-        if skill_cast or burst_cast:
-            self.timers.set(("team", "amplify_buff"), self.BUFF_DURATION)
         self.emit("role.amplify_ready")
 
     def _amplify_handoff_rules(self, prefix: str) -> list[AxisRule]:
@@ -227,17 +223,6 @@ class RoleProtagonist(RoleAmplify):
 
     def get_switch_priority(self, current_char: BaseChar | None = None) -> int:
         return BaseChar.get_switch_priority(self, current_char=current_char)
-
-    def do_perform(self) -> None:
-        skill_cast = self._cast_skills("e", "q")
-        if not self._combo_attacks(self.ATTACK_COUNT, self.HEAVY_DOWN_TIME):
-            return
-        burst_cast = self._cast_skills("r")
-        if not self.state.active or not self.is_current_char:
-            return
-        if skill_cast or burst_cast:
-            self.timers.set(("team", "amplify_buff"), self.BUFF_DURATION)
-        self.emit("role.amplify_ready")
 
     def get_axis_rules(self) -> Sequence[AxisRule]:
         return tuple(self._amplify_handoff_rules("role.protagonist"))

@@ -325,7 +325,7 @@ class TestRoleInheritanceAndSynergy(unittest.TestCase):
             return False
 
         with (
-            patch.object(metsa, "cast_rotation"),
+            patch.object(metsa, "cast_skill", return_value=False),
             patch.object(metsa, "hold_attack", side_effect=switch_during_hold),
         ):
             scheduler.step()
@@ -453,6 +453,7 @@ class TestRoleInheritanceAndSynergy(unittest.TestCase):
                     char.perform()
 
                 self.assertEqual(attack_counts, expected_counts)
+                self.assertEqual(combat.task.click.call_count, len(click_results))
                 emitted_names = {ev.name for ev in combat.state.events.drain()}
                 self.assertTrue(emitted_names.isdisjoint(completion_events), f"{char_cls.__name__} emitted {emitted_names}")
 
@@ -473,6 +474,49 @@ class TestRoleInheritanceAndSynergy(unittest.TestCase):
                 ):
                     char.perform()
                 self.assertFalse(combat.state.timers.is_active(timer_key))
+
+    def test_confirmed_buff_timer_starts_before_attack_and_survives_interruption(self):
+        for char_cls, confirmed_key, buff in (
+            (Anais, "e", "endow_buff"),
+            (Lily, "e", "amplify_buff"),
+            (Starborn, "e", "amplify_buff"),
+            (Maple, "e", "amplify_buff"),
+            (Metsa, "r", "endow_buff"),
+            (Mitty, "e", "amplify_buff"),
+        ):
+            with self.subTest(char=char_cls.__name__):
+                combat = make_synergy_combat(
+                    (TeamSlot(char_name=char_cls.__name__), TeamSlot(), TeamSlot())
+                )
+                self.assertTrue(combat.in_combat())
+                char = combat.chars[0]
+                timer_key = ("team", buff)
+                confirmed_at = None
+
+                def cast_skill(key):
+                    nonlocal confirmed_at
+                    combat.state.clock.now += 0.5
+                    if key != confirmed_key:
+                        return False
+                    confirmed_at = combat.state.clock.now
+                    return True
+
+                def interrupt_attack(*_args, **_kwargs):
+                    self.assertTrue(combat.state.timers.is_active(timer_key))
+                    combat.state.clock.now += 1
+                    return False
+
+                with (
+                    patch.object(char, "cast_skill", side_effect=cast_skill),
+                    patch.object(char, "normal_attack", side_effect=interrupt_attack),
+                    patch.object(char, "hold_attack", side_effect=interrupt_attack),
+                ):
+                    char.perform()
+
+                self.assertIsNotNone(confirmed_at)
+                elapsed = combat.state.clock.now - confirmed_at
+                self.assertAlmostEqual(combat.state.timers.remaining(timer_key), char.BUFF_DURATION - elapsed)
+                self.assertEqual(combat.state.events.drain(), [])
 
     def test_wiki_custom_rotations_emit_events_and_run_cleanly(self):
         for char_cls, expected_events in (

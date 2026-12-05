@@ -17,13 +17,12 @@ class Metsa(RoleEndow):
     def do_perform(self) -> None:
         # 顺序与 BaseChar.cast_rotation() 一致：R(回血+风印记) -> E(聚怪+减防) -> Q(奇波技)
         with self.uninterruptible():
-            buff_applied = self.cast_rotation()
+            self._cast_skills("r", buff="endow_buff")
+            self._cast_skills("e", "q")
         with self.uninterruptible():
             ok = self.hold_attack(self.HEAVY_DOWN_TIME, settle=self.HEAVY_SETTLE_TIME)
         if not ok or not self.state.active or not self.is_current_char:
             return
-        if buff_applied:
-            self.timers.set(("team", "endow_buff"), self.BUFF_DURATION)
         self.emit("metsa.buff_ready")
         self.emit("role.endow_ready")
 

@@ -23,20 +23,14 @@ class Mitty(RoleAmplify):
 
     def do_perform(self) -> None:
         # 先 E/Q + 按住普攻蓄力 3 段叠加雷印记，再开 R 给全队超限会心，最后切人触发离场技
-        with self.uninterruptible():
-            cast_e = self.cast_skill("e")
-        with self.uninterruptible():
-            cast_q = self.cast_skill("q")
+        self._cast_skills("e", "q", buff="amplify_buff")
         with self.uninterruptible():
             ok = self.hold_attack(self.HOLD_ATTACK_TIME, settle=self.HOLD_SETTLE_TIME)
         if not ok:
             return
-        with self.uninterruptible():
-            cast_r = self.cast_skill("r")
+        self._cast_skills("r", buff="amplify_buff")
         if not self.state.active or not self.is_current_char:
             return
-        if cast_e or cast_q or cast_r:
-            self.timers.set(("team", "amplify_buff"), self.BUFF_DURATION)
         self.emit("mitty.marks_ready")
         self.emit("role.amplify_ready")
 
