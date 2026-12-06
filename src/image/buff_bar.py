@@ -11,8 +11,7 @@ from ok.feature.Box import Box
 from src.data.buff_symbols import SYMBOL_ROWS
 from src.image.team_portraits import SLOT_COUNT, valid_frame
 
-
-# 2560×1440 client coordinates sampled from the live HUD. The row starts
+# 2560x1440 client coordinates sampled from the live HUD. The row starts
 # at the left edge of the corresponding HP bar and fills toward the right.
 # Layout fields: first icon center (x, y), icon width/height, stride, visible slots.
 _ACTIVE = (1118, 1373, 26, 32, 31.25, 8)

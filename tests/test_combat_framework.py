@@ -32,8 +32,8 @@ from src.combat import (
     SlotState,
     SwitchPriority,
     TeamManager,
+    registry,
 )
-from src.combat import registry
 from src.combat.team_manager import TeamSlot
 from src.core.base_game_task import BaseGameTask
 from src.image.combat_hud import BossState
@@ -850,9 +850,8 @@ class TestMetadataDictionary(unittest.TestCase):
         combat.team_manager._read_slots = Mock(return_value=(TeamSlot(char_name="CustomA"), TeamSlot(), TeamSlot()))
         combat.task.hud = (True, 0, 3)
         selected = {"scheduler": EventDrivenScheduler, "chars": (CustomA, CustomB, None)}
-        with patch("src.combat.combat.load_plan", side_effect=lambda _: nullcontext(selected)):
-            with self.assertRaises(CombatTeamError):
-                combat.load_chars()
+        with patch("src.combat.combat.load_plan", side_effect=lambda _: nullcontext(selected)), self.assertRaises(CombatTeamError):
+            combat.load_chars()
 
     def test_explicit_plan_mismatch_raises_combat_team_error(self):
         meta = {"scheduler": EventDrivenScheduler, "chars": (None, None, None), "matches_team": lambda _names: False}

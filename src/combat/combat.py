@@ -170,9 +170,8 @@ class Combat:
         if not hud_visible:
             self._battle_hud_was_hidden = True
             return elapsed < self.HIDDEN_BATTLE_HUD_GRACE
-        if self._battle_hud_was_hidden and self._battle_hud_return_until == -inf:
-            if elapsed < self.HIDDEN_BATTLE_HUD_GRACE:
-                self._battle_hud_return_until = now + self.BATTLE_HUD_GRACE
+        if self._battle_hud_was_hidden and self._battle_hud_return_until == -inf and elapsed < self.HIDDEN_BATTLE_HUD_GRACE:
+            self._battle_hud_return_until = now + self.BATTLE_HUD_GRACE
         return elapsed < self.BATTLE_HUD_GRACE or now < self._battle_hud_return_until
 
     def detect_enter_combat(self) -> bool:

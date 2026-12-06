@@ -19,9 +19,9 @@ from PySide6.QtWidgets import QApplication, QLabel
 from src import char
 from src.char.base_char import BaseChar
 from src.char.starborn import Starborn
+from src.combat import registry
 from src.combat.combat import Combat, CombatTeamError
 from src.combat.meta import META
-from src.combat import registry
 from src.combat.team_manager import TeamManager
 from src.config import config
 from src.core.base_game_task import BaseGameTask

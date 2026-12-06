@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 
 from ok import TaskDisabledException
 
-from src.char.base_char import PerformResult, SkillCastResult, SwitchPriority
+from src.char.base_char import PerformResult, SwitchPriority
 from src.char.starborn import Starborn
 from src.combat import (
     AxisRule,
@@ -162,9 +162,8 @@ class TestUninterruptibleAndGuards(unittest.TestCase):
         char = combat.chars[0]
         target = combat.chars[2]
 
-        with char.uninterruptible():
-            with self.assertRaises(PreemptBlockedError):
-                combat.switch_to(target)
+        with char.uninterruptible(), self.assertRaises(PreemptBlockedError):
+            combat.switch_to(target)
 
         with char.uninterruptible(switch=False):
             switched = combat.switch_to(target)
@@ -230,10 +229,9 @@ class TestUninterruptibleAndGuards(unittest.TestCase):
                 self.assertTrue(combat.in_combat())
                 char = combat.chars[0]
                 setup(combat)
-                with self.assertRaises(exc_cls):
-                    with char.uninterruptible():
-                        for _ in char.action_frames(1.0):
-                            pass
+                with self.assertRaises(exc_cls), char.uninterruptible():
+                    for _ in char.action_frames(1.0):
+                        pass
                 self.assertEqual(char.blocked_interrupts, InterruptKind.NONE)
 
     def test_timer_on_expire_in_sleep_check_never_calls_switch_to_reentrantly(self):

@@ -230,10 +230,7 @@ class BaseChar:
         if duration < 0 or not isfinite(duration):
             raise ValueError("duration must be finite and nonnegative")
         until = self.task.active_time() + duration
-        for _ in self.action_frames(duration + 1.0):
-            if self.task.active_time() >= until:
-                return True
-        return False
+        return any(self.task.active_time() >= until for _ in self.action_frames(duration + 1.0))
 
     def skill_ready(self, key: str, *, frame=None) -> bool:
         """查询 R/E/Q。传入现有画面时只读取该帧，不会推进全队的识别状态。"""
