@@ -1,5 +1,7 @@
 """实机队伍 HUD 的槽位几何与头像相似度。坐标以 1920×1080 客户区为基准。"""
 
+from typing import TypeGuard
+
 import cv2
 import numpy as np
 
@@ -22,7 +24,7 @@ def _slot_crop(frame: np.ndarray, index: int, left: int, top: int, size: int) ->
     return cv2.resize(crop, (size, size), interpolation=cv2.INTER_AREA)
 
 
-def valid_frame(frame: np.ndarray | None) -> bool:
+def valid_frame(frame: np.ndarray | None) -> TypeGuard[np.ndarray]:
     return (isinstance(frame, np.ndarray) and frame.ndim == 3 and frame.shape[2] in (3, 4)
             and frame.dtype == np.uint8 and min(frame.shape[:2]) >= 90)
 
@@ -33,7 +35,7 @@ def read_team_hud(frame: np.ndarray | None) -> tuple[float, ...]:
         return (0.0,) * SLOT_COUNT
     contrasts = []
     for index in range(SLOT_COUNT):
-        badge = cv2.cvtColor(_slot_crop(frame, index, 1842, 216, 35), cv2.COLOR_BGR2GRAY)
+        badge = np.asarray(cv2.cvtColor(_slot_crop(frame, index, 1842, 216, 35), cv2.COLOR_BGR2GRAY), dtype=np.uint8)
         background = badge[_BADGE_INSIDE].mean()
         rim = badge[_BADGE_RIM].mean() - background
         digit = float(np.percentile(badge[_BADGE_DIGIT], 95) - background)

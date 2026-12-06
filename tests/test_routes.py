@@ -11,6 +11,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
 from types import SimpleNamespace
+from typing import Any, cast
 from unittest.mock import Mock, call, patch
 
 import cv2
@@ -96,9 +97,14 @@ class TestRouteTransfer(unittest.TestCase):
         tab = RouteTab(self.store)
         task = RunRouteTask(Mock(), Mock())
         task.config = task.default_config.copy()
-        tab.executor = SimpleNamespace(device_manager=SimpleNamespace(capture_method=object()),
-                                       current_task=None, current_job=None, exclusive_owner=None, onetime_tasks=[task],
-                                       get_task_by_class=lambda cls: task if isinstance(task, cls) else None)
+        cast(Any, tab).executor = SimpleNamespace(
+            device_manager=SimpleNamespace(capture_method=object()),
+            current_task=None,
+            current_job=None,
+            exclusive_owner=None,
+            onetime_tasks=[task],
+            get_task_by_class=lambda cls: task if isinstance(task, cls) else None,
+        )
         self.addCleanup(tab.close)
         return tab
 
@@ -121,7 +127,8 @@ META = {"shiny": {"name": "自定义", "scheduler": Local}}
             item.meta_file.write_text(source, encoding="utf-8")
             (item.directory / "helper.py").write_text(f"value = {i}", encoding="utf-8")
         task = RunRouteTask(Mock(), SimpleNamespace(tr=str))
-        task.events = []
+        events: list[Any] = []
+        cast(Any, task).events = events
         with patch("src.tasks.onetime.run_route_task.route_store", self.store):
             self.assertEqual(set(task.route_choices()), set(self.store.folders()))
             self.assertEqual(route_labels(route), {"shiny": "自定义"})
@@ -130,8 +137,8 @@ META = {"shiny": {"name": "自定义", "scheduler": Local}}
                 task.config = {"路线队列": [item.directory.name]}
                 task.run()
                 route.meta_file.write_text(source.replace("value + 1", "value + 9"), encoding="utf-8")
-        self.assertEqual([value for _, value in task.events], [1, 2, 9])
-        for name, _ in task.events:
+        self.assertEqual([value for _, value in events], [1, 2, 9])
+        for name, _ in events:
             self.assertNotIn(name, sys.modules)
             self.assertNotIn(name + ".helper", sys.modules)
 
@@ -225,7 +232,7 @@ META = {"shiny": {"name": "自定义", "scheduler": Local}}
         route = self.store.save_segment(self.route, 0, self.segment)
         task = RunRouteTask(Mock(), SimpleNamespace(tr=str))
         task.config = {"路线队列": [route.directory.name] * 2, "循环运行": True}
-        task.loop = lambda **_: range(3)
+        cast(Any, task).loop = lambda **_: range(3)
         task._can_drive = Mock(return_value=True)
         frame = cv2.imread(str(FIXTURES / "kibo/shiny_field.jpg"))
         candidates = list(special_kibo_markers(hunt_view(frame)))
@@ -235,12 +242,15 @@ META = {"shiny": {"name": "自定义", "scheduler": Local}}
         task.log_info = Mock()
         task.replay_segment = Mock()
 
+        teleport_mock = Mock()
+
         def teleport(area, waypoint):
-            if task.teleport_to.call_count == 1:
+            if teleport_mock.call_count == 1:
                 raise MapUnavailableError("map covered")
             task._inspect_frame(frame)
 
-        task.teleport_to = Mock(side_effect=teleport)
+        teleport_mock.side_effect = teleport
+        task.teleport_to = teleport_mock
         with patch("src.tasks.onetime.run_route_task.route_store", self.store):
             task.run()
         self.assertEqual(task.teleport_to.call_args_list, [call(route.area_id, route.waypoint_id)] * 2)
@@ -286,7 +296,8 @@ META = {"shiny": {"name": "自定义", "scheduler": Local}}
     def test_registry_replacement_controls_preview_frames_inputs_and_execution(self):
         route = self.store.save_segment(self.route, 0, self.segment)
         task = RunRouteTask(Mock(), Mock())
-        task.events = events = []
+        events: list[Any] = []
+        cast(Any, task).events = events
         route.meta_file.write_text("""from src.route import BaseScheduler
 
 class Observer(BaseScheduler):
@@ -303,6 +314,7 @@ META = {"name": "观察", "scheduler": lambda task, route: Observer(task, route)
 """, encoding="utf-8")
         self.assertEqual(route_labels(route), {"shiny": "观察"})
         def record(*_):
+            assert task.scheduler is not None
             task.scheduler.on_frame("record")
             return self.segment
 
@@ -330,7 +342,7 @@ META = {"name": "观察", "scheduler": lambda task, route: Observer(task, route)
         with route.meta_file.open("a", encoding="utf-8") as stream:
             stream.write('\nMETA["walk"] = {"name": "Walk", "scheduler": DefaultScheduler}\n')
         with patch.object(tab, "isActiveWindow", return_value=True):
-            tab.changeEvent(QEvent(QEvent.ActivationChange))
+            tab.changeEvent(QEvent(QEvent.Type.ActivationChange))
         self.assertTrue(tab.route_type.isVisible())
         tab.route_type.setCurrentIndex(tab.route_type.findData("walk"))
         tab.route_type.activated.emit(tab.route_type.currentIndex())
@@ -378,7 +390,7 @@ META = {"name": "观察", "scheduler": lambda task, route: Observer(task, route)
         walk.teleport_to = Mock()
         walk.replay_segment = Mock()
         walk.info_set = Mock()
-        walk.loop = lambda **_: range(3)
+        cast(Any, walk).loop = lambda **_: range(3)
         walk.config = {"路线队列": [route.directory.name]}
         with patch("src.tasks.onetime.run_route_task.route_store", self.store):
             self.assertEqual(walk.route_choices(), {})
@@ -408,7 +420,7 @@ META = {"name": "观察", "scheduler": lambda task, route: Observer(task, route)
                 task.config = {"路线队列": [r.directory.name for r in queue], "循环运行": repeat}
                 task.teleport_to = Mock()
                 visits = []
-                task.replay_segment = lambda route, *_: visits.append((route, task.scheduler))
+                cast(Any, task).replay_segment = lambda route, *_: visits.append((route, task.scheduler))
                 # Stop at the boundary after two passes, even for a scheduler that never takes frames.
                 task.executor.check_enabled.side_effect = [None] * 6 + [TaskDisabledException()]
                 if repeat:
@@ -471,12 +483,13 @@ class CustomScheduler(DefaultScheduler):
 META = {"walk": {"name": "Walk", "scheduler": CustomScheduler}}
 """, encoding="utf-8")
         task = RunRouteTask(Mock(), Mock())
-        task.events = events = []
+        events: list[Any] = []
+        cast(Any, task).events = events
         task.teleport_to = Mock()
         task.replay_segment = Mock()
         task.rejoin_segment = Mock()
         task.info_set = Mock()
-        task.loop = lambda **_: range(4)
+        cast(Any, task).loop = lambda **_: range(4)
         task.run_route(route)
         self.assertEqual(events, [(1, 0, ["visit", "return"]), (1, 1, None)])
         task.teleport_to.assert_called_once()
@@ -552,7 +565,7 @@ META = {"walk": {"name": "Walk", "scheduler": CustomScheduler}}
     def test_invalid_observation_cannot_replace_a_saved_segment(self):
         route = self.store.save_segment(self.route, 0, self.segment)
         for pose in (RoutePose(self.site, True), RoutePose(self.site, False, lift=2),
-                     RoutePose(self.site, False, jump=1)):
+                     RoutePose(self.site, False, jump=cast(Any, 1))):
             with self.subTest(pose=pose):
                 with self.assertRaises(ValueError):
                     self.store.save_segment(route, 0, (self.segment[0], pose))
@@ -926,7 +939,7 @@ META = {"walk": {"name": "Walk", "scheduler": CustomScheduler}}
             stop.assert_called_once_with(walk)
             tab.hide()
             pending.return_value = False
-            communicate.task.emit(walk)
+            cast(Any, communicate).task.emit(walk)
             self.assertIsNone(walk.single_route_key)
 
     def test_editor_runs_once_without_changing_the_next_task_queue(self):
@@ -1547,10 +1560,12 @@ class TestMovementObservations(unittest.TestCase):
         frame[35:211, 56:233] = mini
         area = map_catalog()[100000]
         spawn = area.waypoint(1000003).spawn_xz
+        assert spawn is not None
         for size in ((1920, 1080), (2560, 1440), (1280, 720)):
             locator = MinimapLocator(area, (spawn[0]+4, spawn[1]-6))
             pos = locator.locate(cv2.resize(frame, size))
             self.assertIsNotNone(pos)
+            assert pos is not None
             self.assertLess(math.dist(pos, spawn), 1.7)
             self.assertIsNone(locator.locate(np.zeros_like(frame)))
 
@@ -1619,6 +1634,7 @@ class TestHuntSequence(unittest.TestCase):
     def boss_on_foot_frame():
         frame = np.zeros((1080, 1920, 3), np.uint8)
         bar = cv2.imread(str(FIXTURES / "combat/boss_bar.png"))
+        assert bar is not None
         frame[82:82 + bar.shape[0], 643:643 + bar.shape[1]] = bar
         attack = cv2.imread(str(FIXTURES / "combat/attack_mouse.png"))
         frame[1028:1057, 1437:1466] = attack
@@ -1978,7 +1994,7 @@ class TestHuntSequence(unittest.TestCase):
     def test_prolonged_lock_leaves_combat_only_while_the_target_is_visible(self):
         combat = ShinyRouteCombat.__new__(ShinyRouteCombat)
         combat.task = Mock()
-        combat.state = SimpleNamespace(started_at=20.)
+        cast(Any, combat).state = SimpleNamespace(started_at=20.)
         combat.raise_not_in_combat = Mock(side_effect=RuntimeError("reposition"))
         combat.task.active_time.side_effect = [50., 70., 70.]
         with patch("src.route.shiny_scheduler.has_kibo_target_lock", side_effect=[False, True]):
@@ -2106,7 +2122,9 @@ class TestHuntSequence(unittest.TestCase):
 
     def test_xiaoyu_attacks_after_last_kibo_do_not_extend_combat(self):
         # 实机清怪后，飞花和发饰轮流出现，间隔短于脱战等待时间。
-        samples = np.vsplit(cv2.imread(str(FIXTURES / "kibo/xiaoyu_after_combat.webp")), 4)
+        sheet = cv2.imread(str(FIXTURES / "kibo/xiaoyu_after_combat.webp"))
+        assert sheet is not None
+        samples = np.vsplit(sheet, 4)
         for size in ((1280, 720), (1920, 1080), (2560, 1440)):
             with self.subTest(size=size):
                 frame = np.zeros((1080, 1920, 3), np.uint8)
@@ -2114,7 +2132,7 @@ class TestHuntSequence(unittest.TestCase):
                 task = SimpleNamespace(frame=cv2.resize(frame, size), active_time=Mock(return_value=0.))
                 team = Mock()
                 team.team_state.return_value = (True, 0, 3)
-                combat = ShinyRouteCombat(task, COMBAT_META, team_manager=team)
+                combat = ShinyRouteCombat(cast(Any, task), COMBAT_META, team_manager=team)
                 self.assertTrue(combat.detect_enter_combat())
                 combat.state.active = True
                 frame.fill(0)
@@ -2143,7 +2161,7 @@ class TestHuntSequence(unittest.TestCase):
         task.log_info = Mock()
         task._map_text = Mock()
         task._map_hud = Mock()
-        task.tr = str
+        cast(Any, task).tr = str
         task._map_text.return_value = []
         with self.assertRaises(RoutePause), task.watching("shiny"):
             task._inspect_frame(frame)
@@ -2154,6 +2172,7 @@ class TestHuntSequence(unittest.TestCase):
     def test_gold_background_without_ring_edge_still_needs_distance(self):
         view = np.zeros((540, 960, 3), np.uint8)
         crop = cv2.imread(str(FIXTURES / "kibo/shiny_gold_ring.png"))
+        assert crop is not None
         view[404:484, 366:442] = cv2.resize(crop, (76, 80), interpolation=cv2.INTER_AREA)
         rows, cols = np.ogrid[:540, :960]
         view[(cols - 402)**2 + (rows - 440)**2 >= 18**2] = (160, 230, 255)
@@ -2242,11 +2261,12 @@ class TestHuntSequence(unittest.TestCase):
     def test_companion_wing_against_grass_does_not_trigger_a_shiny_pause(self):
         frame = np.zeros((1080, 1920, 3), np.uint8)
         frame[444:580, 438:598] = cv2.imread(str(FIXTURES / "kibo/companion_wing.png"))
-        scheduler = ShinyScheduler(Mock(tr=str), None)
+        task = Mock(tr=str)
+        scheduler = ShinyScheduler(task, None)
         for size in ((1280, 720), (1920, 1080), (2560, 1440)):
             with self.subTest(size=size):
                 scheduler.on_frame(cv2.resize(frame, size))
-        scheduler.task._map_text.assert_not_called()
+        task._map_text.assert_not_called()
 
     def test_cancelled_rerecord_never_replaces_a_saved_segment(self):
         route = SimpleNamespace(type_id="shiny", points=((5, 3),), start=lambda _: (0, 0))

@@ -48,6 +48,8 @@ class JengaDetector:
         self.score = None
         for path in sorted(ASSETS.glob("*.png")):
             gray = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
+            if gray is None:
+                continue
             if path.stem.startswith("bird"):
                 self.birds.append(_detail(cv2.resize(gray, None, fx=0.5, fy=0.5)))
             elif path.stem == "controls":
@@ -98,6 +100,8 @@ class JengaDetector:
         self.result_templates = {}
         for path in (ASSETS / "results").glob("*.png"):
             gray = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
+            if gray is None:
+                continue
             self.result_templates.setdefault(path.stem.split("_", 1)[0], []).extend(
                 [_detail(cv2.resize(gray, None, fx=scale / 2, fy=scale / 2)) for scale in (0.8, 0.9, 1.0, 1.1, 1.2)]
             )
@@ -150,8 +154,8 @@ class JengaDetector:
     @staticmethod
     def _has_star(frame, y1, y2, x1, x2):
         hsv = cv2.cvtColor(frame[y1:y2, x1:x2], cv2.COLOR_BGR2HSV)
-        gold = cv2.inRange(hsv, (15, 100, 180), (40, 255, 255))
-        white = cv2.inRange(hsv, (0, 0, 220), (179, 80, 255))
+        gold = cv2.inRange(hsv, np.array((15, 100, 180), dtype=np.uint8), np.array((40, 255, 255), dtype=np.uint8))
+        white = cv2.inRange(hsv, np.array((0, 0, 220), dtype=np.uint8), np.array((179, 80, 255), dtype=np.uint8))
         return bool(np.mean(gold > 0) > 0.20 and np.mean(white > 0) > 0.025)
 
     @staticmethod
@@ -191,7 +195,9 @@ class JengaDetector:
         # Preserve the daylight mask; retry a less saturated neck only when it
         # finds no bird. Night lighting can otherwise truncate the component.
         for saturation, minimum_area, minimum_height in ((80, 750, 35), (60, 750, 35), (60, 300, 20)):
-            yellow = cv2.inRange(hsv, (15, saturation, 140), (42, 255, 255))
+            yellow = cv2.inRange(
+                hsv, np.array((15, saturation, 140), dtype=np.uint8), np.array((42, 255, 255), dtype=np.uint8)
+            )
             _, _, stats, _ = cv2.connectedComponentsWithStats(yellow)
             birds = []
             for x, y, w, h, area in stats[1:]:
@@ -199,7 +205,11 @@ class JengaDetector:
                     continue
                 if x < 8 or x + w + 8 > hsv.shape[1]:
                     continue  # Border fragments cannot provide a complete bird/body ROI.
-                white = cv2.inRange(hsv[y + h // 2 : y + h + 30, x - 8 : x + w + 8], (0, 0, 155), (179, 125, 255))
+                white = cv2.inRange(
+                    hsv[y + h // 2 : y + h + 30, x - 8 : x + w + 8],
+                    np.array((0, 0, 155), dtype=np.uint8),
+                    np.array((179, 125, 255), dtype=np.uint8),
+                )
                 if np.count_nonzero(white) > 250:
                     birds.append(JengaPiece(float(520 + x + w / 2), float(y), float(y + h + 12), float(w)))
             if birds:

@@ -27,7 +27,7 @@ import time
 import warnings
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 from cryptography.hazmat.primitives import padding as crypto_padding
@@ -726,8 +726,8 @@ def _configure_unitypy() -> Any:
     import UnityPy.config
     import UnityPy.helpers.ArchiveStorageManager as asm
 
-    UnityPy.config.FALLBACK_UNITY_VERSION = UNITY_FALLBACK_VERSION
-    asm.UNITY3D_SIGNATURE = UNITYCN_SIGNATURE
+    cast(Any, UnityPy.config).FALLBACK_UNITY_VERSION = UNITY_FALLBACK_VERSION
+    cast(Any, asm).UNITY3D_SIGNATURE = UNITYCN_SIGNATURE
     UnityPy.set_assetbundle_decrypt_key(UNITYCN_DECRYPT_KEY)
     return UnityPy
 

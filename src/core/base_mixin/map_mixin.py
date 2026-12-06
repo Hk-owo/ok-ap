@@ -8,6 +8,7 @@ from difflib import SequenceMatcher
 from ok import Box
 from opencc import OpenCC
 
+from src.core.base_mixin._typing import TaskMixinBase
 from src.data.game_map import map_catalog
 from src.data.page import page_main
 from src.image.button_detector import ButtonThresholds
@@ -79,7 +80,7 @@ def _named_box(boxes, names, other_names=()):
     return None
 
 
-class MapMixin:
+class MapMixin(TaskMixinBase):
     def _map_names(self, kind, entry):
         return [entry.name, *self.lang.map_names.matchers_for_all_locales(f"{kind}_{entry.id}")]
 

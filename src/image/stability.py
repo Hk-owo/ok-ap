@@ -33,7 +33,7 @@ def _bits_to_int(bits: np.ndarray) -> int:
 
 def _dct_hash(gray_small: np.ndarray, hash_size: int) -> int:
     """DCT 低频块中值二值化（phash 核心）。"""
-    dct = cv2.dct(np.float32(gray_small))
+    dct = np.asarray(cv2.dct(gray_small.astype(np.float32)), dtype=np.float32)
     low_freq = dct[:hash_size, :hash_size].flatten()
     median = np.median(low_freq)
     return _bits_to_int(low_freq > median)
@@ -73,8 +73,8 @@ def ssim_score(img1: ArrayLike, img2: ArrayLike) -> float:
     与 skimage.metrics.structural_similarity 默认参数（均匀 7x7 窗）略有差异，
     但对「界面是否稳定」的判定语义一致。
     """
-    a = np.float64(_to_gray(img1))
-    b = np.float64(_to_gray(img2))
+    a = _to_gray(img1).astype(np.float64)
+    b = _to_gray(img2).astype(np.float64)
     if a.shape != b.shape:
         raise ValueError("ssim inputs must have the same shape")
 

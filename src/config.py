@@ -1,4 +1,5 @@
 import os
+from typing import Any
 
 from ok.feature.Box import Box
 
@@ -37,7 +38,7 @@ def make_bottom_left_black(frame):  # 可选. 某些游戏截图时遮挡UID使�
         return frame
 
 
-config = {
+config: dict[str, Any] = {
     "custom_tasks": True,
     "debug": False,  # Optional, default: False
     "gui": {"type": "qt"},

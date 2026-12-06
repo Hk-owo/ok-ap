@@ -6,6 +6,7 @@ ok-script 3.0.13 在 convert_dx_frame 后只保留像素。SystemRelativeTime �
 
 from functools import wraps
 from threading import local
+from typing import Any, cast
 
 _INSTALLED = False
 
@@ -51,8 +52,9 @@ def install_capture_timestamp_patch():
     def frame_timestamp(self):
         return getattr(getattr(self, "_capture_timestamps", None), "value", None)
 
-    WindowsGraphicsCaptureMethod.convert_dx_frame = convert_with_timestamp
-    WindowsGraphicsCaptureMethod._do_get_frame = capture_with_timestamp
-    WindowsGraphicsCaptureMethod.get_frame = get_frame_with_timestamp
-    WindowsGraphicsCaptureMethod.frame_timestamp = property(frame_timestamp)
+    target = cast(Any, WindowsGraphicsCaptureMethod)
+    target.convert_dx_frame = convert_with_timestamp
+    target._do_get_frame = capture_with_timestamp
+    target.get_frame = get_frame_with_timestamp
+    target.frame_timestamp = property(frame_timestamp)
     _INSTALLED = True

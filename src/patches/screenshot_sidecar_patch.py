@@ -3,6 +3,7 @@
 import json
 from functools import wraps
 from pathlib import Path
+from typing import Any, cast
 
 from ok import Logger
 from ok.core.screenshot import Screenshot
@@ -38,5 +39,5 @@ def install_screenshot_sidecar_patch():
                 logger.warning(f"write box sidecar failed: {sidecar} ({exc})")
         return filename
 
-    Screenshot.generate_screen_shot = generate
+    cast(Any, Screenshot).generate_screen_shot = generate
     _PATCH_INSTALLED = True

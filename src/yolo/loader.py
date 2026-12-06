@@ -7,6 +7,7 @@ from src.yolo.model_registry import (
     build_yolo_model_settings,
     list_target_names,
 )
+from src.yolo.models import YoloModelSpec
 
 logger = Logger.get_logger(__name__)
 
@@ -22,7 +23,7 @@ class YoloModelLoader:
         key = model_key or self.default_model_key
         return list_target_names(self.model_settings, key)
 
-    def get_model_info(self, model_key: str | None = None) -> dict:
+    def get_model_info(self, model_key: str | None = None) -> YoloModelSpec:
         key = model_key or self.default_model_key
         if key not in self.model_settings:
             raise ValueError(f"未知 YOLO 模型: {key}")

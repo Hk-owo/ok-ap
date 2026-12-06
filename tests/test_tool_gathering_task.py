@@ -3,6 +3,7 @@
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any, cast
 from unittest import mock
 
 import cv2
@@ -19,13 +20,19 @@ WORLD_SAMPLE = REPO_ROOT / "ok_templates" / "screenshot_20261127_005435.png"
 GATHERING_FIXTURES = REPO_ROOT / "tests" / "fixtures" / "gathering"
 
 
+def _imread(path: Path) -> np.ndarray:
+    frame = cv2.imread(str(path))
+    assert frame is not None, f"无法读取测试样本: {path}"
+    return frame
+
+
 class TestToolGatheringTask(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.world = cv2.imread(str(WORLD_SAMPLE))
-        cls.templates = FeatureSet(debug=False, coco_json=None, **config["template_matching"])
-        cls.double_ore = cv2.imread(str(GATHERING_FIXTURES / "two_dust_ore.png"))
-        cls.tree = cv2.imread(str(GATHERING_FIXTURES / "red_fruit.png"))
+        cls.world = _imread(WORLD_SAMPLE)
+        cls.templates = FeatureSet(debug=False, coco_json=cast(Any, None), **config["template_matching"])
+        cls.double_ore = _imread(GATHERING_FIXTURES / "two_dust_ore.png")
+        cls.tree = _imread(GATHERING_FIXTURES / "red_fruit.png")
 
     def build_task(self, option):
         executor = mock.MagicMock()
@@ -133,7 +140,7 @@ class TestToolGatheringTask(unittest.TestCase):
 
     def test_recorded_dust_ore_single_double_single_transition(self):
         # 同一次录像的 17.74、18.14、18.78 秒。双矿的第二个镐头向右 8、向下 55 像素。
-        strip = cv2.imread(str(GATHERING_FIXTURES / "dust_ore_transition.png"))
+        strip = _imread(GATHERING_FIXTURES / "dust_ore_transition.png")
         before, both, after = [self.prompt_frame(crop) for crop in np.vsplit(strip, 3)]
         task = self.build_task("挖矿")
         task.executor.frame = before

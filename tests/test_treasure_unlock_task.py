@@ -5,6 +5,7 @@
 """
 
 import unittest
+from typing import Any
 from unittest.mock import MagicMock
 
 import cv2
@@ -43,7 +44,7 @@ class FakeGame:
 
     def __init__(self, bands=None):
         self.bands = list(bands if bands is not None else BANDS)
-        self.key_center_y = 500  # 初始钥匙位于两条带之间
+        self.key_center_y: int | None = 500  # 初始钥匙位于两条带之间
         self.has_treasure = True
         self.clicks: list[int] = []
         self.remove_on_click = True
@@ -76,20 +77,21 @@ class TaskHarness:
         task.config = {**task.default_config, "宝箱开锁": True, "画调试框": False, **config_overrides}
         task.can_input_in_foreground = lambda hwnd: hwnd == 42
 
-        task.log_info = lambda message, notify=False: self.logs.append(str(message))
-        task.log_warning = lambda message, notify=False: self.logs.append(str(message))
+        task_any: Any = task
+        task_any.log_info = lambda message, notify=False: self.logs.append(str(message))
+        task_any.log_warning = lambda message, notify=False: self.logs.append(str(message))
         task.active_time = lambda: self.now
-        task.sleep = lambda t: self._advance(t)
+        task_any.sleep = lambda t: self._advance(t)
         task.next_frame = lambda: game.frame()
-        task.find_one = self._find_one
-        task.click = lambda box, **kw: game.click(box)
+        task_any.find_one = self._find_one
+        task_any.click = lambda box, **kw: game.click(box)
         task.draw_boxes = lambda *a, **kw: None
-        task.box_of_screen = lambda x, y, to_x, to_y, name=None, **kw: Box(
+        task_any.box_of_screen = lambda x, y, to_x, to_y, name=None, **kw: Box(
             round(x * FRAME_WIDTH), round(y * FRAME_HEIGHT),
             round((to_x - x) * FRAME_WIDTH), round((to_y - y) * FRAME_HEIGHT), name=name)
         task.scale_distance = lambda value, minimum=1: max(minimum, int(value))
         task.resolution_scale = lambda: 1.0
-        task.wait_until = self._wait_until
+        task_any.wait_until = self._wait_until
 
         self.task = task
 

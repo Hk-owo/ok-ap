@@ -2,6 +2,7 @@
 
 from functools import partial
 from pathlib import Path
+from typing import Any, cast
 
 import cv2
 from ok import og
@@ -23,13 +24,16 @@ def _manual_frame():
     try:
         return capture_manual_frame(og.device_manager)
     except ManualCaptureError as exc:
-        raise ManualCaptureError(og.app.tr(str(exc))) from None
+        msg = og.app.tr(str(exc)) if og.app is not None else str(exc)
+        raise ManualCaptureError(msg) from None
 
 
 def _capture_diagnostic(processor=None):
     try:
         method = getattr(og.device_manager, "capture_method", None)
         frame = _manual_frame()
+        if og.ok is None:
+            return None
         shots = og.ok.screenshot
         return shots.generate_screen_shot(frame, shots.ui_dict, shots.screenshot_folder,
                                           screenshot_file_stem(type(method).__name__), True, None,
@@ -42,8 +46,9 @@ def _capture_diagnostic(processor=None):
 
 def _capture_template():
     frame = _manual_frame()
-    frame = apply_blur_areas(frame, og.config.get("blur_area"), get_blur_algorithm(og.global_config))
-    if processor := og.config.get("screenshot_processor"):
+    cfg = og.config or {}
+    frame = apply_blur_areas(frame, cfg.get("blur_area"), get_blur_algorithm(og.global_config))
+    if processor := cfg.get("screenshot_processor"):
         frame = processor(frame.copy())
     folder = TemplateTab.ensure_template_folder()
     path = Path(folder) / f"{TemplateTab.get_next_image_name(folder)}.png"
@@ -59,11 +64,14 @@ def _capture_ocr(task):
 
 
 def _diagnosis_ocr(page):
-    tasks = og.executor.get_all_tasks()
+    executor = og.executor
+    if executor is None:
+        return
+    tasks = executor.get_all_tasks()
     if not tasks:
         return
     try:
-        job = submit_call(og.executor, partial(_capture_ocr, tasks[0]), name="diagnosis_ocr")
+        job = submit_call(executor, partial(_capture_ocr, tasks[0]), name="diagnosis_ocr")
     except ExecutorBusyException as exc:
         message = QCoreApplication.translate("JobControls", "The app is controlled by {owner}").format(owner=exc.owner)
         show_toast(page, message, "OCR", tone="danger")
@@ -73,11 +81,12 @@ def _diagnosis_ocr(page):
 
 
 def _connection_ocr():
-    if og.executor.paused:
+    executor = og.executor
+    if executor is None or executor.paused:
         alert_error(diagnostics._tr("Please Start First"))
         return
     try:
-        result = _capture_ocr(og.executor.get_all_tasks()[0])
+        result = _capture_ocr(executor.get_all_tasks()[0])
         alert_info(diagnostics._tr(f"OCR success (Logged): {result}"))
         folder = diagnostics.screenshot_folder()
         if folder:
@@ -92,7 +101,7 @@ def _connection_ocr():
 
 def install_manual_screenshot_patch():
     # 这些函数在按钮、快捷键的工作线程或 OCR 作业中调用。自动截图走独立的框架路径。
-    diagnostics.capture = _capture_diagnostic
-    TemplateTab.save_template_screenshot = _capture_template
-    diagnostics._ocr_log = _connection_ocr
-    DiagnosisPage.run_ocr = _diagnosis_ocr
+    cast(Any, diagnostics).capture = _capture_diagnostic
+    cast(Any, TemplateTab).save_template_screenshot = _capture_template
+    cast(Any, diagnostics)._ocr_log = _connection_ocr
+    cast(Any, DiagnosisPage).run_ocr = _diagnosis_ocr

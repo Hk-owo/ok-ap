@@ -17,6 +17,12 @@ from src.tasks.trigger.auto_rhythm_task import RhythmPlayer
 FIXTURES = Path(__file__).parent / "fixtures" / "rhythm"
 
 
+def _imread(path: Path) -> np.ndarray:
+    frame = cv2.imread(str(path))
+    assert frame is not None, f"无法读取测试样本: {path}"
+    return frame
+
+
 def note(x, color="blue", length=0):
     return RhythmNote(color, x, x + length, 535, length > 0)
 
@@ -46,7 +52,7 @@ def ui_frame(source, width, height, top=0, bottom=0):
         patch_source = source[y1:y2, x1:x2]
         if not np.any(patch_source):
             # touching_red 只保留轨道；补上同一游戏的固定说明图标。
-            patch_source = cv2.imread(str(FIXTURES / "blue_red.png"))[y1:y2, x1:x2]
+            patch_source = _imread(FIXTURES / "blue_red.png")[y1:y2, x1:x2]
         patch = cv2.resize(patch_source, (round((x2 - x1) * scale), round((y2 - y1) * scale)))
         x, y = round(offset_x + x1 * scale), round(oy + y1 * scale)
         frame[y : y + patch.shape[0], x : x + patch.shape[1]] = patch
@@ -69,7 +75,7 @@ class TestRhythmVision(unittest.TestCase):
                 ("long_blue", {"blue"}),
             ):
                 with self.subTest(scale=scale, name=name):
-                    frame = cv2.imread(str(FIXTURES / f"{name}.png"))
+                    frame = _imread(FIXTURES / f"{name}.png")
                     frame = cv2.resize(frame, None, fx=scale, fy=scale)
                     self.assertTrue(self.detector.is_active(frame))
                     notes = self.detector.detect(frame)
@@ -90,7 +96,7 @@ class TestRhythmVision(unittest.TestCase):
 
     def test_long_tail_touching_next_same_color_note(self):
         for scale in (0.667, 1.0, 1.333):
-            frame = cv2.imread(str(FIXTURES / "touching_red.png"))
+            frame = _imread(FIXTURES / "touching_red.png")
             notes = self.detector.detect(cv2.resize(frame, None, fx=scale, fy=scale))
             self.assertEqual(len(notes), 3)
             self.assertEqual([item.long for item in notes], [True, False, False])
@@ -98,12 +104,12 @@ class TestRhythmVision(unittest.TestCase):
             self.assertAlmostEqual(notes[1].head - notes[0].tail, 45, delta=4)
 
     def test_touching_red_shifted_separation(self):
-        frame = cv2.imread(str(FIXTURES / "touching_red.png"))
+        frame = _imread(FIXTURES / "touching_red.png")
         h, w = frame.shape[:2]
         # 长条头部移出 ROI 区域（shift 480~530）时，紧随的短音符不被长条吞噬
         for shift in (480, 500, 520):
             with self.subTest(shift=shift):
-                M = np.float32([[1, 0, -shift], [0, 1, 0]])
+                M = np.asarray([[1, 0, -shift], [0, 1, 0]], dtype=np.float32)
                 shifted = cv2.warpAffine(frame, M, (w, h))
                 notes = self.detector.detect(shifted)
                 long_notes = [item for item in notes if item.long]
@@ -114,7 +120,7 @@ class TestRhythmVision(unittest.TestCase):
 
     def test_canvas_anchors_at_small_wide_tall_and_windowed_resolutions(self):
         for name in ("blue_red", "purple", "long_red", "touching_red"):
-            source = cv2.imread(str(FIXTURES / f"{name}.png"))
+            source = _imread(FIXTURES / f"{name}.png")
             expected = RhythmDetector().detect(source)
             for width, height in (
                 (640, 360),
@@ -131,6 +137,7 @@ class TestRhythmVision(unittest.TestCase):
                 with self.subTest(name=name, size=(width, height)):
                     frame, scale, ox, _ = ui_frame(source, width, height)
                     self.assertTrue(self.detector.is_active(frame))
+                    assert self.detector.layout is not None
                     self.assertAlmostEqual(
                         self.detector.layout.x_offset + 587 * self.detector.layout.scale, ox + 587 * scale, delta=3
                     )
@@ -194,7 +201,7 @@ class TestRhythmVision(unittest.TestCase):
         self.assertFalse(long.clipped)
 
     def test_missing_legend_and_invalid_frames_clear_layout(self):
-        source = cv2.imread(str(FIXTURES / "blue_red.png"))
+        source = _imread(FIXTURES / "blue_red.png")
         self.assertTrue(self.detector.is_active(source))
         missing = source.copy()
         missing[700:750, 1835:1885] = 0
@@ -448,7 +455,7 @@ class TestRhythmTiming(unittest.TestCase):
 
     def test_touching_red_real_frames_playback(self):
         detector = RhythmDetector()
-        frame = cv2.imread(str(FIXTURES / "touching_red.png"))
+        frame = _imread(FIXTURES / "touching_red.png")
         h, w = frame.shape[:2]
         player = RhythmPlayer()
         speed = 720.0
@@ -458,7 +465,7 @@ class TestRhythmTiming(unittest.TestCase):
         for i in range(80):
             now = i * dt
             shift = int(-535.5 + speed * now)
-            M = np.float32([[1, 0, -shift], [0, 1, 0]])
+            M = np.asarray([[1, 0, -shift], [0, 1, 0]], dtype=np.float32)
             shifted = cv2.warpAffine(frame, M, (w, h))
             notes = detector.detect(shifted)
             held, hit = player.update(notes, now, lead=speed * 0.045)

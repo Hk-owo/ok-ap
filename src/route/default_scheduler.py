@@ -36,6 +36,8 @@ class DefaultScheduler(BaseScheduler):
         return True
 
     def run(self):
+        if self.route is None:
+            return
         retried = set()
         for _ in self.task.loop(time_out=math.inf, yield_frame=False):
             moving_segment = None

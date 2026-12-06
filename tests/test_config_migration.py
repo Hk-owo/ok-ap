@@ -172,6 +172,7 @@ class TestConfigMigration(unittest.TestCase):
             restarted = AutoPickupTask(Mock(), Mock())
             restarted.load_config()
             self.assertEqual(dict(restarted.config), dict(task.config))
+            assert isinstance(restarted.config, Config)
             restarted.config.reset_to_default()
             restarted.load_config()
             self.assertEqual(dict(restarted.config), task.default_config)

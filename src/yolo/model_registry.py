@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from copy import deepcopy
+from typing import Any
 
-from src.yolo.models import DEFAULT_MODEL_KEY, YOLO_MODELS
+from src.yolo.models import DEFAULT_MODEL_KEY, YOLO_MODELS, YoloModelSpec
 
 
 def _normalize_labels(labels) -> dict[int, str]:
@@ -16,7 +18,7 @@ def _normalize_labels(labels) -> dict[int, str]:
     return normalized
 
 
-def build_yolo_model_settings(yolo_config: dict | None) -> tuple[str, dict[str, dict]]:
+def build_yolo_model_settings(yolo_config: dict | None) -> tuple[str, dict[str, YoloModelSpec]]:
     config = yolo_config or {}
     settings = deepcopy(YOLO_MODELS)
 
@@ -48,13 +50,13 @@ def build_yolo_model_settings(yolo_config: dict | None) -> tuple[str, dict[str, 
     return default_model, settings
 
 
-def list_target_names(settings: dict[str, dict], model_key: str) -> list[str]:
+def list_target_names(settings: Mapping[str, Mapping[str, Any]], model_key: str) -> list[str]:
     model_info = settings.get(model_key, {})
     labels = model_info.get("labels", {})
     return sorted({str(name) for name in labels.values() if name is not None})
 
 
-def build_name_to_model_map(settings: dict[str, dict]) -> dict[str, str]:
+def build_name_to_model_map(settings: Mapping[str, Mapping[str, Any]]) -> dict[str, str]:
     name_map: dict[str, str] = {}
     for model_key, model_info in settings.items():
         labels = model_info.get("labels", {})

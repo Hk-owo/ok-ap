@@ -80,7 +80,7 @@ class GameInteraction(PostMessageInteraction):
 
     def _restore_cursor(self):
         """恢复调用前的鼠标位置。"""
-        if self.move_Cursor:
+        if self.move_Cursor and self.cursor_position is not None:
             time.sleep(0.1)
             win32api.SetCursorPos(self.cursor_position)
             self.move_Cursor = False
@@ -112,7 +112,7 @@ class GameInteraction(PostMessageInteraction):
         self.post(btn_down, btn_mk, self.click_pos)
         self._mouse_button_down = True
 
-    def mouse_up(self, name=None, key="right"):
+    def mouse_up(self, key="right", name=None):
         """释放鼠标按钮。"""
         if not self._mouse_button_down:
             return

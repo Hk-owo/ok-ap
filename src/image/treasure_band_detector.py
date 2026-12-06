@@ -190,36 +190,41 @@ class TreasureBandDetector:
             bx, by, bw, bh = cv2.boundingRect(contour)
             area = bw * bh
             aspect = bh / max(bw, 1)
-            common = {"width": bw, "height": bh, "area": area, "aspect": aspect, "x": x + bx, "y": y + by}
+            px, py = x + bx, y + by
 
             if area < t.min_area:
-                results.append(BandDetection(False, failed="area", **common))
+                results.append(BandDetection(False, failed="area", width=bw, height=bh, area=area, aspect=aspect, x=px, y=py))
                 continue
             if bw > t.max_width:
-                results.append(BandDetection(False, failed="too_wide", **common))
+                results.append(BandDetection(False, failed="too_wide", width=bw, height=bh, area=area, aspect=aspect, x=px, y=py))
                 continue
             if bh < t.min_height:
-                results.append(BandDetection(False, failed="too_short", **common))
+                results.append(BandDetection(False, failed="too_short", width=bw, height=bh, area=area, aspect=aspect, x=px, y=py))
                 continue
             if aspect < t.min_aspect:
-                results.append(BandDetection(False, failed="not_vertical", **common))
+                results.append(BandDetection(False, failed="not_vertical", width=bw, height=bh, area=area, aspect=aspect, x=px, y=py))
                 continue
             if bx <= t.edge_margin or bx + bw >= roi_w - t.edge_margin:
-                results.append(BandDetection(False, failed="on_edge", **common))
+                results.append(BandDetection(False, failed="on_edge", width=bw, height=bh, area=area, aspect=aspect, x=px, y=py))
                 continue
 
             results.append(
                 BandDetection(
                     matched=True,
                     box=Box(
-                        x + bx,
-                        y + by,
+                        px,
+                        py,
                         bw,
                         bh,
                         self._confidence(aspect, bh),
                         name or t.box_name,
                     ),
-                    **common,
+                    width=bw,
+                    height=bh,
+                    area=area,
+                    aspect=aspect,
+                    x=px,
+                    y=py,
                 )
             )
 

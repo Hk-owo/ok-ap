@@ -129,7 +129,9 @@ def _draw_scaled_pixmap(painter, rect, pixmap):
     target = QRectF(rect).toRect()
     if target.isEmpty():
         return
-    scaled = pixmap.scaled(target.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation)
+    scaled = pixmap.scaled(
+        target.size(), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
+    )
     x = target.x() + (target.width() - scaled.width()) // 2
     y = target.y() + (target.height() - scaled.height()) // 2
     painter.drawPixmap(x, y, scaled)
@@ -146,7 +148,7 @@ class _GifPlayer(QObject):
         super().__init__(parent)
         self.path = str(path)
         self._movie = QMovie(self.path, parent=self)
-        self._movie.setCacheMode(QMovie.CacheAll)
+        self._movie.setCacheMode(QMovie.CacheMode.CacheAll)
         self._widgets = weakref.WeakSet()
         self._movie.frameChanged.connect(self._on_frame_changed)
         self._movie.start()
@@ -164,7 +166,7 @@ class _GifPlayer(QObject):
         return self._movie.currentPixmap()
 
     def start(self):
-        if self._movie.state() != QMovie.Running:
+        if self._movie.state() != QMovie.MovieState.Running:
             self._movie.start()
 
     def stop(self):
@@ -184,9 +186,9 @@ class _GifIconEngine(QIconEngine):
 
     def paint(self, painter, rect, mode, state):
         self._player.register(painter.device())
-        if mode == QIcon.Disabled:
+        if mode == QIcon.Mode.Disabled:
             painter.setOpacity(0.5)
-        elif mode == QIcon.Selected:
+        elif mode == QIcon.Mode.Selected:
             painter.setOpacity(0.7)
         _draw_scaled_pixmap(painter, rect, self._player.current_pixmap())
 
@@ -194,7 +196,11 @@ class _GifIconEngine(QIconEngine):
         pm = self._player.current_pixmap()
         if pm.isNull():
             return QPixmap()
-        return pm.scaled(QSize(size.width(), size.height()), Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        return pm.scaled(
+            QSize(size.width(), size.height()),
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        )
 
     def clone(self):
         return _GifIconEngine(self._player)

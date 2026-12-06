@@ -1,4 +1,5 @@
 from concurrent.futures import CancelledError
+from typing import Any, cast
 
 from ok import Icon, TaskDisabledException
 from ok.core.events import communicate
@@ -85,11 +86,11 @@ class RouteTab(CustomTab):
         self.route_type.activated.connect(self._change_type)
         details.addWidget(self.route_type)
         self.origin = Label("", "secondary", word_wrap=True)
-        self.origin.setTextFormat(Qt.PlainText)
+        self.origin.setTextFormat(Qt.TextFormat.PlainText)
         details.addWidget(self.origin, 1)
         self.addLayout(details)
         self.config_error = Label("", "secondary", word_wrap=True)
-        self.config_error.setTextFormat(Qt.PlainText)
+        self.config_error.setTextFormat(Qt.TextFormat.PlainText)
         self.config_error.hide()
         self.add_widget(self.config_error)
         self.add_widget(Label(self.tr("站在起始传送点或上一点，点击「录制下一段」。保存时的角色坐标就是新终点。"),
@@ -102,7 +103,7 @@ class RouteTab(CustomTab):
         self.append = Button(self.tr("录制下一段"))
         self.redo = Button(self.tr("重录所选段"))
         self.preview = Button(self.tr("回放所选段"))
-        self.append.clicked.connect(lambda: self._record(len(self.route.points)))
+        self.append.clicked.connect(lambda: self.route is not None and self._record(len(self.route.points)))
         self.redo.clicked.connect(lambda: self._record(self.segments.currentRow()))
         self.preview.clicked.connect(self._preview)
         for button in (self.append, self.redo, self.preview):
@@ -127,7 +128,7 @@ class RouteTab(CustomTab):
         controls.addStretch()
         self.addLayout(controls)
         self.message = Label("", "secondary", word_wrap=True)
-        self.message.setTextFormat(Qt.PlainText)
+        self.message.setTextFormat(Qt.TextFormat.PlainText)
         self.add_widget(self.message)
         self.vBoxLayout.addStretch()
         self._buttons()
@@ -137,7 +138,10 @@ class RouteTab(CustomTab):
         return self.get_task(RunRouteTask) if self.executor else None
 
     def _busy(self, task):
-        return task is not None and (task.enabled or self.executor.current_task is task or start_pending(task))
+        executor = self.executor
+        return task is not None and (
+            task.enabled or (executor is not None and executor.current_task is task) or start_pending(task)
+        )
 
     def _running_selection(self, task):
         if not self.route or not self._busy(task):
@@ -167,18 +171,18 @@ class RouteTab(CustomTab):
 
     def showEvent(self, event):
         super().showEvent(event)
-        communicate.task.connect(self._buttons)
+        cast(Any, communicate).task.connect(self._buttons)
         if self.job is None:
             self._refresh()
 
     def hideEvent(self, event):
-        communicate.task.disconnect(self._buttons)
+        cast(Any, communicate).task.disconnect(self._buttons)
         super().hideEvent(event)
 
     def changeEvent(self, event):
         super().changeEvent(event)
         # Returning from an external editor should pick up new types and syntax fixes.
-        if (event.type() == QEvent.ActivationChange and self.isVisible() and self.isActiveWindow()
+        if (event.type() == QEvent.Type.ActivationChange and self.isVisible() and self.isActiveWindow()
                 and self.route and self.phase == "idle"):
             self._show_types()
             self._buttons()
@@ -275,18 +279,21 @@ class RouteTab(CustomTab):
     def _share(self):
         from src.gui.workshop_tab import share_work
 
+        if self.route is None:
+            return
         share_work(self, self.route.directory, "route")
 
     def _run_route(self):
         task = self.route_task
-        if not task or not self.route or not self.route.points or self.job is not None:
+        executor = self.executor
+        if not task or not executor or not self.route or not self.route.points or self.job is not None:
             return
         key = self.route.directory.name
         # The scheduler finishes any in-progress trigger check before starting the route.
         if self._running_selection(task):
             stop_task(task)
-        elif (self._busy(task) or self.executor.current_job or self.executor.exclusive_owner
-              or self.executor.current_task in self.executor.onetime_tasks):
+        elif (self._busy(task) or executor.current_job or executor.exclusive_owner
+              or executor.current_task in executor.onetime_tasks):
             self.message.setText(self.tr("请先停止正在运行的任务。"))
         elif self.route.type_id in self.type_labels:
             self.message.clear()
@@ -299,9 +306,9 @@ class RouteTab(CustomTab):
                     return
                 if not task.single_route_key or (not task.enabled and not start_pending(task)):
                     task.single_route_key = None
-                    communicate.task.disconnect(clear_request)
+                    cast(Any, communicate).task.disconnect(clear_request)
 
-            communicate.task.connect(clear_request)
+            cast(Any, communicate).task.connect(clear_request)
             try:
                 start_task(task, self)
             finally:
@@ -348,17 +355,18 @@ class RouteTab(CustomTab):
 
     def _return_to_editor(self):
         window = self.window()
-        if self.isVisible() and hasattr(window, "bring_to_front") and self.executor:
-            game = self.executor.device_manager.hwnd_window
+        bring_to_front = getattr(window, "bring_to_front", None)
+        if self.isVisible() and callable(bring_to_front) and self.executor:
+            game = getattr(self.executor.device_manager, "hwnd_window", None)
             if game and game.is_foreground():
-                window.bring_to_front()
+                bring_to_front()
                 if game.is_foreground() and not active_and_send_mouse_delta(int(window.winId()), only_activate=True):
                     QApplication.alert(window)
 
     def _launch(self, action, text):
         if self.job is not None:
             return
-        if self.executor is None or self.executor.device_manager.capture_method is None:
+        if self.executor is None or getattr(self.executor.device_manager, "capture_method", None) is None:
             self.message.setText(self.tr("请先连接游戏窗口，再截图。"))
             return
         task = self.route_task
@@ -440,7 +448,8 @@ class RouteTab(CustomTab):
                      self.tr("正在确认起点并回放…"))
 
     def _save_recording(self):
-        self.control.save.set()
+        if self.control is not None:
+            self.control.save.set()
         self.save.hide()
 
     def _cancel(self):

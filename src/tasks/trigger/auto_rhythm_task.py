@@ -4,10 +4,22 @@ import logging
 import threading
 import time
 from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from src.image.rhythm_detector import JUDGE_X, RhythmDetector, RhythmNote
+
+if TYPE_CHECKING:
+    from src.core.base_game_task import BaseGameTask
+
+    class _MinigameBase(BaseGameTask):
+        _key_lock: threading.RLock
+        _stalled_frame: Any
+
+        def _can_input(self, hwnd: Any) -> bool: ...
+else:
+    _MinigameBase = object
 
 logger = logging.getLogger(f"ok.{__name__}")
 MIN_HIT_INTERVAL = 0.06  # 游戏会把 40ms 内的 A/D 单键输入合成为紫色双键。
@@ -284,7 +296,7 @@ class RhythmPlayer:
         return self.held, hit
 
 
-class RhythmGameplayMixin:
+class RhythmGameplayMixin(_MinigameBase):
     def _init_rhythm(self):
         self.default_config.update({"输入延迟 (ms)": 50})
         self._rhythm_detector = RhythmDetector()

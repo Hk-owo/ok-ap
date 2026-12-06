@@ -14,7 +14,9 @@ FIXTURES = Path(__file__).parent / "fixtures" / "combat"
 
 def hud_frames(name, count, x, y):
     # 实机裁图按时间顺序纵向排列，保留测试所需的 HUD，不包含玩家信息。
-    samples = np.vsplit(cv2.imread(str(FIXTURES / name)), count)
+    image = cv2.imread(str(FIXTURES / name))
+    assert image is not None
+    samples = np.vsplit(image, count)
     for sample in samples:
         frame = np.zeros((1080, 1920, 3), np.uint8)
         h, w = sample.shape[:2]
@@ -48,6 +50,7 @@ class TestCombatHud(unittest.TestCase):
     def test_marks_from_all_nine_game_help_pages(self):
         # 帮助插画按实机 V 的位置和比例对齐。暗印记页只有缩略图，可以核对球心颜色。
         colors = cv2.imread(str(FIXTURES / "mark_colors.png"))
+        assert colors is not None
         for element, patch in zip(ELEMENTS, np.vsplit(colors, 9), strict=True):
             with self.subTest(element=element):
                 hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
@@ -59,6 +62,7 @@ class TestCombatHud(unittest.TestCase):
 
     def test_two_five_stacks_after_a_small_orb(self):
         sheet = cv2.imread(str(FIXTURES / "element_marks.png"))
+        assert sheet is not None
         rows = np.vsplit(sheet, sheet.shape[0] // 48)
         frame = np.zeros((1080, 1920, 3), np.uint8)
         # 用实机裁图拼出火小球、水 V、光 V；两个 V 的字形分别属于左侧的大球。
@@ -104,6 +108,7 @@ class TestCombatHud(unittest.TestCase):
                     # WGC 的 BGRA 与 BitBlt 的 BGR 使用同一套判据。
                     reading = read_xiaoyu_fan(cv2.cvtColor(cv2.resize(frame, size), cv2.COLOR_BGR2BGRA))
                     self.assertIsNotNone(reading)
+                    assert reading is not None
                     self.assertEqual(reading.bonded, index >= 2)
                     if index == 3:
                         self.assertLess(reading.angle, 30)

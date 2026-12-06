@@ -36,6 +36,8 @@ class BaseScheduler(ABC):
 
     def execute(self):
         # Validate before moving. Editor operations skip this so broken segments can be repaired.
+        if self.route is None:
+            raise RouteNavigationError(self.task.tr("请先录制至少一个途径点。"))
         self._segments = tuple(self.route.segment(i) for i in range(len(self.route.points)))
         if not self._segments:
             raise RouteNavigationError(self.task.tr("请先录制至少一个途径点。"))
@@ -46,6 +48,8 @@ class BaseScheduler(ABC):
         """Choose every move, action and stopping condition for this run."""
 
     def go_to_start(self):
+        if self.route is None:
+            raise RouteNavigationError(self.task.tr("请先录制至少一个途径点。"))
         try:
             self.task.teleport_to(self.route.area_id, self.route.waypoint_id)
         except MapLocalizationError as exc:

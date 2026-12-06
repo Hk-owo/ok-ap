@@ -1,5 +1,6 @@
 import time
 import unittest
+from typing import Any, cast
 from unittest.mock import MagicMock
 
 from ok import WaitFailedException
@@ -13,7 +14,7 @@ class MockTask(UIMixin):
     """Mock task for testing UI mixin."""
 
     def __init__(self):
-        self.executor = MagicMock()
+        cast(Any, self).executor = MagicMock()
         self.executor.exit_event = MagicMock()
         self.executor.exit_event.is_set.return_value = False
         self.disabled = False
@@ -34,16 +35,16 @@ class MockTask(UIMixin):
     def is_loading_screen(self, frame=None):
         return "loading" in (self.current_features if frame is None else frame)
 
-    def sleep(self, seconds):
+    def sleep(self, timeout):
         pass
 
-    def find_one(self, feature):
-        if feature in self.current_features:
+    def find_one(self, feature_name=None, *args, **kwargs):
+        if feature_name in self.current_features:
             return {"box": [10, 10, 50, 50]}
         return None
 
-    def click(self, button):
-        self.clicks.append(button)
+    def click(self, x=-1, *args, **kwargs):
+        self.clicks.append(x)
 
     loop = BaseGameTask.loop
 
@@ -259,11 +260,11 @@ class TestUIMixin(unittest.TestCase):
 
         self.task.current_features = {"feat_a"}
 
-        def mock_click(button):
-            self.task.clicks.append(button)
-            if button == "click_btn_b":
+        def mock_click(x=-1, *args, **kwargs):
+            self.task.clicks.append(x)
+            if x == "click_btn_b":
                 self.task.current_features = {"feat_b"}
-            elif button == "click_btn_dest":
+            elif x == "click_btn_dest":
                 self.task.current_features = {"feat_dest"}
 
         self.task.click = mock_click
@@ -375,8 +376,8 @@ class TestUIMixin(unittest.TestCase):
         Page.build()
         self.task.current_features = {"feat_start"}
 
-        def mock_click(button):
-            self.task.clicks.append(button)
+        def mock_click(x=-1, *args, **kwargs):
+            self.task.clicks.append(x)
             self.task.current_features = {"feat_dest"}
 
         self.task.click = mock_click

@@ -26,6 +26,7 @@ class TestModuleNaming(unittest.TestCase):
 
     @unittest.skipUnless(GIT, "Git is required to check tracked file casing")
     def test_git_tracked_src_files_have_no_uppercase_names(self):
+        assert GIT is not None
         result = subprocess.run(
             [GIT, "ls-files", "src"],
             cwd=ROOT,

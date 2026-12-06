@@ -1,7 +1,8 @@
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager, suppress
+from typing import Any
 
 from ok import BaseTask, CannotFindException, TaskDisabledException, TriggerTask, WaitFailedException
 
@@ -48,6 +49,8 @@ class BaseGameTask(RuntimeMixin, UIMixin, MapMixin, FrameworkOverrideMixin, Base
     """
 
     previous_trigger_config: str | None = None
+    config: dict[str, Any]
+    config_type: dict[str, Any]
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -82,13 +85,15 @@ class BaseGameTask(RuntimeMixin, UIMixin, MapMixin, FrameworkOverrideMixin, Base
         current_executor_pause = 0.0
 
         with self._active_time_lock:
-            if executor_pause_start != self._seen_executor_pause_start:
+            if executor_pause_start is not None and executor_pause_start != self._seen_executor_pause_start:
                 pause_duration = max(0.0, time.time() - executor_pause_start)
                 if executor.paused:
                     current_executor_pause = pause_duration
                 else:
                     self._active_time_paused_total += pause_duration
                     self._seen_executor_pause_start = executor_pause_start
+            elif executor_pause_start is None:
+                self._seen_executor_pause_start = None
 
             current_task_pause = 0.0
             if self._task_pause_started_at is not None:
@@ -109,7 +114,7 @@ class BaseGameTask(RuntimeMixin, UIMixin, MapMixin, FrameworkOverrideMixin, Base
             super().sleep(min(remaining, 0.1))
 
     @contextmanager
-    def use_sleep_check(self, check: Callable[[], None], interval: float) -> Iterator[None]:
+    def use_sleep_check(self, check: Callable[[], None], interval: float) -> Generator[None, None, None]:
         """在一段任务流程内接入框架的睡眠检查，退出时恢复宿主原有检查。"""
         if interval < 0:
             yield

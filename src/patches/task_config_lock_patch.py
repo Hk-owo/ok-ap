@@ -1,4 +1,5 @@
 from functools import wraps
+from typing import Any, cast
 
 _PATCH_INSTALLED = False
 
@@ -33,5 +34,5 @@ def install_task_config_lock_patch():
             self.form.setEnabled(not locked)
         self.reset_button.setEnabled(not locked)
 
-    TaskDetail.refresh = refresh
+    cast(Any, TaskDetail).refresh = refresh
     _PATCH_INSTALLED = True

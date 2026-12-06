@@ -2,9 +2,11 @@ import gettext
 import logging
 import unittest
 from pathlib import Path
+from typing import Any, cast
 from unittest.mock import Mock, patch
 
 import cv2
+import numpy as np
 from ok import Box
 from ok.feature.Box import find_boxes_by_name
 from ok.feature.FeatureSet import FeatureSet
@@ -35,13 +37,19 @@ SCREEN_PAIRS = {
 }
 
 
+def _imread(path: Path) -> np.ndarray:
+    frame = cv2.imread(str(path))
+    assert frame is not None, f"无法读取测试样本: {path}"
+    return frame
+
+
 class TestCommissionButtons(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.templates = FeatureSet(debug=False, coco_json=None, **config["template_matching"])
-        cls.auto_off = cv2.imread(str(SCREENSHOTS / "screenshot_20260924_233956.png"))
-        cls.battle = cv2.imread(str(SCREENSHOTS / "screenshot_20260924_235313.png"))
-        cls.listing = cv2.imread(str(SCREENSHOTS / "screenshot_20260923_223434.png"))
+        cls.templates = FeatureSet(debug=False, coco_json=cast(Any, None), **config["template_matching"])
+        cls.auto_off = _imread(SCREENSHOTS / "screenshot_20260924_233956.png")
+        cls.battle = _imread(SCREENSHOTS / "screenshot_20260924_235313.png")
+        cls.listing = _imread(SCREENSHOTS / "screenshot_20260923_223434.png")
 
     def replay(self, start, result, size=(1920, 1080)):
         executor = Mock(feature_set=self.templates, pause_start=None)
@@ -69,7 +77,7 @@ class TestCommissionButtons(unittest.TestCase):
 
     def test_clicks_start_and_return_in_each_locale(self):
         for locale, pair in SCREEN_PAIRS.items():
-            start, result = (cv2.imread(str(path)) for path in pair)
+            start, result = (_imread(path) for path in pair)
             for width, height in ((1920, 1080), (2560, 1440)):
                 with self.subTest(locale=locale, size=(width, height)):
                     clicks = self.replay(start, result, (width, height))
@@ -81,7 +89,7 @@ class TestCommissionButtons(unittest.TestCase):
                         self.assertTrue(left <= x * 1920 / width <= right and top <= y * 1080 / height <= bottom)
 
     def test_team_list_and_retry_do_not_trigger_clicks(self):
-        start, result = (cv2.imread(str(path)) for path in SCREEN_PAIRS["JP"])
+        start, result = (_imread(path) for path in SCREEN_PAIRS["JP"])
         # 抹掉目标按钮文字，保留按钮底色及相邻的「チームリスト」和「再挑戦」。
         start[930:958, 1500:1650] = start[944, 1490]
         result[930:958, 1240:1325] = result[944, 1230]
@@ -112,7 +120,7 @@ class TestCommissionCombat(unittest.TestCase):
         task.ui_ensure = Mock()
         task.sleep = Mock()
         task.ui_page_appear = lambda page: task.frame == "board"
-        task.find_button = lambda box, *, frame, thresholds: "return" if frame == "result" else None
+        cast(Any, task).find_button = lambda box, *, frame, thresholds: "return" if frame == "result" else None
         states = {
             "entry": initially_on, "before": initially_on, "investigate": False,
             "wave1": False, "gap": False, "wave2": False, "chest": False,
@@ -127,13 +135,13 @@ class TestCommissionCombat(unittest.TestCase):
                 yield frame
             self.fail("The commission did not return to the board")
 
-        task.loop = advance
+        cast(Any, task).loop = advance
         task._game_auto_combat_enabled = lambda frame: states.get(frame)
         labels = {"investigate": "前往调查 0/1", "gap": "击败敌人波次 1/2", "chest": "宝箱を開けて、クエスト報酬を受け取る"}
-        task.ocr = lambda box, frame: [Box(0, 0, 1, 1, name=labels.get(frame, ""))]
+        cast(Any, task).ocr = lambda box, frame: [Box(0, 0, 1, 1, name=labels.get(frame, ""))]
         events = []
-        task.send_key = lambda key, **kwargs: events.append((task.frame, key))
-        task.click = lambda button: events.append((task.frame, button))
+        cast(Any, task).send_key = lambda key, **kwargs: events.append((task.frame, key))
+        cast(Any, task).click = lambda button: events.append((task.frame, button))
 
         def combat_once(*, raise_if_not_found):
             self.assertIs(states.get(task.frame), False)
@@ -180,11 +188,11 @@ class TestCommissionOcr(unittest.TestCase):
         # 实机 46/300，默认选中 3 倍。保留原位置的体力、倍数、消耗和两个结算按钮。
         task = self.make_task(*size)
         default, options, selected = (
-            cv2.resize(cv2.imread(str(FIXTURES / f"zh_chest_{state}.png")), size)
+            cv2.resize(_imread(FIXTURES / f"zh_chest_{state}.png"), size)
             for state in ("default", "options", "selected")
         )
-        result = cv2.resize(cv2.imread(str(SCREEN_PAIRS["JP"][1])), size)
-        board = cv2.resize(cv2.imread(str(FIXTURES / "ja_material_labels.png")), size)
+        result = cv2.resize(_imread(SCREEN_PAIRS["JP"][1]), size)
+        board = cv2.resize(_imread(FIXTURES / "ja_material_labels.png"), size)
         self.assertEqual(task._read_power(default, CHEST_POWER_BOX), 46)
 
         def frames():
@@ -203,10 +211,10 @@ class TestCommissionOcr(unittest.TestCase):
 
     def test_chest_selects_two_when_ocr_reads_slash_as_one(self):
         task = self.make_task()
-        frame = cv2.imread(str(FIXTURES / "zh_chest_options.png"))
+        frame = _imread(FIXTURES / "zh_chest_options.png")
         # Issue #111 的原图体力为 69/300，1080p 下 OCR 读成 691300。
         power_region = task.box_of_screen(*CHEST_POWER_BOX).crop_frame(frame)
-        power_region[:] = cv2.imread(str(FIXTURES / "zh_power_69.png"))
+        power_region[:] = _imread(FIXTURES / "zh_power_69.png")
         self.assertEqual(task._read_power(frame, CHEST_POWER_BOX), 69)
         action = task._chest_action(frame, Mock(), COMMISSION_COSTS["daily_material"])
         self.assertIsNotNone(action)
@@ -232,7 +240,7 @@ class TestCommissionOcr(unittest.TestCase):
 
     def test_chest_selects_highest_affordable_option_for_each_cost(self):
         task = self.make_task()
-        frame = cv2.imread(str(FIXTURES / "zh_chest_options.png"))
+        frame = _imread(FIXTURES / "zh_chest_options.png")
         claim = task.find_button(task.box_of_screen(*CHEST_CLAIM_BOX), frame=frame, thresholds=CHEST_CLAIM_BUTTON)
         self.assertIsNotNone(claim)
         task.ocr = Mock(return_value=task.ocr(box=task.box_of_screen(*CHEST_REWARD_BOX), frame=frame))
@@ -249,7 +257,7 @@ class TestCommissionOcr(unittest.TestCase):
 
     def test_claim_requires_readable_power_and_matching_displayed_cost(self):
         task = self.make_task()
-        frame = cv2.imread(str(FIXTURES / "zh_chest_selected.png"))
+        frame = _imread(FIXTURES / "zh_chest_selected.png")
         claim = task.find_button(task.box_of_screen(*CHEST_CLAIM_BOX), frame=frame, thresholds=CHEST_CLAIM_BUTTON)
         self.assertIsNotNone(claim)
         # 46 点体力两种关卡都应选 1 倍，但画面显示消耗 30，不能按武备的 40 结算。
@@ -277,7 +285,7 @@ class TestCommissionOcr(unittest.TestCase):
             (FIXTURES / "ja_material_labels.png", "银光闪闪"),
         )
         for path, selected in samples:
-            frame = cv2.imread(str(path))
+            frame = _imread(path)
             height, width = frame.shape[:2]
             task = self.make_task(width, height)
             task.executor.frame = frame

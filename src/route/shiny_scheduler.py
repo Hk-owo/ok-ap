@@ -108,7 +108,7 @@ class ShinyScheduler(DefaultScheduler):
         for sidestep in ("a", "d", None):
             entered = self.combat.combat_once(raise_if_not_found=False)
             engaged = engaged or bool(entered)
-            if not entered or self.combat.last_result.reason != ShinyRouteCombat.REPOSITION_REASON:
+            if not entered or self.combat.last_result is None or self.combat.last_result.reason != ShinyRouteCombat.REPOSITION_REASON:
                 return engaged
             if not has_kibo_target_lock(self.task.next_frame()):
                 return engaged

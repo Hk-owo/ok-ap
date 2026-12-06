@@ -39,7 +39,7 @@ def read_xiaoyu_fan(frame) -> FanReading | None:
         return None
     region = hud_crop(frame, 925, 420, 1535, 940)
     hsv = cv2.cvtColor(region, cv2.COLOR_BGR2HSV)
-    white = cv2.inRange(hsv, (0, 0, 195), (180, 45, 255))
+    white = cv2.inRange(hsv, np.array((0, 0, 195), dtype=np.uint8), np.array((180, 45, 255), dtype=np.uint8))
     _, _, stats, centers = cv2.connectedComponentsWithStats(white)
     x, y, w, h, area = stats[1:].T
     candidates = ((w >= 3) & (w <= 15) & (h >= 8) & (h <= 16)

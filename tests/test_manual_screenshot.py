@@ -26,7 +26,8 @@ class TestManualScreenshot(unittest.TestCase):
         self.pixels = np.full((32, 32, 3), 40, np.uint8)
         self.window = HwndWindow.__new__(HwndWindow)
         self.window.hwnd = self.window.top_hwnd = 73
-        self.window.do_update_window_size = Mock()
+        self.update_window_size = Mock()
+        self.window.do_update_window_size = self.update_window_size
         self.method = Mock()
         self.method.get_frame.side_effect = self.read_frame
         self.device = SimpleNamespace(capture_method=self.method, hwnd_window=self.window, config={})
@@ -59,14 +60,14 @@ class TestManualScreenshot(unittest.TestCase):
         for _ in range(2):
             self.assertIs(game_window.capture_manual_frame(self.device), self.pixels)
         self.assertEqual(self.events, ["restore", "foreground", "capture", "capture"])
-        self.window.do_update_window_size.assert_called_once()
+        self.update_window_size.assert_called_once()
 
     def test_minimized_window_without_cached_handle_recovers_before_read(self):
         self.window.hwnd = self.window.top_hwnd = 0
         self.window.exe_names, self.window.hwnd_class = ["game.exe"], "UnityWndClass"
         self.device.config["selected_hwnd"] = 73
         self.fallback.side_effect = lambda *a, **kw: self.restore(73, 9)
-        self.window.do_update_window_size.side_effect = lambda: setattr(self.window, "hwnd", 73)
+        self.update_window_size.side_effect = lambda: setattr(self.window, "hwnd", 73)
         with (patch.object(self.window, "bring_to_front", return_value=False),
               patch.object(game_window, "find_game_hwnd", return_value=73) as find,
               patch.object(game_window.time, "sleep", side_effect=lambda _: self.set_foreground(73))):

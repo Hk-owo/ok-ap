@@ -5,6 +5,7 @@ import time
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from threading import Event
+from typing import Any, cast
 
 from ok import TaskDisabledException, og
 from ok.core.events import communicate
@@ -74,15 +75,15 @@ class BaseRouteTask(RouteNavigationMixin, BaseGameTask):
             self.scheduler.before_input()
         return super().send_key(*args, **kwargs)
 
-    def sleep(self, seconds):
+    def sleep(self, timeout):
         if not self.scheduler or self.scheduler.inspection_interval is None:
-            return super().sleep(seconds)
-        for _ in self.loop(time_out=seconds, yield_frame=False, raise_if_time_out=False):
+            return super().sleep(timeout)
+        for _ in self.loop(time_out=timeout, yield_frame=False, raise_if_time_out=False):
             if self._control:
                 self._control.check()
             if time.monotonic() >= self._next_inspection:
                 self.next_frame()
-            super().sleep(min(seconds, 0.06))
+            super().sleep(min(timeout, 0.06))
         return True
 
     def next_frame(self):
@@ -132,9 +133,11 @@ class BaseRouteTask(RouteNavigationMixin, BaseGameTask):
     def _watch_frames(self, instance, control):
         # Foreground BitBlt captures the desktop, including our own OCR annotations.
         # A stale map-title box can otherwise be read as a second map and send Esc on the HUD.
-        overlay = getattr(og.app, "overlay_window", None)
-        hide_boxes = (overlay is not None and isinstance(self.executor.method, ForegroundBitBltCaptureMethod)
-                      and og.app.ok_config.get("use_overlay", False))
+        app = og.app
+        overlay = getattr(app, "overlay_window", None)
+        hide_boxes = (app is not None and overlay is not None
+                      and isinstance(self.executor.method, ForegroundBitBltCaptureMethod)
+                      and app.ok_config.get("use_overlay", False))
         self._control = control
         self.scheduler = instance
         self._next_inspection = 0.0
@@ -149,8 +152,8 @@ class BaseRouteTask(RouteNavigationMixin, BaseGameTask):
         finally:
             self.scheduler = None
             self._control = None
-            if hide_boxes and getattr(og.app, "overlay_window", None) is overlay:
-                overlay.set_boxes_enabled(og.app.ok_config.get("use_overlay", False))
+            if hide_boxes and app is not None and getattr(app, "overlay_window", None) is overlay:
+                overlay.set_boxes_enabled(app.ok_config.get("use_overlay", False))
 
     def create_route(self, name, type_id, store=route_store, *, control=None):
         with self.watching(type_id, control=control):
@@ -163,22 +166,22 @@ class BaseRouteTask(RouteNavigationMixin, BaseGameTask):
         frame = self._manual_frame()
         # The atlas also lists fast-travel destinations at bosses and other landmarks.
         # Use the arrival position of every local teleport, independent of its map icon.
-        nodes = [(area, point) for area in map_catalog().values() for point in area.waypoints
+        nodes = [(area, point, point.spawn_xz) for area in map_catalog().values() for point in area.waypoints
                  if point.spawn_xz is not None and point.target_scene_id == area.scene_id]
         # The player is standing at a known teleport. Verify the local terrain on two
         # fresh frames before falling back to the regional map.
         candidates = []
-        for area, point in nodes:
+        for area, point, spawn_xz in nodes:
             if self._control:
                 self._control.check()
-            locator = MinimapLocator(area, point.spawn_xz)
+            locator = MinimapLocator(area, spawn_xz)
             here = locator.locate(frame, radius=32)
-            if here and math.dist(here, point.spawn_xz) <= POINT_RADIUS:
-                candidates.append((locator, point))
+            if here and math.dist(here, spawn_xz) <= POINT_RADIUS:
+                candidates.append((locator, point, spawn_xz))
         if candidates:
             confirmation = self._manual_frame()
-            matches = [(locator.area, point, here) for locator, point in candidates
-                       if (here := locator.locate(confirmation)) and math.dist(here, point.spawn_xz) <= POINT_RADIUS]
+            matches = [(locator.area, point, here) for locator, point, spawn_xz in candidates
+                       if (here := locator.locate(confirmation)) and math.dist(here, spawn_xz) <= POINT_RADIUS]
             if len(matches) == 1:
                 return matches[0]
 
@@ -186,8 +189,8 @@ class BaseRouteTask(RouteNavigationMixin, BaseGameTask):
             position = self.get_player_position()
         except MapUnavailableError as exc:
             raise RouteNavigationError(self.tr("无法读取当前位置。请返回游戏主界面，站到起始传送点旁后重试。")) from exc
-        nearby = [(area, point) for area, point in nodes if area.id == position.area_id
-                  and math.dist((position.x, position.z), point.spawn_xz) <= POINT_RADIUS]
+        nearby = [(area, point) for area, point, spawn_xz in nodes if area.id == position.area_id
+                  and math.dist((position.x, position.z), spawn_xz) <= POINT_RADIUS]
         if len(nearby) != 1:
             raise RouteNavigationError(self.tr("请站到一个已解锁的传送点旁，再新建路线。"))
         area, point = nearby[0]
@@ -209,7 +212,7 @@ class BaseRouteTask(RouteNavigationMixin, BaseGameTask):
         with self.watching(route.type_id, route, scheduler=scheduler) as instance:
             self.running_route_key = route.directory.name
             try:
-                communicate.task.emit(self)
+                cast(Any, communicate).task.emit(self)
                 instance.execute()
             finally:
                 self.running_route_key = None

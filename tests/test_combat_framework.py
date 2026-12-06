@@ -8,6 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from textwrap import dedent
 from types import SimpleNamespace
+from typing import Any, cast
 from unittest.mock import Mock, call, patch
 
 from ok import TaskDisabledException, TriggerTask, WaitFailedException
@@ -52,6 +53,7 @@ class GameTask(BaseGameTask):
         self.hud = (True, 0, 3)
         self.battle_visible = True
         self.sent_keys = []
+        self.events: list[Any] = []
 
     def active_time(self):
         return self.now
@@ -65,10 +67,10 @@ class GameTask(BaseGameTask):
             self.scene.reset()
         return self.frame
 
-    def sleep(self, seconds):
-        self.now += seconds
+    def sleep(self, timeout):
+        self.now += timeout
 
-    def send_key(self, key, down_time=0.02):
+    def send_key(self, key, down_time=0.02, interval=-1, after_sleep=0):
         self.sent_keys.append(key)
         if key in ("1", "2", "3"):
             self.hud = (True, int(key) - 1, self.hud[2])
@@ -122,7 +124,7 @@ class TestCombatState(unittest.TestCase):
 
     def test_burst_recovery_waits_for_enemy_hud_after_the_full_party_returns(self):
         task = GameTask()
-        task.detect_in_combat = None
+        cast(Any, task).detect_in_combat = None
         combat = make_combat(task)
         with patch("src.combat.combat.battle_visible", side_effect=lambda frame: task.battle_visible):
             self.assertTrue(combat.in_combat())
@@ -154,7 +156,7 @@ class TestCombatState(unittest.TestCase):
 
     def test_flickering_party_without_any_enemy_signal_still_times_out(self):
         task = GameTask()
-        task.detect_in_combat = None
+        cast(Any, task).detect_in_combat = None
         combat = make_combat(task)
         with patch("src.combat.combat.battle_visible", side_effect=lambda frame: task.battle_visible):
             self.assertTrue(combat.in_combat())
@@ -196,6 +198,7 @@ class TestCombatState(unittest.TestCase):
     def test_shield_prompt_preempts_a_character_mid_action_and_retries(self):
         class Attacker(BaseChar):
             def do_perform(self):
+                assert isinstance(self.task, GameTask)
                 for _ in self.action_frames(3):
                     if "e" not in self.task.sent_keys:
                         self.task.send_key("e")
@@ -243,6 +246,7 @@ class TestCombatState(unittest.TestCase):
         class SwitchingScheduler(EventDrivenScheduler):
             def step(self):
                 self.combat.switch_to(self.combat.chars[1], lambda char: char.task.send_key("q"))
+                assert isinstance(self.combat.task, GameTask)
                 self.combat.task.battle_visible = False
 
         combat = make_combat(meta=META | {"scheduler": SwitchingScheduler})
@@ -742,6 +746,7 @@ class TestCharFactory(unittest.TestCase):
     def test_create_by_stable_name_reuses_only_same_combat_and_slot(self):
         factory = CharFactory()
         spec = factory.get_spec("Starborn")
+        assert spec is not None
         self.assertIs(spec.cls, Starborn)
         self.assertEqual(spec.display_msgid, "星临者")
         combat = make_combat()
@@ -764,7 +769,7 @@ class TestCharFactory(unittest.TestCase):
         for name, cls in (("", Starborn), ((), Starborn), ("OtherName", Starborn),
                           ("Starborn", BaseChar), ("BaseChar", BaseChar)):
             with self.subTest(name=name, cls=cls), self.assertRaises(ValueError):
-                factory.register(name, cls)
+                factory.register(cast(Any, name), cls)
 
     def test_display_msgid_reads_own_class_display_name(self):
         factory = CharFactory()
@@ -861,6 +866,7 @@ class TestMetadataDictionary(unittest.TestCase):
         task.battle_visible = True
         with self.assertRaisesRegex(CombatTeamError, "meta.py"):
             combat.combat_once()
+        assert combat.last_result is not None
         self.assertEqual(combat.last_result.outcome, CombatOutcome.INTERRUPTED)
 
     def test_selected_plan_without_matching_axis_uses_event_scheduler(self):
@@ -910,7 +916,7 @@ class TestMetadataDictionary(unittest.TestCase):
         self.assertEqual(META, {"name": "默认战斗方案", "scheduler": EventDrivenScheduler, "chars": (None, None, None)})
         for invalid in ((), EventDrivenScheduler):
             with self.subTest(meta=invalid), self.assertRaisesRegex(TypeError, "dictionary"):
-                Combat(task, meta=invalid)
+                Combat(task, meta=cast(Any, invalid))
         for key in ("scheduler", "chars"):
             incomplete = META.copy()
             del incomplete[key]
@@ -1252,6 +1258,7 @@ class TestCombatScheduling(unittest.TestCase):
         class SkillScheduler(EventDrivenScheduler):
             def step(self):
                 combat = self.combat
+                assert isinstance(combat.task, GameTask)
                 observed.append(combat.state.current_index)
                 if len(observed) == 1:
                     combat.task.send_key("e")
@@ -1392,6 +1399,7 @@ class TestCombatScheduling(unittest.TestCase):
     def test_frame_driven_scheduler_propagates_death_without_a_switch_or_sleep(self):
         class DeathScheduler(EventDrivenScheduler):
             def step(self):
+                assert isinstance(self.combat.task, GameTask)
                 self.combat.task.battle_visible = False
 
         combat = make_combat(meta=META | {"scheduler": DeathScheduler})
@@ -1423,6 +1431,7 @@ class TestCombatScheduling(unittest.TestCase):
         class SleepScheduler(BaseScheduler):
             def run(self):
                 task = self.combat.task
+                assert isinstance(task, GameTask)
                 task.battle_visible = False
                 task.sleep(10)
                 raise AssertionError("scheduler continued after combat ended")

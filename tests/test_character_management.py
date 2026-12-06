@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from textwrap import dedent
 from types import SimpleNamespace
+from typing import Any, cast
 from unittest.mock import Mock, patch
 from uuid import UUID
 
@@ -13,6 +14,7 @@ import cv2
 import numpy as np
 from ok import og
 from ok.ui.qt.kit.buttons import Button
+from ok.ui.qt.kit.inputs import ComboBox
 from PySide6.QtCore import QEvent, QEventLoop, QTimer
 from PySide6.QtWidgets import QApplication, QLabel
 
@@ -55,6 +57,7 @@ class TestCharacterManagement(unittest.TestCase):
 
         old_frame = game_frame("20260918_224930")
         captured = self.manager.observe(old_frame, capture=True)
+        assert captured[0].template_id is not None
         self.manager.bind(captured[0].template_id, "Starborn")
         task = BaseGameTask(SimpleNamespace(frame=old_frame, scene=None), SimpleNamespace(tr=str))
         custom = Combat(task, META | {"chars": (None, None, SkillStarborn)}, team_manager=self.manager)
@@ -106,6 +109,7 @@ class TestCharacterManagement(unittest.TestCase):
         self.assertEqual([slot.confidence for slot in old_slots], [0.0] * 3)
         self.assertEqual(json.loads(self.store.index.read_bytes()), {slot.template_id: "BaseChar" for slot in old_slots})
         for slot, name in zip(old_slots, ("Starborn", "PortraitFixture", "PortraitFixture"), strict=True):
+            assert slot.template_id is not None
             self.manager.bind(slot.template_id, name)
             self.assertEqual(UUID(slot.template_id).version, 4)
             self.assertTrue((self.folder / f"{slot.template_id}.png").is_file())
@@ -113,7 +117,9 @@ class TestCharacterManagement(unittest.TestCase):
                          {slot.template_id: slot.char_name for slot in self.manager.current_team})
 
         manager = TeamManager(CharTemplateStore(self.folder))
-        fixture_cls = manager.factory.get_spec("PortraitFixture").cls
+        fixture_spec = manager.factory.get_spec("PortraitFixture")
+        assert fixture_spec is not None
+        fixture_cls = fixture_spec.cls
         manager.factory.register("PortraitFixture", fixture_cls, tag="test")
         task = BaseGameTask(SimpleNamespace(frame=self.frame, scene=None, debug=False), SimpleNamespace(tr=str))
         combat = Combat(task, META, team_manager=manager)
@@ -132,12 +138,13 @@ class TestCharacterManagement(unittest.TestCase):
         self.assertEqual(len(self.store.templates()), 3)
         # A correction on the JP appearance changes that new UUID only.
         new_slot = self.manager.observe(self.frame, capture=True)[1]
+        assert new_slot.template_id is not None and old_slots[0].template_id is not None
         self.assertNotEqual(new_slot.template_id, old_slots[0].template_id)
         self.assertEqual(new_slot.char_name, "Starborn")
         self.manager.bind(new_slot.template_id, "PortraitFixture")
         self.assertTrue(combat.load_chars())
         self.assertIsInstance(combat.chars[1], fixture_cls)
-        self.assertEqual(combat.chars[1].tag, "test")
+        self.assertEqual(getattr(combat.chars[1], "tag", None), "test")
         self.assertEqual(self.manager.observe(old_frame)[0].char_name, "Starborn")
         # An explicit base binding on this appearance wins over a less similar named portrait.
         self.manager.bind(new_slot.template_id, "BaseChar")
@@ -155,6 +162,7 @@ class TestCharacterManagement(unittest.TestCase):
 
     def test_unimplemented_legacy_binding_survives_recapture_and_can_be_rebound(self):
         key = self.manager.observe(self.frame, capture=True)[0].template_id
+        assert key is not None
         self.store.bind(key, "RetiredChar")
         index = self.store.index.read_bytes()
         image_file = self.folder / f"{key}.png"
@@ -191,23 +199,26 @@ class TestCharacterManagement(unittest.TestCase):
 
     def test_legacy_unknown_bindings_resolve_to_base_and_normalize_on_save(self):
         keys = [slot.template_id for slot in self.manager.observe(self.frame, capture=True)]
-        old_bindings = dict(zip(keys, (None, "unknown", "BaseChara"), strict=True))
+        assert all(k is not None for k in keys)
+        typed_keys = [k for k in keys if k is not None]
+        old_bindings = dict(zip(typed_keys, (None, "unknown", "BaseChara"), strict=True))
         self.store.index.write_text(json.dumps(old_bindings), encoding="utf-8")
         manager = TeamManager(CharTemplateStore(self.folder))
         self.assertEqual([(t.uuid, t.char_name) for t in manager.store.templates()],
-                         [(key, "BaseChar") for key in keys])
+                         [(key, "BaseChar") for key in typed_keys])
         team = manager.observe(self.frame, capture=True)
         self.assertEqual([(slot.template_id, slot.char_name, slot.confidence) for slot in team],
-                         [(key, "BaseChar", 0) for key in keys])
+                         [(key, "BaseChar", 0) for key in typed_keys])
         self.assertEqual(json.loads(self.store.index.read_bytes()), old_bindings)
-        manager.bind(keys[0], None)
-        self.assertEqual(json.loads(self.store.index.read_bytes()), dict.fromkeys(keys, "BaseChar"))
+        manager.bind(typed_keys[0], None)
+        self.assertEqual(json.loads(self.store.index.read_bytes()), dict.fromkeys(typed_keys, "BaseChar"))
 
     def test_recapture_missing_images_multiple_appearances_and_partial_party(self):
         slots = self.manager.observe(self.frame, capture=True)
         self.assertEqual([s.template_id for s in self.manager.observe(self.frame, capture=True)],
                          [s.template_id for s in slots])
         for slot in slots[:2]:
+            assert slot.template_id is not None
             self.manager.bind(slot.template_id, "Starborn")
         matched = self.manager.observe(self.frame)
         self.assertEqual([slot.char_name for slot in matched[:2]], ["Starborn", "Starborn"])
@@ -259,7 +270,7 @@ class TestCharacterManagement(unittest.TestCase):
             'from pathlib import Path\nPath(__file__).with_suffix(".ran").touch()\nraise ValueError("bad plan")',
             encoding="utf-8")
         tab = CombatTab(self.manager)
-        self.addCleanup(app.sendPostedEvents, tab, QEvent.DeferredDelete)
+        self.addCleanup(app.sendPostedEvents, tab, QEvent.Type.DeferredDelete)
         self.addCleanup(tab.deleteLater)
         self.addCleanup(tab.close)
         tab.show()
@@ -280,7 +291,10 @@ class TestCharacterManagement(unittest.TestCase):
         tab.show()
         self.assertFalse(tab.warning.isVisible())
         self.assertEqual(tab.selector.currentData(), custom.name)
-        card = tab.characters.itemAt(0).widget()
+        first_item = tab.characters.itemAt(0)
+        assert first_item is not None
+        card = first_item.widget()
+        assert card is not None
         self.assertEqual(sum(not label.pixmap().isNull() for label in card.findChildren(QLabel)), 2)
         (self.folder / f"{key}.png").write_bytes(b"broken")
         tab.refresh()
@@ -307,17 +321,18 @@ class TestCharacterManagement(unittest.TestCase):
             tab.resize(700, 460)
             tab.show()
             self.addCleanup(tab.close)
-            tab.executor = SimpleNamespace(device_manager=SimpleNamespace(capture_method=None))
+            device_manager: Any = SimpleNamespace(capture_method=None, hwnd_window=None)
+            cast(Any, tab).executor = SimpleNamespace(device_manager=device_manager)
             tab.capture_button.click()
             self.assertTrue(tab.message.isVisible())
             capture = Mock()
             capture.get_frame.return_value = self.frame
-            tab.executor.device_manager.capture_method = capture
+            device_manager.capture_method = capture
             foreground = self.enterContext(patch("src.core.game_window.win32gui.GetForegroundWindow", return_value=12))
             self.enterContext(patch("src.core.game_window.win32gui.IsIconic", return_value=False))
             window = Mock(hwnd=73, top_hwnd=73)
             window.bring_to_front.side_effect = lambda: setattr(foreground, "return_value", 73)
-            tab.executor.device_manager.hwnd_window = window
+            device_manager.hwnd_window = window
             loop = QEventLoop()
             tab.capture_events.finished.connect(loop.quit)
             tab.capture_button.click()
@@ -326,7 +341,7 @@ class TestCharacterManagement(unittest.TestCase):
             capture.get_frame.assert_called_once()
             window.bring_to_front.assert_called_once()
             self.assertEqual(tab.table.rowCount(), 3)
-            tab.executor.device_manager.hwnd_window = None
+            device_manager.hwnd_window = None
             tab.capture_button.click()
             QTimer.singleShot(5000, loop, loop.quit)
             loop.exec()
@@ -334,9 +349,12 @@ class TestCharacterManagement(unittest.TestCase):
             self.assertEqual(tab.table.rowCount(), 3)
             capture.get_frame.assert_called_once()
             card = tab.cards[0]
+            assert card.slot.template_id is not None
             self.store.bind(card.slot.template_id, "RetiredChar")
             tab.refresh_library()
-            self.assertEqual(tab.table.item(0, 1).text(), "RetiredChar")
+            cell = tab.table.item(0, 1)
+            assert cell is not None
+            self.assertEqual(cell.text(), "RetiredChar")
             self.assertEqual(card.name_label.text(), "デフォルト")
             card.edit_button.click()
             self.assertTrue(card.selector.isVisible())
@@ -353,6 +371,7 @@ class TestCharacterManagement(unittest.TestCase):
             self.assertEqual(card.name_label.text(), "星臨者")
             self.assertEqual(card.confidence_label.text(), "一致度 100%")
             self.assertEqual(self.store.templates()[0].char_name, "Starborn")
+            assert card.slot.portrait is not None
             self.store.add([(card.slot.portrait, None)] * 8)
             tab.refresh_library()
             app.processEvents()
@@ -361,7 +380,9 @@ class TestCharacterManagement(unittest.TestCase):
             edit, delete = tab.table.cellWidget(0, 3).findChildren(Button)
             self.assertEqual((edit.text(), delete.text()), (tab.tr("编辑"), tab.tr("删除")))
             self.assertLess(edit.geometry().right(), delete.geometry().left())
-            row_center = tab.table.visualItemRect(tab.table.item(0, 2)).center().y()
+            row_item = tab.table.item(0, 2)
+            assert row_item is not None
+            row_center = tab.table.visualItemRect(row_item).center().y()
             for button in (edit, delete):
                 self.assertGreaterEqual(button.width(), button.sizeHint().width())
                 center = button.mapTo(tab.table.viewport(), button.rect().center())
@@ -375,20 +396,25 @@ class TestCharacterManagement(unittest.TestCase):
             reopened = CharacterTab(manager)
             reopened.show()
             self.addCleanup(reopened.close)
-            self.assertEqual(reopened.table.item(0, 1).text(), "Starborn")
+            reopened_cell = reopened.table.item(0, 1)
+            assert reopened_cell is not None
+            self.assertEqual(reopened_cell.text(), "Starborn")
             key = self.store.templates()[0].uuid
             card = reopened.cards[0]
             card.edit_button.click()
             edit, _ = reopened.table.cellWidget(0, 3).findChildren(Button)
             edit.click()
             selector = reopened.table.cellWidget(0, 1)
+            assert isinstance(selector, ComboBox)
             self.assertEqual((edit.text(), selector.currentData()), ("Save", "Starborn"))
             selector.setCurrentIndex(selector.findData("BaseChar"))
             edit.click()
             self.assertIsNone(reopened.table.cellWidget(0, 1))
             self.assertTrue(card.selector.isHidden())
             self.assertEqual(card.name_label.text(), "Default")
-            self.assertEqual(reopened.table.item(0, 1).text(), "Default")
+            updated_cell = reopened.table.item(0, 1)
+            assert updated_cell is not None
+            self.assertEqual(updated_cell.text(), "Default")
             self.assertEqual(card.slot.confidence, 0)
             self.assertEqual(json.loads(self.store.index.read_bytes())[key], "BaseChar")
             _, delete = reopened.table.cellWidget(0, 3).findChildren(Button)
@@ -410,6 +436,7 @@ class TestCharacterManagement(unittest.TestCase):
             edit.click()
             app.processEvents()
             selector = tab.table.cellWidget(row, 1)
+            assert isinstance(selector, ComboBox)
             self.assertGreaterEqual(edit.width(), edit.sizeHint().width())
             self.assertGreaterEqual(selector.width(), selector.sizeHint().width())
             self.assertEqual(selector.currentData(), current)
@@ -418,8 +445,12 @@ class TestCharacterManagement(unittest.TestCase):
         self.assertEqual(json.loads(self.store.index.read_bytes()), {first: "RetiredChar", second: "Starborn"})
         first_edit, _ = tab.table.cellWidget(0, 3).findChildren(Button)
         first_edit.click()
-        self.assertEqual(tab.table.item(0, 1).text(), tab.display_name("Abby"))
-        self.assertEqual(tab.table.cellWidget(1, 1).currentData(), "BaseChar")
+        first_cell = tab.table.item(0, 1)
+        assert first_cell is not None
+        self.assertEqual(first_cell.text(), tab.display_name("Abby"))
+        second_selector = tab.table.cellWidget(1, 1)
+        assert isinstance(second_selector, ComboBox)
+        self.assertEqual(second_selector.currentData(), "BaseChar")
         second_edit, _ = tab.table.cellWidget(1, 3).findChildren(Button)
         second_edit.click()
         self.assertEqual(json.loads(self.store.index.read_bytes()), {first: "Abby", second: "BaseChar"})

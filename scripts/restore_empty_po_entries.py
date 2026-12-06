@@ -14,6 +14,7 @@ import argparse
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 try:
     import polib
@@ -25,8 +26,10 @@ I18N_DIR = ROOT / "i18n"
 LOCALES = ("zh_CN", "zh_TW", "en_US", "ja_JP", "ko_KR", "es_ES")
 
 
-def load_history(loc: str, ref: str) -> polib.POFile | None:
+def load_history(loc: str, ref: str) -> Any:
     """从 git 读取历史 ok.po 内容并解析。"""
+    if polib is None:
+        return None
     rel = f"i18n/{loc}/LC_MESSAGES/ok.po"
     proc = subprocess.run(
         ["git", "show", f"{ref}:{rel}"],
@@ -43,6 +46,8 @@ def load_history(loc: str, ref: str) -> polib.POFile | None:
 
 def restore_locale(loc: str, ref: str, quiet: bool = False) -> int:
     """恢复单个 locale 的空翻译，返回补回条数。"""
+    if polib is None:
+        return 0
     po_path = I18N_DIR / loc / "LC_MESSAGES" / "ok.po"
     if not po_path.exists():
         if not quiet:

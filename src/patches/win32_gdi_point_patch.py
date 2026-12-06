@@ -27,6 +27,7 @@ def install_win32_gdi_point_patch():
     try:
         import ctypes
         import ctypes.wintypes as wintypes
+        from typing import Any, cast
 
         from ok import Logger
         from ok.ui.overlay import win32_gdi
@@ -44,7 +45,7 @@ def install_win32_gdi_point_patch():
     }
     try:
         point_ptr = ctypes.POINTER(wintypes.POINT)
-        win32_gdi.POINT = wintypes.POINT
+        cast(Any, win32_gdi).POINT = wintypes.POINT
         user32.GetCursorPos.argtypes = [point_ptr]
         user32.UpdateLayeredWindow.argtypes = [
             ctypes.c_void_p,

@@ -10,6 +10,10 @@ from src.image.team_portraits import valid_frame
 BOSS_BAR_WIDTH = 610
 
 
+def _in_range(image: np.ndarray, lower: tuple[int, int, int], upper: tuple[int, int, int]) -> np.ndarray:
+    return cv2.inRange(image, np.array(lower, dtype=np.uint8), np.array(upper, dtype=np.uint8))
+
+
 def hud_crop(frame, left, top, right, bottom):
     height, width = frame.shape[:2]
     region = frame[round(top * height / 1080):round(bottom * height / 1080),
@@ -23,7 +27,7 @@ def hud_crop(frame, left, top, right, bottom):
 def _has_challenge_timer(frame):
     # MM:SS 的四个白色数字，同一基线，中央留出冒号。左侧文字随游戏语言变化。
     timer = hud_crop(frame, 835, 146, 1085, 197)
-    white = cv2.inRange(cv2.cvtColor(timer, cv2.COLOR_BGR2HSV), (0, 0, 177), (180, 62, 255))
+    white = _in_range(cv2.cvtColor(timer, cv2.COLOR_BGR2HSV), (0, 0, 177), (180, 62, 255))
     stats = cv2.connectedComponentsWithStats(white)[2][1:]
     digits = sorted((x, x + w) for x, y, w, h, area in stats
                     if 14 <= y <= 21 and 3 <= w <= 14 and 13 <= h <= 20 and area >= 16)
@@ -101,7 +105,7 @@ class BossState:
 def _shield_prompt(frame):
     # 金色盾徽下有一个圆形键帽。F 的两条横笔和竖笔须同时比键帽底色亮。
     icon = hud_crop(frame, 1033, 420, 1093, 480)
-    gold = cv2.inRange(cv2.cvtColor(icon, cv2.COLOR_BGR2HSV), (2, 65, 83), (34, 255, 255))
+    gold = _in_range(cv2.cvtColor(icon, cv2.COLOR_BGR2HSV), (2, 65, 83), (34, 255, 255))
     if np.mean(icon.min(axis=2) > 194) < .20 or np.count_nonzero(gold) < .23 * gold.size:
         return False
     key = hud_crop(frame, 1052, 500, 1076, 519).min(axis=2)
@@ -149,14 +153,14 @@ def read_boss_state(frame) -> BossState:
         return BossState()
 
     hue = cv2.cvtColor(bar, cv2.COLOR_BGR2HSV)
-    orange = cv2.inRange(hue, (0, 94, 151), (32, 255, 255))
+    orange = _in_range(hue, (0, 94, 151), (32, 255, 255))
     # FURY 是架势条下的斜体橙字，血条两端上方同时燃起火焰。
     word = orange[55:72, 280:337]
     fury = (all(np.count_nonzero(section) > .18 * section.size for section in np.array_split(word, 4, axis=1))
             and all(np.mean(end > 0) > .13 for end in (orange[:15, :155], orange[:15, -155:])))
 
     # BREAK 的五个金色大写字母位于架势条正中。入场缩放和扫光可使个别笔画相连。
-    badge = cv2.inRange(hue[38:49, 270:341], (2, 95, 162), (32, 255, 255))
+    badge = _in_range(hue[38:49, 270:341], (2, 95, 162), (32, 255, 255))
     glyphs = cv2.connectedComponentsWithStats(badge)[2][1:]
     letters = [(x, x + w) for x, y, w, h, area in glyphs
                if y <= 2 and 4 <= w <= 20 and h >= 7 and 16 <= area <= 145]

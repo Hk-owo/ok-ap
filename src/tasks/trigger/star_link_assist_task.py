@@ -119,7 +119,7 @@ class StarLinkAssistTask(BaseGameTask, TriggerTask):
         detection = self._detector().analyze(frame, self._roi())
         self._draw(detection)
 
-        if not detection:
+        if not detection or detection.box is None:
             self._streak = 0
             return
 

@@ -75,7 +75,7 @@ class HomeOrderTask(OrderInterface, BaseGameTask):
                 errors.append(f"{building}: {exc}")
                 self._board()
                 restore_parent = bool(location.parent)
-        if not buildings:
+        if not buildings or costs is None:
             raise OrderReadError(" | ".join(errors))
         for error in errors:
             self.log_warning(error)

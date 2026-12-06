@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 import polib
-from deep_translator import GoogleTranslator
+from deep_translator import GoogleTranslator  # ty: ignore[import-not-found]
 from opencc import OpenCC
 
 ROOT = Path(__file__).resolve().parents[1]

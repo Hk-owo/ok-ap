@@ -18,14 +18,17 @@ class CollapsibleTextEditor(TextEditEditor):
         self.header.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
         # 框架默认将文本框放在固定宽度的右栏；折叠项改为在标题下面使用整行。
         row = self.layout()
-        column = row.itemAt(0).layout()
-        self._control_box.removeWidget(self.text_edit)
-        row.removeItem(self._control_box)
-        self.text_edit.setMinimumWidth(0)
-        self.text_edit.setMaximumWidth(self.maximumWidth())
-        column.replaceWidget(self.title_label, self.header)
-        column.setAlignment(self.header, Qt.AlignmentFlag.AlignLeft)
-        column.addWidget(self.text_edit)
+        if row is not None:
+            first_item = row.itemAt(0)
+            column = first_item.layout() if first_item is not None else None
+            self._control_box.removeWidget(self.text_edit)
+            row.removeItem(self._control_box)
+            self.text_edit.setMinimumWidth(0)
+            self.text_edit.setMaximumWidth(self.maximumWidth())
+            if column is not None:
+                column.replaceWidget(self.title_label, self.header)
+                column.setAlignment(self.header, Qt.AlignmentFlag.AlignLeft)
+                column.addWidget(self.text_edit)
         self.title_label.hide()
         self.header.toggled.connect(self._set_expanded)
         self._set_expanded(False)

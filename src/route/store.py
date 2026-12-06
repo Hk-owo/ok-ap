@@ -131,7 +131,7 @@ class Route:
         if index == 0:
             # Each lap teleports here, even after the first leg has been re-recorded.
             spawn = map_catalog()[self.area_id].waypoint(self.waypoint_id).spawn_xz
-            return math.dist(position, spawn) <= POINT_RADIUS
+            return spawn is not None and math.dist(position, spawn) <= POINT_RADIUS
         return True
 
     def segment(self, index) -> tuple[RoutePose, ...]:

@@ -8,20 +8,20 @@ from src.data.page import PageNotFoundError, page_main
 
 
 class TestMainRecovery(unittest.TestCase):
-    def advance_time(self, seconds):
-        self.now += seconds
+    def advance_time(self, timeout):
+        self.now += timeout
 
     def navigation_task(self):
         task = object.__new__(BaseGameTask)
         task._logged_in = False
         task.check_resolution = Mock()
         task.info_set = Mock()
-        task.tr = lambda text: text
+        task.tr = lambda message: message
         self.now = 0.0
         task.active_time = lambda: self.now
         task.sleep = self.advance_time
         task.next_frame = object
-        task.is_loading_screen = lambda frame: self.now < 40
+        task.is_loading_screen = lambda frame=None: self.now < 40
         task.ui_page_appear = lambda page: page is page_main
         return task
 

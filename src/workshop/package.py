@@ -184,6 +184,8 @@ def _cover_format(data: bytes) -> str:
         if image.width * image.height > 16_777_216 or getattr(image, "is_animated", False):
             raise ValueError("Expected a still cover up to 16 megapixels")
         image.load()
+        if not image.format:
+            raise ValueError("Unsupported cover format")
         return "cover." + image.format.lower()
 
 

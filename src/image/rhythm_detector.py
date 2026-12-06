@@ -18,6 +18,10 @@ JUDGE_X = 587.0
 LEGEND_Y = (678, 726, 774)
 
 
+def _in_range(image: np.ndarray, lower: tuple[int, int, int], upper: tuple[int, int, int]) -> np.ndarray:
+    return cv2.inRange(image, np.array(lower, dtype=np.uint8), np.array(upper, dtype=np.uint8))
+
+
 @dataclass(frozen=True)
 class RhythmLayout:
     frame_size: tuple[int, int]
@@ -34,11 +38,12 @@ class RhythmLayout:
 
     def crop(self, frame, x1, y1, x2, y2):
         # 只归一化小 ROI；不拉伸整张截图，也不假定截图本身为 16:9。
-        transform = np.float32(
+        transform = np.asarray(
             [
                 [1 / self.scale, 0, -self.x_offset / self.scale - x1],
                 [0, 1 / self.scale, -self.y_offset / self.scale - y1],
-            ]
+            ],
+            dtype=np.float32,
         )
         # WGC 返回 BGRA；先裁成小 ROI 再去掉 alpha，避免每帧复制整张 4K 截图。
         return cv2.warpAffine(frame, transform, (x2 - x1, y2 - y1))[:, :, :3]
@@ -77,8 +82,8 @@ class RhythmDetector:
                 return False
             patch = frame[y - radius : y + radius, x - radius : x + radius, :3]
             hsv = cv2.cvtColor(cv2.resize(patch, (28, 28)), cv2.COLOR_BGR2HSV)
-            mask = cv2.inRange(hsv, *COLORS[color])
-            white = cv2.inRange(hsv, (0, 0, 225), (179, 45, 255))
+            mask = _in_range(hsv, *COLORS[color])
+            white = _in_range(hsv, (0, 0, 225), (179, 45, 255))
             if np.mean(mask > 0) < 0.30 or np.mean(white > 0) < 0.025:
                 return False
         return True
@@ -96,7 +101,7 @@ class RhythmDetector:
         hsv = cv2.cvtColor(strip, cv2.COLOR_BGR2HSV)
         candidates = {}
         for color, bounds in COLORS.items():
-            mask = cv2.inRange(hsv, *bounds)
+            mask = _in_range(hsv, *bounds)
             mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
             contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
             candidates[color] = []
@@ -106,7 +111,7 @@ class RhythmDetector:
                     continue
                 if cv2.contourArea(contour) / (w * h) < 0.35:
                     continue
-                white = cv2.inRange(hsv[y : y + h, x : x + w], (0, 0, 225), (179, 45, 255))
+                white = _in_range(hsv[y : y + h, x : x + w], (0, 0, 225), (179, 45, 255))
                 if np.mean(white > 0) < 0.025:
                     continue
                 # 红/紫色的白色乐符切掉掩膜下缘，包围圆比 bbox 中点更准确。
@@ -191,9 +196,9 @@ class RhythmDetector:
     def _opaque_head(hsv, color, cx, cy):
         cx, cy = round(cx), round(cy)
         patch = hsv[max(0, cy - 30) : cy + 31, max(0, cx - 30) : cx + 31]
-        white = cv2.inRange(patch, (0, 0, 245), (179, 30, 255))
+        white = _in_range(patch, (0, 0, 245), (179, 30, 255))
         lower, upper = COLORS[color]
-        colored = cv2.inRange(patch, (lower[0], 45, 200), upper)
+        colored = _in_range(patch, (lower[0], 45, 200), upper)
         saturation = patch[:, :, 1][colored > 0]
         return (
             np.count_nonzero(white) >= 120
@@ -215,7 +220,7 @@ class RhythmDetector:
         if stop - start < 120:
             return None
         lower, upper = COLORS[color]
-        mask = cv2.inRange(hsv, (lower[0], 25, 180), upper)
+        mask = _in_range(hsv, (lower[0], 25, 180), upper)
         mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
         support = mask[max(0, center - 20) : center + 20, start:stop]
         if np.count_nonzero(support) / support.size < 0.50:
@@ -259,11 +264,11 @@ class RhythmDetector:
             cx, cy = x + start + 24, y + 24
             lower, upper = COLORS[color]
             patch = hsv[max(0, cy - 27) : cy + 28, cx - 30 : cx + 31]
-            white = cv2.inRange(patch, (0, 0, 245), (179, 30, 255))
+            white = _in_range(patch, (0, 0, 245), (179, 30, 255))
             beam = hsv[max(0, cy - 15) : cy + 16, max(0, cx - 100) : max(0, cx - 38)]
             # 尾符被游戏置灰；颜色只检查它左侧的身体，不检查灰色图案本身。
             if np.count_nonzero(white) < 160 and beam.size:
-                support = cv2.inRange(beam, (lower[0], 20, 140), upper)
+                support = _in_range(beam, (lower[0], 20, 140), upper)
                 if np.mean(support > 0) > 0.50:
                     return float(cx + 515), float(cy + 475)
             scores[max(0, y - 20) : y + 21, max(0, x - 25) : x + 26] = 0
@@ -284,8 +289,8 @@ class RhythmDetector:
             cx, cy = x + 24, y + 24
             if 807 < cx + 515 < 1500 and 33 <= cy < high.shape[0] - 33:
                 patch = hsv[cy - 27 : cy + 28, cx - 27 : cx + 28]
-                white = cv2.inRange(patch, (0, 0, 245), (179, 30, 255))
-                colored = cv2.inRange(patch, (lower[0], lower[1], 180), upper)
+                white = _in_range(patch, (0, 0, 245), (179, 30, 255))
+                colored = _in_range(patch, (lower[0], lower[1], 180), upper)
                 if (
                     np.count_nonzero(white) >= 160
                     and np.mean(colored > 0) > 0.25
@@ -308,11 +313,11 @@ class RhythmDetector:
         high = gray - cv2.GaussianBlur(gray, (0, 0), 4)
         notes = []
         for color, bounds in COLORS.items():
-            mask = cv2.inRange(hsv, *bounds)
+            mask = _in_range(hsv, *bounds)
             mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
             _, _, stats, _ = cv2.connectedComponentsWithStats(mask)
             # 圆形音符不透明，长条身体半透明。高亮掩膜能拆开粘连的同色音符。
-            bright = cv2.inRange(hsv, (bounds[0][0], bounds[0][1], 240), bounds[1])
+            bright = _in_range(hsv, (bounds[0][0], bounds[0][1], 240), bounds[1])
             bright = cv2.morphologyEx(bright, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
             _, _, bright_stats, _ = cv2.connectedComponentsWithStats(bright)
             circles = [
@@ -329,7 +334,7 @@ class RhythmDetector:
                     cx, cy = round(x + w / 2), round(y + h / 2)
                     if not 807 < cx + 515 < 1400 or cy < 24 or cy + 25 > high.shape[0]:
                         continue
-                    white = cv2.inRange(hsv[y : y + h, x : x + w], (0, 0, 240), (179, 30, 255))
+                    white = _in_range(hsv[y : y + h, x : x + w], (0, 0, 240), (179, 30, 255))
                     if np.count_nonzero(white) >= 80:
                         self._glyphs[color] = high[cy - 24 : cy + 25, cx - 24 : cx + 25].copy()
                         break
@@ -370,7 +375,7 @@ class RhythmDetector:
                         tail = fitted_tail if fitted_tail is not None else float(515 + first_cx - 10.5)
                 # 花瓣背景也可能有蓝色，要求音符头部内有白色乐符。
                 core = hsv[y : y + h, x : x + min(w, 67)]
-                white = cv2.inRange(core, (0, 0, 230), (179, 45, 255))
+                white = _in_range(core, (0, 0, 230), (179, 45, 255))
                 # 长条被背景切断后的身体不是另一枚头部；清晰区内的长条也须有乐符。
                 if (not long or head >= JUDGE_X + 220) and np.count_nonzero(white) < 80:
                     continue
@@ -392,7 +397,7 @@ class RhythmDetector:
             for x, y, w, h in circles:
                 head = float(515 + x + w / 2)
                 if head >= JUDGE_X + 220:
-                    white = cv2.inRange(hsv[y : y + h, x : x + w], (0, 0, 230), (179, 45, 255))
+                    white = _in_range(hsv[y : y + h, x : x + w], (0, 0, 230), (179, 45, 255))
                     if np.count_nonzero(white) >= 80 and (
                         hold := self._colored_hold(hsv, high, color, (x, y, w, h), circles)
                     ):
@@ -404,7 +409,7 @@ class RhythmDetector:
                     or any(item.color == color and abs(item.head - head) < 25 for item in notes)
                 ):
                     continue
-                white = cv2.inRange(hsv[y : y + h, x : x + w], (0, 0, 230), (179, 45, 255))
+                white = _in_range(hsv[y : y + h, x : x + w], (0, 0, 230), (179, 45, 255))
                 if np.count_nonzero(white) >= 80:
                     notes.append(RhythmNote(color, head, head, float(475 + y + h / 2), False))
             # 被按下后的头部隐藏在特效中，独立找出与左侧身体连接的淡色尾符。

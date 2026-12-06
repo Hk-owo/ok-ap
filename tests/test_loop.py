@@ -1,4 +1,5 @@
 import unittest
+from typing import Any, cast
 
 from ok import WaitFailedException
 
@@ -8,7 +9,18 @@ from src.core.base_game_task import BaseGameTask
 class DummyLoopTask:
     """用于测试 BaseGameTask.loop 生成器的轻量任务 stub。"""
 
-    loop = BaseGameTask.loop
+    def loop(
+        self,
+        time_out: float = 0,
+        yield_frame: bool = True,
+        raise_if_time_out: bool | Exception | type[Exception] = True,
+    ):
+        return BaseGameTask.loop(
+            cast(Any, self),
+            time_out=time_out,
+            yield_frame=yield_frame,
+            raise_if_time_out=raise_if_time_out,
+        )
 
     def __init__(self):
         self.now = 0.0

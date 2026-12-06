@@ -58,7 +58,7 @@ class WorkshopUiTest(unittest.TestCase):
         }
         self.client.source_archive.return_value = self.data
         self.page = WorkshopTab(self.client)
-        self.page.setAttribute(Qt.WA_DontShowOnScreen)
+        self.page.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
         self.page.resize(850, 700)
         self.page.show()
         self.addCleanup(self.close_page)
@@ -81,7 +81,7 @@ class WorkshopUiTest(unittest.TestCase):
         deadline = time.monotonic() + 8
         while True:
             self.app.processEvents()
-            QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+            QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
             if condition():
                 return
             if time.monotonic() > deadline:
@@ -92,7 +92,7 @@ class WorkshopUiTest(unittest.TestCase):
         self.wait(lambda: all(not job.callbacks for job in self.page.findChildren(Jobs)))
         self.page.close()
         self.page.deleteLater()
-        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
     def dialog(self, cls):
         return next((child for child in self.page.findChildren(cls) if child.isVisible()), None)
@@ -237,7 +237,7 @@ class WorkshopUiTest(unittest.TestCase):
             self.assertEqual(preview.grab().toImage().pixelColor(6, 6), theme.color("window"))
             self.assertEqual(preview.files.palette().text().color(), theme.color("text"))
             self.assertGreater(preview.files.verticalScrollBar().maximum(), 0)
-        self.app.sendEvent(preview, QKeyEvent(QEvent.KeyPress, Qt.Key_Return, Qt.NoModifier))
+        self.app.sendEvent(preview, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Return, Qt.KeyboardModifier.NoModifier))
         self.wait(lambda: self.dialog(SubmissionDialog) is None)
         self.assertTrue(form.submit.isEnabled())
         self.client.post.assert_not_called()

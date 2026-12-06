@@ -279,7 +279,7 @@ class GlowTargetDetector:
             return GlowDetection(False, failed="no_color")
 
         combined = self._combine(list(masks.values()))
-        count, labels, stats, _ = cv2.connectedComponentsWithStats(combined, 8)
+        count, labels, stats, _ = cv2.connectedComponentsWithStats(combined, connectivity=8)
         if count <= 1:
             return GlowDetection(False, failed="no_contour")
 
@@ -412,10 +412,10 @@ class GlowTargetDetector:
     def _mask(self, hsv: np.ndarray, color: str) -> np.ndarray:
         """单色 HSV inRange（多段区间取并集）+ 闭运算把弧带连成整条。"""
         t = self.thresholds
-        mask = None
+        mask = np.zeros(hsv.shape[:2], dtype=np.uint8)
         for lower, upper in t.ranges(color):
             part = cv2.inRange(hsv, np.array(lower, np.uint8), np.array(upper, np.uint8))
-            mask = part if mask is None else cv2.bitwise_or(mask, part)
+            mask = cv2.bitwise_or(mask, part)
         size = max(1, int(t.morph_kernel))
         if size <= 1:
             return mask

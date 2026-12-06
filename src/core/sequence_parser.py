@@ -1,4 +1,4 @@
-def parse_sequence(raw_config: str | list | None) -> list[str]:
+def parse_sequence(raw_config: str | list | tuple | None) -> list[str]:
     """
     统一解析逗号分隔字符串序列或列表。
 

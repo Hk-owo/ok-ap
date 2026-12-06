@@ -243,7 +243,7 @@ class ArrowAngleMatcher:
             tx = center[0] - rel_center[0]
             ty = center[1] - rel_center[1]
 
-            target_patch = _safe_roi(tgt, tx, ty, rw, rh)
+            target_patch = _safe_roi(tgt, int(tx), int(ty), rw, rh)
             if target_patch is None:
                 continue
 

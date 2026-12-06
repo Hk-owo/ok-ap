@@ -125,6 +125,7 @@ class TestTreasureBandDetector(unittest.TestCase):
         bands = self.detector.find(self.frame, ROI_BOX)
         hit = TreasureBandDetector.hit_by_center_y(bands, 690)
         self.assertIsNotNone(hit)
+        assert hit is not None
         self.assertEqual((hit.y, hit.y + hit.height), (660, 713))
         self.assertIsNone(TreasureBandDetector.hit_by_center_y(bands, 640), "两条带之间的空隙不该命中")
 

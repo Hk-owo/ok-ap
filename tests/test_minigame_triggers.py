@@ -7,6 +7,7 @@ from itertools import count, product
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
+from typing import Any, cast
 from unittest.mock import MagicMock, Mock, call, patch
 
 import cv2
@@ -51,7 +52,8 @@ class TestMinigameTriggers(unittest.TestCase):
     def treasure_task(self):
         frame = cv2.imread(str(TREASURE_FRAME))
         self.assertIsNotNone(frame)
-        self.executor.feature_set = FeatureSet(debug=False, coco_json=None, **config["template_matching"])
+        assert frame is not None
+        self.executor.feature_set = FeatureSet(debug=False, coco_json=cast(Any, None), **config["template_matching"])
         self.executor.device_manager.supported_ratio = 16 / 9
         self.executor.method.height, self.executor.method.width = frame.shape[:2]
         self.executor.nullable_frame.return_value = frame

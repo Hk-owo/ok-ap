@@ -1,6 +1,7 @@
 import logging
 import unittest
 from pathlib import Path
+from typing import Any, cast
 from unittest.mock import Mock
 
 import cv2
@@ -29,6 +30,7 @@ FIXTURES = Path(__file__).parent / "fixtures" / "home_orders"
 def fixture_frame(filename, x, y):
     frame = np.zeros((1080, 1920, 3), np.uint8)
     section = cv2.imread(str(FIXTURES / filename))
+    assert section is not None
     h, w = section.shape[:2]
     frame[y : y + h, x : x + w] = section
     return frame
@@ -346,7 +348,7 @@ class OrderInterfaceTests(unittest.TestCase):
                         raise OrderReadError("Unavailable source")
                     return (("copper", 3),)
 
-                self.task._inspect_workshop_recipe = read_recipe
+                cast(Any, self.task)._inspect_workshop_recipe = read_recipe
                 self.task._board = Mock()
                 self.task._back_to_parent = Mock()
                 self.task.log_warning = Mock()

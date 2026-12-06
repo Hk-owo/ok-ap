@@ -16,6 +16,7 @@ import time
 from contextlib import nullcontext
 from enum import Enum
 from functools import wraps
+from typing import Any, cast
 
 import win32gui
 from ok import Logger, og
@@ -189,7 +190,8 @@ def install_start_login_page_patch():
 
     @wraps(original_start_device)
     def start_device(self, initial_refresh_done=False):
-        device = og.device_manager.get_preferred_device()
+        dm = og.device_manager
+        device = dm.get_preferred_device() if dm is not None else None
         launched_by_script = bool(device and not device.get("connected"))
         previous = getattr(self, "_wait_login_page_after_ready", False)
         self._wait_login_page_after_ready = launched_by_script
@@ -218,14 +220,15 @@ def install_start_login_page_patch():
         except ManualCaptureError:
             return self.tr("Capture failed, please check game window")
 
-    StartController.LOGIN_PAGE_POLL_INTERVAL = LOGIN_PAGE_POLL_INTERVAL
-    StartController.LOGIN_PAGE_REFRESH_INTERVAL = LOGIN_PAGE_REFRESH_INTERVAL
-    StartController.LOGIN_PAGE_ERROR_LOG_INTERVAL = LOGIN_PAGE_ERROR_LOG_INTERVAL
-    StartController.LOGIN_PAGE_CAPTURE_BUSY_WAIT = LOGIN_PAGE_CAPTURE_BUSY_WAIT
-    StartController._wait_until_login_page = _wait_until_login_page
-    StartController._wait_until_device_ready = wait_until_device_ready
-    StartController.check_device_error = check_device_error
-    StartController.start_device = start_device
+    target = cast(Any, StartController)
+    target.LOGIN_PAGE_POLL_INTERVAL = LOGIN_PAGE_POLL_INTERVAL
+    target.LOGIN_PAGE_REFRESH_INTERVAL = LOGIN_PAGE_REFRESH_INTERVAL
+    target.LOGIN_PAGE_ERROR_LOG_INTERVAL = LOGIN_PAGE_ERROR_LOG_INTERVAL
+    target.LOGIN_PAGE_CAPTURE_BUSY_WAIT = LOGIN_PAGE_CAPTURE_BUSY_WAIT
+    target._wait_until_login_page = _wait_until_login_page
+    target._wait_until_device_ready = wait_until_device_ready
+    target.check_device_error = check_device_error
+    target.start_device = start_device
 
     _PATCH_INSTALLED = True
     logger.info("start_login_page_patch installed")

@@ -1,6 +1,7 @@
 """Persist UID patches on the consumer only; keep ok's foreground visibility gate."""
 
 from functools import wraps
+from typing import Any, cast
 
 import numpy as np
 from ok import og
@@ -86,8 +87,9 @@ def install_overlay_blur_persist_patch():
                         proc.last_patches = None
         return poll(self)
 
-    cls.update_overlay = update_overlay
-    cls.update_blur_patches = update_blur_patches
-    cls.clear_blur_patches = clear_blur_patches
-    cls._poll_input = poll_input
+    target = cast(Any, cls)
+    target.update_overlay = update_overlay
+    target.update_blur_patches = update_blur_patches
+    target.clear_blur_patches = clear_blur_patches
+    target._poll_input = poll_input
     _PATCH_INSTALLED = True

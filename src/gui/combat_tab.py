@@ -49,7 +49,7 @@ class CombatTab(CustomTab):
                                  "secondary", word_wrap=True))
         self.addLayout(settings)
         self.error = Label(word_wrap=True)
-        self.error.setTextFormat(Qt.PlainText)
+        self.error.setTextFormat(Qt.TextFormat.PlainText)
         self.error.hide()
         self.add_widget(self.error)
         requirements = QVBoxLayout()
@@ -76,6 +76,8 @@ class CombatTab(CustomTab):
     def _share(self):
         from src.gui.workshop_tab import share_work
 
+        if not self.active_key:
+            return
         share_work(self, registry.COMBAT_DIR / self.active_key, "combat")
 
     def _open_folder(self):
@@ -146,9 +148,11 @@ class CombatTab(CustomTab):
     def _clear_characters(self):
         self.warning.hide()
         while self.characters.count():
-            widget = self.characters.takeAt(0).widget()
-            widget.hide()
-            widget.deleteLater()
+            item = self.characters.takeAt(0)
+            widget = item.widget() if item is not None else None
+            if widget is not None:
+                widget.hide()
+                widget.deleteLater()
 
     def _add_character(self, name, images):
         card = Card()
@@ -162,20 +166,23 @@ class CombatTab(CustomTab):
                 preview = Label()
                 preview.setFixedSize(48, 48)
                 preview.setPixmap(portrait_pixmap(image).scaled(
-                    preview.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
+                    preview.size(),
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                ))
                 previews.addWidget(preview, index // 4, index % 4)
             row.addLayout(previews)
             status = self.tr("已绑定头像模板")
         else:
             preview = Label()
             preview.setFixedSize(48, 48)
-            preview.setAlignment(Qt.AlignCenter)
-            icon = self.style().standardIcon(QStyle.SP_MessageBoxWarning)
+            preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            icon = self.style().standardIcon(QStyle.StandardPixmap.SP_MessageBoxWarning)
             preview.setPixmap(icon.pixmap(24, 24))
             row.addWidget(preview)
             status = self.tr("缺少头像模板")
         title = Label(self.tr(self.manager.factory.display_msgid(name)), "strong")
-        title.setTextFormat(Qt.PlainText)
+        title.setTextFormat(Qt.TextFormat.PlainText)
         row.addWidget(title, 1)
         row.addWidget(Label(status, "secondary"))
         self.characters.addWidget(card)

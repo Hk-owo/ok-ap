@@ -5,6 +5,7 @@ from __future__ import annotations
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any, cast
 from unittest import mock
 
 import cv2
@@ -58,10 +59,13 @@ def _build_task(frame=INITIAL_FRAME, feature_set=None):
 class TestAutoPickupTask(unittest.TestCase):
     def test_blacklist_commas_keep_regex_quantifiers_character_classes_and_escapes(self):
         rules = r"商店, 调查，野花、^矿.{1,3}$､树[,，]枝﹐需\,保留﹑A{,4}،B{2,}" + "\n低木，，"
-        self.assertEqual([pattern.pattern for pattern in _blacklist_patterns(rules)], [
+        patterns = _blacklist_patterns(rules)
+        assert patterns is not None
+        self.assertEqual([pattern.pattern for pattern in patterns], [
             "商店", "调查", "野花", "^矿.{1,3}$", "树[,，]枝", r"需\,保留", "A{,4}", "B{2,}", "低木",
         ])
         grouped = _blacklist_patterns("^(甲,(乙，丙))$，(?#含(逗号,备注)^商店$")
+        assert grouped is not None
         self.assertEqual(len(grouped), 2)
         self.assertIsNotNone(grouped[0].fullmatch("甲,乙，丙"))
         self.assertIsNotNone(grouped[1].fullmatch("商店"))
@@ -237,11 +241,12 @@ class TestAutoPickupRealScreenshots(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.feature_set = FeatureSet(debug=False, coco_json=None, **app_config["template_matching"])
+        cls.feature_set = FeatureSet(debug=False, coco_json=cast(Any, None), **app_config["template_matching"])
 
     @unittest.skipUnless(SINGLE_COLLECT_SCREENSHOT.exists(), "本地缺少单目标拾取截图样本")
     def test_collect_stops_and_does_not_restart_when_f_moves_to_another_row(self):
         frame = cv2.imread(str(SINGLE_COLLECT_SCREENSHOT))
+        assert frame is not None
         key = self.feature_set.get_box_by_name(frame, FeatureList.interact_collect_key)
         self.assertIsNotNone(key)
         x, y, width, height = key.x, key.y, key.width, key.height

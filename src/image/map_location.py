@@ -40,9 +40,10 @@ class PlayerPosition:
 
 
 def _features(grey, limit, mask=None):
-    detector = cv2.SIFT_create(nfeatures=limit, contrastThreshold=0.015, enable_precise_upscale=True)
-    points, descriptors = detector.detectAndCompute(grey, mask)
-    return np.float32([point.pt for point in points]), descriptors
+    detector = cv2.SIFT.create(nfeatures=limit, contrastThreshold=0.015, enable_precise_upscale=True)
+    mask_array = np.empty(0, dtype=np.uint8) if mask is None else mask
+    points, descriptors = detector.detectAndCompute(grey, mask_array)
+    return np.asarray([point.pt for point in points], dtype=np.float32), descriptors
 
 
 @cache
@@ -73,8 +74,8 @@ def _fit_view(area, query, descriptors, size, downsample):
     }
     if len(unique) < 12:
         return None
-    source = np.float32(list(unique.values()))
-    target = np.float32(list(unique))
+    source = np.asarray(list(unique.values()), dtype=np.float32)
+    target = np.asarray(list(unique), dtype=np.float32)
     affine, mask = cv2.estimateAffinePartial2D(target, source, ransacReprojThreshold=1.8, maxIters=1500)
     if affine is None or mask is None:
         return None
@@ -149,7 +150,7 @@ def player_arrow(frame, *, offscreen=False) -> tuple[float, float, float] | None
     h, w = frame.shape[:2]
     unit = h / 1080
     hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
-    gold = cv2.inRange(hsv, (12, 55, 234), (28, 255, 255))
+    gold = cv2.inRange(hsv, np.array((12, 55, 234), dtype=np.uint8), np.array((28, 255, 255), dtype=np.uint8))
     count, labels, stats, centroids = cv2.connectedComponentsWithStats(gold)
     candidates = []
     shapes = _arrow_shapes()
@@ -165,7 +166,7 @@ def player_arrow(frame, *, offscreen=False) -> tuple[float, float, float] | None
         if min(x, y) < radius or x + radius >= w or y + radius >= h:
             continue
         block = labels[y - radius : y + radius + 1, x - radius : x + radius + 1]
-        component = cv2.resize(np.uint8(block == index), (39, 39), interpolation=cv2.INTER_NEAREST).astype(bool)
+        component = cv2.resize((block == index).astype(np.uint8), (39, 39), interpolation=cv2.INTER_NEAREST).astype(bool)
         intersection = (shapes & component).sum(axis=(1, 2))
         scores = intersection / (shapes.sum(axis=(1, 2)) + component.sum() - intersection)
         # The dark diamond lies ten pixels behind the pivot. Use it to resolve nearly

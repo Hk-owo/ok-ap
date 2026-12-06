@@ -3,10 +3,24 @@
 import logging
 import math
 import time
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from src.image.jenga_detector import JengaDetector
+
+if TYPE_CHECKING:
+    import threading
+
+    from src.core.base_game_task import BaseGameTask
+
+    class _MinigameBase(BaseGameTask):
+        _key_lock: threading.RLock
+        _stalled_frame: Any
+
+        def _can_input(self, hwnd: Any) -> bool: ...
+else:
+    _MinigameBase = object
 
 logger = logging.getLogger(__name__)
 
@@ -98,11 +112,11 @@ class JengaPlayer:
         self.saw_absence = False
         self.placement_confirmed = False
         self.last_seen = -math.inf
-        self.prediction = None
-        self.horizontal_geometry = None
-        self.handoff_direction = None
-        self.handoff_target_at = None
-        self.handoff_window = None
+        self.prediction: dict[str, Any] | None = None
+        self.horizontal_geometry: tuple[float, float] | None = None
+        self.handoff_direction: float | None = None
+        self.handoff_target_at: float | None = None
+        self.handoff_window: tuple[float, float] | None = None
         self.handoff_waited = False
 
     def mark_released(self, now, piece):
@@ -207,8 +221,10 @@ class JengaPlayer:
         if self.released_at is not None:
             if now - self.released_at < 0.8:
                 return False
-            if not (self.saw_absence or self.placement_confirmed) and abs(carried.x - self.released_piece.x) < max(
-                120, carried.width
+            if (
+                not (self.saw_absence or self.placement_confirmed)
+                and self.released_piece is not None
+                and abs(carried.x - self.released_piece.x) < max(120, carried.width)
             ):
                 return False
             # BeginMovement resets the new bird's phase. Observe its first
@@ -772,7 +788,7 @@ class JengaPlayer:
         return True
 
 
-class JengaGameplayMixin:
+class JengaGameplayMixin(_MinigameBase):
     def _init_jenga(self):
         self.default_config.update({"_input_lead_ms": 45, "_fall_time_ms": 500, "_drift_time_ms": 340})
         self._jenga_detector = JengaDetector()

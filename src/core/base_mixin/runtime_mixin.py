@@ -16,6 +16,7 @@ import win32gui
 from ok import Box, WaitFailedException
 
 from src.config import config as app_config
+from src.core.base_mixin._typing import TaskMixinBase
 from src.core.detector.hit import Hit
 from src.data.feature_list import FeatureList as fL
 from src.image.button_detector import (
@@ -47,7 +48,7 @@ def _find_window_by_class(class_name: str) -> int | None:
     return hwnd if hwnd else None
 
 
-class RuntimeMixin:
+class RuntimeMixin(TaskMixinBase):
     """视觉识别、按键输入、鼠标控制与模型加载能力（纯工具方法）。"""
 
     BASE_WIDTH = 1920
@@ -441,14 +442,14 @@ class RuntimeMixin:
 
     def _release_yolo_detector_unlocked(self):
         loader = getattr(self, "_yolo_loader", None)
-        detector = getattr(self, "_detector", None)
+        detector = getattr(self, "_yolo_detector", None)
 
         if loader is not None and hasattr(loader, "release"):
             loader.release()
         elif detector is not None and hasattr(detector, "release"):
             detector.release()
 
-        self._detector = None
+        self._yolo_detector = None
         self._yolo_loader = None
         self._yolo_model_key = None
         gc.collect()
@@ -459,9 +460,9 @@ class RuntimeMixin:
     def set_yolo_model(self, model_key: str):
         loader = self.yolo_loader()
         key = model_key or loader.default_model_key
-        self._detector = loader.get_detector(key)
+        self._yolo_detector = loader.get_detector(key)
         self._yolo_model_key = key
-        return self._detector
+        return self._yolo_detector
 
     # ── 按钮检测：固定 Box + 中央文本带（无 OCR） ───────────────
 
@@ -712,7 +713,7 @@ class RuntimeMixin:
                 first_name = ordered_target_names[0]
                 resolved_model_key, detector = loader.get_detector_for_name(first_name)
                 self._yolo_model_key = resolved_model_key
-                self._detector = detector
+                self._yolo_detector = detector
             else:
                 detector = self.set_yolo_model(model_key)
             if detector is None:
@@ -789,6 +790,12 @@ class RuntimeMixin:
             if box is None:
                 return frame
 
+            if isinstance(box, (tuple, list)):
+                if len(box) == 4:
+                    x, y, w, h = map(int, box)
+                    return frame[y : y + h, x : x + w]
+                raise ValueError("box must be None / (x,y,w,h) / object(x,y,width,height)")
+
             if hasattr(box, "x"):
                 x = int(box.x)
                 y = int(box.y)
@@ -796,15 +803,11 @@ class RuntimeMixin:
                 h = int(box.height)
                 return frame[y : y + h, x : x + w]
 
-            if isinstance(box, (tuple, list)) and len(box) == 4:
-                x, y, w, h = map(int, box)
-                return frame[y : y + h, x : x + w]
-
             raise ValueError("box must be None / (x,y,w,h) / object(x,y,width,height)")
 
         last_frame = parse_box(self.next_frame(), box)
         stable_start = None
-        last_hash = None
+        last_hash: int | None = None
         if method in ("phash", "dhash"):
             from src.image.stability import hamming_distance, perceptual_hash
 
@@ -815,7 +818,7 @@ class RuntimeMixin:
 
             if method in ("phash", "dhash"):
                 h2 = perceptual_hash(current_frame, method=method)
-                is_stable = hamming_distance(last_hash, h2) <= threshold
+                is_stable = last_hash is not None and hamming_distance(last_hash, h2) <= threshold
                 last_hash = h2
 
             elif method == "pixel":

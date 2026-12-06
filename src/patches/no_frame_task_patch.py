@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from typing import Any, cast
 
 _PATCH_INSTALLED = False
 
@@ -47,7 +48,7 @@ def install_no_frame_task_patch():
 
     _require_upstream_contract(TaskExecutor)
 
-    BaseTask.needs_frame = True
+    cast(Any, BaseTask).needs_frame = True
 
     _original_next_frame = TaskExecutor.next_frame
 
@@ -56,7 +57,7 @@ def install_no_frame_task_patch():
             return _FRAME_READY
         return _original_next_frame(self, time_out)
 
-    _patched_next_frame.__wrapped__ = _original_next_frame
+    cast(Any, _patched_next_frame).__wrapped__ = _original_next_frame
     TaskExecutor.next_frame = _patched_next_frame
 
     _original_reset_scene = TaskExecutor.reset_scene
@@ -68,7 +69,7 @@ def install_no_frame_task_patch():
             return None
         return _original_reset_scene(self, check_enabled)
 
-    _patched_reset_scene.__wrapped__ = _original_reset_scene
+    cast(Any, _patched_reset_scene).__wrapped__ = _original_reset_scene
     TaskExecutor.reset_scene = _patched_reset_scene
 
     _PATCH_INSTALLED = True

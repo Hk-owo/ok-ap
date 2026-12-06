@@ -4,7 +4,7 @@ import numpy as np
 
 def local_contrast_map(frame: np.ndarray) -> np.ndarray:
     """取 3×3 邻域内各颜色通道的最大极差，得到单通道花纹轮廓图。"""
-    gradient = cv2.morphologyEx(frame[:, :, :3], cv2.MORPH_GRADIENT, None)
+    gradient = cv2.morphologyEx(frame[:, :, :3], cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8))
     return gradient.max(axis=2)
 
 
@@ -23,7 +23,7 @@ def isolate_by_hsv_ranges(frame, ranges, invert=True, kernel_size=2):
 
     hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
 
-    combined_mask = None
+    combined_mask = np.zeros(hsv.shape[:2], dtype=np.uint8)
 
     for lower, upper in ranges:
         lower_np = np.array(lower, dtype=np.uint8)
@@ -31,7 +31,7 @@ def isolate_by_hsv_ranges(frame, ranges, invert=True, kernel_size=2):
 
         mask = cv2.inRange(hsv, lower_np, upper_np)
 
-        combined_mask = mask if combined_mask is None else cv2.bitwise_or(combined_mask, mask)
+        combined_mask = cv2.bitwise_or(combined_mask, mask)
 
     # ===== 形态学 =====
     if kernel_size > 0:

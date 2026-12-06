@@ -37,7 +37,7 @@ class WorkshopClientTest(unittest.TestCase):
 
             do_POST = do_GET
 
-            def log_message(self, *args):
+            def log_message(self, format: str, *args: object) -> None:
                 pass
 
         server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)

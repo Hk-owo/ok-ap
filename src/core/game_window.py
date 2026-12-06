@@ -81,7 +81,7 @@ def capture_manual_frame(device):
     return frame
 
 
-def matches_window_sample(previous: tuple[int, np.ndarray] | None, hwnd: int, pixels: np.ndarray) -> bool:
+def matches_window_sample(previous: tuple[int | None, np.ndarray] | None, hwnd: int | None, pixels: np.ndarray) -> bool:
     """窗口相同、采样像素也相同时，画面仍停在上次中断的位置。"""
     return previous is not None and previous[0] == hwnd and np.array_equal(previous[1], pixels)
 

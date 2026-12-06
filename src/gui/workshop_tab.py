@@ -137,7 +137,7 @@ class WorkshopTab(CustomTab):
             "revoked": self.tr("已撤销"), "disabled": self.tr("已下架"),
         }
         self.notice = plain("", "secondary")
-        self.notice.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.notice.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         try:
             self.client = client or WorkshopClient()
         except ValueError as exc:
@@ -251,8 +251,11 @@ class WorkshopTab(CustomTab):
                 if isValid(label) and url in images:
                     thumbnail(self.jobs, self.client, url, label, cached=images[url])
 
+        client = self.client
+        if client is None:
+            return
         urls = [url for url, _ in visible]
-        self.jobs.run(lambda: self.client.covers(urls), show, lambda _: None, cover=True)
+        self.jobs.run(lambda: client.covers(urls), show, lambda _: None, cover=True)
 
     def set_user(self, user):
         self.user = user if user and user.get("login") else None
@@ -268,7 +271,9 @@ class WorkshopTab(CustomTab):
                 if error:
                     self.error(error)
 
-            self.jobs.run(self.client.logout, clear, clear)
+            client = self.client
+            if client is not None:
+                self.jobs.run(client.logout, clear, clear)
 
     def message(self, text):
         self.notice.setText(text)
@@ -282,7 +287,8 @@ class WorkshopTab(CustomTab):
         self._check_updates()
 
     def refresh_catalog(self):
-        self.client.invalidate()
+        if self.client is not None:
+            self.client.invalidate()
         self._load()
 
     def _check_updates(self):
@@ -331,25 +337,35 @@ class WorkshopTab(CustomTab):
         self.count.setText(self.tr("正在读取作品…"))
         self.pending_covers.clear()
         while self.cards.count():
-            card = self.cards.takeAt(0).widget()
-            card.hide()
-            card.deleteLater()
+            item = self.cards.takeAt(0)
+            card = item.widget() if item is not None else None
+            if card is not None:
+                card.hide()
+                card.deleteLater()
+        query_text = self.query.text().strip()
+        tag_text = self.tag.text().strip()
+        kind_filter = self.kind.currentData()
+        page_num = self.page_number
+        page_limit = self.page_size
         params = {
-            "scope": self.scope.currentData(), "type": self.kind.currentData(), "sort": self.sort.currentData(),
-            "q": self.query.text().strip(), "tag": self.tag.text().strip(), "page": self.page_number, "limit": self.page_size,
+            "scope": self.scope.currentData(), "type": kind_filter, "sort": self.sort.currentData(),
+            "q": query_text, "tag": tag_text, "page": page_num, "limit": page_limit,
         }
+        client = self.client
 
         def load():
             if not local:
-                return self.client.catalog(**{k: v for k, v in params.items() if v})
-            query = params["q"].casefold()
+                if client is None:
+                    return {"items": [], "total": 0, "viewer": None}
+                return client.catalog(**{k: v for k, v in params.items() if v})
+            query = query_text.casefold()
             rows = [row for row in installer.installed()
-                    if (not params["type"] or params["type"] == row["type"])
-                    and (not params["tag"] or params["tag"] in row["manifest"].get("tags", []))
+                    if (not kind_filter or kind_filter == row["type"])
+                    and (not tag_text or tag_text in row["manifest"].get("tags", []))
                     and query in " ".join((row["name"], row["directory"], f'AP-{row["work_id"]}',
                                            *row["manifest"].get("tags", []))).casefold()]
-            start = (params["page"] - 1) * params["limit"]
-            return {"items": rows[start:start + params["limit"]], "total": len(rows)}
+            start = (page_num - 1) * page_limit
+            return {"items": rows[start:start + page_limit], "total": len(rows)}
 
         def render(result):
             if self.generation != generation:
@@ -376,7 +392,7 @@ class WorkshopTab(CustomTab):
 
     def has_update(self, row):
         latest = self.updates.get(row["work_id"])
-        if row["origin"] != self.client.origin or not latest or latest["id"] == row["version_id"]:
+        if self.client is None or row["origin"] != self.client.origin or not latest or latest["id"] == row["version_id"]:
             return False
         return row["revoked"] or tuple(map(int, latest["version"].split("."))) > tuple(map(int, row["version"].split(".")))
 
@@ -444,13 +460,18 @@ class WorkshopTab(CustomTab):
         self.jobs.run(lambda: read_archive(path), ready)
 
     def download(self, work_id, version_id, parent):
+        client = self.client
+        if client is None:
+            return
+        origin = client.origin
+
         def ready(rows):
-            row = next((r for r in rows if r["work_id"] == work_id and r["origin"] == self.client.origin), None)
+            row = next((r for r in rows if r["work_id"] == work_id and r["origin"] == origin), None)
             if row and not self.confirm_change(parent, self.tr("安装"), row):
                 return
 
             def install():
-                data, release = self.client.download(work_id, version_id)
+                data, release = client.download(work_id, version_id)
                 return installer.install(data, release, preserve=bool(row and row["modified"]))
 
             self._install(install, parent)

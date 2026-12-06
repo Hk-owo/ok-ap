@@ -577,6 +577,7 @@ dev = [
     { name = "pyyaml" },
     { name = "ruff" },
     { name = "ty" },
+    { name = "types-pywin32" },
     { name = "unitypy" },
 ]
 
@@ -603,6 +604,7 @@ dev = [
     { name = "pyyaml", specifier = ">=6.0,<7" },
     { name = "ruff", specifier = ">=0.16,<1" },
     { name = "ty", specifier = ">=1.2.0" },
+    { name = "types-pywin32", specifier = ">=312.0.0.20261202" },
     { name = "unitypy", specifier = ">=1.25,<2" },
 ]
 
@@ -1449,6 +1451,15 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/c1/61/a454abc894dbd5658d569a35dc4effd7e4c89d3a7fcfad48ed4b8d908bd4/ty-1.2.0-py3-none-win32.whl", hash = "sha256:0d6c3fb84dc3f80516e8d0c4678f4d75a1c6da5fb2ca6fcfd4c9cfe7b1a5ef5c", size = 14762632, upload-time = "2026-12-05T03:04:29.99Z" },
     { url = "https://files.pythonhosted.org/packages/5b/40/3a55c8c008e434a52b12714e50da95703b5f28660a08f32f0fb51e419a73/ty-1.2.0-py3-none-win_amd64.whl", hash = "sha256:1b419b704d3cecec92759ec1ea29d6dddd34e55dfbf4a7fa366493e3fa5d22f2", size = 15620468, upload-time = "2026-12-05T03:04:33.215Z" },
     { url = "https://files.pythonhosted.org/packages/63/6f/4457397d0a063ffa9a2370337714e7bc1d8b4601eefcfcbab3ecedd8ddfe/ty-1.2.0-py3-none-win_arm64.whl", hash = "sha256:24e8a6c73d048641a1b389e00c0087c63458a021aa2c37071fa386a56e20ae66", size = 14841352, upload-time = "2026-12-05T03:04:37.164Z" },
+]
+
+[[package]]
+name = "types-pywin32"
+version = "312.0.0.20261202"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/d9/59/b7aa85fbae27b4cd07f7b7e76a5f95201311ed7ce807393871ce79405bd8/types_pywin32-312.0.0.20261202.tar.gz", hash = "sha256:33b26db84768c14d02e04c6eac1671ec07338613ae2111b628cdf505117ffe80", size = 359026, upload-time = "2026-12-02T23:28:55.239Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/17/3e/cc96c09005d7feba8da6fc938a9a13eb255dd4012d993f18a822a805dcf5/types_pywin32-312.0.0.20261202-py3-none-any.whl", hash = "sha256:ecddbae2eb2a30bc9372927db307c6ba7315c650391861fc42de335d019e7794", size = 420030, upload-time = "2026-12-02T23:28:54.107Z" },
 ]
 
 [[package]]

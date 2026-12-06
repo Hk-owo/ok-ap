@@ -3,6 +3,7 @@
 import re
 import unicodedata
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import cv2
 import numpy as np
@@ -10,6 +11,11 @@ from opencc import OpenCC
 
 from src.data.feature_list import FeatureList
 from src.data.page import page_home_order
+
+if TYPE_CHECKING:
+    from src.core.base_game_task import BaseGameTask
+else:
+    BaseGameTask = object
 
 _SIMPLIFY = OpenCC("t2s")
 
@@ -200,7 +206,7 @@ def _matches_costs(parts, costs, quantity=1, stocks=None):
     )
 
 
-class OrderInterface:
+class OrderInterface(BaseGameTask):
     def _words(self, frame, region):
         h, w = frame.shape[:2]
         return [(b.name, b.center()[0] / w, b.center()[1] / h) for b in self.ocr(*region, frame=frame, threshold=0.55)]
@@ -349,6 +355,8 @@ class OrderInterface:
 
     def _building_name(self, source):
         for matcher in self.lang.home_order.matchers_for_all_locales("building_source"):
+            if isinstance(matcher, str):
+                continue
             match = matcher.search(source)
             if match:
                 return item_name(match[1])

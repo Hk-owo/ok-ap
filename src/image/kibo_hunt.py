@@ -8,6 +8,10 @@ def hunt_view(frame):
     return cv2.resize(frame[:, :, :3], (960, 540), interpolation=cv2.INTER_AREA)
 
 
+def _in_range(image: np.ndarray, lower: tuple[int, int, int], upper: tuple[int, int, int]) -> np.ndarray:
+    return cv2.inRange(image, np.array(lower, dtype=np.uint8), np.array(upper, dtype=np.uint8))
+
+
 _LOCK_Y, _LOCK_X = np.ogrid[-11:12, -11:12]
 _LOCK_RADIUS2 = _LOCK_X**2 + _LOCK_Y**2
 _LOCK_HALO = (_LOCK_RADIUS2 >= 9) & (_LOCK_RADIUS2 <= 49)
@@ -33,7 +37,7 @@ def has_kibo_target_lock(frame):
         return False
     view = hunt_view(frame)
     field = view[48:465, 108:850]
-    white = cv2.inRange(field, (189, 205, 245), (255, 255, 255))
+    white = _in_range(field, (189, 205, 245), (255, 255, 255))
     _, _, stats, centers = cv2.connectedComponentsWithStats(white)
     for (_, _, w, h, area), (cx, cy) in zip(stats[1:], centers[1:], strict=True):
         if not (3 <= w <= 10 and 3 <= h <= 10 and 7 <= area <= 42):
@@ -57,13 +61,13 @@ def _compact_badge_body(hsv, x, y, scale):
     cx, cy = x - round(4 * scale), y + round(2 * scale)
     r = max(1, round(3 * scale))
     centre = hsv[cy-r:cy+r+1, cx-r:cx+r+1]
-    violet = cv2.inRange(centre, (110, 16, 145), (155, 255, 255))
+    violet = _in_range(centre, (110, 16, 145), (155, 255, 255))
     if np.count_nonzero(violet) < 0.60 * violet.size:
         return False
     radius = round(22 * scale)
     left, top = max(0, x-radius), max(0, y-radius)
     crop = hsv[top:y+radius+1, left:x+radius+1]
-    cool = cv2.inRange(crop, (94, 16, 145), (169, 255, 255))
+    cool = _in_range(crop, (94, 16, 145), (169, 255, 255))
     for bx, by, width, height, area in cv2.connectedComponentsWithStats(cool)[2][1:]:
         dx, dy = bx + left - x, by + top - y
         if (-18*scale <= dx <= -5*scale and -12*scale <= dy <= -scale
@@ -76,10 +80,10 @@ def _compact_badge_body(hsv, x, y, scale):
 def special_kibo_markers(view):
     """检测野外和小地图上共用的稀有标记：蓝紫双耳、蓝色身体、金色底座和右上星芒。"""
     hsv = cv2.cvtColor(view, cv2.COLOR_BGR2HSV)
-    purple = cv2.inRange(hsv, (128, 18, 150), (167, 163, 255))
-    blue = cv2.inRange(hsv, (99, 17, 166), (128, 174, 255))
-    gold = cv2.inRange(hsv, (11, 24, 145), (46, 177, 255))
-    pale = cv2.inRange(hsv, (0, 0, 193), (179, 57, 255))
+    purple = _in_range(hsv, (128, 18, 150), (167, 163, 255))
+    blue = _in_range(hsv, (99, 17, 166), (128, 174, 255))
+    gold = _in_range(hsv, (11, 24, 145), (46, 177, 255))
+    pale = _in_range(hsv, (0, 0, 193), (179, 57, 255))
     for x0, y0, x1, y1, scales in ((21, 11, 119, 111, (0.55, 0.70)),
                                     (14, 12, 947, 519, (0.85, 1.0, 1.18))):
         components = cv2.connectedComponentsWithStats(purple[y0:y1, x0:x1])
@@ -109,7 +113,7 @@ def special_kibo_markers(view):
 
 def _badge_ring(view, x, y):
     ring = cv2.cvtColor(view[y-27:y+28, x-27:x+28], cv2.COLOR_BGR2HSV)
-    gold = cv2.inRange(ring, (8, 12, 142), (46, 204, 255))
+    gold = _in_range(ring, (8, 12, 142), (46, 204, 255))
     angles = np.arange(24) * (2 * np.pi / 24)
     radii = np.arange(14, 27)[:, None]
     rows = np.rint(27 + radii * np.sin(angles)).astype(int)
@@ -123,11 +127,11 @@ def shiny_badge_rim(view, x, y):
     glint = view[y+round(7*scale):y+round(15*scale), max(0, x-round(17*scale)):x-round(9*scale)]
     if not glint.size:
         return False
-    gold = cv2.inRange(cv2.cvtColor(glint, cv2.COLOR_BGR2HSV), (8, 18, 145), (46, 188, 255))
+    gold = _in_range(cv2.cvtColor(glint, cv2.COLOR_BGR2HSV), (8, 18, 145), (46, 188, 255))
     if np.count_nonzero(gold) < 0.15 * gold.size:
         return False
     body = view[y-round(6*scale):y+round(9*scale), x-round(14*scale):x+1]
-    blue = cv2.inRange(cv2.cvtColor(body, cv2.COLOR_BGR2HSV), (97, 22, 175), (149, 195, 255))
+    blue = _in_range(cv2.cvtColor(body, cv2.COLOR_BGR2HSV), (97, 22, 175), (149, 195, 255))
     if np.count_nonzero(blue) < 0.20 * blue.size:
         return False
     patch = view[y:y+21, x-11:x+2]

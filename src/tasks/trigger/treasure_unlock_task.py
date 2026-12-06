@@ -27,6 +27,8 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, Any
+
 from ok import Box
 
 from src.core.detector import PredicateDetector
@@ -37,6 +39,19 @@ from src.image.treasure_band_detector import (
     TreasureBandDetector,
 )
 
+if TYPE_CHECKING:
+    import threading
+
+    from src.core.base_game_task import BaseGameTask
+
+    class _MinigameBase(BaseGameTask):
+        _key_lock: threading.RLock
+        _stalled_frame: Any
+
+        def _can_input(self, hwnd: Any) -> bool: ...
+else:
+    _MinigameBase = object
+
 # ── 区域（比例坐标，取自 1920x1080 实测） ────────────────────────
 # 颜色带轨道：x 1305~1348, y 251~840
 BAND_X, BAND_Y, BAND_TO_X, BAND_TO_Y = 0.6797, 0.2324, 0.7021, 0.7778
@@ -46,7 +61,7 @@ BAND_X, BAND_Y, BAND_TO_X, BAND_TO_Y = 0.6797, 0.2324, 0.7021, 0.7778
 KEY_X, KEY_Y, KEY_TO_X, KEY_TO_Y = 0.630, 0.200, 0.700, 0.820
 
 
-class TreasureUnlockGameplayMixin:
+class TreasureUnlockGameplayMixin(_MinigameBase):
     """宝箱开锁任务：校准颜色条带后按钥匙位置逐个点击。"""
 
     # ── 状态 ──

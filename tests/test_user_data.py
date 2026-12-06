@@ -4,6 +4,7 @@ from contextlib import chdir
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
+from typing import Any, cast
 from unittest.mock import Mock, patch
 
 import numpy as np
@@ -43,7 +44,7 @@ class TestUserData(unittest.TestCase):
         key, = templates.add([(np.zeros((56, 56, 3), dtype=np.uint8), "Starborn")])
         runner = Mock(final_summary={"status": "完成"})
         task = SimpleNamespace(name="DailyTask", config={}, daily_runner=runner, log_info=Mock())
-        self.assertTrue(DailyTask.run_daily_finally(task))
+        self.assertTrue(DailyTask.run_daily_finally(cast(Any, task)))
 
         data = Path("user_data")
         self.assertEqual({p.name for p in data.iterdir()}, {"char", "configs", "reports"})

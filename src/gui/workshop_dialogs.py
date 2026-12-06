@@ -40,7 +40,7 @@ class Jobs(QObject):
         self.on_error = on_error
         self.callbacks = {}
         self.sequence = 0
-        self.done.connect(self._finish, Qt.QueuedConnection)
+        self.done.connect(self._finish, Qt.ConnectionType.QueuedConnection)
 
     def run(self, operation, success, failure=None, *, cover=False):
         self.sequence += 1
@@ -74,7 +74,7 @@ class Jobs(QObject):
 
 def plain(text="", role="body"):
     label = Label("", role, word_wrap=True)
-    label.setTextFormat(Qt.PlainText)
+    label.setTextFormat(Qt.TextFormat.PlainText)
     label.setText(text)
     return label
 
@@ -123,8 +123,9 @@ class ConfirmDialog(ThemedDialog):
         self.cancel.setDefault(True)
         self.cancel.setFocus()
 
-    def tr(self, text):
-        return self.parentWidget().tr(text)
+    def tr(self, sourceText: str, disambiguation: str | None = None, n: int = -1) -> str:
+        parent = self.parentWidget()
+        return parent.tr(sourceText) if parent is not None else super().tr(sourceText, disambiguation, n)
 
 
 def confirm(parent, title, message):
@@ -135,10 +136,10 @@ def confirm(parent, title, message):
         text.setPlainText(message)
     else:
         text = plain(message)
-        text.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
     box.content.addWidget(text)
     try:
-        return box.exec() == QDialog.Accepted
+        return box.exec() == QDialog.DialogCode.Accepted
     finally:
         box.deleteLater()
 
@@ -146,7 +147,7 @@ def confirm(parent, title, message):
 class SubmissionDialog(ConfirmDialog):
     def __init__(self, parent, info, size):
         super().__init__(parent, parent.tr("确认投稿"), parent.tr("提交审核"))
-        self.setAttribute(Qt.WA_DeleteOnClose)
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.resize(540, 440)
         manifest = info["manifest"]
         self.content.addWidget(plain(manifest["name"], "title"))
@@ -171,7 +172,7 @@ class SubmissionDialog(ConfirmDialog):
 
 def save_zip(path, data):
     output = QSaveFile(str(path))
-    if not output.open(QIODevice.WriteOnly) or output.write(data) != len(data) or not output.commit():
+    if not output.open(QIODevice.OpenModeFlag.WriteOnly) or output.write(data) != len(data) or not output.commit():
         raise OSError(output.errorString())
 
 
@@ -198,18 +199,18 @@ class WorkshopDialog(ThemedDialog):
         self.page = page
         self.client = page.client
         self.setWindowTitle(title)
-        self.setAttribute(Qt.WA_DeleteOnClose)
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.resize(width, 480)
         self.body = QVBoxLayout(self)
         self.body.setContentsMargins(20, 18, 20, 18)
         self.body.setSpacing(12)
         self.status = plain("", "secondary")
-        self.status.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.body.addWidget(self.status)
         self.jobs = Jobs(self, self.error)
 
-    def tr(self, text):
-        return self.page.tr(text)
+    def tr(self, sourceText: str, disambiguation: str | None = None, n: int = -1) -> str:
+        return self.page.tr(sourceText)
 
     def open_over(self, parent):
         self.setParent(parent, self.windowFlags())
@@ -230,7 +231,7 @@ class LoginDialog(WorkshopDialog):
         self.finished.connect(self.timer.stop)
         self.status.setText(self.tr("正在申请登录码…"))
         self.code = plain("", "title")
-        self.code.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.code.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.body.addWidget(self.code)
         self.open_button = button(self.tr("打开浏览器"), self._open)
         self.open_button.setEnabled(False)
@@ -252,10 +253,14 @@ class LoginDialog(WorkshopDialog):
         self.timer.start()
 
     def _open(self):
+        if self.device is None:
+            return
         if not QDesktopServices.openUrl(QUrl(self.device["verification_url"])):
             self.status.setText(self.device["verification_url"])
 
     def _poll(self):
+        if self.device is None:
+            return
         if monotonic() >= self.expires:
             self.error(self.tr("登录码已过期，请重新登录。"))
             return
@@ -292,8 +297,8 @@ class SourceDialog(WorkshopDialog):
         self.body.addWidget(self.files)
         self.editor = QPlainTextEdit()
         self.editor.setReadOnly(True)
-        self.editor.setLineWrapMode(QPlainTextEdit.NoWrap)
-        self.editor.setFont(QFontDatabase.systemFont(QFontDatabase.FixedFont))
+        self.editor.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        self.editor.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
         self.body.addWidget(self.editor, 1)
         pages = QHBoxLayout()
         self.previous = button(self.tr("上一页"), lambda: self._part(self.part - 1))

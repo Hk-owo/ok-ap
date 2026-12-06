@@ -4,7 +4,7 @@ import copy
 from collections import OrderedDict
 from typing import Any
 
-from ok import ConfigOption, Icon, og
+from ok import ConfigOption, Icon
 from ok.ui.qt.kit.buttons import Button
 from ok.ui.qt.kit.cards import SettingRow
 from ok.ui.qt.kit.inputs import ComboBox
@@ -86,13 +86,13 @@ class AccountConfigTab(CustomTab):
         header_layout = QVBoxLayout(header)
         header_layout.setContentsMargins(0, 0, 0, 0)
         header_layout.setSpacing(6)
-        tip = Label(og.app.tr(
+        tip = Label(self.tr(
             "按账号和任务配置独立参数。先选账号，再选任务，下面会自动出现该任务的属性控件。"
             "账号页只需要填写账号名，无需填写密码。系统兼容旧格式 `账号,密码` 但不会保存密码。"
         ))
         tip.setWordWrap(True)
         header_layout.addWidget(tip)
-        self.add_card(og.app.tr("账号配置中心"), header)
+        self.add_card(self.tr("账号配置中心"), header)
 
         base_widget = QWidget()
         base_layout = QVBoxLayout(base_widget)
@@ -103,16 +103,16 @@ class AccountConfigTab(CustomTab):
         self.account_list_edit = QTextEdit()
         self.account_list_edit.setFixedWidth(420)
         self.account_list_edit.setMinimumHeight(120)
-        self.account_list_edit.setPlaceholderText(og.app.tr("账号A\n账号B"))
+        self.account_list_edit.setPlaceholderText(self.tr("账号A\n账号B"))
         account_list_row.set_control(self.account_list_edit)
         base_layout.addWidget(account_list_row)
 
         base_action_row = SettingRow(self.tr("账号列表操作"))
-        self.save_base_button = Button(og.app.tr("保存账号列表"), variant="primary")
+        self.save_base_button = Button(self.tr("保存账号列表"), variant="primary")
         base_action_row.set_control(self.save_base_button)
         base_layout.addWidget(base_action_row)
 
-        self.add_card(og.app.tr("账号基础设置"), base_widget)
+        self.add_card(self.tr("账号基础设置"), base_widget)
 
         selector_widget = QWidget()
         selector_layout = QVBoxLayout(selector_widget)
@@ -135,32 +135,32 @@ class AccountConfigTab(CustomTab):
         action_layout = QHBoxLayout(action_row)
         action_layout.addWidget(Label(self.tr("账号任务覆盖操作"), "strong"))
         action_layout.addStretch(1)
-        self.save_current_config_button = Button(og.app.tr("保存当前账号配置"), variant="primary")
-        self.clear_task_override_button = Button(og.app.tr("清空当前任务覆盖"))
-        self.clear_account_override_button = Button(og.app.tr("清空当前账号全部覆盖"))
+        self.save_current_config_button = Button(self.tr("保存当前账号配置"), variant="primary")
+        self.clear_task_override_button = Button(self.tr("清空当前任务覆盖"))
+        self.clear_account_override_button = Button(self.tr("清空当前账号全部覆盖"))
         action_layout.addWidget(self.save_current_config_button)
         action_layout.addWidget(self.clear_task_override_button)
         action_layout.addWidget(self.clear_account_override_button)
         selector_layout.addWidget(action_row)
 
-        self.add_card(og.app.tr("账号任务选择"), selector_widget)
+        self.add_card(self.tr("账号任务选择"), selector_widget)
 
         status_widget = QWidget()
         status_layout = QVBoxLayout(status_widget)
         status_layout.setContentsMargins(0, 0, 0, 0)
         status_layout.setSpacing(4)
-        self.status_label = Label(og.app.tr("就绪"))
+        self.status_label = Label(self.tr("就绪"))
         self.status_label.setWordWrap(True)
         status_layout.addWidget(self.status_label)
-        self.add_card(og.app.tr("状态"), status_widget)
+        self.add_card(self.tr("状态"), status_widget)
 
         editor_widget = QWidget()
         self.editor_layout = QVBoxLayout(editor_widget)
         self.editor_layout.setContentsMargins(0, 0, 0, 0)
         self.editor_layout.setSpacing(8)
-        self.editor_empty_label = Label(og.app.tr("请先选择账号与任务"))
+        self.editor_empty_label = Label(self.tr("请先选择账号与任务"))
         self.editor_layout.addWidget(self.editor_empty_label)
-        self.add_card(og.app.tr("任务属性配置"), editor_widget)
+        self.add_card(self.tr("任务属性配置"), editor_widget)
 
         self.save_base_button.clicked.connect(self.save_base_settings)
         self.account_selector.currentTextChanged.connect(self.on_account_changed)
@@ -266,7 +266,7 @@ class AccountConfigTab(CustomTab):
         task_map = {}
         displays = []
         for task in self._collect_tasks():
-            display = f"{og.app.tr(task.name)} ({task.__class__.__name__})"
+            display = f"{self.tr(task.name)} ({task.__class__.__name__})"
             task_map[display] = task
             displays.append(display)
 
@@ -384,7 +384,7 @@ class AccountConfigTab(CustomTab):
         account_name = self._current_account_name()
         task = self._current_task()
         if not account_key or task is None:
-            self.editor_empty_label.setText(og.app.tr("请先选择账号与任务"))
+            self.editor_empty_label.setText(self.tr("请先选择账号与任务"))
             self.editor_empty_label.show()
             return
 
@@ -406,7 +406,7 @@ class AccountConfigTab(CustomTab):
 
         virtual_config, editable_keys = self._build_virtual_config(task, account_key, account_name)
         if not editable_keys:
-            self.editor_empty_label.setText(og.app.tr("该任务暂无可编辑配置项"))
+            self.editor_empty_label.setText(self.tr("该任务暂无可编辑配置项"))
             self.editor_empty_label.show()
             return
         self.editor_empty_label.hide()
@@ -422,7 +422,7 @@ class AccountConfigTab(CustomTab):
             config_type=config_type,
         )
         card = ConfigSection(virtual_config, option)
-        card.title_label.setText(f"{og.app.tr(task.name)} - {account_name or account_key}")
+        card.title_label.setText(f"{self.tr(task.name)} - {account_name or account_key}")
         card.show()
         self.editor_layout.addWidget(card)
 
@@ -468,7 +468,7 @@ class AccountConfigTab(CustomTab):
         self.overrides_data = update_overrides(merge)
         if show_status:
             account = self.current_account_name or self.current_account_key
-            message = og.app.tr("已保存当前账号配置" if changed else "当前账号配置没有变化")
+            message = self.tr("已保存当前账号配置" if changed else "当前账号配置没有变化")
             print(f"{message}：{account}")
         return changed
 
@@ -478,14 +478,14 @@ class AccountConfigTab(CustomTab):
         self.overrides_data = load_overrides()
         self.rebuild_account_selector()
         self.render_task_editor()
-        self._set_status(og.app.tr("账号列表已保存（新建 {created}，复用 {reused}）").format(
+        self._set_status(self.tr("账号列表已保存（新建 {created}，复用 {reused}）").format(
             created=summary.get('created_count', 0),
             reused=summary.get('reused_count', 0),
         ))
 
     def save_current_account_config(self):
         if not self.current_account_key:
-            self._set_status(og.app.tr("请先选择账号"))
+            self._set_status(self.tr("请先选择账号"))
             return
         self._save_pending_changes(show_status=True)
 
@@ -493,7 +493,7 @@ class AccountConfigTab(CustomTab):
         account_key = self._current_account_key()
         task = self._current_task()
         if not account_key or task is None:
-            self._set_status(og.app.tr("请先选择账号与任务"))
+            self._set_status(self.tr("请先选择账号与任务"))
             return
         task_class = task.__class__.__name__
 
@@ -509,14 +509,14 @@ class AccountConfigTab(CustomTab):
         self.overrides_data = update_overrides(clear_task)
         self._editor_cards.pop(self._editor_card_key(account_key, task_class), None)
         self.render_task_editor()
-        self._set_status(og.app.tr("已清空：{account} / {task} 覆盖").format(
+        self._set_status(self.tr("已清空：{account} / {task} 覆盖").format(
             account=self.current_account_name or account_key, task=task.name
         ))
 
     def clear_current_account_overrides(self):
         account_key = self._current_account_key()
         if not account_key:
-            self._set_status(og.app.tr("请先选择账号"))
+            self._set_status(self.tr("请先选择账号"))
             return
 
         def clear_account(latest):
@@ -530,6 +530,6 @@ class AccountConfigTab(CustomTab):
         for k in keys_to_remove:
             self._editor_cards.pop(k, None)
         self.render_task_editor()
-        self._set_status(og.app.tr("已清空账号全部覆盖：{account}").format(
+        self._set_status(self.tr("已清空账号全部覆盖：{account}").format(
             account=self.current_account_name or account_key
         ))

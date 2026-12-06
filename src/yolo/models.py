@@ -1,9 +1,17 @@
 from __future__ import annotations
 
+from typing import TypedDict
+
 DEFAULT_MODEL_KEY = "battle_end_default"
 
+
+class YoloModelSpec(TypedDict):
+    model_path: str
+    labels: dict[int, str]
+
+
 # 统一维护 YOLO 模型路径与 labels(dict) 映射(labels不建议重复, 但不强制), 方便自动切换模型
-YOLO_MODELS = {
+YOLO_MODELS: dict[str, YoloModelSpec] = {
     DEFAULT_MODEL_KEY: {
         "model_path": "assets/models/yolo/best.onnx",
         "labels": {

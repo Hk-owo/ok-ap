@@ -15,7 +15,8 @@ class TestLangAccessor(unittest.TestCase):
 
     def test_missing_module_returns_empty(self):
         accessor = get_lang_accessor("zh_CN")
-        self.assertEqual(dict(getattr(accessor, "no_such_module", {})._data or {}), {})
+        missing = getattr(accessor, "no_such_module", None)
+        self.assertEqual(dict(getattr(missing, "_data", None) or {}), {})
 
 
 if __name__ == "__main__":

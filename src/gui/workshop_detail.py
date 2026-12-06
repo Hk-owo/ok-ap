@@ -37,7 +37,7 @@ from src.workshop import package
 def thumbnail(jobs, client, url, label, *, cached=None):
     """Decode only bounded raster images off the GUI thread. A missing cover does not block browsing."""
     size = label.size()
-    label.setAlignment(Qt.AlignCenter)
+    label.setAlignment(Qt.AlignmentFlag.AlignCenter)
     label.setProperty("cover", url)
 
     def decode():
@@ -52,7 +52,7 @@ def thumbnail(jobs, client, url, label, *, cached=None):
             return None
         buffer = QBuffer()
         buffer.setData(data)
-        buffer.open(QIODevice.ReadOnly)
+        buffer.open(QIODevice.OpenModeFlag.ReadOnly)
         reader = QImageReader(buffer, image_format)
         reader.setAutoDetectImageFormat(False)
         dimensions = reader.size()
@@ -60,7 +60,7 @@ def thumbnail(jobs, client, url, label, *, cached=None):
             return None
         if dimensions.width() * dimensions.height() > 16_777_216:
             return None
-        reader.setScaledSize(dimensions.scaled(size, Qt.KeepAspectRatio))
+        reader.setScaledSize(dimensions.scaled(size, Qt.AspectRatioMode.KeepAspectRatio))
         return reader.read()
 
     def show(image):
@@ -107,7 +107,7 @@ class DetailDialog(WorkshopDialog):
         self.cover = plain()
         self.cover.setFixedSize(QSize(230, 170))
         self.cover.hide()
-        preview.addWidget(self.cover, 0, Qt.AlignTop)
+        preview.addWidget(self.cover, 0, Qt.AlignmentFlag.AlignTop)
         self.description = QPlainTextEdit()
         self.description.setReadOnly(True)
         preview.addWidget(self.description, 1)
@@ -327,7 +327,7 @@ class DetailDialog(WorkshopDialog):
 
     def _selection(self, item):
         user = self.page.user
-        self.delete.setEnabled(bool(item and user and (user["admin"] or user["id"] == item.data(Qt.UserRole)["author_id"])))
+        self.delete.setEnabled(bool(item and user and (user["admin"] or user["id"] == item.data(Qt.ItemDataRole.UserRole)["author_id"])))
 
     def _move_comments(self, delta):
         self.comment_page += delta
@@ -346,7 +346,7 @@ class DetailDialog(WorkshopDialog):
             self.comments.clear()
             for comment in result["items"]:
                 item = QListWidgetItem(f'@{comment["author"]}   ·   {comment["created_at"][:10]}\n{comment["body"]}')
-                item.setData(Qt.UserRole, comment)
+                item.setData(Qt.ItemDataRole.UserRole, comment)
                 self.comments.addItem(item)
             self.older.setEnabled(page * result["limit"] < result["total"])
 
@@ -365,13 +365,13 @@ class DetailDialog(WorkshopDialog):
     def _delete(self):
         item = self.comments.currentItem()
         if item and confirm(self, self.tr("删除评论"), item.text()):
-            comment_id = item.data(Qt.UserRole)["id"]
+            comment_id = item.data(Qt.ItemDataRole.UserRole)["id"]
             self.jobs.run(lambda: self.client.delete_comment(comment_id), lambda _: self._load_comments())
 
     def _report_comment(self):
         item = self.comments.currentItem()
         if item:
-            self._report(item.data(Qt.UserRole)["id"])
+            self._report(item.data(Qt.ItemDataRole.UserRole)["id"])
 
     def _report(self, comment_id):
         if not self._authenticated():

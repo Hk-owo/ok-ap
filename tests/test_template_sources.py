@@ -1,6 +1,7 @@
 import json
 import unittest
 from pathlib import Path
+from typing import Any, cast
 
 import cv2
 import numpy as np
@@ -53,7 +54,7 @@ class TestTemplateSources(unittest.TestCase):
         export_dir = ROOT / matching["template_folder"]
         self.assertEqual(export_dir, ROOT / "assets" / "templates")
         self.assertFalse((export_dir.parent / "coco_annotations.json").exists(), "插件会自动发现旧运行时图集")
-        features = FeatureSet(debug=False, coco_json=None, **matching)
+        features = FeatureSet(debug=False, coco_json=cast(Any, None), **matching)
         expected_files = set()
         for annotation in annotations:
             name = names[annotation["category_id"]]
@@ -61,6 +62,7 @@ class TestTemplateSources(unittest.TestCase):
             with self.subTest(template=name, source=source["file_name"]):
                 frame = cv2.imread(str(SOURCE_DIR / source["file_name"]))
                 self.assertIsNotNone(frame)
+                assert frame is not None
                 height, width = frame.shape[:2]
                 x, y, w, h = annotation["bbox"]
                 left, top, right, bottom = round(x), round(y), round(x + w), round(y + h)

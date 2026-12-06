@@ -1,6 +1,7 @@
 """Extend the native config editor factory for grouped choices, route queues and collapsible text."""
 
 from functools import wraps
+from typing import Any, cast
 
 from ok import og
 from ok.ui.qt.kit.buttons import Button
@@ -14,6 +15,10 @@ from src.gui.route_queue_editor import RouteQueueEditor
 _PATCH_INSTALLED = False
 
 
+def _app_tr(text: str) -> str:
+    return og.app.tr(text) if og.app is not None else text
+
+
 class GroupedDropDownEditor(ConfigEditor):
     def __init__(self, description, config, key, groups, labels=None):
         self.labels = labels or {}
@@ -21,9 +26,9 @@ class GroupedDropDownEditor(ConfigEditor):
         super().__init__(description, config, key, self.button)
         menu = QMenu(self.button)
         for label, values in groups.items():
-            submenu = menu.addMenu(og.app.tr(label))
+            submenu = menu.addMenu(_app_tr(label))
             for value in values:
-                action = submenu.addAction(og.app.tr(self.labels.get(value, value)))
+                action = submenu.addAction(_app_tr(self.labels.get(value, value)))
                 action.setData(value)
         menu.triggered.connect(self._select)
         self.button.setMenu(menu)
@@ -37,7 +42,7 @@ class GroupedDropDownEditor(ConfigEditor):
 
     def update_value(self):
         value = self.config[self.key]
-        self.button.setText(og.app.tr(self.labels.get(value, value)))
+        self.button.setText(_app_tr(self.labels.get(value, value)))
 
 
 def install_cascade_dropdown_patch():
@@ -58,5 +63,5 @@ def install_cascade_dropdown_patch():
             return CollapsibleTextEditor(config_desc, config, key)
         return original(config_type, config_desc, config, key, value, task)
 
-    config_form.config_editor = config_editor
+    cast(Any, config_form).config_editor = config_editor
     _PATCH_INSTALLED = True

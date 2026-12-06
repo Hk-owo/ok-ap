@@ -56,7 +56,7 @@ def minimap_heading(frame, *, camera=False):
     if not crop.size:
         return None
     hsv = cv2.cvtColor(cv2.resize(crop, (37, 37)), cv2.COLOR_BGR2HSV)
-    ink = cv2.inRange(hsv, (8, 76, 203), (29, 255, 255))
+    ink = cv2.inRange(hsv, np.array((8, 76, 203), dtype=np.uint8), np.array((29, 255, 255), dtype=np.uint8))
     _, labels, stats, centers = cv2.connectedComponentsWithStats(ink)
     candidates = [i for i in range(1, len(stats)) if 28 <= stats[i, 4] <= 90
                   and math.dist(centers[i], (18, 18)) < 4]
@@ -167,9 +167,9 @@ class Scenery:
     def __init__(self, image):
         self.image = image
         mask = cv2.erode((image > 0).astype(np.uint8), np.ones((9, 9), np.uint8))
-        detector = cv2.SIFT_create(nfeatures=500, contrastThreshold=0.014)
+        detector = cv2.SIFT.create(nfeatures=500, contrastThreshold=0.014)
         points, self.descriptors = detector.detectAndCompute(image, mask)
-        self.xy = np.float32([p.pt for p in points]).reshape(-1, 2)
+        self.xy = np.asarray([p.pt for p in points], dtype=np.float32).reshape(-1, 2)
 
     @classmethod
     def decode(cls, data):

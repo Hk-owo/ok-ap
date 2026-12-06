@@ -21,6 +21,12 @@ from src.tasks.trigger.auto_minigame_task import AutoMinigameTask
 FIXTURES = Path(__file__).parent / "fixtures" / "jenga"
 
 
+def _imread(path: str | Path, flags: int = cv2.IMREAD_COLOR) -> np.ndarray:
+    image = cv2.imread(str(path), flags)
+    assert image is not None, f"missing fixture image: {path}"
+    return image
+
+
 def observation(x=960, target=960, y=200, top=770, width=100):
     return JengaObservation(
         JengaPiece(x, y, y + 170, width), JengaPiece(target, top, top + 170, 100), JengaPiece(x, y - 80, y - 10, 32)
@@ -46,7 +52,7 @@ def task_harness():
     app.tr.side_effect = lambda value: value
     executor.exclusive_owner = None
     executor.device_manager.hwnd_window.hwnd = 42
-    executor.nullable_frame.return_value = cv2.imread(str(FIXTURES / "start.png"))
+    executor.nullable_frame.return_value = _imread(str(FIXTURES / "start.png"))
     executor.paused = False
     executor.exit_event = threading.Event()
     task = AutoMinigameTask(executor, app)
@@ -57,7 +63,7 @@ def task_harness():
 
 class TestJengaVision(unittest.TestCase):
     def test_unconfirmed_release_reacquires_the_actual_receiver(self):
-        frame = cv2.imread(str(FIXTURES / "start.png"))
+        frame = _imread(str(FIXTURES / "start.png"))
         detector = JengaDetector()
         first = detector.detect(frame)
         self.assertEqual(first.carried.kind, "owl")
@@ -73,14 +79,14 @@ class TestJengaVision(unittest.TestCase):
 
     def test_new_session_discards_learned_templates_and_height_bound(self):
         detector = JengaDetector()
-        high = cv2.imread(str(FIXTURES / "layer15_0.png"))
+        high = _imread(str(FIXTURES / "layer15_0.png"))
         first = detector.detect(high)
         detector.learn(high, first.carried)
         learned_ids = {id(template) for group in detector.learned for template in group}
         detector.reset_tracking(clear_learned=True)
         self.assertEqual(detector.learned, [])
         self.assertTrue(learned_ids.isdisjoint(detector._template_kinds))
-        restarted = detector.detect(cv2.imread(str(FIXTURES / "start.png")))
+        restarted = detector.detect(_imread(str(FIXTURES / "start.png")))
         self.assertIsNotNone(restarted)
         self.assertGreater(restarted.tower.top, 780)
 
@@ -88,8 +94,8 @@ class TestJengaVision(unittest.TestCase):
         for size in ((960, 540), (1280, 720), (1920, 1080)):
             detector = JengaDetector()
             detector.pixels_per_unit = 228
-            before = cv2.resize(cv2.imread(str(FIXTURES / "verified_monkey_before_release.png")), size)
-            after = cv2.resize(cv2.imread(str(FIXTURES / "verified_monkey_railing_rabbit.png")), size)
+            before = cv2.resize(_imread(str(FIXTURES / "verified_monkey_before_release.png")), size)
+            after = cv2.resize(_imread(str(FIXTURES / "verified_monkey_railing_rabbit.png")), size)
             released = detector.detect(before)
             self.assertIsNotNone(released, size)
             self.assertEqual(released.carried.kind, "monkey", size)
@@ -109,7 +115,7 @@ class TestJengaVision(unittest.TestCase):
             # at y=636 ahead of the real sculpture at y=796, then cached it.
             detector._tower_last = JengaPiece(974, 796, 968, 100, kind="monkey")
             for name in ("new_layer_railing", "cached_railing_miss_release"):
-                frame = cv2.resize(cv2.imread(str(FIXTURES / f"{name}.png")), size)
+                frame = cv2.resize(_imread(str(FIXTURES / f"{name}.png")), size)
                 for _ in range(3):
                     found = detector.detect(frame)
                     self.assertIsNotNone(found, (size, name))
@@ -118,7 +124,7 @@ class TestJengaVision(unittest.TestCase):
                     self.assertAlmostEqual(found.tower.top, 796, delta=8)
 
     def test_confident_torso_tracking_must_reacquire_the_upper_anchor(self):
-        frame = JengaDetector.normalize(cv2.imread(str(FIXTURES / "cached_torso_lower_anchor.png")))
+        frame = JengaDetector.normalize(_imread(str(FIXTURES / "cached_torso_lower_anchor.png")))
         detector = JengaDetector()
         detail = _detail(cv2.resize(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (960, 540)))
         torso = JengaPiece(770, 364, 540, 116, kind="monkey")
@@ -138,7 +144,7 @@ class TestJengaVision(unittest.TestCase):
         self.assertAlmostEqual(found.x, 768, delta=10)
 
     def test_known_full_owl_uses_round_scale_but_unknown_contour_does_not(self):
-        frame = cv2.imread(str(FIXTURES / "held_warm_owl.png"))
+        frame = _imread(str(FIXTURES / "held_warm_owl.png"))
         detector = JengaDetector()
         detector.pixels_per_unit = 228
         found = detector.detect(frame)
@@ -151,7 +157,7 @@ class TestJengaVision(unittest.TestCase):
         detector.reset_tracking()
         self.assertIsNone(detector.pixels_per_unit)
         detector.pixels_per_unit = 228
-        partial = cv2.imread(str(FIXTURES / "backlit_partial_legs.png"))
+        partial = _imread(str(FIXTURES / "backlit_partial_legs.png"))
         detector.templates = [t for t in detector.templates if detector._template_kinds[id(t)] != "owl"]
         found = detector.detect(partial)
         self.assertIsNotNone(found)
@@ -159,14 +165,14 @@ class TestJengaVision(unittest.TestCase):
         self.assertAlmostEqual(found.carried.bottom, 419, delta=8)
 
     def test_upper_texture_keeps_full_owl_anchor_when_feet_lose_contrast(self):
-        frame = JengaDetector.normalize(cv2.imread(str(FIXTURES / "held_warm_owl.png")))
+        frame = JengaDetector.normalize(_imread(str(FIXTURES / "held_warm_owl.png")))
         detector = JengaDetector()
         first = detector.detect(frame)
         for _ in range(6):
             detector.detect(frame)
         self.assertIsNone(detector._held_full_height)
         for shift in (20, 40, 60, 80, 100):
-            moved = cv2.warpAffine(frame, np.float32([[1, 0, shift], [0, 1, 0]]), (1920, 1080))
+            moved = cv2.warpAffine(frame, np.asarray([[1, 0, shift], [0, 1, 0]], dtype=np.float32), (1920, 1080))
             found = detector.detect(moved)
             self.assertIsNotNone(found)
             self.assertAlmostEqual(found.carried.x, first.carried.x + shift, delta=5)
@@ -187,7 +193,7 @@ class TestJengaVision(unittest.TestCase):
     def test_five_distinct_backlit_views_confirm_weak_identity(self):
         detector = JengaDetector()
         for index in range(5):
-            frame = detector.normalize(cv2.imread(str(FIXTURES / f"backlit_owl_identity_{index}.png")))
+            frame = detector.normalize(_imread(str(FIXTURES / f"backlit_owl_identity_{index}.png")))
             detail = _detail(cv2.resize(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (960, 540)))
             bird = detector._find_birds(frame)[0]
             piece, bounds = detector._carried_below(frame, detail, bird, detector.templates)
@@ -203,7 +209,7 @@ class TestJengaVision(unittest.TestCase):
         self.assertIsNone(detector._identity_extent)
 
     def test_cached_owl_without_feet_recovers_small_missing_extension(self):
-        original = cv2.imread(str(FIXTURES / "cached_owl_feet.png"))
+        original = _imread(str(FIXTURES / "cached_owl_feet.png"))
         for size in ((960, 540), (1280, 720), (1920, 1080)):
             detector = JengaDetector()
             frame = cv2.resize(original, size)
@@ -218,7 +224,7 @@ class TestJengaVision(unittest.TestCase):
             self.assertGreater(found.bottom - found.top, 160, size)
 
     def test_warm_owl_reference_recovers_full_body_at_multiple_resolutions(self):
-        original = cv2.imread(str(FIXTURES / "held_warm_owl.png"))
+        original = _imread(str(FIXTURES / "held_warm_owl.png"))
         for size in ((960, 540), (1280, 720), (1920, 1080)):
             found = JengaDetector().detect(cv2.resize(original, size))
             self.assertIsNotNone(found, size)
@@ -230,7 +236,7 @@ class TestJengaVision(unittest.TestCase):
     def test_distinct_warm_views_confirm_identity_but_frozen_views_do_not(self):
         detector = JengaDetector()
         for index, name in enumerate(("held_warm_owl_right", "held_warm_owl_other_phase", "held_warm_owl_crossing")):
-            frame = detector.normalize(cv2.imread(str(FIXTURES / f"{name}.png")))
+            frame = detector.normalize(_imread(str(FIXTURES / f"{name}.png")))
             detail = _detail(cv2.resize(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (960, 540)))
             bird = detector._find_birds(frame)[0]
             piece, bounds = detector._carried_below(frame, detail, bird, detector.templates)
@@ -249,7 +255,7 @@ class TestJengaVision(unittest.TestCase):
         self.assertEqual(detector._identity_candidate, "")
 
     def test_sunlit_owl_and_yellow_wing_reacquire_without_background_relaxation(self):
-        original = cv2.imread(str(FIXTURES / "sunlit_second_owl.png"))
+        original = _imread(str(FIXTURES / "sunlit_second_owl.png"))
         # The real frame contains a neck and a similarly shaped yellow wing.
         # The wing has no complete sculpture below it and must not replace the
         # neck. This stage previously waited 23 seconds for the light to change.
@@ -267,7 +273,7 @@ class TestJengaVision(unittest.TestCase):
                 self.assertAlmostEqual(found.tower.top, 776, delta=6)
 
     def test_sunlit_high_monkey_reacquires_and_tracks_at_multiple_resolutions(self):
-        original = cv2.imread(str(FIXTURES / "high_sunlit_monkey.png"))
+        original = _imread(str(FIXTURES / "high_sunlit_monkey.png"))
         for size in ((960, 540), (1280, 720), (1920, 1080)):
             detector = JengaDetector()
             frame = cv2.resize(original, size)
@@ -280,7 +286,7 @@ class TestJengaVision(unittest.TestCase):
                 self.assertGreater(found.tower.bottom - found.tower.top, 170)
 
     def test_sunlit_carried_monkey_has_identity_before_becoming_tower(self):
-        frame = cv2.imread(str(FIXTURES / "held_sunlit_monkey.png"))
+        frame = _imread(str(FIXTURES / "held_sunlit_monkey.png"))
         detector = JengaDetector()
         detail = _detail(cv2.resize(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (960, 540)))
         # This preceding owl was already tracked in the live sequence. Test
@@ -297,14 +303,14 @@ class TestJengaVision(unittest.TestCase):
         self.assertTrue(all(detector._template_kinds[id(template)] == "monkey" for template in detector.learned[-1]))
 
     def test_header_and_dim_neck_still_locate_bird_horizontally(self):
-        frame = cv2.imread(str(FIXTURES / "header_dim_neck_rabbit.png"))
+        frame = _imread(str(FIXTURES / "header_dim_neck_rabbit.png"))
         birds = JengaDetector._find_birds(frame)
         self.assertEqual(len(birds), 1)
         self.assertAlmostEqual(birds[0].x, 1172, delta=6)
         self.assertLess(birds[0].bottom, 90)
 
     def test_cached_rabbit_ears_and_face_must_recover_body(self):
-        frame = cv2.imread(str(FIXTURES / "header_dim_neck_rabbit.png"))
+        frame = _imread(str(FIXTURES / "header_dim_neck_rabbit.png"))
         detector = JengaDetector()
         detail = _detail(cv2.resize(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (960, 540)))
         partial = JengaPiece(1164, 115, 225, 78, kind="rabbit")
@@ -317,14 +323,14 @@ class TestJengaVision(unittest.TestCase):
         self.assertGreater(found.carried.bottom - found.carried.top, 170)
 
     def test_sunlit_or_occluded_neck_keeps_its_lower_anchor(self):
-        frame = cv2.imread(str(FIXTURES / "short_sunlit_neck.png"))
+        frame = _imread(str(FIXTURES / "short_sunlit_neck.png"))
         birds = JengaDetector._find_birds(frame)
         self.assertEqual(len(birds), 1)
         self.assertAlmostEqual(birds[0].x, 854, delta=6)
         self.assertAlmostEqual(birds[0].bottom, 129, delta=6)
 
     def test_confident_cached_torso_must_recover_complete_hanging_owl(self):
-        frame = cv2.imread(str(FIXTURES / "partial_cached_owl.png"))
+        frame = _imread(str(FIXTURES / "partial_cached_owl.png"))
         detector = JengaDetector()
         detail = _detail(cv2.resize(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (960, 540)))
         partial = JengaPiece(922, 258, 362, 108)
@@ -338,7 +344,7 @@ class TestJengaVision(unittest.TestCase):
         self.assertAlmostEqual(found.carried.bottom, 366, delta=10)
 
     def test_backlit_dark_legs_extend_partial_face_contour(self):
-        frame = cv2.imread(str(FIXTURES / "backlit_partial_legs.png"))
+        frame = _imread(str(FIXTURES / "backlit_partial_legs.png"))
         detector = JengaDetector()
         bird = detector._find_birds(frame)[0]
         piece = detector._unknown_piece(frame, bird)
@@ -348,7 +354,7 @@ class TestJengaVision(unittest.TestCase):
         self.assertAlmostEqual(piece.x, 704, delta=10)
 
     def test_header_can_split_bird_neck_without_losing_its_lower_anchor(self):
-        frame = cv2.imread(str(FIXTURES / "hud_occluded_bird.png"))
+        frame = _imread(str(FIXTURES / "hud_occluded_bird.png"))
         detector = JengaDetector()
         birds = detector._find_birds(frame)
         self.assertEqual(len(birds), 1)
@@ -359,7 +365,7 @@ class TestJengaVision(unittest.TestCase):
         self.assertAlmostEqual(found.tower.x, 610, delta=12)
 
     def test_top_remains_visible_beyond_original_horizontal_search_band(self):
-        frame = cv2.imread(str(FIXTURES / "start.png"))
+        frame = _imread(str(FIXTURES / "start.png"))
         for shift in (-600, 600):
             detector = JengaDetector()
             first = detector.detect(frame)
@@ -371,7 +377,7 @@ class TestJengaVision(unittest.TestCase):
             self.assertAlmostEqual(found.tower.x, first.tower.x + shift, delta=6)
 
     def test_unknown_cached_crop_recovers_and_retains_identity_until_release(self):
-        frame = cv2.imread(str(FIXTURES / "identity_backlit_monkey.png"))
+        frame = _imread(str(FIXTURES / "identity_backlit_monkey.png"))
         detector = JengaDetector()
         first = detector.detect(frame)
         detail = _detail(cv2.resize(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (960, 540)))
@@ -392,7 +398,7 @@ class TestJengaVision(unittest.TestCase):
         detector = JengaDetector()
         found = []
         for index in (7, 8, 12):
-            frame = cv2.imread(str(FIXTURES / f"background_transition_{index}.png"))
+            frame = _imread(str(FIXTURES / f"background_transition_{index}.png"))
             obs = detector.detect(frame)
             if obs:
                 # Manually checked sculpture positions in the real release
@@ -404,7 +410,7 @@ class TestJengaVision(unittest.TestCase):
 
     def test_final_rabbit_and_dim_top_remain_distinct(self):
         detector = JengaDetector()
-        frame = cv2.imread(str(FIXTURES / "final_rabbit_night.png"))
+        frame = _imread(str(FIXTURES / "final_rabbit_night.png"))
         for _ in range(3):
             found = detector.detect(frame)
             self.assertIsNotNone(found)
@@ -419,7 +425,7 @@ class TestJengaVision(unittest.TestCase):
         for name, foot in (("final_rabbit_day.png", 390), ("final_rabbit_night.png", 321)):
             for size in ((1920, 1080), (1280, 720), (2560, 1440)):
                 with self.subTest(name=name, size=size):
-                    frame = cv2.resize(cv2.imread(str(FIXTURES / name)), size)
+                    frame = cv2.resize(_imread(str(FIXTURES / name)), size)
                     detector = JengaDetector()
                     detector.pixels_per_unit = 229
                     for _ in range(3):
@@ -432,21 +438,21 @@ class TestJengaVision(unittest.TestCase):
 
     def test_similar_lower_piece_cannot_steal_temporarily_dimmed_top(self):
         detector = JengaDetector()
-        first = detector.detect(cv2.imread(str(FIXTURES / "layer15_0.png")))
+        first = detector.detect(_imread(str(FIXTURES / "layer15_0.png")))
         self.assertLess(first.tower.top, 710)
-        self.assertIsNone(detector.detect(cv2.imread(str(FIXTURES / "layer15_1.png"))))
-        recovered = detector.detect(cv2.imread(str(FIXTURES / "layer15_2.png")))
+        self.assertIsNone(detector.detect(_imread(str(FIXTURES / "layer15_1.png"))))
+        recovered = detector.detect(_imread(str(FIXTURES / "layer15_2.png")))
         self.assertLess(recovered.tower.top, 710)
         self.assertAlmostEqual(recovered.tower.x, 1226, delta=5)
 
     def test_learning_reacquires_appearance_without_accepting_previous_layer(self):
         detector = JengaDetector()
-        frame = cv2.imread(str(FIXTURES / "layer15_0.png"))
+        frame = _imread(str(FIXTURES / "layer15_0.png"))
         first = detector.detect(frame)
         detector.learn(frame, first.carried)
         self.assertEqual(detector._tower_last, first.tower)
         self.assertIsNone(detector._tower_template)
-        found = detector.detect(cv2.imread(str(FIXTURES / "layer15_1.png")))
+        found = detector.detect(_imread(str(FIXTURES / "layer15_1.png")))
         if found is not None:
             self.assertLess(found.tower.top, 760)
         detector.reset_tracking()
@@ -455,7 +461,7 @@ class TestJengaVision(unittest.TestCase):
     def test_high_sunlit_owl_tracks_upper_piece_on_both_sides(self):
         for name, x, bird in (("high_17_left", 745, None), ("high_17_right", 1294, JengaPiece(763, 45, 114, 35))):
             detector = JengaDetector()
-            frame = cv2.imread(str(FIXTURES / f"{name}.png"))
+            frame = _imread(str(FIXTURES / f"{name}.png"))
             if bird is not None:
                 # The HUD covers this bird; isolate the tower regression using
                 # its manually checked location, without relaxing bird detection.
@@ -467,7 +473,7 @@ class TestJengaVision(unittest.TestCase):
                 self.assertLess(found.tower.top, 810)
 
     def test_night_bird_keeps_complete_neck_component(self):
-        frame = JengaDetector.normalize(cv2.imread(str(FIXTURES / "night_bird.png")))
+        frame = JengaDetector.normalize(_imread(str(FIXTURES / "night_bird.png")))
         birds = JengaDetector._find_birds(frame)
         self.assertEqual(len(birds), 1)
         self.assertAlmostEqual(birds[0].x, 994, delta=4)
@@ -475,7 +481,7 @@ class TestJengaVision(unittest.TestCase):
 
     def test_weak_high_background_match_cannot_replace_clear_base(self):
         detector = JengaDetector()
-        frame = cv2.imread(str(FIXTURES / "false_top.png"))
+        frame = _imread(str(FIXTURES / "false_top.png"))
         for _ in range(3):
             found = detector.detect(frame)
             self.assertIsNotNone(found)
@@ -485,14 +491,14 @@ class TestJengaVision(unittest.TestCase):
     def test_rendered_judgments_are_distinct_from_counter_and_sparkles(self):
         detector = JengaDetector()
         for name in ("perfect", "good", "miss"):
-            frame = cv2.imread(str(FIXTURES / f"result_{name}.png"))
+            frame = _imread(str(FIXTURES / f"result_{name}.png"))
             self.assertEqual(detector.placement_result(frame), name)
         for name in ("false_top", "live_night", "complete"):
-            self.assertIsNone(detector.placement_result(cv2.imread(str(FIXTURES / f"{name}.png"))))
+            self.assertIsNone(detector.placement_result(_imread(str(FIXTURES / f"{name}.png"))))
         for index in (5, 6):
-            frame = cv2.imread(str(FIXTURES / f"perfect_sunlit_{index}.png"))
+            frame = _imread(str(FIXTURES / f"perfect_sunlit_{index}.png"))
             self.assertEqual(detector.placement_result(frame), "perfect")
-            bright = cv2.imread(str(FIXTURES / f"perfect_bright_{index}.png"))
+            bright = _imread(str(FIXTURES / f"perfect_bright_{index}.png"))
             self.assertEqual(detector.placement_result(bright), "perfect")
 
     def test_yellow_fragment_at_search_border_does_not_make_empty_roi(self):
@@ -506,7 +512,7 @@ class TestJengaVision(unittest.TestCase):
 
     def test_real_frames_and_resolutions(self):
         for name, held_x, top_x in (("start", 1226, 972), ("low", 1220, 1008), ("high", 722, 848)):
-            frame = cv2.imread(str(FIXTURES / f"{name}.png"))
+            frame = _imread(str(FIXTURES / f"{name}.png"))
             for scale in (2 / 3, 1, 4 / 3):
                 with self.subTest(name=name, scale=scale):
                     # Independent scenes have no intervening release event.
@@ -520,22 +526,22 @@ class TestJengaVision(unittest.TestCase):
                     self.assertGreater(found.tower.top - found.carried.bottom, 300)
 
     def test_missing_hud_or_bird_and_world(self):
-        frame = cv2.imread(str(FIXTURES / "low.png"))
+        frame = _imread(str(FIXTURES / "low.png"))
         for roi in ((slice(48, 92), slice(826, 920)), (slice(920, 1018), slice(1544, 1644))):
             image = frame.copy()
             image[roi] = 0
             self.assertFalse(self.detector.is_active(image))
         frame[190:280, 1140:1300] = 0
         self.assertIsNone(self.detector.detect(frame))
-        world = cv2.imread(str(FIXTURES.parent / "rhythm" / "world.png"))
+        world = _imread(str(FIXTURES.parent / "rhythm" / "world.png"))
         self.assertFalse(self.detector.is_active(world))
-        complete = cv2.imread(str(FIXTURES / "complete.png"))
+        complete = _imread(str(FIXTURES / "complete.png"))
         self.assertFalse(self.detector.is_active(complete))
         for image in (None, np.zeros((20, 20, 3), np.uint8), np.zeros((800, 800, 3), np.uint8)):
             self.assertFalse(self.detector.is_active(image))
 
     def test_new_hud_layout_and_background_invariance(self):
-        frame = cv2.imread(str(FIXTURES / "new_hud.png"))
+        frame = _imread(str(FIXTURES / "new_hud.png"))
         self.assertIsNotNone(frame)
         # Exercise the key prompt independently of the counter.
         frame[98:168, 1777:1817] = 0
@@ -550,6 +556,7 @@ class TestJengaVision(unittest.TestCase):
                 self.assertEqual(found.carried.kind, "owl")
                 self.assertEqual(found.tower.kind, "monkey")
 
+        assert self.detector.controls_right_mask is not None
         fg_mask = self.detector.controls_right_mask > 0
         crop_bgr = frame[741:767, 1826:1892].copy()
         for bg_val in (20, 120, 220):
@@ -572,7 +579,7 @@ class TestJengaVision(unittest.TestCase):
             ("forest_jp_owl", "owl", 889, 345, 945, 760),
         ):
             with self.subTest(name=name):
-                frame = cv2.imread(str(FIXTURES / f"{name}.png"))
+                frame = _imread(str(FIXTURES / f"{name}.png"))
                 self.assertIsNotNone(frame)
                 detector = JengaDetector()
                 self.assertTrue(detector.is_active(frame))
@@ -591,7 +598,7 @@ class TestJengaVision(unittest.TestCase):
                 self.assertFalse(detector.is_active(image))
 
     def test_japanese_retry_without_key_prompt(self):
-        frame = cv2.imread(str(FIXTURES / "forest_jp_retry.png"))
+        frame = _imread(str(FIXTURES / "forest_jp_retry.png"))
         self.assertIsNotNone(frame)
         detector = JengaDetector()
         self.assertTrue(detector.is_active(frame))
@@ -608,7 +615,7 @@ class TestJengaVision(unittest.TestCase):
 
         # The changing left digit briefly folds across the divider after a placement.
         image = detector.normalize(frame).copy()
-        image[82:181, 1678:1888] = cv2.imread(str(FIXTURES / "forest_jp_counter_flip.png"))
+        image[82:181, 1678:1888] = _imread(str(FIXTURES / "forest_jp_counter_flip.png"))
         self.assertTrue(detector.is_active(image))
 
     def test_live_lighting_animated_star_and_sway(self):
@@ -620,7 +627,7 @@ class TestJengaVision(unittest.TestCase):
         ):
             with self.subTest(name=name):
                 detector = JengaDetector()
-                frame = cv2.imread(str(FIXTURES / f"{name}.png"))
+                frame = _imread(str(FIXTURES / f"{name}.png"))
                 self.assertTrue(detector.is_active(frame))
                 found = detector.detect(frame)
                 self.assertIsNotNone(found)
@@ -634,25 +641,25 @@ class TestJengaVision(unittest.TestCase):
             for path in ASSETS.glob("*.png"):
                 if path.stem.startswith(("bird", "controls", "score", exclude)):
                     continue
-                detector.templates.extend(detector._variants(cv2.imread(str(path), 0)))
-            found = detector.detect(cv2.imread(str(FIXTURES / f"{name}.png")))
+                detector.templates.extend(detector._variants(_imread(str(path), 0)))
+            found = detector.detect(_imread(str(FIXTURES / f"{name}.png")))
             self.assertIsNotNone(found)
             self.assertAlmostEqual(found.carried.x, expected_x, delta=7)
 
     def test_learning_is_bounded(self):
         detector = JengaDetector()
         detector.pixels_per_unit = 228
-        frame = cv2.imread(str(FIXTURES / "verified_monkey_before_release.png"))
+        frame = _imread(str(FIXTURES / "verified_monkey_before_release.png"))
         found = detector.detect(frame)
         for _ in range(6):
             detector.learn(frame, found.carried)
         self.assertEqual(len(detector.learned), 3)
         # A release expects the carried body as the next receiving face.
-        after = cv2.imread(str(FIXTURES / "verified_monkey_railing_rabbit.png"))
+        after = _imread(str(FIXTURES / "verified_monkey_railing_rabbit.png"))
         self.assertIsNotNone(detector.detect(after))
 
     def test_fast_tower_motion_stays_in_cached_search(self):
-        frame = cv2.imread(str(FIXTURES / "start.png"))
+        frame = _imread(str(FIXTURES / "start.png"))
         detector = JengaDetector()
         first = detector.detect(frame)
         self.assertIsNotNone(first)
@@ -722,6 +729,7 @@ class TestJengaPrediction(unittest.TestCase):
         # original 250 ms neighborhood and under the full contact budget.
         self.assertIsNotNone(first_target)
         self.assertIsNotNone(player.handoff_target_at)
+        assert first_target is not None and player.handoff_target_at is not None and player.handoff_window is not None
         self.assertLessEqual(abs(player.handoff_target_at - first_target), 0.125)
         self.assertAlmostEqual(player.handoff_window[0], first_target - 0.125)
         self.assertAlmostEqual(player.handoff_window[1], first_target + 0.125)
@@ -743,10 +751,12 @@ class TestJengaPrediction(unittest.TestCase):
                 target = player.handoff_target_at
             if ready:
                 ready_at = row["t"] + player.release_delay
+                assert player.prediction is not None
                 self.assertLessEqual(player.prediction["landing_error"], player.prediction["landing_margin"])
                 break
         self.assertIsNotNone(target)
         self.assertIsNotNone(ready_at)
+        assert target is not None and ready_at is not None
         self.assertLess(ready_at, target - 1.0)
         self.assertIsNone(player.handoff_target_at)
         self.assertTrue(player.handoff_waited)
@@ -777,6 +787,7 @@ class TestJengaPrediction(unittest.TestCase):
                 # the original release. A guarded opposite-stroke handoff is
                 # useful even when the next face cannot yet be classified.
                 self.assertIsNotNone(planned)
+                assert planned is not None
                 self.assertGreater(planned, 1.5)
                 self.assertLess(planned, 2.5)
 
@@ -803,8 +814,10 @@ class TestJengaPrediction(unittest.TestCase):
                     release = t + 0.05 + 0.045 + player.release_delay
                     break
             self.assertIsNotNone(plan)
+            assert plan is not None
             self.assertLessEqual(plan[1] - plan[0], 2 * math.pi / 1.6)
             self.assertIsNotNone(release)
+            assert release is not None and player.prediction is not None
             self.assertGreater(release, 1.0)
             self.assertLess(release, 3.0)
             self.assertLessEqual(player.prediction["landing_error"], player.prediction["landing_margin"])
@@ -868,6 +881,7 @@ class TestJengaPrediction(unittest.TestCase):
                 )
                 if player.update(obs, t, t + 0.07):
                     prediction = player.prediction
+                    assert prediction is not None
                     self.assertLessEqual(prediction["landing_error"], prediction["landing_margin"])
                     release = t + 0.07 + 0.045 + player.release_delay
                     for jitter in (-1 / 60, 0.0, 1 / 60):
@@ -892,6 +906,7 @@ class TestJengaPrediction(unittest.TestCase):
                 accepted = player.prediction
                 break
         self.assertIsNotNone(accepted)
+        assert accepted is not None and player.handoff_direction is not None
         self.assertLess(accepted["now"] + accepted["delay"], 4.0)
         self.assertLessEqual(accepted["landing_error"], accepted["landing_margin"])
         amplitude = np.hypot(*accepted["coefficients"][2][1:])
@@ -914,6 +929,7 @@ class TestJengaPrediction(unittest.TestCase):
                         release = t + 0.095 + player.release_delay
                         break
                 self.assertIsNotNone(release)
+                assert release is not None
                 self.assertLess(release, 4.2)
                 fall = fixed_fall_time(770 - (390 - 91.2 * math.sin(3.2 * release))) + 1 / 60
                 landed = 960 + direction * (285 * math.sin(1.6 * release) + 456 * math.cos(1.6 * release) * fall)
@@ -935,10 +951,15 @@ class TestJengaPrediction(unittest.TestCase):
                 )
                 # Keep observing without dispatching until a corrective
                 # candidate exists; earlier safe opposite offsets are allowed.
-                if player.update(obs, t, t + 0.07) and player.prediction["nominal_offset"] * shift < 0:
+                if (
+                    player.update(obs, t, t + 0.07)
+                    and player.prediction is not None
+                    and player.prediction["nominal_offset"] * shift < 0
+                ):
                     pressed_at = t + 0.07 + player.release_delay
                     break
             self.assertIsNotNone(pressed_at, shift)
+            assert pressed_at is not None and player.prediction is not None
             self.assertLess(player.prediction["desired_offset"] * shift, 0)
             self.assertLess(player.prediction["nominal_offset"] * shift, 0)
             self.assertLessEqual(player.prediction["landing_error"], player.prediction["landing_margin"])
@@ -974,6 +995,7 @@ class TestJengaPrediction(unittest.TestCase):
                 advance = rows[-1]["delay"] - player.release_delay
                 self.assertGreaterEqual(advance, 0.03, kind)
                 prediction = player.prediction
+                assert prediction is not None
                 corrected = -52 - prediction["relative_velocity"] * advance
                 self.assertLessEqual(abs(corrected) + 6, prediction["landing_margin"], kind)
                 self.assertLessEqual(prediction["landing_error"], prediction["landing_margin"])
@@ -998,6 +1020,7 @@ class TestJengaPrediction(unittest.TestCase):
                     pressed_at = t + 0.07 + player.release_delay
                     break
             self.assertIsNotNone(pressed_at, input_lead)
+            assert pressed_at is not None
             uncertainty = max(input_lead / 2, 1 / 60)
             for latency in (input_lead - uncertainty, input_lead, input_lead + uncertainty):
                 when = pressed_at + latency
@@ -1062,6 +1085,7 @@ class TestJengaPrediction(unittest.TestCase):
                 release = t + 0.07 + 0.045 + player.release_delay
                 break
         self.assertIsNotNone(release)
+        assert release is not None
         projected = []
         for t in np.arange(0, 2 * math.pi / 1.6, 0.005):
             gap = 770 - (390 - 91.2 * math.sin(3.2 * t))
@@ -1115,6 +1139,7 @@ class TestJengaPrediction(unittest.TestCase):
                 release = t + 0.07 + 0.045 + player.release_delay
                 break
         self.assertIsNotNone(release)
+        assert release is not None and player.prediction is not None
         self.assertTrue(player.prediction["short_observation"])
         # Good is permitted at the earlier crossing. Independently integrate
         # every release/flight tick corner and check actual face overlap, rather
@@ -1155,6 +1180,7 @@ class TestJengaPrediction(unittest.TestCase):
             if player.update(sample(t), t, t + 0.07):
                 break
         self.assertIsNotNone(player.prediction)
+        assert player.prediction is not None
         self.assertTrue(player.prediction["short_observation"])
         release = t + 0.07 + 0.045 + player.release_delay
         for release_jitter in (-1 / 60, 0, 1 / 60):
@@ -1178,6 +1204,7 @@ class TestJengaPrediction(unittest.TestCase):
                 accepted = player.prediction
                 break
         self.assertIsNotNone(accepted)
+        assert accepted is not None
         self.assertLess(accepted["now"] + accepted["delay"], 25)
         self.assertFalse(accepted["short_observation"])
         self.assertLessEqual(accepted["landing_error"], accepted["landing_margin"])
@@ -1194,13 +1221,14 @@ class TestJengaPrediction(unittest.TestCase):
 
         def polygon(face, x, z):
             width, depth, _ = face
-            return np.float32(
+            return np.asarray(
                 [
                     (x - width / 2, z - depth / 2),
                     (x + width / 2, z - depth / 2),
                     (x + width / 2, z + depth / 2),
                     (x - width / 2, z + depth / 2),
-                ]
+                ],
+                dtype=np.float32,
             )
 
         for carried, a in faces.items():
@@ -1227,6 +1255,7 @@ class TestJengaPrediction(unittest.TestCase):
                 release = t + 0.07 + 0.045 + player.release_delay
                 break
         self.assertIsNotNone(release)
+        assert release is not None and player.prediction is not None
         self.assertGreater(player.prediction["fit_errors"][1], 8)
         gap = 770 - (390 - 91.2 * math.sin(3.2 * release))
         fall = fixed_fall_time(gap)
@@ -1264,6 +1293,7 @@ class TestJengaPrediction(unittest.TestCase):
                 release = t + 0.07 + 0.045 + player.release_delay
                 break
         self.assertIsNotNone(release)
+        assert release is not None
         gap = 770 - (390 - 91.2 * math.sin(3.2 * release))
         duration = fixed_fall_time(gap)
         landed = 960 + 285 * math.sin(1.6 * release) + 456 * math.cos(1.6 * release) * duration
@@ -1284,6 +1314,7 @@ class TestJengaPrediction(unittest.TestCase):
                 release = t + 0.07 + 0.045 + player.release_delay
                 break
         self.assertIsNotNone(release)
+        assert release is not None
         self.assertLess(release, 4.2)
         gap = 770 - (390 - 91.2 * math.sin(3.2 * release))
         fall = fixed_fall_time(gap)
@@ -1359,6 +1390,7 @@ class TestJengaPrediction(unittest.TestCase):
                                 if release_jitter == flight_jitter == receiver_jitter == 0:
                                     nominal = (contact, landed - target, contact + 1 / 60 + 1 / 30)
                     releases.append(key)
+                    assert obs is not None
                     player.mark_released(key + 0.04, obs.carried)
                     pending = nominal
                     if len(releases) == 8:
@@ -1427,6 +1459,7 @@ class TestJengaPrediction(unittest.TestCase):
                                 if r == f == tick == 0:
                                     next_birth = contact + 1 / 60 + 1 / 30 + (-1 / 60, 0.0, 1 / 60)[stage % 3]
                                     pending = contact, landed - target, next_birth, kind
+                    assert obs is not None
                     player.mark_released(key + 0.04, obs.carried)
                 self.assertEqual(stage, 20)
                 self.assertLess(t, 120)
@@ -1445,9 +1478,11 @@ class TestJengaPrediction(unittest.TestCase):
             obs = JengaObservation(*(JengaPiece(**data[key]) for key in ("held", "tower", "bird"))) if data else None
             if player.update(obs, row["t"] - row["age"], row["t"]):
                 ready = row["t"] + player.release_delay
+                assert player.prediction is not None
                 self.assertLessEqual(player.prediction["landing_error"], player.prediction["landing_margin"])
                 break
         self.assertIsNotNone(ready)
+        assert ready is not None
         self.assertLess(ready, 3.55)
 
     def test_greedy_high_sway_releases_first_good_without_handoff_wait(self):
@@ -1464,12 +1499,14 @@ class TestJengaPrediction(unittest.TestCase):
             obs = JengaObservation(*(JengaPiece(**data[key]) for key in ("held", "tower", "bird"))) if data else None
             if player.update(obs, row["t"] - row["age"], row["t"]):
                 ready = row["t"] + player.release_delay
+                assert player.prediction is not None
                 self.assertTrue(player.prediction["greedy"])
                 self.assertLessEqual(player.prediction["landing_error"], player.prediction["landing_margin"])
                 self.assertIsNone(player.handoff_target_at)
                 self.assertFalse(player.handoff_waited)
                 break
         self.assertIsNotNone(ready)
+        assert ready is not None
         self.assertLess(ready, 3.55)
 
     def test_eighteenth_complete_monkey_receiver_uses_current_contact_window(self):
@@ -1483,9 +1520,11 @@ class TestJengaPrediction(unittest.TestCase):
             parts = row["obs"]
             obs = JengaObservation(*(JengaPiece(**parts[key]) for key in ("held", "tower", "bird"))) if parts else None
             if player.update(obs, row["t"] - row["age"], row["t"]):
+                assert player.prediction is not None
                 first = player.prediction.copy()
                 break
         self.assertIsNotNone(first)
+        assert first is not None
         self.assertTrue(first["measured_contact"])
         self.assertLess(first["now"] + first["delay"], 4.1)
         self.assertLessEqual(first["landing_error"], first["landing_margin"])
@@ -1512,6 +1551,7 @@ class TestJengaPrediction(unittest.TestCase):
                 first = player.prediction
                 break
         self.assertIsNotNone(first)
+        assert first is not None
         self.assertTrue(first["measured_contact"])
         self.assertEqual(first["target"]["kind"], "owl")
         self.assertLess(first["now"] + first["delay"], 4.1)
@@ -1558,6 +1598,7 @@ class TestJengaPrediction(unittest.TestCase):
                 ready = player.prediction
                 break
         self.assertIsNotNone(ready)
+        assert ready is not None
         self.assertTrue(ready["short_observation"])
         self.assertTrue(ready["measured_contact"])
         self.assertTrue(ready["greedy"])
@@ -1601,6 +1642,7 @@ class TestJengaPrediction(unittest.TestCase):
                     hit = abs(landed - target)
                     break
             self.assertIsNotNone(hit)
+            assert hit is not None
             # Good is allowed before the exact center crossing. This boundary
             # also fits the narrow face with the conservative depth separation.
             self.assertLess(hit, 0.15 * 228)
@@ -1666,6 +1708,7 @@ class TestJengaPrediction(unittest.TestCase):
                     release = t + 0.07 + 0.045 + player.release_delay
                     break
             self.assertIsNotNone(release)
+            assert release is not None
             for release_jitter in (-1 / 60, 0, 1 / 60):
                 when = release + release_jitter
                 gap = 770 - (390 - 91.2 * math.sin(3.2 * when))
@@ -1691,6 +1734,7 @@ class TestJengaPrediction(unittest.TestCase):
                     release = t + 0.115 + player.release_delay
                     break
             self.assertIsNotNone(release)
+            assert release is not None and player.prediction is not None
             nominal = None
             for jitter in (-1 / 60, 0, 1 / 60):
                 when = release + jitter
@@ -1701,6 +1745,7 @@ class TestJengaPrediction(unittest.TestCase):
                     self.assertGreaterEqual(max(0, 0.4 - abs(landed - tower) / 228) / 0.4, 0.5)
                     if jitter == 0 and flight_jitter == 0:
                         nominal = landed
+            assert nominal is not None
             self.assertLess(player.prediction["desired_offset"] * (tower - 960), 0)
             # An outward Good may be the only safe candidate in this window.
             # Centering is a preference; it must not veto that contact.
@@ -1746,6 +1791,7 @@ class TestJengaPrediction(unittest.TestCase):
                         release = t + age + 0.045 + player.release_delay
                         break
                 self.assertIsNotNone(release)
+                assert release is not None
                 for release_jitter in (-1 / 60, 0, 1 / 60):
                     when = release + release_jitter
                     fall = fixed_fall_time(770 - (390 - 91.2 * math.sin(3.2 * when)))
@@ -1799,12 +1845,12 @@ class TestJengaTask(unittest.TestCase):
         player = player_type.return_value
         player.horizontal_geometry = None
         player.update.return_value = False
-        high = cv2.imread(str(FIXTURES / "layer15_0.png"))
+        high = _imread(str(FIXTURES / "layer15_0.png"))
         first = task._jenga_detector.detect(high)
         task._jenga_detector.learn(high, first.carried)
         for name in ("start", "low", "high", "live_five", "start"):
             with self.subTest(scene=name):
-                frame = cv2.imread(str(FIXTURES / f"{name}.png"))
+                frame = _imread(str(FIXTURES / f"{name}.png"))
                 task.next_frame = MagicMock(return_value=frame)
                 task.run()
                 self.assertIsNotNone(player.update.call_args.args[0])
@@ -1825,7 +1871,7 @@ class TestJengaTask(unittest.TestCase):
                 task._can_input = MagicMock(return_value=True)
                 task.executor.method.frame_timestamp = None
                 task.loop = MagicMock(return_value=range(2))
-                original = cv2.imread(str(FIXTURES / "start.png"))
+                original = _imread(str(FIXTURES / "start.png"))
                 frames = [original.copy() for _ in range(3)]
                 for index, frame in enumerate(frames):
                     frame[0, 0] = index
@@ -1856,7 +1902,7 @@ class TestJengaTask(unittest.TestCase):
         self.assertTrue(task.enabled)
         task.executor.device_manager.hwnd_window.hwnd = 84
         task.executor.method.frame_timestamp = None
-        frame = cv2.imread(str(FIXTURES / "high.png"))
+        frame = _imread(str(FIXTURES / "high.png"))
         task.next_frame = MagicMock(return_value=frame)
         task.loop = MagicMock(return_value=[None])
         player_type.return_value.horizontal_geometry = None
@@ -1871,7 +1917,7 @@ class TestJengaTask(unittest.TestCase):
             with self.subTest(reason=reason):
                 player_type.reset_mock()
                 task = task_harness()
-                frame = cv2.imread(str(FIXTURES / "start.png"))
+                frame = _imread(str(FIXTURES / "start.png"))
                 task._can_input = MagicMock(return_value=True)
                 task.executor.method.frame_timestamp = None
                 task.executor.pause_start = 0
@@ -1885,7 +1931,7 @@ class TestJengaTask(unittest.TestCase):
 
                 def interrupted_frame(reason=reason, task=task, frame=frame):
                     if reason == "complete":
-                        return cv2.imread(str(FIXTURES / "complete.png"))
+                        return _imread(str(FIXTURES / "complete.png"))
                     if reason == "pause":
                         task.executor.pause_start = 1
                     elif reason == "capture_method":
@@ -1928,8 +1974,8 @@ class TestJengaTask(unittest.TestCase):
         task.loop = MagicMock(return_value=range(19))
         player_type.return_value.update.return_value = False
         player_type.return_value.horizontal_geometry = None
-        high = cv2.imread(str(FIXTURES / "layer15_0.png"))
-        start = cv2.imread(str(FIXTURES / "start.png"))
+        high = _imread(str(FIXTURES / "layer15_0.png"))
+        start = _imread(str(FIXTURES / "start.png"))
         elapsed = 0.0
         index = 0
         clock.side_effect = lambda: elapsed

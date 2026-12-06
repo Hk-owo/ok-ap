@@ -71,6 +71,7 @@ class TestReleaseWorkflow(unittest.TestCase):
         self.initial_sha = self.git("rev-parse", "HEAD")
 
     def git(self, *args, cwd=None):
+        assert GIT is not None
         result = subprocess.run(
             [GIT, *map(str, args)],
             cwd=cwd or self.source,
@@ -182,6 +183,7 @@ class TestReleaseSyncWorkflow(unittest.TestCase):
             GITHUB_WORKSPACE=str(self.source),
             GITHUB_ENV=str(github_env),
         )
+        assert POWERSHELL is not None
         for step_id in ("case_sensitive_sync", "sync_git_config"):
             script = self.directory / f"{step_id}.ps1"
             script.write_text(workflow_step_script(step_id), encoding="utf-8")
@@ -218,6 +220,7 @@ class TestReleaseSyncWorkflow(unittest.TestCase):
         self.git("commit", "-m", "Legacy file casing", cwd=self.seed)
 
     def git(self, *args, cwd=None):
+        assert GIT is not None
         result = subprocess.run(
             [GIT, *map(str, args)],
             cwd=cwd or self.directory,

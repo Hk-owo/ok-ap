@@ -4,13 +4,14 @@ from typing import Any
 
 from ok import Logger, WaitFailedException
 
+from src.core.base_mixin._typing import TaskMixinBase
 from src.data.page import Page, PageNotFoundError
 from src.image.loading_screen import loading_screen_visible
 
 logger = Logger.get_logger(__name__)
 
 
-class UIMixin:
+class UIMixin(TaskMixinBase):
     """UI 路由导航 Mixin，提供基于 Page 拓扑的状态检测与跳转能力。"""
 
     once_sleep_time = 1.5
@@ -76,7 +77,8 @@ class UIMixin:
                 ):
                     logger.info("UI goto aborted: task exit event is set")
                     return False
-                if hasattr(self, "is_task_disabled") and self.is_task_disabled():
+                is_disabled = getattr(self, "is_task_disabled", None)
+                if callable(is_disabled) and is_disabled():
                     logger.info("UI goto aborted: task is disabled")
                     return False
 

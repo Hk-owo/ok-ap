@@ -33,7 +33,7 @@ from src.image.team_portraits import SLOT_COUNT
 
 def portrait_pixmap(image: np.ndarray) -> QPixmap:
     h, w = image.shape[:2]
-    return QPixmap.fromImage(QImage(image.data, w, h, image.strides[0], QImage.Format_BGR888).copy())
+    return QPixmap.fromImage(QImage(image.data, w, h, image.strides[0], QImage.Format.Format_BGR888).copy())
 
 
 class SlotCard(Card):
@@ -46,8 +46,8 @@ class SlotCard(Card):
         layout = QVBoxLayout(self)
         self.preview = Label(self.placeholder, "secondary")
         self.preview.setFixedSize(86, 86)
-        self.preview.setAlignment(Qt.AlignCenter)
-        layout.addWidget(self.preview, alignment=Qt.AlignHCenter)
+        self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(self.preview, alignment=Qt.AlignmentFlag.AlignHCenter)
 
         name_field = QWidget()
         name_row = QHBoxLayout(name_field)
@@ -56,8 +56,8 @@ class SlotCard(Card):
         self.name_label = Label()
         self.selector = ComboBox()
         self.selector.setMinimumContentsLength(2)
-        self.selector.setSizeAdjustPolicy(ComboBox.AdjustToMinimumContentsLengthWithIcon)
-        self.selector.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.selector.setSizeAdjustPolicy(ComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.selector.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         name_field.setMinimumHeight(self.selector.sizeHint().height())
         self.selector.hide()
         name_row.addWidget(self.name_label, 1)
@@ -67,7 +67,7 @@ class SlotCard(Card):
         layout.addWidget(self.confidence_label)
         self.edit_button = Button(page.tr("编辑"))
         self.edit_button.clicked.connect(self.edit_or_save)
-        layout.addWidget(self.edit_button, alignment=Qt.AlignHCenter)
+        layout.addWidget(self.edit_button, alignment=Qt.AlignmentFlag.AlignHCenter)
         self.show_slot(self.slot)
 
     def show_slot(self, slot: TeamSlot):
@@ -76,7 +76,10 @@ class SlotCard(Card):
             self.preview.setText(self.placeholder)
         else:
             self.preview.setPixmap(portrait_pixmap(slot.portrait).scaled(
-                self.preview.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
+                self.preview.size(),
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            ))
         self.name_label.setText(self.page.display_name(slot.char_name))
         self.confidence_label.setText(self.page.tr("置信度 {score}").format(score=f"{slot.confidence:.0%}"))
         self.edit_button.setEnabled(slot.template_id is not None)
@@ -89,7 +92,9 @@ class SlotCard(Card):
 
     def edit_or_save(self):
         if self.editing:
-            if self.page.save_binding(self.slot.template_id, self.selector.currentData()):
+            if self.slot.template_id is not None and self.page.save_binding(
+                self.slot.template_id, self.selector.currentData()
+            ):
                 self.set_editing(False)
             return
         self.page.populate_selector(self.selector, self.slot.char_name)
@@ -100,7 +105,7 @@ class SlotCard(Card):
 class _CenteredCellWidgetDelegate(QStyledItemDelegate):
     def updateEditorGeometry(self, editor, option, index):
         size = editor.sizeHint().boundedTo(option.rect.size())
-        editor.setGeometry(QStyle.alignedRect(option.direction, Qt.AlignCenter, size, option.rect))
+        editor.setGeometry(QStyle.alignedRect(option.direction, Qt.AlignmentFlag.AlignCenter, size, option.rect))
 
 
 class _CaptureEvents(QObject):
@@ -138,21 +143,21 @@ class CharacterTab(CustomTab):
 
         self.add_widget(Label(self.tr("全部模板"), "subtitle"))
         self.table = QTableWidget(0, 4)
-        self.table.setFrameShape(QFrame.NoFrame)
+        self.table.setFrameShape(QFrame.Shape.NoFrame)
         self.table.setHorizontalHeaderLabels([self.tr("头像"), self.tr("角色名"), self.tr("模板名"), ""])
         self.table.verticalHeader().hide()
         self.table.verticalHeader().setDefaultSectionSize(58)
         self.table.setIconSize(QSize(46, 46))
         self.table.setShowGrid(False)
-        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.table.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         columns = self.table.horizontalHeader()
         columns.setStretchLastSection(False)
-        columns.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        columns.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         for column in (0, 1, 3):
-            columns.setSectionResizeMode(column, QHeaderView.ResizeToContents)
-        columns.setSectionResizeMode(2, QHeaderView.Stretch)
+            columns.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
+        columns.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         for column in (1, 3):
             self.table.setItemDelegateForColumn(column, _CenteredCellWidgetDelegate(self.table))
         self.add_widget(self.table, 1)
@@ -191,8 +196,10 @@ class CharacterTab(CustomTab):
             return
         drafts = {}
         for row in range(self.table.rowCount()):
-            if selector := self.table.cellWidget(row, 1):
-                key = self.table.item(row, 2).data(Qt.UserRole)
+            selector = self.table.cellWidget(row, 1)
+            key_item = self.table.item(row, 2)
+            if isinstance(selector, ComboBox) and key_item is not None:
+                key = key_item.data(Qt.ItemDataRole.UserRole)
                 if key != saved_key:
                     drafts[key] = selector.currentData()
         scroll = self.table.verticalScrollBar()
@@ -208,7 +215,7 @@ class CharacterTab(CustomTab):
             filename = f"{template.uuid}.png"
             item = QTableWidgetItem(filename)
             item.setToolTip(filename)
-            item.setData(Qt.UserRole, template.uuid)
+            item.setData(Qt.ItemDataRole.UserRole, template.uuid)
             self.table.setItem(row, 2, item)
             actions = QWidget()
             layout = QHBoxLayout(actions)
@@ -241,7 +248,8 @@ class CharacterTab(CustomTab):
                     card.show_slot(replace(slot, char_name=name))
 
     def _edit_or_save_template(self, row: int, key: str, name: str, button: Button):
-        if selector := self.table.cellWidget(row, 1):
+        selector = self.table.cellWidget(row, 1)
+        if isinstance(selector, ComboBox):
             self.save_binding(key, selector.currentData())
         else:
             self._show_template_selector(row, name, button).setFocus()
@@ -250,7 +258,9 @@ class CharacterTab(CustomTab):
     def _show_template_selector(self, row: int, name: str, button: Button) -> ComboBox:
         selector = ComboBox()
         self.populate_selector(selector, name)
-        self.table.item(row, 1).setText("")
+        cell = self.table.item(row, 1)
+        if cell is not None:
+            cell.setText("")
         button.setText(self.tr("保存"))
         button.updateGeometry()  # Button 的文字在子标签里，调整列宽前先通知布局。
         self.table.setCellWidget(row, 1, selector)

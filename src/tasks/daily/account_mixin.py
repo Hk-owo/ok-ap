@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import re
+from typing import TYPE_CHECKING
 
 from src.core.account_override_mixin import AccountOverrideMixin
 from src.data.feature_list import FeatureList
@@ -29,8 +30,13 @@ from src.tasks.account.account_scope_store import (
     resolve_account_id as _store_resolve_account_id,
 )
 
+if TYPE_CHECKING:
+    from src.core.base_game_task import BaseGameTask
+else:
+    BaseGameTask = object
 
-class AccountMixin(AccountOverrideMixin):
+
+class AccountMixin(AccountOverrideMixin, BaseGameTask):
     """为任务提供多账户轮次执行能力与账号级配置覆盖。
 
     使用方式：任务类继承本 mixin 并在 ``__init__`` 中调用 ``_init_account_config()``，

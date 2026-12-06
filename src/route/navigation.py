@@ -7,6 +7,7 @@ from collections import deque
 from dataclasses import replace
 from itertools import accumulate, groupby, pairwise
 from threading import Event, Lock, Thread, Timer
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import win32api
@@ -22,6 +23,17 @@ from src.image.combat_hud import battle_visible, on_foot_attack_visible
 from src.image.route_navigation import MinimapLocator, Scenery, encode_scene, minimap_heading, scene_image
 from src.image.team_portraits import read_team_hud
 from src.route.store import POINT_RADIUS, RoutePose
+
+if TYPE_CHECKING:
+    from src.core.base_game_task import BaseGameTask
+
+    class _RouteNavigationBase(BaseGameTask):
+        _control: Any
+
+        def _inspect_frame(self, frame: Any) -> None: ...
+        def has_target_lock(self, frame: Any) -> bool: ...
+else:
+    _RouteNavigationBase = object
 
 
 class RouteNavigationError(RuntimeError):
@@ -213,7 +225,8 @@ class RouteRecorder:
         self.last_time = None
 
     def observe(self, position, flying, jump, image=None, *, final=False, lift=0, steering=False, now=None):
-        pose = RoutePose(tuple(round(float(v), 2) for v in position), flying, jump, lift=lift)
+        x, z = position
+        pose = RoutePose((round(float(x), 2), round(float(z), 2)), flying, jump, lift=lift)
         previous = self.path[-1] if self.path else None
         # A held key spans the interval *after* its observation. Keep the release
         # even when neither the minimap nor the scenery moved between samples.
@@ -318,7 +331,7 @@ class FlightControl:
         self.reference_pose = self.reference = None
 
     def scenery(self, pose, frame):
-        if self.reference_pose is not pose:
+        if self.reference_pose is not pose or self.reference is None:
             self.reference = Scenery.decode(pose.scene)
             self.reference_pose = pose
         return self.reference.match(Scenery(scene_image(frame)))
@@ -336,14 +349,18 @@ class FlightControl:
         return lift, round(np.clip(0.65*pitch, -70, 70)) if abs(pitch) > 5 else 0
 
 
-class RouteNavigationMixin:
+class RouteNavigationMixin(_RouteNavigationBase):
     def _riding(self, frame):
         words = self.ocr(0.79, 0.525, 0.992, 0.79, frame=frame)
         # Altitude hints can remain after dismounting. The explicit Mount action
         # on the same frame takes precedence over those lingering controls.
         for key, state in (("mount", False), ("flying", True)):
             patterns = self.lang.map_ui.matchers_for_all_locales(key)
-            if any(pattern.search(word.name) for word in words for pattern in patterns):
+            if any(
+                (pattern in word.name if isinstance(pattern, str) else pattern.search(word.name))
+                for word in words
+                for pattern in patterns
+            ):
                 return state
         return None
 
@@ -411,7 +428,7 @@ class RouteNavigationMixin:
                 if first or final or now - last_fix > 4:
                     raise RouteNavigationError(self.tr("无法确认位置或骑乘状态，请重新录制这一段。"))
                 continue
-            if not first and now - last_fix > 1.6 and math.dist(last_position, position) > 5:
+            if not first and last_position is not None and now - last_fix > 1.6 and math.dist(last_position, position) > 5:
                 raise RouteNavigationError(self.tr("定位中断期间发生了位移，请重新录制这一段。"))
             last_fix, last_position = now, position
             jump = not riding and not jump_down and bool(key & 0x8001)
@@ -511,6 +528,8 @@ class RouteNavigationMixin:
                 return
             bearing = direction
             if bearing is None:
+                if line is None:
+                    return
                 target = line.steer(here, 6.)
                 if math.dist(here, target) < 1:
                     return
@@ -773,7 +792,7 @@ class RouteNavigationMixin:
                     camera_yaw = view_yaw
                 elif camera_yaw is None:
                     camera_yaw = heading if heading is not None else bearing
-                elif moving_fix and now - changed_at > 0.5:
+                elif moving_fix and course is not None and now - changed_at > 0.5:
                     camera_yaw += 0.55 * _angle(course - sector*45 - camera_yaw)
                 relative = _angle(bearing-camera_yaw)
                 if abs(_angle(relative-sector*45)) > 30:

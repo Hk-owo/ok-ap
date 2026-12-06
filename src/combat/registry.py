@@ -78,7 +78,7 @@ def _plan_path(key: str) -> Path:
 
 
 def plan_labels() -> dict[str, str]:
-    result = {"": META["name"]}
+    result: dict[str, str] = {"": str(META["name"])}
     for path in sorted(COMBAT_DIR.glob("*/meta.py")):
         key = path.parent.name
         try:

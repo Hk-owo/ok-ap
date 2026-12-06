@@ -1,5 +1,6 @@
 import unittest
 from pathlib import Path
+from typing import Any, cast
 from unittest.mock import Mock
 
 import cv2
@@ -14,13 +15,19 @@ SCREENSHOTS = Path(__file__).resolve().parents[1] / "ok_templates"
 MEDAL = np.s_[160:281, 900:1021]
 
 
+def _imread(path: Path) -> np.ndarray:
+    frame = cv2.imread(str(path))
+    assert frame is not None, f"无法读取测试样本: {path}"
+    return frame
+
+
 class TestHomeHarvest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.templates = FeatureSet(debug=False, coco_json=None, **config["template_matching"])
-        cls.popup = cv2.imread(str(SCREENSHOTS / "screenshot_20261127_225433.png"))
-        cls.harvest = cv2.imread(str(SCREENSHOTS / "screenshot_20260920_180007.png"))
-        cls.home = cv2.imread(str(SCREENSHOTS / "screenshot_20261127_220754.png"))
+        cls.templates = FeatureSet(debug=False, coco_json=cast(Any, None), **config["template_matching"])
+        cls.popup = _imread(SCREENSHOTS / "screenshot_20261127_225433.png")
+        cls.harvest = _imread(SCREENSHOTS / "screenshot_20260920_180007.png")
+        cls.home = _imread(SCREENSHOTS / "screenshot_20261127_220754.png")
 
     def claim_frames(self, *frames):
         executor = Mock(frame=frames[0], feature_set=self.templates, pause_start=None)

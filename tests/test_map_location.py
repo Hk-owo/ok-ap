@@ -38,6 +38,7 @@ class TestMapLocation(unittest.TestCase):
         edge[50:150, 701:801] = cv2.imread(str(FIXTURES / "offscreen_player.png"))
         button = player_arrow(edge, offscreen=True)
         self.assertIsNotNone(button)
+        assert button is not None
         view = locate_map_view(centered)
         self.assertIsNone(locate_player(edge, view))
         task = Mock()
@@ -46,6 +47,7 @@ class TestMapLocation(unittest.TestCase):
             position = MapMixin._read_map_position(task)
         task.click_relative.assert_called_once_with(button[0]/1920, button[1]/1080, after_sleep=0.45)
         expected = map_catalog()[100000].waypoint(1000001).spawn_xz
+        assert expected is not None
         self.assertLess(math.dist((position.x, position.z), expected), 0.25)
 
     def test_known_spawns_on_three_maps(self):
@@ -57,18 +59,21 @@ class TestMapLocation(unittest.TestCase):
             with self.subTest(map=name):
                 position = locate_player(map_frame(name), recentered=True)
                 self.assertIsNotNone(position)
+                assert position is not None
                 self.assertEqual(position.area_id, area_id)
                 expected = map_catalog()[area_id].waypoint(point_id)
+                assert expected.spawn_xz is not None
                 self.assertLess(math.dist((position.x, position.z), expected.spawn_xz), 0.25)
                 self.assertAlmostEqual(position.heading_deg, heading, delta=3)
 
     def test_viewport_translation_and_resolution(self):
         frame = map_frame("village")
-        shifted = cv2.warpAffine(frame, np.float32([[1, 0, -244], [0, 1, 97]]), (1920, 1080))
+        shifted = cv2.warpAffine(frame, np.asarray([[1, 0, -244], [0, 1, 97]], dtype=np.float32), (1920, 1080))
         large = cv2.resize(shifted, (2560, 1440))
         pos = locate_player(large)
         point = map_catalog()[200000].waypoint(2000001)
         self.assertIsNotNone(pos)
+        assert pos is not None and point.spawn_xz is not None
         self.assertLess(math.dist((pos.x, pos.z), point.spawn_xz), 0.30)
         self.assertAlmostEqual(pos.heading_deg, 106, delta=4)
 
@@ -77,6 +82,7 @@ class TestMapLocation(unittest.TestCase):
         original = frame[514:566, 1045:1097].copy()
         frame[514:566, 1045:1097] = 0
         view = locate_map_view(frame)
+        assert view is not None
         self.assertEqual(view.area.id, 200000)
         self.assertIsNone(locate_player(frame, view))
         frame[414:466, 845:897] = original
@@ -249,6 +255,7 @@ class TestMapDecisions(unittest.TestCase):
 
     def test_travel_requires_both_destination_scene_and_spawn(self):
         point = map_catalog()[100000].waypoint(1000100)  # Village entrance on the valley map.
+        assert point.spawn_xz is not None
         for observed_area, dx in [(100000, 0), (200000, 5), (200000, 0)]:
             with self.subTest(observed_area=observed_area, displacement=dx):
                 task = Mock()
@@ -271,6 +278,12 @@ class TestMapDecisions(unittest.TestCase):
             "解放されていません",
             "Zona bloqueada",
         ):
-            self.assertTrue(any(pattern.search(message) for pattern in matches), message)
+            self.assertTrue(
+                any(pattern in message if isinstance(pattern, str) else pattern.search(message) for pattern in matches),
+                message,
+            )
         for message in ("地图已解锁", "Map unlocked", "解放されています", "Desbloqueado"):
-            self.assertFalse(any(pattern.search(message) for pattern in matches), message)
+            self.assertFalse(
+                any(pattern in message if isinstance(pattern, str) else pattern.search(message) for pattern in matches),
+                message,
+            )

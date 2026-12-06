@@ -123,9 +123,13 @@ class TeamManager:
         with self._lock:
             slots = self._read_slots(frame, capture=capture)
             if capture:
-                pending = [i for i, slot in enumerate(slots) if slot.portrait is not None and slot.template_id is None]
-                keys = self.store.add([(slots[i].portrait, slots[i].char_name) for i in pending])
-                for i, key in zip(pending, keys, strict=True):
+                pending = [
+                    (i, slot.portrait, slot.char_name)
+                    for i, slot in enumerate(slots)
+                    if slot.portrait is not None and slot.template_id is None
+                ]
+                keys = self.store.add([(portrait, char_name) for _, portrait, char_name in pending])
+                for (i, _, _), key in zip(pending, keys, strict=True):
                     slots[i] = replace(slots[i], template_id=key, similarity=slots[i].similarity or 1.0)
             self.current_team = tuple(slots)
             return self.current_team

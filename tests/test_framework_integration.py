@@ -4,6 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
 from types import SimpleNamespace
+from typing import Any, cast
 from unittest.mock import Mock, patch
 
 from ok import og
@@ -104,6 +105,7 @@ class TestFrameworkIntegration(unittest.TestCase):
             detail.resize(620, 740)
             detail.show()
             app.processEvents()
+            assert detail.form is not None
             rows = detail.form.config_widget_by_key
             for width in (430, 740):
                 detail.resize(width, 480)
@@ -131,7 +133,9 @@ class TestFrameworkIntegration(unittest.TestCase):
                 detail.refresh()
                 self.assertTrue(editor.text_edit.isVisible() and editor.text_edit.isEnabled())
                 self.assertTrue(editor.text_edit.isReadOnly())
-                app.sendEvent(editor.text_edit, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_A, Qt.NoModifier, "a"))
+                app.sendEvent(
+                    editor.text_edit, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_A, Qt.KeyboardModifier.NoModifier, "a")
+                )
                 self.assertEqual(task.config[editor.key], "")
                 editor.header.click()
                 self.assertTrue(editor.text_edit.isHidden())
@@ -145,7 +149,9 @@ class TestFrameworkIntegration(unittest.TestCase):
             self.assertTrue(detail.reset_button.isEnabled())
             editor.header.click()
             self.assertFalse(editor.text_edit.isReadOnly())
-            app.sendEvent(editor.text_edit, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_A, Qt.NoModifier, "a"))
+            app.sendEvent(
+                editor.text_edit, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_A, Qt.KeyboardModifier.NoModifier, "a")
+            )
             self.assertEqual(task.config[editor.key], "a")
             task.executor.paused = False
             detail.refresh()
@@ -157,6 +163,7 @@ class TestFrameworkIntegration(unittest.TestCase):
             other.load_config()
             other.running = True
             detail.show_task(other, is_trigger=True)
+            assert detail.form is not None
             self.assertFalse(detail.form.isEnabled())
             other.running = False
             detail.refresh()
@@ -278,7 +285,7 @@ class TestFrameworkIntegration(unittest.TestCase):
             manager = object.__new__(DeviceManager)
             manager.windows_capture_config = dict(config["windows"])
             manager.device_dict = {}
-            manager.config = {
+            cast(Any, manager).config = {
                 "preferred": "pc_920818",
                 "pc_full_path": r"D:\AzurPromilia\AzurPromilia_Game\AzurPromilia.exe",
                 "selected_exe": ["AzurPromilia.exe"],

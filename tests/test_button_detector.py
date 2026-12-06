@@ -70,6 +70,7 @@ class TestButtonDetector(unittest.TestCase):
         frame, _ = _button_frame()
         result = self.detector.find(frame, BUTTON_BOX)
         self.assertIsNotNone(result, "按钮中央有亮色文本时应命中")
+        assert result is not None
         self.assertEqual((result.x, result.y, result.width, result.height),
                          (BUTTON_BOX.x, BUTTON_BOX.y, BUTTON_BOX.width, BUTTON_BOX.height))
         self.assertEqual(result.name, DEFAULT_BUTTON_THRESHOLDS.box_name)
@@ -78,8 +79,10 @@ class TestButtonDetector(unittest.TestCase):
     def test_text_box_matches_drawn_text(self):
         """检测到的文本带应落在真实文字区域内。"""
         frame, text_box = _button_frame()
+        assert text_box is not None
         detection = self.detector.analyze(frame, BUTTON_BOX)
         self.assertTrue(detection.matched)
+        assert detection.text_box is not None
         self.assertTrue(
             text_box.x - 5 <= detection.text_box.x
             and detection.text_box.x + detection.text_box.width <= text_box.x + text_box.width + 5,
@@ -90,6 +93,7 @@ class TestButtonDetector(unittest.TestCase):
         """返回的 Box 必须可直接交给 click()。"""
         frame, _ = _button_frame()
         result = self.detector.find(frame, BUTTON_BOX)
+        assert result is not None
         center_x, center_y = result.center()
         self.assertGreaterEqual(center_x, BUTTON_BOX.x)
         self.assertLessEqual(center_x, BUTTON_BOX.x + BUTTON_BOX.width)
@@ -257,6 +261,7 @@ class TestThresholdPresets(unittest.TestCase):
         self.assertIsNone(self.default.find(frame, BUTTON_BOX), "深灰预设不应把亮底深字判为命中")
         result = self.light.find(frame, BUTTON_BOX)
         self.assertIsNotNone(result, "亮色预设应命中亮底深字")
+        assert result is not None
         self.assertEqual(result.name, "light_button")
 
     def test_light_preset_ignores_button_without_text(self):

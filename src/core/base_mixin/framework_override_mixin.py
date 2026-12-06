@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import cv2
 
+from src.core.base_mixin._typing import TaskMixinBase
 from src.interaction.mouse import run_at_window_pos
 
 
-class FrameworkOverrideMixin:
+class FrameworkOverrideMixin(TaskMixinBase):
     """覆写 BaseTask 方法，叠加分辨率映射、账号后缀等逻辑。"""
 
     def find_feature(

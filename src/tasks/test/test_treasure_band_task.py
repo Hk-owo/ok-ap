@@ -87,7 +87,7 @@ class TestTreasureBandTask(BaseGameTask):
                 continue
 
             results = detector.analyze(frame, roi)
-            bands = [item.box for item in results if item.matched]
+            bands = [item.box for item in results if item.matched and item.box is not None]
             rejected = [item for item in results if not item.matched]
 
             # 覆盖层画框：持续重画以刷新 4 秒过期计时

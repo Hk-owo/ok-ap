@@ -38,7 +38,7 @@ ARC_START, ARC_END = -60, 60  # OpenCV 角度制，0° 指向右侧
 
 def _bgr_from_hsv(h, s, v):
     """按 HSV 生成 BGR 颜色，避免手算通道值出错。"""
-    pixel = np.uint8([[[h, s, v]]])
+    pixel = np.array([[[h, s, v]]], dtype=np.uint8)
     return tuple(int(channel) for channel in cv2.cvtColor(pixel, cv2.COLOR_HSV2BGR)[0][0])
 
 
@@ -125,6 +125,7 @@ class TestGlowTargetDetector(unittest.TestCase):
         _arc(frame, GREEN_BGR)
         box = self.detector.find(frame, ROI_BOX)
         self.assertIsNotNone(box)
+        assert box is not None
         cx, cy = box.center()
         self.assertAlmostEqual(cx, ARC_CENTER[0], delta=4)
         self.assertAlmostEqual(cy, ARC_CENTER[1], delta=4)
@@ -147,6 +148,7 @@ class TestGlowTargetDetector(unittest.TestCase):
         _arc(frame, GREEN_BGR)
         result = self.detector.analyze(frame, ROI_BOX)
         self.assertEqual(max(result.counts, key=lambda c: result.counts[c]), GLOW_GREEN)
+        assert result.box is not None
         self.assertGreaterEqual(result.box.confidence, 0.5)
         self.assertLessEqual(result.box.confidence, 1.0)
 
