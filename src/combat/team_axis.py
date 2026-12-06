@@ -221,7 +221,7 @@ class MorwynTeamAxis(TeamAxis):
 
         if getattr(morwyn.do_perform, "__func__", None) is not Morwyn._DO_PERFORM:
             return morwyn.do_perform()
-        result = morwyn.do_perform()
+        result = morwyn.run_solo_rotation(emit_done=False)
         if result is PerformResult.RETRY:
             return result
         if (
@@ -235,6 +235,8 @@ class MorwynTeamAxis(TeamAxis):
                 and any(self._skill_blocks_handoff(ally) for ally in self.combat.chars if ally is not morwyn)
             ):
                 return PerformResult.RETRY
+            morwyn.emit("morwyn.rotation_ended")
+            morwyn.emit("role.dps_done")
         return result
 
     def _support_turn(self, char: BaseChar) -> PerformResult:
@@ -315,6 +317,8 @@ class MorwynTeamAxis(TeamAxis):
         morwyn = self._morwyn()
         handoff = partial(self._handoff, order=self._team_order())
         return (
+            AxisRule("boss.broken", name=f"role.assault_on_break:{morwyn.index}", enabled=False),
+            AxisRule("role.dps_done", name=f"role.assault_done:{morwyn.index}", enabled=False),
             AxisRule(
                 name="morwyn.on_boss_break",
                 event="boss.broken",
@@ -520,6 +524,8 @@ class TushanXiaoyuTeamAxis(TeamAxis):
         xiaoyu = self._xiaoyu()
         handoff = partial(self._request_handoff, order=self._team_order())
         return (
+            AxisRule("boss.broken", name=f"role.assault_on_break:{xiaoyu.index}", enabled=False),
+            AxisRule("role.dps_done", name=f"role.assault_done:{xiaoyu.index}", enabled=False),
             AxisRule(
                 name="xiaoyu.on_boss_break",
                 event="boss.broken",
@@ -746,6 +752,8 @@ class RubyTeamAxis(TeamAxis):
         if not order:
             return (rotation_ended,)
         return (
+            AxisRule("boss.broken", name=f"role.assault_on_break:{ruby.index}", enabled=False),
+            AxisRule("role.dps_done", name=f"role.assault_done:{ruby.index}", enabled=False),
             AxisRule(
                 name="ruby.on_boss_break",
                 event="boss.broken",

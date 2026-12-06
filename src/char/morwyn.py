@@ -17,6 +17,11 @@ class Morwyn(RoleAssault):
                 else SwitchPriority.LOW)
 
     def do_perform(self) -> PerformResult | None:
+        return self.run_solo_rotation()
+
+    _DO_PERFORM = do_perform
+
+    def run_solo_rotation(self, *, emit_done: bool = True) -> PerformResult | None:
         """每个动作段结束后按新帧判断，R 前后各最多打两套 E。"""
         if self.last_switch_in_time != self._last_entry_attack:
             self._last_entry_attack = self.last_switch_in_time
@@ -61,8 +66,6 @@ class Morwyn(RoleAssault):
                         return PerformResult.RETRY
                 break
 
-        if self.state.active and self.is_current_char and self.state.pending_preempt is None:
+        if emit_done and self.state.active and self.is_current_char and self.state.pending_preempt is None:
             self.emit("morwyn.rotation_ended")
             self.emit("role.dps_done")
-
-    _DO_PERFORM = do_perform
