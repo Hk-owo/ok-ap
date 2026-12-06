@@ -62,17 +62,18 @@ class TushanXiaoyu(BaseChar):
         obscured_key = ("buff", self.index, "bond_obscured")
         self.timers.set(obscured_key, self.BOND_DURATION)
         self.timers.set_until(bond_key, self.clock.now + self.BOND_DURATION * fan.angle / 60)
-        hard_deadline = self.task.active_time() + self.BOND_DURATION
+        unreadable_deadline = self.task.active_time() + self.BOND_DURATION
         empty_frames = 0
         for frame in frames:
             fan = read_xiaoyu_fan(frame)
             if fan is not None and (fan.bonded or (self.timers.is_active(burst_key) and fan.lit)):
                 self.timers.set_until(bond_key, self.clock.now + self.BOND_DURATION * fan.angle / 60)
+                unreadable_deadline = self.task.active_time() + self.BOND_DURATION
                 empty_frames = 0
             else:
                 empty = fan is not None and not fan.lit and fan.angle >= 58
                 empty_frames = empty_frames + 1 if empty else 0
-                if (self.task.active_time() >= hard_deadline
+                if (self.task.active_time() >= unreadable_deadline
                         or (not self.timers.is_active(bond_key)
                             and (empty_frames >= 2 or not self.timers.is_active(obscured_key)))):
                     self.timers.cancel(bond_key)

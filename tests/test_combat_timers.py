@@ -252,6 +252,41 @@ class TestCombatTimerIntegration(unittest.TestCase):
         self.assertFalse(combat.state.timers.is_active(("buff", 0, "bond")))
         self.assertFalse(combat.state.timers.is_active(("buff", 0, "bond_obscured")))
 
+    def test_finish_bond_refreshes_unreadable_watchdog_on_valid_reading(self):
+        from unittest.mock import patch
+        from src.char.tushan_xiaoyu import TushanXiaoyu
+        from src.image.xiaoyu_fan import FanReading
+
+        combat = make_combat()
+        xiaoyu = TushanXiaoyu(combat, 0)
+        combat.chars = [xiaoyu]
+        combat.state.reset_team(1)
+        combat.state.active = True
+        combat.state.set_current(0, combat.task.active_time())
+
+        readings = [None] * 8 + [FanReading(angle=24.0, lit=True)] + [None] * 20
+
+        def fake_frames():
+            for _ in range(len(readings)):
+                combat.task.now += 1.0
+                combat.state.clock.advance(frozen=True)
+                yield combat.task.frame
+
+        start = combat.task.now
+        with (
+            patch("src.char.tushan_xiaoyu.read_xiaoyu_fan", side_effect=lambda _f: readings.pop(0)),
+            patch.object(xiaoyu, "normal_attack", return_value=True),
+        ):
+            xiaoyu._finish_bond(
+                fake_frames(),
+                FanReading(angle=60.0, lit=True),
+                ("buff", 0, "burst_window"),
+                ("action", 0, "attack_cd"),
+            )
+
+        # Valid reading at +9s refreshed the 10s unreadable watchdog to ~19s
+        self.assertGreaterEqual(combat.task.now - start, 18.0)
+
 
 if __name__ == "__main__":
     unittest.main()

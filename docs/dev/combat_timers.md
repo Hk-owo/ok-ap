@@ -224,7 +224,7 @@ class CombatTimers:
 ### 4.2 `Combat`（`src/combat/combat.py`）
 - **单点推进与帧扫**：在 `Combat.update_state(frame)`（覆盖 `combat.frames()` 与 `char.action_frames()` 的帧路径）中：
   ```python
-  in_team, index, count = self.team_state(frame)
+  in_team, index, count = self.team_manager.team_state(frame)
   hud_visible = in_team and count == len(self.chars) and 0 <= index < count
   self.state.clock.advance(frozen=not hud_visible)
   self.state.timers.tick()
