@@ -322,3 +322,26 @@ class TestRubyTeam(unittest.TestCase):
         combat.state.boss = BossState(present=True, broken=True)
         with patch.object(ruby, "skill_ready", return_value=True):
             self.assertFalse(ruby._wait_handoff(ruby))
+
+    def test_recognize_text_handles_empty_or_failing_ocr_and_wait_handoff_respects_burst_flag(self):
+        combat = self.make_team("Ruby", "HanYouyou", "Starborn")
+        ruby, han, starborn = combat.chars
+        combat.task.executor.ocr_lib = Mock(return_value=Mock(ocr=Mock(return_value=[])))
+        self.assertEqual(ruby._recognize_text(combat.task.frame), ("", 0.0))
+
+        combat.task.executor.ocr_lib = Mock(side_effect=RuntimeError("ocr init failed"))
+        self.assertEqual(ruby._recognize_text(combat.task.frame), ("", 0.0))
+
+        combat.state.boss = BossState(present=True, broken=True)
+        combat.state.timers.set(("skill_cd", han.index, "e"), 5.0)
+        combat.state.timers.set(("skill_cd", starborn.index, "e"), 5.0)
+        with (
+            patch.object(ruby, "skill_ready", return_value=True) as skill_ready,
+            patch.object(ruby, "action_frames", return_value=[combat.task.frame]),
+        ):
+            self.assertFalse(ruby._wait_handoff(ruby, allow_burst_interrupt=False))
+        skill_ready.assert_not_called()
+
+        combat.state.timers.cancel(("skill_cd", han.index, "e"))
+        with patch.object(ruby, "skill_ready", return_value=True):
+            self.assertTrue(ruby._wait_handoff(ruby, allow_burst_interrupt=False))

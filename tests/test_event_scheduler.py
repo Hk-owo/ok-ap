@@ -911,3 +911,36 @@ class TestXiaoyuEventDrivenAxis(unittest.TestCase):
         preempt = combat.consume_preempt()
         self.assertIsNotNone(preempt)
         self.assertIs(preempt.target, maple)
+
+    def test_xiaoyu_reentry_does_not_reemit_bond_started_and_max_deadline_stops_stuck_fan(self):
+        combat = make_combat(slots=(TeamSlot(char_name="TushanXiaoyu"), TeamSlot(), TeamSlot(char_name="Starborn")))
+        self.assertTrue(combat.in_combat())
+        xiaoyu = combat.chars[0]
+        combat.state.timers.set(("buff", xiaoyu.index, "bond"), 5.0)
+        emitted = []
+        orig_emit = xiaoyu.emit
+        xiaoyu.emit = lambda name, **kw: (emitted.append(name), orig_emit(name, **kw))[1]
+
+        def stuck_frames(_timeout):
+            for _ in range(30):
+                combat.task.now += 1.0
+                yield combat.task.frame
+
+        with (
+            patch("src.char.tushan_xiaoyu.read_xiaoyu_fan", return_value=FanReading(angle=45.0, lit=True)),
+            patch.object(xiaoyu, "action_frames", side_effect=stuck_frames),
+            patch.object(xiaoyu, "normal_attack", return_value=True),
+            patch.object(xiaoyu, "skill_ready", return_value=False),
+        ):
+            result = xiaoyu.do_perform()
+
+        self.assertIs(result, PerformResult.COMPLETE)
+        self.assertNotIn("xiaoyu.bond_started", emitted)
+        self.assertIn("xiaoyu.bond_ended", emitted)
+
+        # Failed recovery normal attack in _complete_support_turn returns RETRY
+        maple = combat.chars[1]
+        combat.task.hud = (True, 1, 3)
+        combat.update_state()
+        with patch.object(maple, "normal_attack", return_value=False):
+            self.assertIs(xiaoyu._complete_support_turn(maple, interrupted_hold=True), PerformResult.RETRY)

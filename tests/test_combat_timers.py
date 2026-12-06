@@ -230,7 +230,7 @@ class TestCombatTimerIntegration(unittest.TestCase):
         combat.state.active = True
         combat.state.set_current(0, combat.task.active_time())
 
-        def fake_frames():
+        def fake_frames(_timeout):
             for _ in range(30):
                 # 模拟交替冻结，使 clock.now 无法推进
                 combat.task.now += 1.0
@@ -240,13 +240,13 @@ class TestCombatTimerIntegration(unittest.TestCase):
         start = combat.task.now
         with (
             patch("src.char.tushan_xiaoyu.read_xiaoyu_fan", return_value=None),
+            patch.object(xiaoyu, "action_frames", side_effect=fake_frames),
             patch.object(xiaoyu, "normal_attack", side_effect=lambda **_: setattr(combat.task, "now", combat.task.now + 0.05) or True),
         ):
             xiaoyu._finish_bond(
-                fake_frames(),
                 FanReading(angle=60.0, lit=True),
                 ("buff", 0, "burst_window"),
-                ("action", 0, "attack_cd"),
+                allow_refresh=False,
             )
 
         self.assertLess(combat.task.now - start, 12.0)
@@ -268,7 +268,7 @@ class TestCombatTimerIntegration(unittest.TestCase):
 
         readings = [None] * 8 + [FanReading(angle=24.0, lit=True)] + [None] * 20
 
-        def fake_frames():
+        def fake_frames(_timeout):
             for _ in range(len(readings)):
                 combat.task.now += 1.0
                 combat.state.clock.advance(frozen=True)
@@ -277,17 +277,17 @@ class TestCombatTimerIntegration(unittest.TestCase):
         start = combat.task.now
         with (
             patch("src.char.tushan_xiaoyu.read_xiaoyu_fan", side_effect=lambda _f: readings.pop(0)),
+            patch.object(xiaoyu, "action_frames", side_effect=fake_frames),
             patch.object(xiaoyu, "normal_attack", return_value=True),
         ):
             xiaoyu._finish_bond(
-                fake_frames(),
                 FanReading(angle=60.0, lit=True),
                 ("buff", 0, "burst_window"),
-                ("action", 0, "attack_cd"),
+                allow_refresh=False,
             )
 
-        # Valid reading at +9s refreshed the 10s unreadable watchdog to ~19s
-        self.assertGreaterEqual(combat.task.now - start, 18.0)
+        # Valid reading at +9s refreshed the 10s unreadable watchdog past 10s until max_bond_deadline (15s)
+        self.assertGreaterEqual(combat.task.now - start, 14.0)
 
 
 if __name__ == "__main__":

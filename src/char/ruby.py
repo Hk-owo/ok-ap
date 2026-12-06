@@ -3,6 +3,8 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from functools import partial
 
+from ok import TaskDisabledException
+
 from src.char.base_char import BaseChar, PerformResult
 from src.char.luruka import Luruka
 from src.char.roles import RoleAssault, RoleBreak, team_setup_tier
@@ -163,7 +165,7 @@ class Ruby(RoleAssault):
             return True
         timeout = max(self.MAX_SUPPORT_COOLDOWN, self.combat.switch_cd) + 1
         for frame in current.action_frames(timeout):
-            if current is self and self.state.boss.broken and self.skill_ready("r", frame=frame):
+            if allow_burst_interrupt and current is self and self.state.boss.broken and self.skill_ready("r", frame=frame):
                 return False
             target = self._handoff_target(current, order)
             if target is not None and not self.combat.on_switch_cooldown(target):
@@ -171,8 +173,18 @@ class Ruby(RoleAssault):
         return False
 
     def _recognize_text(self, image):
-        ocr = self.task.executor.ocr_lib()
-        return ocr.ocr(image, det=False, cls=False)[0][0]
+        from src.combat.combat import NotInCombatException
+
+        try:
+            ocr = self.task.executor.ocr_lib()
+            rows = ocr.ocr(image, det=False, cls=False) if ocr is not None else None
+            if rows and rows[0]:
+                return rows[0][0]
+        except (TaskDisabledException, NotInCombatException):
+            raise
+        except Exception as exc:
+            self.logger.debug(f"Ruby ammo OCR failed: {exc}")
+        return "", 0.0
 
     def _ammo_count(self, frame) -> int | None:
         return read_ruby_ammo(frame, self._recognize_text)
@@ -237,7 +249,7 @@ class Ruby(RoleAssault):
                         previous_ammo = ammo
                 if now - last_decrease >= duration:
                     return True
-                if previous_ammo == 0:
+                if previous_ammo == 0 and now - started < self.AMMO_READ_GRACE:
                     continue
             if now < next_click:
                 continue
