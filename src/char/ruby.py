@@ -121,15 +121,17 @@ class Ruby(RoleAssault):
             if not self._shoot_magazine(use_existing=True, allow_heavy=True, prioritize_burst=True):
                 return PerformResult.RETRY, False
         checked_burst = broken_on_entry or self.state.boss.broken or not (break_team and self.state.boss.present)
+        burst_cast = False
         if checked_burst:
             burst_fire_time = self._burst_fire_time()
+            burst_cast = burst_fire_time is not None
             if broken_on_entry:
                 self.cast_skill_once("q")
             if burst_fire_time and (not self.wait_action(0.45) or not self._fire_rounds(burst_fire_time)):
-                return PerformResult.RETRY, checked_burst
-            if (broken_on_entry or burst_fire_time is not None) and not self._shoot_magazine(use_existing=True):
-                return PerformResult.RETRY, checked_burst
-        return PerformResult.COMPLETE, checked_burst
+                return PerformResult.RETRY, burst_cast
+            if (broken_on_entry or burst_cast) and not self._shoot_magazine(use_existing=True):
+                return PerformResult.RETRY, burst_cast
+        return PerformResult.COMPLETE, burst_cast
 
     def do_perform(self) -> PerformResult:
         result, _checked_burst = self.run_solo_rotation()

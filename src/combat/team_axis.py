@@ -278,10 +278,14 @@ class MorwynTeamAxis(TeamAxis):
         return self._wind_support
 
     def _mitty_support(self, char: BaseChar) -> PerformResult | None:
+        hold_time = getattr(char, "HOLD_ATTACK_TIME", None)
+        settle_time = getattr(char, "HOLD_SETTLE_TIME", None)
+        if hold_time is None or settle_time is None:
+            return char.do_perform()
         marks = self.combat.state.element_marks
         if marks["lightning"] < 2:
             char.cast_skill_once("e")
-            if not char.hold_attack(char.HOLD_ATTACK_TIME, settle=char.HOLD_SETTLE_TIME):
+            if not char.hold_attack(hold_time, settle=settle_time):
                 return PerformResult.RETRY
             if self.combat.state.element_marks["lightning"] < 2:
                 char.cast_skill_once("r")
@@ -488,9 +492,11 @@ class TushanXiaoyuTeamAxis(TeamAxis):
             char.cast_skill_once("q")
         return False
 
+    def _has_xiaoyu_burst_marks(self) -> bool:
+        return all(self.combat.state.element_marks.get(element, 0) >= 3 for element in ("wind", "light"))
+
     def _default_support(self, char: BaseChar) -> bool:
-        xiaoyu = self._xiaoyu()
-        if not xiaoyu._has_burst_marks():
+        if not self._has_xiaoyu_burst_marks():
             # 星临者复制最后获得的元素，按实际印记变化判断是否继续投入 R。
             char.cast_skill_once("q")
             before = self.combat.state.element_marks.copy()
@@ -500,7 +506,7 @@ class TushanXiaoyuTeamAxis(TeamAxis):
                     before[element] < 3 and self.combat.state.element_marks[element] > before[element]
                     for element in ("wind", "light")
                 )
-                and not xiaoyu._has_burst_marks()
+                and not self._has_xiaoyu_burst_marks()
             ):
                 char.cast_skill_once("r")
         return False
@@ -691,10 +697,10 @@ class RubyTeamAxis(TeamAxis):
 
         if getattr(ruby.do_perform, "__func__", None) is not Ruby._DO_PERFORM:
             return ruby.do_perform()
-        result, checked_burst = ruby.run_solo_rotation()
+        result, burst_cast = ruby.run_solo_rotation()
         if result is PerformResult.RETRY:
             return result
-        if not ruby.wait_action() or not self._wait_handoff(ruby, allow_burst_interrupt=not checked_burst):
+        if not ruby.wait_action() or not self._wait_handoff(ruby, allow_burst_interrupt=not burst_cast):
             return PerformResult.RETRY
         ruby.emit("ruby.rotation_ended")
         ruby.emit("role.dps_done")

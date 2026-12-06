@@ -24,7 +24,7 @@ class Mitty(RoleAmplify):
     def do_perform(self) -> None:
         # 先 E/Q + 按住普攻蓄力 3 段叠加雷印记，再开 R 给全队超限会心，最后切人触发离场技
         self._cast_skills("e", "q", buff="amplify_buff")
-        with self.uninterruptible():
+        with self.uninterruptible(frame_action=False):
             ok = self.hold_attack(self.HOLD_ATTACK_TIME, settle=self.HOLD_SETTLE_TIME)
         if not ok:
             return

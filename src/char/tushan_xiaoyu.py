@@ -114,14 +114,19 @@ class TushanXiaoyu(RoleAssault):
         obscured_key = ("buff", self.index, "bond_obscured")
         self.timers.set(obscured_key, self.BOND_DURATION)
         self.timers.set_until(bond_key, self.clock.now + self.BOND_DURATION * fan.angle / 60)
-        unreadable_deadline = self.task.active_time() + self.BOND_DURATION
-        max_bond_deadline = self.task.active_time() + self.BOND_DURATION * 1.5
+        last_active = self.task.active_time()
+        unreadable_deadline = last_active + self.BOND_DURATION
+        max_bond_deadline = last_active + self.BOND_DURATION * 1.5
         attack_at = self.clock.now
         used_e = False
         empty_frames = 0
-        # 结缘按战斗时钟推进。HUD 隐藏期间不消耗结缘时间。
+        # 结缘按战斗时钟推进。HUD 隐藏期间不消耗结缘时间，硬上限也不计入冻结时长。
         for frame in self.action_frames(inf):
-            if self.task.active_time() >= max_bond_deadline:
+            now_active = self.task.active_time()
+            if self.clock._frozen:
+                max_bond_deadline += max(0.0, now_active - last_active)
+            last_active = now_active
+            if now_active >= max_bond_deadline:
                 break
             fan = read_xiaoyu_fan(frame)
             if fan is not None and (fan.bonded or (self.timers.is_active(burst_key) and fan.lit)):

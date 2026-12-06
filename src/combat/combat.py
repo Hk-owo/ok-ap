@@ -90,6 +90,7 @@ class Combat:
         self._detector = detect_in_combat if detect_in_combat is not None else getattr(task, "detect_in_combat", None)
         self._last_battle_hud = -inf
         self._exit_check_since: float | None = None
+        self._switching_chars = 0
         self.combat_end_condition: Callable[[], bool] | None = None
         self.sleep_check_interval = 0.4
         self.switch_char_time_out = 5.0
@@ -347,7 +348,7 @@ class Combat:
         in_team, index, count = self.team_manager.team_state(frame)
         hud_visible = in_team and count == len(self.chars) and 0 <= index < count
         self.state.hud_visible = hud_visible
-        self.state.clock.advance(frozen=not hud_visible)
+        self.state.clock.advance(frozen=not hud_visible or self._switching_chars > 0)
         if not hud_visible:
             self.state.timers.tick()
             self.state.hide_hud()
@@ -528,35 +529,39 @@ class Combat:
         remaining = self.switch_char_time_out
         visible_since = self.task.active_time()
         # 演出时无法切人，给界面恢复留出有上限的额外时间。
-        for frame in self.task.loop(time_out=self.switch_char_time_out + self.HUD_HIDE_TIMEOUT, raise_if_time_out=False):
-            observed = self.update_state(frame)
-            now = self.task.active_time()
-            if visible_since is not None:
-                remaining -= now - visible_since
-            visible_since = now if observed is not None else None
-            if remaining <= 0 and observed is not target:
-                break
-            if self.handle_frame_action():
+        self._switching_chars += 1
+        try:
+            for frame in self.task.loop(time_out=self.switch_char_time_out + self.HUD_HIDE_TIMEOUT, raise_if_time_out=False):
+                observed = self.update_state(frame)
+                now = self.task.active_time()
+                if visible_since is not None:
+                    remaining -= now - visible_since
+                visible_since = now if observed is not None else None
+                if remaining <= 0 and observed is not target:
+                    break
+                if self.handle_frame_action():
+                    self.check_combat()
+                    continue
+                if observed is target:
+                    if post_action is not None:
+                        post_action(target)
+                    return target
                 self.check_combat()
-                continue
-            if observed is target:
-                if post_action is not None:
-                    post_action(target)
-                return target
-            self.check_combat()
-            if observed is None:
-                continue
-            if abort_on_unexpected_switch and current is not None and observed is not current:
-                return observed
-            if target.wait_switch():
-                self.sleep(self.switch_poll_interval)
-                continue
-            if last_send < 0 or now - last_send >= self.switch_key_interval:
-                if observed is not recorded:
-                    self.remember_skill_cooldown(observed, frame=frame)
-                    recorded = observed
-                self.send_switch_char_key(target)
-                last_send = self.task.active_time()
+                if observed is None:
+                    continue
+                if abort_on_unexpected_switch and current is not None and observed is not current:
+                    return observed
+                if target.wait_switch():
+                    self.sleep(self.switch_poll_interval)
+                    continue
+                if last_send < 0 or now - last_send >= self.switch_key_interval:
+                    if observed is not recorded:
+                        self.remember_skill_cooldown(observed, frame=frame)
+                        recorded = observed
+                    self.send_switch_char_key(target)
+                    last_send = self.task.active_time()
+        finally:
+            self._switching_chars -= 1
         self.raise_not_in_combat(f"failed switch chars {current} -> {target}", error_type=SwitchTimeoutException)
 
     def wait_combat(self, time_out: float = 10.0, raise_if_not_found: bool = True) -> bool:
