@@ -281,9 +281,11 @@ class TestRoleInheritanceAndSynergy(unittest.TestCase):
             if len(order) >= 6:
                 self_char.task.battle_visible = False
 
+        from src.combat.team_axis import TushanXiaoyuTeamAxis
+
         with (
             patch.object(TushanXiaoyu, "do_perform", fake_do_perform),
-            patch.object(TushanXiaoyu, "_support_turn", lambda _xiaoyu, char: fake_do_perform(char)),
+            patch.object(TushanXiaoyuTeamAxis, "_support_turn", lambda _axis, char: fake_do_perform(char)),
             patch.object(Maple, "do_perform", side_effect=AssertionError("expected Xiaoyu's support action")),
             patch.object(Starborn, "do_perform", side_effect=AssertionError("expected Xiaoyu's support action")),
         ):
@@ -300,14 +302,17 @@ class TestRoleInheritanceAndSynergy(unittest.TestCase):
             (TeamSlot(char_name="Maple"), TeamSlot(char_name="TushanXiaoyu"), TeamSlot(char_name="Starborn"))
         )
         self.assertTrue(combat.in_combat())
-        maple, xiaoyu, _ = combat.chars
+        from src.combat.team_axis import TushanXiaoyuTeamAxis
+
+        maple, _, _ = combat.chars
+        axis = TushanXiaoyuTeamAxis(combat)
         with (
             patch.object(maple, "wait_action", return_value=True),
             patch.object(maple, "cast_skill", return_value=False),
             patch.object(maple, "hold_attack", return_value=False),
             patch.object(maple, "normal_attack", return_value=True) as attack,
         ):
-            self.assertIs(xiaoyu._support_turn(maple), PerformResult.COMPLETE)
+            self.assertIs(axis._support_turn(maple), PerformResult.COMPLETE)
         attack.assert_called_once_with(interval=0)
         self.assertIn("xiaoyu.support_done", [event.name for event in combat.state.events.drain()])
 

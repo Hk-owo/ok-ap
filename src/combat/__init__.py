@@ -22,6 +22,7 @@ from src.combat.combat_timers import CombatClock, CombatTimers, TimerEntry
 from src.combat.default_scheduler import DefaultScheduler
 from src.combat.event_scheduler import EventDrivenScheduler
 from src.combat.meta import META
+from src.combat.team_axis import TeamAxis, resolve_team_axes
 from src.combat.team_manager import TeamManager
 
 __all__ = [
@@ -52,6 +53,8 @@ __all__ = [
     "SlotState",
     "SwitchPriority",
     "SwitchTimeoutException",
+    "TeamAxis",
     "TeamManager",
     "TimerEntry",
+    "resolve_team_axes",
 ]

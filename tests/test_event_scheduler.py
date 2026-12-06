@@ -558,7 +558,9 @@ class TestPeipeiEventDrivenAxis(unittest.TestCase):
             scheduler.step()
             switch_to.assert_not_called()
 
-            combat.task.now += peipei.SUPPORT_REFRESH_INTERVAL
+            from src.combat.team_axis import PeipeiTeamAxis
+
+            combat.task.now += PeipeiTeamAxis.SUPPORT_REFRESH_INTERVAL
             combat.state.boss = BossState(broken=True, present=True)
             scheduler.step()
             switch_to.assert_not_called()
@@ -610,9 +612,9 @@ class TestPeipeiEventDrivenAxis(unittest.TestCase):
                                             TeamSlot(char_name="Peipei")))
                 self.assertTrue(combat.in_combat())
                 support, next_ally, peipei = combat.chars
-                self.assertIsNone(peipei.team_action_for(support))
-                self.assertIsNone(peipei.team_action_for(next_ally))
                 scheduler = EventDrivenScheduler(combat)
+                scheduler.reload_axis_rules()
+                self.assertEqual(scheduler._team_axes, [])
                 combat.state.boss = BossState(present=True)
                 combat.slot_state(support).last_perform_end = combat.task.active_time()
                 if partner == "Abby":
@@ -939,8 +941,11 @@ class TestXiaoyuEventDrivenAxis(unittest.TestCase):
         self.assertIn("xiaoyu.bond_ended", emitted)
 
         # Failed recovery normal attack in _complete_support_turn returns RETRY
+        from src.combat.team_axis import TushanXiaoyuTeamAxis
+
         maple = combat.chars[1]
         combat.task.hud = (True, 1, 3)
         combat.update_state()
+        axis = TushanXiaoyuTeamAxis(combat)
         with patch.object(maple, "normal_attack", return_value=False):
-            self.assertIs(xiaoyu._complete_support_turn(maple, interrupted_hold=True), PerformResult.RETRY)
+            self.assertIs(axis._complete_support_turn(maple, interrupted_hold=True), PerformResult.RETRY)

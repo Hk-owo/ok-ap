@@ -180,14 +180,6 @@ class BaseChar:
         """返回角色默认提供的事件-轴规则。默认为空，旧角色无需实现。"""
         return ()
 
-    def team_action_for(self, current: BaseChar) -> Callable[[], PerformResult | None] | None:
-        """返回本队为当前出战者指定的本轮动作。"""
-        return None
-
-    def team_opener(self) -> BaseChar | None:
-        """返回匹配的队伍轴首发角色。"""
-        return None
-
     def can_take_turn(self) -> bool:
         """当前是否适合被自动调度切入。"""
         return True

@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 from src.char.base_char import BaseChar, PerformResult, SwitchPriority
 from src.combat.base_scheduler import BaseScheduler
 from src.combat.combat_events import AxisRule
+from src.combat.team_axis import TeamAxis, resolve_team_axes
 
 if TYPE_CHECKING:
     from src.combat.combat import Combat
@@ -19,10 +20,11 @@ class EventDrivenScheduler(BaseScheduler):
         self._last_break_press = -float("inf")
         self._rules_loaded = False
         self._axis_rules: list[AxisRule] = []
+        self._team_axes: list[TeamAxis] = []
         self._stay_index: int | None = None
 
     def reload_axis_rules(self) -> list[AxisRule]:
-        """收集队员默认轴规则并合并 META['axis_rules'] 覆写，按优先级降序排列。"""
+        """收集队员默认轴规则、命中队伍轴规则并合并 META['axis_rules'] 覆写，按优先级降序排列。"""
         merged: list[AxisRule] = []
         named_positions: dict[str, int] = {}
 
@@ -34,9 +36,14 @@ class EventDrivenScheduler(BaseScheduler):
                 named_positions[rule.name] = len(merged)
             merged.append(rule)
 
+        self._team_axes = resolve_team_axes(self.combat)
+
         # 队伍禁用项在角色默认规则之后生效，避免槽位顺序影响覆盖。
         char_rules = [rule for char in self.combat.chars for rule in char.get_axis_rules()]
         for rule in sorted(char_rules, key=lambda rule: not rule.enabled):
+            add_rule(rule)
+        team_rules = [rule for axis in self._team_axes for rule in axis.get_axis_rules()]
+        for rule in sorted(team_rules, key=lambda rule: not rule.enabled):
             add_rule(rule)
         for rule in self.combat.meta.get("axis_rules", ()):
             add_rule(rule)
@@ -161,8 +168,8 @@ class EventDrivenScheduler(BaseScheduler):
                 self._stay_index = None
                 combat.switch_to(target, post_action=preempt.post_action, abort_on_unexpected_switch=True)
                 return
-        team_actions = [action for ally in combat.chars if ally is not current
-                        if (action := ally.team_action_for(current)) is not None]
+        self._ensure_rules_loaded()
+        team_actions = [action for axis in self._team_axes if (action := axis.action_for(current)) is not None]
         result = current.perform(team_actions[0]) if len(team_actions) == 1 else current.perform()
         if not combat.state.active or combat.get_current_char() is not current:
             self._stay_index = None
@@ -189,8 +196,9 @@ class EventDrivenScheduler(BaseScheduler):
 
     def choose_opener(self, current: BaseChar) -> BaseChar:
         """只在本场第一次行动前选首发；固定配队可直接返回 require_char() 的结果。"""
-        openers = {opener.index: opener for char in self.combat.chars
-                   if (opener := char.team_opener()) is not None}
+        self._ensure_rules_loaded()
+        openers = {opener.index: opener for axis in self._team_axes
+                   if (opener := axis.choose_opener()) is not None}
         if len(openers) == 1:
             return next(iter(openers.values()))
         if current.defer_opening:

@@ -1,12 +1,9 @@
 from __future__ import annotations
 
-from collections.abc import Callable
 from math import inf
 from typing import TYPE_CHECKING
 
 from src.char.base_char import BaseChar, PerformResult, SkillCastResult
-from src.char.luruka import Luruka
-from src.char.nono import Nono
 from src.char.roles import RoleAmplify, RoleBreak, RoleBurst, RoleEndow
 from src.combat.combat_events import AxisRule, CombatEvent
 
@@ -20,22 +17,8 @@ class Peipei(RoleBurst):
     HEAVY_SETTLE = 0.25
     ENHANCEMENT_DURATION = 15.0
     RECOVERY_CHECK = 0.15
-    SUPPORT_REFRESH_INTERVAL = 24.0
     ROLE_ORDER = (RoleEndow, RoleAmplify, RoleBreak)
     HANDOFF_EVENTS = ("role.endow_ready", "role.amplify_ready", "role.break_done", "role.dps_done")
-
-    def _named_teammates(self) -> tuple[Luruka, Nono] | None:
-        if len(self.combat.chars) != 3:
-            return None
-        support = self.combat.has_char(Luruka)
-        breaker = self.combat.has_char(Nono)
-        if isinstance(support, Luruka) and isinstance(breaker, Nono):
-            return support, breaker
-        return None
-
-    def team_opener(self) -> BaseChar | None:
-        teammates = self._named_teammates()
-        return teammates[0] if teammates else None
 
     def can_take_turn(self) -> bool:
         return not self.should_defer_skill_turn()
@@ -45,63 +28,13 @@ class Peipei(RoleBurst):
                 and not self.timers.is_active(("buff", self.index, "peipei.enhancement"))
                 and super().should_defer_skill_turn())
 
-    def team_action_for(self, current: BaseChar) -> Callable[[], PerformResult] | None:
-        if (teammates := self._named_teammates()) is None:
-            return None
-        support, breaker = teammates
-        if current is support:
-            return support.prepare_support_turn
-        if current is breaker:
-            return breaker.break_for_peipei
-        return None
-
     def get_axis_rules(self) -> tuple[AxisRule, ...]:
         rules = tuple(super().get_axis_rules())
-        if (teammates := self._named_teammates()) is None:
-            if any(isinstance(ally, self.ROLE_ORDER) for ally in self.combat.chars if ally is not self):
-                return (*rules, AxisRule("*", name=f"peipei.role_handoff:{self.index}", switch=False,
-                                         condition=lambda _combat, event: event.name in self.HANDOFF_EVENTS,
-                                         action=self._request_role_handoff))
-            return rules
-
-        support, breaker = teammates
-
-        def can_receive(combat, event):
-            return (combat.state.current_index == event.source_index
-                    and not combat.on_switch_cooldown(self) and self.can_take_turn())
-
-        def can_handoff(combat, target):
-            boss = combat.state.boss
-            return (combat.get_current_char() is self and combat.state.hud_visible
-                    and not boss.broken and not boss.can_break_shield and not combat.on_switch_cooldown(target))
-
-        def support_due(combat, _event):
-            return (can_handoff(combat, support) and not combat.skill_cooldown_blocks_turn(support)
-                    and support.last_switch_time >= 0
-                    and combat.time_elapsed_accounting_for_freeze(support.last_switch_time)
-                    >= self.SUPPORT_REFRESH_INTERVAL)
-
-        def breaker_needed(combat, _event):
-            # A full Peipei turn left the boss unbroken. Give Nono one turn
-            # per support cycle; avoid inferring the last stagger segment.
-            return (can_handoff(combat, breaker) and combat.state.boss.present
-                    and support.last_switch_time >= 0
-                    and breaker.last_switch_in_time < support.last_switch_time)
-
-        default_rotation = f"role.burst_done:{self.index}"
-        return (
-            *(rule for rule in rules if rule.name != default_rotation),
-            AxisRule("role.dps_done", name=f"role.endow_refresh:{support.index}", enabled=False),
-            AxisRule("role.endow_ready", name="peipei.team.support_done", source_index=support.index,
-                     target=self, condition=can_receive, priority=12),
-            AxisRule("role.break_done", name="peipei.team.breaker_done", source_index=breaker.index,
-                     target=self, condition=can_receive, priority=12),
-            AxisRule("peipei.burst_ended", name="peipei.team.refresh_support", source_index=self.index,
-                     target=support, condition=support_due, priority=12),
-            AxisRule("peipei.burst_ended", name="peipei.team.request_breaker", source_index=self.index,
-                     target=breaker, condition=breaker_needed, priority=10),
-            AxisRule("role.dps_done", name=default_rotation, source_index=self.index, switch=False, stay=True),
-        )
+        if any(isinstance(ally, self.ROLE_ORDER) for ally in self.combat.chars if ally is not self):
+            return (*rules, AxisRule("*", name=f"peipei.role_handoff:{self.index}", switch=False,
+                                     condition=lambda _combat, event: event.name in self.HANDOFF_EVENTS,
+                                     action=self._request_role_handoff))
+        return rules
 
     def _request_role_handoff(self, combat: Combat, event: CombatEvent) -> None:
         current = combat.get_current_char()

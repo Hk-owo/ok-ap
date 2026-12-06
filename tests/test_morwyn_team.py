@@ -20,12 +20,15 @@ class TestMorwynTeam(unittest.TestCase):
             TeamSlot(char_name=name) for name in ("Mitty", "Morwyn", "Lily")
         )
         self.assertTrue(combat.in_combat())
+        from src.combat.team_axis import MorwynTeamAxis
+
         mitty, morwyn, lily = combat.chars
+        axis = MorwynTeamAxis(combat)
         order = ("Mitty", "Lily")
         combat.state.timers.set(("skill_cd", lily.index, "e"), 5)
-        self.assertIs(morwyn._handoff_target(mitty, order), morwyn)
+        self.assertIs(axis._handoff_target(mitty, order), morwyn)
         combat.slot_state(lily).burst_ready = True
-        self.assertIs(morwyn._handoff_target(mitty, order), lily)
+        self.assertIs(axis._handoff_target(mitty, order), lily)
 
     def test_starborn_uses_q_first_only_in_matching_morwyn_team(self):
         for partner, matched in (("Mitty", True), ("Maple", False)):
@@ -65,9 +68,12 @@ class TestMorwynTeam(unittest.TestCase):
         scheduler.process_events()
         self.assertIs(combat.consume_preempt().target, lily)
 
+        from src.combat.team_axis import MorwynTeamAxis
+
         combat.state.timers.set(("skill_cd", morwyn.index, "e"), 10)
         combat.state.boss = BossState(present=True, broken=True)
-        self.assertIs(morwyn._handoff_target(mitty, morwyn._team_order()), morwyn)
+        axis = MorwynTeamAxis(combat)
+        self.assertIs(axis._handoff_target(mitty, axis._team_order()), morwyn)
         mitty.emit("boss.broken")
         scheduler.process_events()
         self.assertIs(combat.consume_preempt().target, morwyn)
@@ -288,12 +294,14 @@ class TestMorwynTeam(unittest.TestCase):
         combat.team_manager.observe = Mock(return_value=slots)
         order = []
 
+        from src.combat.team_axis import MorwynTeamAxis
+
         def record_turn(char):
             order.append(type(char).__name__)
             if len(order) == 6:
                 char.task.battle_visible = False
 
-        with (patch.object(Morwyn, "_support_turn", lambda _morwyn, char: record_turn(char)),
+        with (patch.object(MorwynTeamAxis, "_support_turn", lambda _axis, char: record_turn(char)),
               patch.object(Morwyn, "do_perform", record_turn)):
             self.assertTrue(combat.combat_once())
 

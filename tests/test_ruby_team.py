@@ -17,15 +17,18 @@ class TestRubyTeam(unittest.TestCase):
 
     def test_fire_team_starts_with_supplier_and_hands_off_to_starborn(self):
         combat = self.make_team("Starborn", "Ruby", "Terara")
-        starborn, ruby, terara = combat.chars
+        starborn, _, terara = combat.chars
         scheduler = EventDrivenScheduler(combat)
         scheduler.step()
         self.assertIs(combat.get_current_char(), terara)
 
+        from src.combat.team_axis import RubyTeamAxis
+
         combat.state.element_marks["fire"] = 2
+        axis = RubyTeamAxis(combat)
         with (patch.object(terara, "wait_action", return_value=True),
               patch.object(terara, "cast_skill_once") as cast):
-            self.assertIs(terara.perform(ruby.team_action_for(terara)), PerformResult.COMPLETE)
+            self.assertIs(terara.perform(axis.action_for(terara)), PerformResult.COMPLETE)
         self.assertEqual([call.args[0] for call in cast.call_args_list], ["q", "e"])
         scheduler.process_events()
         self.assertIs(combat.consume_preempt().target, starborn)
@@ -43,12 +46,15 @@ class TestRubyTeam(unittest.TestCase):
               patch.object(combat.task.executor, "ocr_lib", return_value=ocr, create=True)):
             combat.switch_to(ruby)
         ocr.ocr.assert_called_once_with(crop, det=False, cls=False)
+        from src.combat.team_axis import RubyTeamAxis
+
+        axis = RubyTeamAxis(combat)
         self.assertTrue(combat.skill_cooldown_blocks_turn(supplier))
-        self.assertIs(ruby._handoff_target(ruby, ruby._team_order()), starborn)
+        self.assertIs(axis._handoff_target(ruby, axis._team_order()), starborn)
 
         combat.task.now += 16
         combat.update_state()
-        self.assertIs(ruby._handoff_target(ruby, ruby._team_order()), supplier)
+        self.assertIs(axis._handoff_target(ruby, axis._team_order()), supplier)
 
     def test_all_supports_cooling_hold_ruby_until_first_ready(self):
         combat = self.make_team("Ruby", "HanYouyou", "Starborn")
@@ -62,7 +68,9 @@ class TestRubyTeam(unittest.TestCase):
         self.assertIsNone(combat.consume_preempt())
         self.assertEqual(scheduler._stay_index, ruby.index)
 
-        self.assertTrue(ruby._wait_handoff(ruby))
+        from src.combat.team_axis import RubyTeamAxis
+
+        self.assertTrue(RubyTeamAxis(combat)._wait_handoff(ruby))
         ruby.emit("ruby.rotation_ended")
         scheduler.process_events()
         self.assertIs(combat.consume_preempt().target, supplier)
@@ -252,9 +260,11 @@ class TestRubyTeam(unittest.TestCase):
         self.assertLess(clicks[-1], 7.3)
 
     def test_interrupted_breaker_does_not_handoff_to_ruby(self):
+        from src.combat.team_axis import RubyTeamAxis
+
         combat = self.make_team("Abby", "Anais", "Ruby")
-        breaker, _, ruby = combat.chars
-        action = ruby.team_action_for(breaker)
+        breaker, _, _ = combat.chars
+        action = RubyTeamAxis(combat).action_for(breaker)
         with (patch.object(breaker, "cast_skill", return_value=False),
               patch.object(breaker, "normal_attack", return_value=False)):
             self.assertIs(breaker.perform(action), PerformResult.RETRY)
@@ -319,9 +329,11 @@ class TestRubyTeam(unittest.TestCase):
             self.assertTrue(ruby._shoot_magazine(allow_heavy=True, prioritize_burst=True))
         fire_rounds.assert_called_once()
 
+        from src.combat.team_axis import RubyTeamAxis
+
         combat.state.boss = BossState(present=True, broken=True)
         with patch.object(ruby, "skill_ready", return_value=True):
-            self.assertFalse(ruby._wait_handoff(ruby))
+            self.assertFalse(RubyTeamAxis(combat)._wait_handoff(ruby))
 
     def test_recognize_text_handles_empty_or_failing_ocr_and_wait_handoff_respects_burst_flag(self):
         combat = self.make_team("Ruby", "HanYouyou", "Starborn")
@@ -332,6 +344,9 @@ class TestRubyTeam(unittest.TestCase):
         combat.task.executor.ocr_lib = Mock(side_effect=RuntimeError("ocr init failed"))
         self.assertEqual(ruby._recognize_text(combat.task.frame), ("", 0.0))
 
+        from src.combat.team_axis import RubyTeamAxis
+
+        axis = RubyTeamAxis(combat)
         combat.state.boss = BossState(present=True, broken=True)
         combat.state.timers.set(("skill_cd", han.index, "e"), 5.0)
         combat.state.timers.set(("skill_cd", starborn.index, "e"), 5.0)
@@ -339,9 +354,9 @@ class TestRubyTeam(unittest.TestCase):
             patch.object(ruby, "skill_ready", return_value=True) as skill_ready,
             patch.object(ruby, "action_frames", return_value=[combat.task.frame]),
         ):
-            self.assertFalse(ruby._wait_handoff(ruby, allow_burst_interrupt=False))
+            self.assertFalse(axis._wait_handoff(ruby, allow_burst_interrupt=False))
         skill_ready.assert_not_called()
 
         combat.state.timers.cancel(("skill_cd", han.index, "e"))
         with patch.object(ruby, "skill_ready", return_value=True):
-            self.assertTrue(ruby._wait_handoff(ruby, allow_burst_interrupt=False))
+            self.assertTrue(axis._wait_handoff(ruby, allow_burst_interrupt=False))
