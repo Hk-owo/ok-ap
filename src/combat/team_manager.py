@@ -114,7 +114,7 @@ class TeamManager:
         # 独立实现也能匹配同名的已有绑定，只在声明了它的战斗中使用。
         observed = self._read_slots(frame, extra_names=local_names) if local_names else self.observe(frame)
         slots = observed[:count]
-        combat.validate_team(slots)
+        combat.resolve_team_plan(slots)
 
         return [
             self.factory.create(combat, i, slot.char_name, slot.confidence, previous[i] if i < len(previous) else None,

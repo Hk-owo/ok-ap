@@ -250,8 +250,8 @@ class TestCharacterManagement(unittest.TestCase):
         """), encoding="utf-8")
         (custom / "meta.py").write_text(dedent("""\
             from .rotation import Opening
-            from src.combat import DefaultScheduler
-            META = {"name": "首发", "scheduler": DefaultScheduler, "chars": (None, Opening, None)}
+            from src.combat import EventDrivenScheduler
+            META = {"name": "首发", "scheduler": EventDrivenScheduler, "chars": (None, Opening, None)}
         """), encoding="utf-8")
         broken = directory / "broken"
         broken.mkdir()

@@ -18,4 +18,4 @@ class BaseScheduler(ABC):
     @abstractmethod
     def run(self) -> None:
         """执行本场调度，返回后由 Combat 收尾。"""
-        raise NotImplementedError("Inherit DefaultScheduler to use the default combat loop")
+        raise NotImplementedError("Inherit EventDrivenScheduler to use the default combat loop")

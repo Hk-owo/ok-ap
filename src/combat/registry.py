@@ -26,6 +26,8 @@ def validate_meta(meta: dict, factory: CharFactory):
         raise ValueError(f"Missing combat metadata keys: {', '.join(sorted(missing))}")
     if "name" in meta and (not isinstance(meta["name"], str) or not meta["name"].strip()):
         raise ValueError("Combat plan name must be a non-empty string")
+    if "matches_team" in meta and not callable(meta["matches_team"]):
+        raise TypeError("Combat plan matches_team must be callable")
     meta = meta.copy()
     try:
         meta["chars"] = tuple(meta["chars"])
