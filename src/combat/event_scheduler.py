@@ -56,16 +56,33 @@ class EventDrivenScheduler(BaseScheduler):
         if not events:
             return False
         consumed = False
+        invalidated_sources: set[int] = set()
         for event in events:
+            if not self.combat.state.active:
+                break
+            if event.source_index is not None and event.source_index in invalidated_sources:
+                continue
             for rule in self._axis_rules:
+                if not self.combat.state.active:
+                    break
+                if event.source_index is not None and event.source_index in invalidated_sources:
+                    break
                 if rule.event not in ("*", event.name):
                     continue
                 if rule.source_index is not None and rule.source_index != event.source_index:
                     continue
                 if rule.condition is not None and not rule.condition(self.combat, event):
                     continue
-                if rule.action is not None and rule.action(self.combat, event):
-                    consumed = True
+                if rule.action is not None:
+                    before_index = self.combat.state.current_index
+                    if rule.action(self.combat, event):
+                        consumed = True
+                    if self.combat.state.current_index != before_index and before_index is not None:
+                        invalidated_sources.add(before_index)
+                    if not self.combat.state.active:
+                        break
+                    if event.source_index is not None and event.source_index in invalidated_sources:
+                        break
                 if rule.stay and event.source_index == self.combat.state.current_index:
                     self._stay_index = event.source_index
                 if rule.switch:
@@ -135,6 +152,9 @@ class EventDrivenScheduler(BaseScheduler):
                 combat.switch_to(opener)
                 return
         self.process_events()
+        if not combat.state.active or combat.get_current_char() is not current:
+            self._stay_index = None
+            return
         if (preempt := combat.consume_preempt()) is not None:
             target = self._resolve_switch_target(current, preempt.target)
             if target is not None:
@@ -148,6 +168,9 @@ class EventDrivenScheduler(BaseScheduler):
             self._stay_index = None
             return
         self.process_events()
+        if not combat.state.active or combat.get_current_char() is not current:
+            self._stay_index = None
+            return
         stay = self._stay_index == current.index
         self._stay_index = None
         if (preempt := combat.consume_preempt()) is not None:
@@ -187,15 +210,15 @@ class EventDrivenScheduler(BaseScheduler):
                 defer_tier = 2
             else:
                 defer_tier = 0
-            rank = (defer_tier, -priority, self.combat.on_switch_cooldown(char), char.last_switch_in_time, char.index)
+            rank = (-priority, defer_tier, self.combat.on_switch_cooldown(char), char.last_switch_in_time, char.index)
             candidates.append((rank, char))
-        pending_opening_tier = None
-        for (tier, _, _, _, _), char in sorted(candidates, key=lambda candidate: candidate[0]):
-            if pending_opening_tier is not None and tier > pending_opening_tier:
+        pending_opening_group: tuple[int, int] | None = None
+        for (neg_priority, tier, _, _, _), char in sorted(candidates, key=lambda candidate: candidate[0]):
+            if pending_opening_group is not None and (neg_priority, tier) > pending_opening_group:
                 break
             if not char.should_defer_skill_turn():
                 return char
             if char.last_perform_end < 0:
-                # 首轮铺场还没完成，先在同一阶段找能接棒的队员。
-                pending_opening_tier = tier
+                # 首轮铺场还没完成，先在同一优先级和阶段找能接棒的队员。
+                pending_opening_group = (neg_priority, tier)
         return None

@@ -129,7 +129,10 @@ class Combat:
         if missing and not self._use_selected_plan:
             raise CombatTeamError(f"Required character missing from detected team: {', '.join(sorted(missing))}")
         matches_team = self.meta.get("matches_team")
-        if missing or (matches_team is not None and not matches_team(tuple(slot.char_name for slot in slots))):
+        mismatch = not missing and matches_team is not None and not matches_team(tuple(slot.char_name for slot in slots))
+        if mismatch and not self._use_selected_plan:
+            raise CombatTeamError("Detected team does not match explicit combat plan")
+        if missing or mismatch:
             self.task.logger.info("战斗方案与当前队伍不匹配，使用默认战斗方案")
             self.meta, self.char_overrides = validate_meta(META, self.team_manager.factory)
             effective_names = [
@@ -154,8 +157,9 @@ class Combat:
             if not self.state.active:
                 return False
             hud_visible, index, count = self.team_manager.team_state(frame)
+            hud_visible = hud_visible and (not self.chars or count == len(self.chars)) and 0 <= index < count
             # 残血或扣血白条会让红色填充变短，顶部首领血条外框仍可维持已开始的战斗。
-            enemy_hud = hud_visible and 0 <= index < count == len(self.chars) and read_boss_state(frame).present
+            enemy_hud = hud_visible and read_boss_state(frame).present
         if enemy_hud:
             self._last_battle_hud = now
             self._battle_hud_was_hidden = False
@@ -340,8 +344,8 @@ class Combat:
         hud_visible = in_team and count == len(self.chars) and 0 <= index < count
         self.state.hud_visible = hud_visible
         self.state.clock.advance(frozen=not hud_visible)
-        self.state.timers.tick()
         if not hud_visible:
+            self.state.timers.tick()
             self.state.hide_hud()
             return None
         previous_index = self.state.current_index
@@ -356,6 +360,7 @@ class Combat:
             if self.switch_cd > 0:
                 self.state.slots[previous_index]._switch_cd_stamp = now
                 self.state.timers.set(("switch_cd", previous_index), self.switch_cd)
+        self.state.timers.tick()
         self.state.read_hud(frame)
         return self.chars[index]
 

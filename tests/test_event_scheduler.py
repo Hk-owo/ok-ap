@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import unittest
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
 from unittest.mock import Mock, patch
 
 from ok import TaskDisabledException
@@ -385,8 +385,10 @@ class TestUninterruptibleAndGuards(unittest.TestCase):
 
         raw = {"count": 1}
         ev = CombatEvent(name="test.ev", payload=raw)
+        proxy_ev = CombatEvent(name="test.ev", payload=MappingProxyType(raw))
         raw["count"] = 999
         self.assertEqual(ev.payload["count"], 1)
+        self.assertEqual(proxy_ev.payload["count"], 1)
 
         combat = make_combat(slots=(TeamSlot(char_name="Starborn"), TeamSlot(), TeamSlot()))
         self.assertTrue(combat.in_combat())
@@ -421,4 +423,51 @@ class TestUninterruptibleAndGuards(unittest.TestCase):
         with patch.object(combat.chars[0], "do_perform"):
             scheduler.step()
         self.assertIs(combat.get_current_char(), combat.chars[1])
+
+    def test_process_events_drops_invalidated_slot_events_and_step_aborts_on_switch(self):
+        switched_to_c = Mock()
+        meta = {
+            "scheduler": EventDrivenScheduler,
+            "chars": (None, None, None),
+            "axis_rules": (
+                AxisRule(
+                    name="a1_action_switches_to_b",
+                    event="a1",
+                    source_index=0,
+                    action=lambda c, _ev: setattr(c.task, "hud", (True, 1, 3)) or bool(c.update_state()) or True,
+                    priority=10,
+                ),
+                AxisRule(
+                    name="a2_switch_to_c",
+                    event="a2",
+                    source_index=0,
+                    target=None,
+                    action=lambda _c, _ev: switched_to_c(),
+                    switch=True,
+                    priority=5,
+                ),
+            ),
+        }
+        combat = make_combat(meta=meta)
+        self.assertTrue(combat.in_combat())
+        scheduler = EventDrivenScheduler(combat)
+        scheduler._opening = False
+
+        combat.chars[0].emit("a1")
+        combat.chars[0].emit("a2")
+        with patch.object(combat.chars[0], "do_perform") as old_perform:
+            scheduler.step()
+        switched_to_c.assert_not_called()
+        old_perform.assert_not_called()
+        self.assertIs(combat.get_current_char(), combat.chars[1])
+
+    def test_update_state_clears_old_slot_action_timers_before_tick(self):
+        combat = make_combat()
+        self.assertTrue(combat.in_combat())
+        fired = []
+        combat.state.timers.set(("action", 0, "delayed"), 0.5, on_expire=lambda: fired.append("stale"))
+        combat.task.now += 1.0
+        combat.task.hud = (True, 1, 3)
+        combat.update_state()
+        self.assertEqual(fired, [])
 

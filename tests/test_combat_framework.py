@@ -854,6 +854,12 @@ class TestMetadataDictionary(unittest.TestCase):
             with self.assertRaises(CombatTeamError):
                 combat.load_chars()
 
+    def test_explicit_plan_mismatch_raises_combat_team_error(self):
+        meta = {"scheduler": EventDrivenScheduler, "chars": (None, None, None), "matches_team": lambda _names: False}
+        combat = make_combat(meta=meta)
+        with self.assertRaises(CombatTeamError):
+            combat.load_chars()
+
     def test_explicit_metadata_validates_its_declarations(self):
         task = GameTask()
         self.assertEqual(META, {"name": "默认战斗方案", "scheduler": EventDrivenScheduler, "chars": (None, None, None)})
@@ -1105,6 +1111,10 @@ class TestCombatScheduling(unittest.TestCase):
         self.assertIs(choose(third), second)
         first.get_switch_priority = lambda current_char: SwitchPriority.HIGH + 1
         self.assertIs(choose(third), first)
+        first.defer_opening = True
+        first.get_switch_priority = lambda current_char: SwitchPriority.MUST
+        self.assertIs(choose(third), first)
+        first.defer_opening = False
         first.get_switch_priority = lambda current_char: SwitchPriority.NORMAL
         second.get_switch_priority = lambda current_char: SwitchPriority.NO
         self.assertIs(choose(third), first)
