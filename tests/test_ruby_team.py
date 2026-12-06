@@ -187,6 +187,50 @@ class TestRubyTeam(unittest.TestCase):
         cast.assert_called_once_with("e")
         self.assertEqual(fire.call_count, 2)
 
+    def test_empty_magazine_falls_back_to_attack_when_e_is_not_sent(self):
+        combat = self.make_team("Ruby", "Starborn", "Abby")
+        ruby = combat.get_current_char()
+        combat.state.element_marks["fire"] = 2
+        with (patch.object(ruby, "action_frames", return_value=iter([combat.task.frame])),
+              patch.object(ruby, "_ammo_count", return_value=0),
+              patch.object(ruby, "cast_skill_once", return_value=SkillCastResult.NOT_SENT),
+              patch.object(ruby, "normal_attack", return_value=True) as attack):
+            self.assertTrue(ruby._shoot_magazine(use_existing=True, allow_heavy=True))
+        attack.assert_called_once_with(3)
+
+    def test_ammo_decreases_after_refill_restart_stall_timer(self):
+        combat = self.make_team("Ruby", "Starborn", "Abby")
+        ruby = combat.get_current_char()
+        started = combat.task.active_time()
+        clicks = []
+        combat.task.click = Mock(side_effect=lambda **_: clicks.append(combat.task.active_time() - started))
+
+        def ammo_count(_frame):
+            elapsed = combat.task.active_time() - started
+            return 2 if elapsed < 1 else max(0, 7 - int(elapsed))
+
+        with patch.object(ruby, "_ammo_count", side_effect=ammo_count):
+            self.assertTrue(ruby._fire_rounds(ruby.MAGAZINE_FIRE_TIME, stop_on_empty=True))
+        self.assertGreater(clicks[-1], 6.5)
+        self.assertLess(clicks[-1], 7.3)
+
+    def test_interrupted_breaker_does_not_handoff_to_ruby(self):
+        combat = self.make_team("Abby", "Anais", "Ruby")
+        breaker, _, ruby = combat.chars
+        action = ruby.team_action_for(breaker)
+        with (patch.object(breaker, "cast_skill", return_value=False),
+              patch.object(breaker, "normal_attack", return_value=False)):
+            self.assertIs(breaker.perform(action), PerformResult.RETRY)
+        self.assertEqual(combat.state.events.drain(), [])
+
+    def test_luruka_holds_heavy_attack_for_two_seconds(self):
+        combat = self.make_team("Luruka", "Ruby", "Cathbelle")
+        luruka = combat.get_current_char()
+        with (patch.object(luruka, "cast_skill_once", return_value=SkillCastResult.CONFIRMED),
+              patch.object(luruka, "hold_attack", return_value=True) as hold):
+            self.assertIs(luruka.prepare_support_turn(), PerformResult.COMPLETE)
+        hold.assert_called_once_with(2.0, settle=0.25)
+
     def test_break_team_dispatches_luruka_short_support(self):
         combat = self.make_team("Luruka", "Ruby", "Cathbelle")
         luruka, ruby, cathbelle = combat.chars

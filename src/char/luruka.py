@@ -4,6 +4,7 @@ from src.char.roles import RoleEndow
 
 class Luruka(RoleEndow):
     display_name = "璐璐卡"
+    HEAVY_DOWN_TIME = 2.0
 
     def prepare_support_turn(self) -> PerformResult:
         """短铺场，行动完成后交给队伍调度器。"""

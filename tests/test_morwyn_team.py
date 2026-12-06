@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import Mock, patch
 
-from src.char.base_char import BaseChar
+from src.char.base_char import BaseChar, PerformResult, SkillCastResult
 from src.char.metsa import Metsa
 from src.char.mitty import Mitty
 from src.char.morwyn import Morwyn
@@ -23,10 +23,12 @@ class TestMorwynTeam(unittest.TestCase):
                 )
                 self.assertTrue(combat.in_combat())
                 starborn, _, _ = combat.chars
+                scheduler = EventDrivenScheduler(combat)
+                scheduler._opening = False
                 with (patch.object(starborn, "wait_action", return_value=True),
                       patch.object(starborn, "cast_skill_once") as cast,
                       patch.object(starborn, "do_perform") as own_action):
-                    EventDrivenScheduler(combat).step()
+                    scheduler.step()
 
                 if matched:
                     self.assertEqual([call.args for call in cast.call_args_list], [("q",), ("e",)])
@@ -94,6 +96,18 @@ class TestMorwynTeam(unittest.TestCase):
 
         self.assertEqual(task.sent_keys, ["e", "e", "2"])
         self.assertEqual(task.click.call_count, 7)
+
+    def test_unsent_e_retries_without_finishing_the_rotation(self):
+        combat = make_rotation_combat(Morwyn)
+        self.assertTrue(combat.in_combat())
+        morwyn = combat.get_current_char()
+        combat.state.element_marks["lightning"] = 2
+        with (patch.object(morwyn, "normal_attack", return_value=True),
+              patch.object(morwyn, "action_frames", return_value=iter([combat.task.frame])),
+              patch.object(morwyn, "skill_ready", side_effect=lambda key, **_: key == "e"),
+              patch.object(morwyn, "cast_skill_once", return_value=SkillCastResult.NOT_SENT)):
+            self.assertIs(morwyn.perform(), PerformResult.RETRY)
+        self.assertEqual(combat.state.events.drain(), [])
 
     def test_morwyn_stops_on_external_switch_or_combat_end(self):
         for end_battle in (False, True):

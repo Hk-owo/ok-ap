@@ -33,6 +33,10 @@ class Peipei(RoleBurst):
             return support, breaker
         return None
 
+    def team_opener(self) -> BaseChar | None:
+        teammates = self._named_teammates()
+        return teammates[0] if teammates else None
+
     def team_action_for(self, current: BaseChar) -> Callable[[], PerformResult] | None:
         if (teammates := self._named_teammates()) is None:
             return None

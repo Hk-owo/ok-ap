@@ -452,6 +452,37 @@ class TestPeipeiEventDrivenAxis(unittest.TestCase):
             scheduler.step()
             self.assertIs(switch_to.call_args.args[0], support)
 
+    def test_named_peipei_team_opens_with_luruka_and_waits_to_refresh_in_either_slot_order(self):
+        orders = (("Peipei", "Luruka", "Nono"), ("Luruka", "Peipei", "Nono"))
+        for names in orders:
+            with self.subTest(names=names):
+                combat = make_combat(slots=tuple(TeamSlot(char_name=name) for name in names))
+                peipei_slot = names.index("Peipei")
+                combat.task.hud = (True, peipei_slot, 3)
+                self.assertTrue(combat.in_combat())
+                peipei = combat.get_current_char()
+                support = combat.has_char("Luruka")
+                breaker = combat.has_char("Nono")
+                scheduler = EventDrivenScheduler(combat)
+                scheduler.step()
+                self.assertIs(combat.get_current_char(), support)
+
+                combat.task.now += 2
+                combat.state.set_current(peipei.index, combat.task.active_time())
+                combat.task.now += 14
+                combat.state.set_current(breaker.index, combat.task.active_time())
+                combat.state.set_current(peipei.index, combat.task.active_time())
+                combat.state.boss = BossState(present=True)
+                peipei.emit("peipei.burst_ended")
+                peipei.emit("role.dps_done")
+                scheduler.process_events()
+                self.assertIsNone(combat.consume_preempt())
+
+                combat.task.now += 10
+                peipei.emit("peipei.burst_ended")
+                scheduler.process_events()
+                self.assertIs(combat.consume_preempt().target, support)
+
     def test_other_known_teammates_use_the_role_handoff(self):
         for partner, partner_event in (("Abby", "role.break_done"), ("Starborn", "role.amplify_ready")):
             with self.subTest(partner=partner):
@@ -578,6 +609,39 @@ class TestPeipeiEventDrivenAxis(unittest.TestCase):
 
 
 class TestXiaoyuEventDrivenAxis(unittest.TestCase):
+    def test_xiaoyu_bond_keeps_observing_past_old_timeout_when_hud_was_hidden(self):
+        combat = make_combat(slots=(TeamSlot(char_name="TushanXiaoyu"), TeamSlot(), TeamSlot(char_name="Starborn")))
+        self.assertTrue(combat.in_combat())
+        xiaoyu = combat.get_current_char()
+        bond = ("buff", xiaoyu.index, "bond")
+        entered = combat.task.now
+
+        def simulate_frames(timeout):
+            for elapsed in (8.5, 9.0, 12.0, 12.1, 13.0, 13.1):
+                if elapsed >= timeout:
+                    return
+                combat.task.now = entered + elapsed
+                frozen = elapsed in (9.0, 12.0)
+                combat.state.clock.advance(frozen=frozen)
+                if not frozen:
+                    if elapsed == 12.1:
+                        self.assertTrue(combat.state.timers.is_active(bond))
+                        self.assertEqual(combat.state.events.drain(), [])
+                    yield elapsed
+
+        opened = FanReading(angle=60.0, lit=True)
+        almost_closed = FanReading(angle=6.0, lit=True)
+        closed = FanReading(angle=60.0, lit=False)
+        with (patch.object(xiaoyu, "action_frames", side_effect=simulate_frames),
+              patch.object(xiaoyu, "normal_attack"),
+              patch.object(xiaoyu, "skill_ready", return_value=False),
+              patch("src.char.tushan_xiaoyu.read_xiaoyu_fan",
+                    side_effect=[almost_closed, None, closed, closed])):
+            self.assertIs(xiaoyu._finish_bond(opened, ("buff", xiaoyu.index, "burst_window"),
+                                             allow_refresh=False), PerformResult.COMPLETE)
+        self.assertEqual([event.name for event in combat.state.events.drain()],
+                         ["xiaoyu.bond_ended", "role.dps_done"])
+
     def test_xiaoyu_default_axis_emits_events_and_finishes_bond(self):
         combat = make_combat(slots=(TeamSlot(char_name="TushanXiaoyu"), TeamSlot(), TeamSlot(char_name="Starborn")))
         self.assertTrue(combat.in_combat())

@@ -168,14 +168,13 @@ class Ruby(RoleAssault):
         if prioritize_burst and self.state.boss.broken and self.skill_ready("r"):
             return True
         if not self.state.element_marks["fire"] or not self.cast_skill_once("e").sent:
-            return True
+            return self.normal_attack(3) if allow_heavy else True
         return self._fire_rounds(self.MAGAZINE_FIRE_TIME, stop_on_empty=True, prioritize_burst=prioritize_burst)
 
     def _fire_rounds(self, duration: float, *, stop_on_empty: bool = False,
                      prioritize_burst: bool = False) -> bool:
         started = next_click = next_sample = last_decrease = self.task.active_time()
-        lowest_ammo = None
-        waiting_for_refill = False
+        previous_ammo = None
         timeout = self.MAX_MAGAZINE_FIRE_TIME if stop_on_empty else duration
         for frame in self.action_frames(timeout):
             if prioritize_burst and self.state.boss.broken and self.skill_ready("r", frame=frame):
@@ -185,15 +184,15 @@ class Ruby(RoleAssault):
                 if now >= next_sample:
                     ammo = self._ammo_count(frame)
                     next_sample = now + self.AMMO_SAMPLE_INTERVAL
-                    if ammo == 0 and (lowest_ammo is not None or now - started >= self.AMMO_READ_GRACE):
+                    if ammo == 0 and (previous_ammo or now - started >= self.AMMO_READ_GRACE):
                         return True
-                    if ammo is not None and ammo > 0 and (lowest_ammo is None or ammo < lowest_ammo):
-                        lowest_ammo, last_decrease = ammo, now
                     if ammo is not None:
-                        waiting_for_refill = ammo == 0
+                        if ammo > 0 and (not previous_ammo or ammo < previous_ammo):
+                            last_decrease = now
+                        previous_ammo = ammo
                 if now - last_decrease >= duration:
                     return True
-                if waiting_for_refill:
+                if previous_ammo == 0:
                     continue
             if now < next_click:
                 continue

@@ -31,6 +31,11 @@ class TestCombatFlash(unittest.TestCase):
         cv2.circle(ring, (24, 270), 68, self.YELLOW, 2)
         self.assertIsNone(read_combat_flash(ring))
 
+    def test_yellow_cross_with_four_detectable_arms_near_edge(self):
+        for x in (50, 51, 60, 63, 64):
+            with self.subTest(x=x):
+                self.assertEqual(read_combat_flash(self.cross(x, 270, self.YELLOW)), "yellow")
+
     def test_complete_flashes_still_match_and_partial_red_is_ignored(self):
         for color, expected in ((self.RED, "red"), (self.YELLOW, "yellow")):
             with self.subTest(expected=expected):

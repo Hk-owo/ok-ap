@@ -17,6 +17,8 @@ def _has_clipped_yellow_cross(mask, x, y):
     column = mask[:, max(0, x - 2):x + 3].max(axis=1)
     arms = (row[:x][::-1], row[x + 1:], column[:y][::-1], column[y + 1:])
     short = [arm for arm in arms if arm[23:63].sum() < 28]
+    if not short:
+        return True
     if len(short) != 1:
         return False
     # 只有一条臂可以不足，且实际可见长度受屏幕边缘限制。

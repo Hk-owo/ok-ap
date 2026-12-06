@@ -34,9 +34,10 @@ class EventDrivenScheduler(BaseScheduler):
                 named_positions[rule.name] = len(merged)
             merged.append(rule)
 
-        for char in self.combat.chars:
-            for rule in char.get_axis_rules():
-                add_rule(rule)
+        # 队伍禁用项在角色默认规则之后生效，避免槽位顺序影响覆盖。
+        char_rules = [rule for char in self.combat.chars for rule in char.get_axis_rules()]
+        for rule in sorted(char_rules, key=lambda rule: not rule.enabled):
+            add_rule(rule)
         for rule in self.combat.meta.get("axis_rules", ()):
             add_rule(rule)
 

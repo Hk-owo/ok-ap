@@ -65,6 +65,10 @@ class Morwyn(RoleAssault):
         teammates = {ally.char_name for ally in self.combat.chars if ally is not self}
         return next((order for order in self.TEAM_ORDERS if teammates == set(order)), ())
 
+    def team_opener(self) -> BaseChar | None:
+        order = self._team_order()
+        return self.combat.has_char(order[0]) if order else None
+
     def team_action_for(self, current: BaseChar) -> Callable[[], PerformResult] | None:
         if current.char_name in self._team_order():
             return partial(self._support_turn, current)
@@ -170,7 +174,7 @@ class Morwyn(RoleAssault):
                 with self.uninterruptible(frame_action=False):
                     result = self.cast_skill_once("e", settle=self.POST_SKILL_DELAY)
                     if not result.sent:
-                        break
+                        return PerformResult.RETRY
                     if not self.normal_attack(3):
                         return PerformResult.RETRY
                 used_e += 1

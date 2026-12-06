@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
-from src.char.base_char import BaseChar, SwitchPriority
+from src.char.base_char import BaseChar, PerformResult, SwitchPriority
 
 if TYPE_CHECKING:
     from src.combat.combat import Combat
@@ -62,13 +62,14 @@ class RoleEndow(_RoleChar):
     HEAVY_DOWN_TIME = 0.6
     BUFF_DURATION = 12.0
 
-    def do_perform(self) -> None:
+    def do_perform(self) -> PerformResult | None:
         self._cast_skills("r", "e", "q", buff="endow_buff")
         if not self._combo_attacks(self.ATTACK_COUNT, self.HEAVY_DOWN_TIME):
-            return
+            return PerformResult.RETRY
         if not self.state.active or not self.is_current_char:
-            return
+            return PerformResult.RETRY
         self.emit("role.endow_ready")
+        return PerformResult.COMPLETE
 
     def get_axis_rules(self) -> Sequence[AxisRule]:
         from src.combat.combat_events import AxisRule
@@ -130,14 +131,15 @@ class RoleAmplify(_RoleChar):
         )
         return SwitchPriority.NORMAL if other_openers_acted else SwitchPriority.NORMAL - 10
 
-    def do_perform(self) -> None:
+    def do_perform(self) -> PerformResult | None:
         self._cast_skills("e", "q", buff="amplify_buff")
         if not self._combo_attacks(self.ATTACK_COUNT, self.HEAVY_DOWN_TIME):
-            return
+            return PerformResult.RETRY
         self._cast_skills("r", buff="amplify_buff")
         if not self.state.active or not self.is_current_char:
-            return
+            return PerformResult.RETRY
         self.emit("role.amplify_ready")
+        return PerformResult.COMPLETE
 
     def _amplify_handoff_rules(self, prefix: str) -> list[AxisRule]:
         from src.combat.combat_events import AxisRule
@@ -246,14 +248,15 @@ class RoleBreak(_RoleChar):
             return SwitchPriority.HIGH + 10
         return SwitchPriority.NORMAL
 
-    def do_perform(self) -> None:
+    def do_perform(self) -> PerformResult:
         self._cast_skills("e", "q")
         if not self._combo_attacks(self.ATTACK_COUNT, self.HEAVY_DOWN_TIME):
-            return
+            return PerformResult.RETRY
         self._cast_skills("r")
         if not self.state.active or not self.is_current_char:
-            return
+            return PerformResult.RETRY
         self.emit("role.break_done")
+        return PerformResult.COMPLETE
 
     def get_axis_rules(self) -> Sequence[AxisRule]:
         from src.combat.combat_events import AxisRule

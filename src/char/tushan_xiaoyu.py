@@ -1,5 +1,6 @@
 from collections.abc import Callable
 from functools import partial
+from math import inf
 from typing import TYPE_CHECKING
 
 from src.char.base_char import BaseChar, PerformResult, SkillCastResult, SwitchPriority
@@ -151,7 +152,7 @@ class TushanXiaoyu(RoleAssault):
             return self._confirm_burst()
         return False
 
-    def do_perform(self) -> None:
+    def do_perform(self) -> PerformResult | None:
         burst_key = ("buff", self.index, "burst_window")
         if self.cast_rotation():
             self._start_burst_window(burst_key)
@@ -169,8 +170,7 @@ class TushanXiaoyu(RoleAssault):
             bonded = fan is not None and (fan.bonded or (burst_active and fan.lit))
             if bonded and saw_bond:
                 self.emit("xiaoyu.bond_started", duration=self.BOND_DURATION * fan.angle / 60)
-                self._finish_bond(fan, burst_key, allow_refresh=not burst_active)
-                return
+                return self._finish_bond(fan, burst_key, allow_refresh=not burst_active)
             saw_bond = bonded
             if bonded:
                 continue
@@ -220,7 +220,9 @@ class TushanXiaoyu(RoleAssault):
         self.emit("xiaoyu.burst_started", duration=self.BURST_WINDOW)
         self.normal_attack(interval=0)
 
-    def _finish_bond(self, fan: FanReading, burst_key: tuple[str, int, str], *, allow_refresh: bool) -> None:
+    def _finish_bond(
+        self, fan: FanReading, burst_key: tuple[str, int, str], *, allow_refresh: bool,
+    ) -> PerformResult:
         """持续普攻至折扇复位，短暂遮挡时沿用最后一次可信的开度。"""
         bond_key = ("buff", self.index, "bond")
         obscured_key = ("buff", self.index, "bond_obscured")
@@ -229,8 +231,8 @@ class TushanXiaoyu(RoleAssault):
         attack_at = self.clock.now
         used_e = False
         empty_frames = 0
-        duration = self.BOND_DURATION * (2 if allow_refresh else 1) + 1.0
-        for frame in self.action_frames(duration):
+        # 结缘按战斗时钟推进。HUD 隐藏期间不消耗结缘时间。
+        for frame in self.action_frames(inf):
             fan = read_xiaoyu_fan(frame)
             if fan is not None and (fan.bonded or (self.timers.is_active(burst_key) and fan.lit)):
                 remaining = self.BOND_DURATION * fan.angle / 60
@@ -259,9 +261,11 @@ class TushanXiaoyu(RoleAssault):
             if self.clock.now >= attack_at:
                 self.normal_attack(interval=0)
                 attack_at = self.clock.now + 0.15
+        else:
+            return PerformResult.RETRY
 
-        if self.state.active and self.is_current_char and self.state.pending_preempt is None:
-            self.timers.cancel(bond_key)
-            self.timers.cancel(obscured_key)
-            self.emit("xiaoyu.bond_ended")
-            self.emit("role.dps_done")
+        self.timers.cancel(bond_key)
+        self.timers.cancel(obscured_key)
+        self.emit("xiaoyu.bond_ended")
+        self.emit("role.dps_done")
+        return PerformResult.COMPLETE
