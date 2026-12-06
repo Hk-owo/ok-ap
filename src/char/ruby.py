@@ -7,13 +7,17 @@ from src.char.base_char import BaseChar, PerformResult
 from src.char.luruka import Luruka
 from src.char.roles import RoleAssault, RoleBreak, team_setup_tier
 from src.combat.combat_events import AxisRule, CombatEvent
-from src.image.ruby_ammo import ruby_ammo_empty
+from src.image.ruby_ammo import read_ruby_ammo
 
 
 class Ruby(RoleAssault):
     display_name = "红宝石"
     HEAVY_DOWN_TIME = 0.65
     MAGAZINE_FIRE_TIME = 4.0
+    MAX_MAGAZINE_FIRE_TIME = 12.0
+    AMMO_SAMPLE_INTERVAL = 0.25
+    AMMO_READ_GRACE = 0.65
+    FIRE_CLICK_INTERVAL = 0.2
     BURST_FIRE_TIME_PER_MARK = 5.0
     FIRE_SUPPLIERS = ("HanYouyou", "Terara")
     BREAKERS = ("Faridah", "Cathbelle", "Abby")
@@ -126,48 +130,103 @@ class Ruby(RoleAssault):
             target = cycle[(cycle.index(current) + 1) % len(cycle)]
         combat.request_preempt(target, reason=f"event:{event.name}", priority=9)
 
-    def _shoot_magazine(self, *, use_existing: bool = False) -> bool:
+    def _ammo_count(self, frame) -> int | None:
+        def recognize(image):
+            ocr = self.task.executor.ocr_lib()
+            return ocr.ocr(image, det=False, cls=False)[0][0]
+
+        return read_ruby_ammo(frame, recognize)
+
+    def _shoot_magazine(self, *, use_existing: bool = False, allow_heavy: bool = False,
+                        prioritize_burst: bool = False) -> bool:
         if use_existing:
-            for frame in self.action_frames(1.0):
-                if ruby_ammo_empty(frame) is False:
-                    return self.hold_attack(self.MAGAZINE_FIRE_TIME, stop_when=ruby_ammo_empty)
+            next_sample = self.task.active_time()
+            for frame in self.action_frames(self.AMMO_READ_GRACE):
+                now = self.task.active_time()
+                if now < next_sample:
+                    continue
+                next_sample = now + self.AMMO_SAMPLE_INTERVAL
+                ammo = self._ammo_count(frame)
+                if ammo is None:
+                    continue
+                if ammo > 0:
+                    if not self._fire_rounds(self.MAGAZINE_FIRE_TIME, stop_on_empty=True,
+                                             prioritize_burst=prioritize_burst):
+                        return False
+                    # 现有弹打完后，仅在 E 能补弹时再开下一段。
+                    allow_heavy = False
                 break
             else:
-                return False
+                if not self.wait_action():
+                    return False
 
-        if use_existing and not self.state.element_marks["fire"] and not self.state.boss.broken:
+        if allow_heavy and not self.state.element_marks["fire"] and not self.state.boss.broken:
             if not self.hold_attack(self.HEAVY_DOWN_TIME, settle=0.25):
                 return False
             if not self.state.element_marks["fire"]:
                 return self.normal_attack(3)
+        if prioritize_burst and self.state.boss.broken and self.skill_ready("r"):
+            return True
         if not self.state.element_marks["fire"] or not self.cast_skill_once("e").sent:
             return True
-        return self.hold_attack(self.MAGAZINE_FIRE_TIME, stop_when=ruby_ammo_empty)
+        return self._fire_rounds(self.MAGAZINE_FIRE_TIME, stop_on_empty=True, prioritize_burst=prioritize_burst)
 
-    def _burst_fire_time(self) -> float:
+    def _fire_rounds(self, duration: float, *, stop_on_empty: bool = False,
+                     prioritize_burst: bool = False) -> bool:
+        started = next_click = next_sample = last_decrease = self.task.active_time()
+        lowest_ammo = None
+        waiting_for_refill = False
+        timeout = self.MAX_MAGAZINE_FIRE_TIME if stop_on_empty else duration
+        for frame in self.action_frames(timeout):
+            if prioritize_burst and self.state.boss.broken and self.skill_ready("r", frame=frame):
+                return True
+            now = self.task.active_time()
+            if stop_on_empty:
+                if now >= next_sample:
+                    ammo = self._ammo_count(frame)
+                    next_sample = now + self.AMMO_SAMPLE_INTERVAL
+                    if ammo == 0 and (lowest_ammo is not None or now - started >= self.AMMO_READ_GRACE):
+                        return True
+                    if ammo is not None and ammo > 0 and (lowest_ammo is None or ammo < lowest_ammo):
+                        lowest_ammo, last_decrease = ammo, now
+                    if ammo is not None:
+                        waiting_for_refill = ammo == 0
+                if now - last_decrease >= duration:
+                    return True
+                if waiting_for_refill:
+                    continue
+            if now < next_click:
+                continue
+            with self.combat.input_lock:
+                if self.task.click(down_time=self.ATTACK_DOWN_TIME) is False:
+                    return False
+            next_click = self.task.active_time() + self.FIRE_CLICK_INTERVAL
+        return self.wait_action()
+
+    def _burst_fire_time(self) -> float | None:
         marks = self.state.element_marks
         mark_count = int(bool(marks["fire"])) + int(bool(marks["lightning"]))
         if (mark_count or self.state.boss.broken) and self.cast_skill("r"):
             return self.BURST_FIRE_TIME_PER_MARK * mark_count
-        return 0.0
+        return None
 
     def do_perform(self) -> PerformResult:
         if not self.wait_action():
             return PerformResult.RETRY
         order = self._team_order()
         break_team = any(isinstance(ally, RoleBreak) for ally in order)
-        self.cast_skill_once("q")
-
         broken_on_entry = self.state.boss.broken
-        if not broken_on_entry and not self._shoot_magazine(use_existing=True):
-            return PerformResult.RETRY
-        if self.state.boss.broken or not (break_team and self.state.boss.present):
-            burst_fire_time = self._burst_fire_time()
-            if burst_fire_time and (not self.wait_action(0.45) or not self.hold_attack(burst_fire_time)):
+        if not broken_on_entry:
+            self.cast_skill_once("q")
+            if not self._shoot_magazine(use_existing=True, allow_heavy=True, prioritize_burst=True):
                 return PerformResult.RETRY
-            if (broken_on_entry or burst_fire_time) and not self._shoot_magazine(
-                use_existing=broken_on_entry and not burst_fire_time,
-            ):
+        if broken_on_entry or self.state.boss.broken or not (break_team and self.state.boss.present):
+            burst_fire_time = self._burst_fire_time()
+            if broken_on_entry:
+                self.cast_skill_once("q")
+            if burst_fire_time and (not self.wait_action(0.45) or not self._fire_rounds(burst_fire_time)):
+                return PerformResult.RETRY
+            if (broken_on_entry or burst_fire_time is not None) and not self._shoot_magazine(use_existing=True):
                 return PerformResult.RETRY
 
         if not self.wait_action():
