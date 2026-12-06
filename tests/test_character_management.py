@@ -18,7 +18,7 @@ from ok.ui.qt.kit.inputs import ComboBox
 from PySide6.QtCore import QEvent, QEventLoop, QTimer
 from PySide6.QtWidgets import QApplication, QLabel
 
-from src import char
+from src.char import default as default_characters
 from src.char.base_char import BaseChar
 from src.char.starborn import Starborn
 from src.combat import registry
@@ -95,9 +95,9 @@ class TestCharacterManagement(unittest.TestCase):
 
             Alias = PortraitFixture
             """), encoding="utf-8")
-        self.enterContext(patch.object(char, "__path__", [*char.__path__, str(modules)]))
-        self.enterContext(patch.object(char, "portrait_fixture", create=True))
-        self.addCleanup(sys.modules.pop, "src.char.portrait_fixture", None)
+        self.enterContext(patch.object(default_characters, "__path__", [*default_characters.__path__, str(modules)]))
+        self.enterContext(patch.object(default_characters, "portrait_fixture", create=True))
+        self.addCleanup(sys.modules.pop, "src.char.default.portrait_fixture", None)
         self.manager = TeamManager(self.store)
         for name in ("AbstractFixture", "_PrivateFixture", "Alias", "BaseChar"):
             self.assertIsNone(self.manager.factory.get_spec(name))

@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+from collections.abc import Callable
+from contextlib import contextmanager
 from enum import Enum, IntEnum
 from math import isfinite
+from threading import RLock
+from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 from ok import Logger
@@ -9,7 +13,10 @@ from ok import Logger
 from src.image.combat_hud import skill_ready
 
 if TYPE_CHECKING:
+    import numpy as np
+
     from src.combat.combat import Combat
+    from src.combat.combat_events import CombatEvent, InterruptKind
     from src.combat.combat_state import CombatState
     from src.core.base_game_task import BaseGameTask
 
@@ -37,6 +44,11 @@ class SkillCastResult(Enum):
         return self.sent
 
 
+class PerformResult(Enum):
+    COMPLETE = "complete"
+    RETRY = "retry"
+
+
 class BaseChar:
     """角色的身份和专属动作。战斗信息从所属 Combat 的共享状态读取。"""
 
@@ -57,6 +69,8 @@ class BaseChar:
         self.char_name = char_name or self.__class__.__name__
         self.confidence = float(confidence)
         self.logger = Logger.get_logger(self.name)
+        self._interrupt_masks: list[InterruptKind] = []
+        self._interrupt_lock = RLock()
 
     @property
     def task(self) -> BaseGameTask:
@@ -65,6 +79,14 @@ class BaseChar:
     @property
     def state(self) -> CombatState:
         return self.combat.state
+
+    @property
+    def clock(self):
+        return self.combat.state.clock
+
+    @property
+    def timers(self):
+        return self.combat.state.timers
 
     @property
     def is_current_char(self) -> bool:
@@ -101,15 +123,78 @@ class BaseChar:
             return self.char_name == other.char_name and self.name == other.name and self.index == other.index
         return False
 
-    def perform(self) -> None:
+    @property
+    def blocked_interrupts(self) -> InterruptKind:
+        from src.combat.combat_events import InterruptKind
+
+        mask = InterruptKind.NONE
+        with self._interrupt_lock:
+            for entry in self._interrupt_masks:
+                mask |= entry
+        return mask
+
+    def is_interrupt_blocked(self, kind: InterruptKind) -> bool:
+        return bool(self.blocked_interrupts & kind)
+
+    @property
+    def is_uninterruptible(self) -> bool:
+        from src.combat.combat_events import InterruptKind
+
+        return self.is_interrupt_blocked(InterruptKind.PREEMPT)
+
+    @contextmanager
+    def uninterruptible(
+        self,
+        block: InterruptKind | None = None,
+        *,
+        preempt: bool | None = None,
+        frame_action: bool | None = None,
+        switch: bool | None = None,
+    ):
+        """声明不可抢占区间。默认屏蔽全部中断类型，可按需单独放行或屏蔽。"""
+        from src.combat.combat_events import resolve_interrupt_mask
+
+        mask = resolve_interrupt_mask(block, preempt=preempt, frame_action=frame_action, switch=switch)
+        # 闪光防御在同一输入锁内确认屏蔽状态并发送输入。
+        with self.combat.input_lock, self._interrupt_lock:
+            self._interrupt_masks.append(mask)
+        try:
+            yield
+        finally:
+            with self.combat.input_lock, self._interrupt_lock:
+                self._interrupt_masks.pop()
+
+    def emit(self, name: str, **payload) -> CombatEvent:
+        """向本场战斗事件队列投递事件，由调度器在安全时机统一消费。"""
+        from src.combat.combat_events import CombatEvent
+
+        event = CombatEvent(
+            name=name,
+            source_index=self.index,
+            timestamp=self.clock.now,
+            payload=MappingProxyType(payload),
+        )
+        return self.state.events.emit(event)
+
+    def can_take_turn(self) -> bool:
+        """当前是否适合被自动调度切入。"""
+        return True
+
+    def should_defer_skill_turn(self) -> bool:
+        """常规轮换是否应因技能冷却暂时跳过本角色。"""
+        return False
+
+    def perform(self, action: Callable[[], PerformResult | None] | None = None) -> PerformResult | None:
         """记录行动起点，仍在场且完整执行专属动作时再记录终点。"""
         self.combat.record_perform(self)
-        self.do_perform()
-        if self.state.active and self.is_current_char:
+        result = (action or self.do_perform)()
+        if (result is not PerformResult.RETRY and self.state.active and self.is_current_char
+                and self.state.pending_preempt is None):
             self.combat.slot_state(self).last_perform_end = self.task.active_time()
         self.logger.debug(f"perform finished char={self.name} index={self.index}")
+        return result
 
-    def do_perform(self) -> None:
+    def do_perform(self) -> PerformResult | None:
         """用完本轮可用的技能后交回调度器。"""
         self.cast_rotation()
 
@@ -120,8 +205,12 @@ class BaseChar:
             observed = self.combat.update_state(frame)
             if not self.is_current_char or not self.state.active:
                 return
-            if observed is self and not self.combat.handle_frame_action():
-                yield frame
+            if observed is self:
+                consumed = self.combat.handle_frame_action()
+                if self.combat.should_yield_perform(self):
+                    return
+                if not consumed:
+                    yield frame
             self.sleep(0.06)
 
     def wait_action(self, duration: float = 0.0) -> bool:
@@ -148,8 +237,11 @@ class BaseChar:
         if key not in ("r", "e", "q") or not isfinite(settle) or settle < 0:
             raise ValueError("Expected r/e/q and a finite nonnegative settle time")
         for frame in self.action_frames(1.0):
-            if not self.skill_ready(key, frame=frame) or self.task.send_key(key) is False:
+            if not self.skill_ready(key, frame=frame):
                 return SkillCastResult.NOT_SENT
+            with self.combat.input_lock:
+                if self.task.send_key(key) is False:
+                    return SkillCastResult.NOT_SENT
             break
         else:
             return SkillCastResult.NOT_SENT
@@ -170,7 +262,8 @@ class BaseChar:
                 return last_press is not None
             now = self.task.active_time()
             if last_press is None or now - last_press >= 0.22:
-                self.task.send_key(key)
+                with self.combat.input_lock:
+                    self.task.send_key(key)
                 last_press = now
         return False
 
@@ -192,40 +285,56 @@ class BaseChar:
         for _ in self.action_frames(count * (interval + down_time) + 2.0):
             if self.task.active_time() < next_attack:
                 continue
-            if self.task.click(down_time=down_time) is False:
-                return False
+            with self.combat.input_lock:
+                if self.task.click(down_time=down_time) is False:
+                    return False
             count -= 1
             if not count:
                 return not interval or self.wait_action(interval)
             next_attack = self.task.active_time() + interval
         return False
 
-    def hold_attack(self, duration: float, *, settle: float = 0.0) -> bool:
-        """保持左键，失去当前角色、破盾抢占或任务中断时在原来的输入设备上松开。"""
+    def hold_attack(self, duration: float, *, settle: float = 0.0,
+                    stop_when: Callable[[np.ndarray], bool] | None = None) -> bool:
+        """保持左键，直到满足停手条件、超时或动作被打断，再在原输入设备上松开。"""
         if any(t < 0 or not isfinite(t) for t in (duration, settle)):
             raise ValueError("Hold and settle times must be finite and nonnegative")
         if not self.wait_action():
             return False
         interaction = self.task.executor.interaction
         try:
-            interaction.mouse_down(key="left")
+            with self.combat.input_lock:
+                interaction.mouse_down(key="left")
             for frame in self.task.loop(time_out=duration, raise_if_time_out=False):
                 self.check_combat()
                 if (self.task.executor.interaction is not interaction or not self.state.active
-                        or self.combat.update_state(frame) is not self or self.combat.handle_frame_action()):
+                        or self.combat.update_state(frame) is not self or self.combat.handle_frame_action()
+                        or self.combat.should_yield_perform(self)):
                     return False
+                if stop_when is not None and stop_when(frame):
+                    break
         finally:
-            interaction.mouse_up(key="left")
+            with self.combat.input_lock:
+                interaction.mouse_up(key="left")
         return not settle or self.wait_action(settle)
 
     def dodge(self) -> bool:
-        return self.wait_action() and self.task.send_key("lshift", down_time=0.08) is not False
+        if not self.wait_action():
+            return False
+        with self.combat.input_lock:
+            return self.task.send_key("lshift", down_time=0.08) is not False
 
     def jump(self) -> bool:
-        return self.wait_action() and self.task.send_key("space", down_time=0.08) is not False
+        if not self.wait_action():
+            return False
+        with self.combat.input_lock:
+            return self.task.send_key("space", down_time=0.08) is not False
 
     def block(self) -> bool:
-        return self.wait_action() and self.task.click(key="right", down_time=0.08) is not False
+        if not self.wait_action():
+            return False
+        with self.combat.input_lock:
+            return self.task.click(key="right", down_time=0.08) is not False
 
     def sleep(self, sec: float, check_combat: bool = True) -> None:
         self.combat.sleep(sec, check_combat=check_combat)

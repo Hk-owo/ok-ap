@@ -1,6 +1,11 @@
 from dataclasses import dataclass, field
 from enum import StrEnum
+from math import inf
+from typing import ClassVar
 
+from src.combat.combat_events import CombatEvent, EventQueue, PreemptRequest
+from src.combat.combat_timers import CombatClock, CombatTimers
+from src.image.buff_bar import BuffBarReading, read_buff_bar
 from src.image.combat_hud import BossState, read_boss_state
 from src.image.element_marks import ELEMENTS, read_element_marks
 
@@ -33,11 +38,15 @@ class SlotState:
     last_switch_in_time: float = -1.0
     last_perform: float = -1.0
     last_perform_end: float = -1.0
+    burst_ready: bool = False
+    _switch_cd_stamp: float | None = field(default=None, init=False, repr=False, compare=False)
 
 
 @dataclass
 class CombatState:
     """一场战斗的共享状态。角色和调度器始终读取 Combat 持有的同一个实例。"""
+
+    BUFF_SAMPLE_INTERVAL: ClassVar[float] = 1.0
 
     active: bool = False
     current_index: int | None = None
@@ -48,9 +57,21 @@ class CombatState:
     freeze_durations: list[tuple[float, float, float]] = field(default_factory=list)
     element_marks: dict[str, int] = field(default_factory=lambda: dict.fromkeys(ELEMENTS, 0))
     boss: BossState = field(default_factory=BossState)
+    buff_icons: BuffBarReading | None = None
+    hud_visible: bool = False
+    clock: CombatClock = field(default_factory=CombatClock)
+    timers: CombatTimers = field(init=False, repr=False, compare=False)
+    events: EventQueue = field(default_factory=EventQueue, repr=False, compare=False)
+    pending_preempt: PreemptRequest | None = field(default=None, repr=False, compare=False)
     _previous_marks: dict[str, int] | None = field(default=None, init=False, repr=False, compare=False)
+    _was_boss_broken: bool = field(default=False, init=False, repr=False, compare=False)
+    _last_buff_sample: float = field(default=-inf, init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        self.timers = CombatTimers(self.clock)
 
     def read_hud(self, frame) -> None:
+        self.hud_visible = True
         marks = read_element_marks(frame)
         # 印记生成、消耗时的光效可短暂遮住相邻球。入战直接取值，之后逐元素确认变化。
         if self._previous_marks is None:
@@ -60,18 +81,37 @@ class CombatState:
                 if count == self._previous_marks[element]:
                     self.element_marks[element] = count
         self._previous_marks = marks
-        self.boss = read_boss_state(frame)
+        boss = self.boss = read_boss_state(frame)
+        if boss.broken and not self._was_boss_broken:
+            self.events.emit(CombatEvent("boss.broken", source_index=None, timestamp=self.clock.now))
+        if boss.present or boss.broken:
+            self._was_boss_broken = boss.broken
+        if self.clock.now - self._last_buff_sample >= self.BUFF_SAMPLE_INTERVAL:
+            self._last_buff_sample = self.clock.now
+            self.buff_icons = read_buff_bar(frame, len(self.slots))
+
+    def hide_hud(self) -> None:
+        """暂时丢失 HUD 时撤下可见读数，保留槽位、印记和首领状态变化的基准。"""
+        self.hud_visible = False
+        self.boss = BossState()
+        self.buff_icons = None
 
     def clear_hud(self) -> None:
         self.element_marks = dict.fromkeys(ELEMENTS, 0)
         self._previous_marks = None
-        self.boss = BossState()
+        self._was_boss_broken = False
+        self._last_buff_sample = -inf
+        self.hide_hud()
 
     def reset_team(self, team_size: int) -> None:
         self.current_index = None
         self.slots = tuple(SlotState() for _ in range(team_size))
         self.started_at = 0.0
         self.freeze_durations.clear()
+        self.clock.reset()
+        self.timers.clear()
+        self.events.clear()
+        self.pending_preempt = None
         self.clear_hud()
 
     def set_current(self, index: int, now: float) -> None:
@@ -82,5 +122,6 @@ class CombatState:
             return
         if self.current_index is not None:
             self.slots[self.current_index].last_switch_time = now
+            self.buff_icons = None
         self.slots[index].last_switch_in_time = now
         self.current_index = index

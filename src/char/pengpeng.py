@@ -1,5 +1,5 @@
-from src.char.base_char import BaseChar
+"""兼容旧战斗方案的角色导入路径。"""
 
+from src.char.default.pengpeng import Pengpeng
 
-class Pengpeng(BaseChar):
-    display_name = "芃芃"
+__all__ = ["Pengpeng"]

@@ -1,5 +1,5 @@
-from src.char.base_char import BaseChar
+"""兼容旧战斗方案的角色导入路径。"""
 
+from src.char.default.terara import Terara
 
-class Terara(BaseChar):
-    display_name = "忒拉拉"
+__all__ = ["Terara"]

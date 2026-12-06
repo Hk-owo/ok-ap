@@ -23,7 +23,7 @@ Python 模块文件统一用 `snake_case.py`，`tests/` 中的测试文件用 `t
 | `src/core/game_window.py` | 定位游戏窗口，手动截图时恢复窗口、确认前台焦点并获取新帧 |
 | `src/core/user_data.py` | 角色模板、战斗方案、路线及其调度配置、路线方案、账号覆盖和日常汇总的持久化路径 |
 | `src/core/local_meta.py` | 路线与战斗方案共用的静态名称读取、临时 Python 包加载和清理 |
-| `src/char/` | 角色身份、专属动作 `BaseChar.do_perform()` 和切入条件 |
+| `src/char/` | 稳定角色身份和共享的 `BaseChar`。默认调度器的角色动作在 `src/char/default/` |
 | `src/combat/` | `meta.py` 提供默认战斗方案，`registry.py` 管理本地方案、选择与元数据校验。`Combat` 校验实机队伍，管理战斗生命周期和切人。`CombatState` 保存全队状态，`BaseScheduler` 定义调度接口，`DefaultScheduler` 决定默认行动和轮换，`TeamManager` 与 `CharFactory` 识别和实例化队员 |
 | `src/image/team_portraits.py` | 客户区队伍槽位、出战标记和角色头像提取与匹配 |
 | `src/image/map_location.py`、`src/data/game_map.py` | 地形配准与箭头测向、地图目录、传送点及原图像素与世界 X/Z 的双向换算 |
@@ -260,7 +260,7 @@ ok-script 维护安装根目录的 `configs/`（任务参数和界面设置）�
 
 自动战斗、委托每日和刷闪通过 `Combat(self)` 或对应子类使用「战斗方案」选中的方案。检测到入战且队伍 HUD 就绪时读取所选方案，本场调度和收尾共用同一份实现。需要固定方案的调用方可直接传入字典 `Combat(self, META)`。
 内置判据识别委托倒计时或敌方血条，入战还需确认队伍 HUD。小怪血条需同时有浅红上沿和深红下沿。首领血条可通过顶部固定外框或金红色填充识别，残血时即使扣血闪光盖住红条也能维持战斗。刷闪还会检查锁定星标的红晕和白色尖角，避免涂山小玉的飞花、发饰和挥扇特效在清怪后反复刷新战斗状态。
-战斗信号消失后，队伍槽位完整可见时等待 0.8 秒确认脱战。星决技演出遮住全部或部分槽位时，从最后一次战斗信号起最多等 6 秒。队伍恢复后重新计满 0.8 秒，期间再次看到战斗信号就继续本场战斗。切人时，无法确认出战槽位的时间最多可额外等待 6 秒。
+战斗信号消失后，队伍槽位完整可见时等待 1.5 秒确认脱战。星决技演出遮住全部或部分槽位时，从最后一次战斗信号起最多等 6 秒。确认计时开始后，队伍栏再次闪烁时保留已计时长。期间再次看到战斗信号就继续本场战斗。切人时，无法确认出战槽位的时间最多可额外等待 6 秒。
 宿主可以实现 `detect_in_combat()`，或通过构造函数传入同名回调来覆盖内置判据。
 调用 `combat.combat_once()` 执行一场战斗，传入 `wait_combat_time` 可先等待入战。入战确认并完成实机配队校验后，`Combat` 调用 `META["scheduler"](combat)` 创建本场调度器，再调用它的 `run()`。
 调度和角色收尾期间，`combat.scheduler` 可读取本场实例。退出后该属性恢复为 `None`。同一个 `Combat` 下一次成功入战时会创建新的调度器。
@@ -287,6 +287,19 @@ ok-script 维护安装根目录的 `configs/`（任务参数和界面设置）�
 首领架势条显示 FURY 时 `combat.state.boss.fury` 为真，显示 BREAK 时 `combat.state.boss.broken` 为真。
 首领血条可见，并出现带 F 键帽的金色破盾图标时，`combat.state.boss.can_break_shield` 为真。进入击破状态或队伍 HUD 消失时关闭破盾提示。
 `DefaultScheduler.run()` 在看到提示的当前帧优先按 F，连招、切人等待和战斗睡眠检查均可触发。提示持续时每隔至少 0.35 秒重试，消失后继续原动作。
+
+调度器可使用以下战斗接口。
+
+| 接口 | 用途 |
+|------|------|
+| `combat.state.clock`、`combat.state.timers` | 用可冻结的战斗时钟管理技能冷却、增益和动作窗口。演出或切人导致 HUD 隐藏时冻结，恢复后继续推进。[战斗时钟与计时器](combat_timers.md) |
+| `combat.state.events.drain()`、`char.emit(...)` | 消费战斗事件或发出带角色槽位的事件。识别到首领进入 BREAK 时，底座发出 `boss.broken`。 |
+| `combat.state.buff_icons`、`combat.skill_cooldown_blocks_turn(char)` | 获取队伍 Buff 栏采样，以及切出角色的星鸣冷却和星决就绪判定。 |
+| `combat.request_preempt(...)`、`combat.consume_preempt()` | 登记和取出待处理的抢占请求。自定义调度器在动作让出后取出请求，再决定是否调用 `switch_to()`。 |
+| `char.uninterruptible(...)` | 在连招期间按需屏蔽抢占、帧动作和切人。 |
+| `combat.acquire_target()`、`combat.send_flash_signal(...)` | 发出锁敌输入并取得新帧，以及向已启动的异步闪光监控发送信号。 |
+
+自动战斗入场时会尝试锁敌。开启「自动闪避与弹反」后，红光触发闪避，黄光触发弹反。可在任务设置中调整输入键和目标采样频率。
 
 `DefaultScheduler.step()` 调用出战角色的 `perform()`，动作返回后选择下一位。
 它排除优先级为 `SwitchPriority.NO` 的队员，在最高优先级中优先选择切人冷却已结束、最久未上场的角色。
@@ -327,46 +340,62 @@ ok-script 维护安装根目录的 `configs/`（任务参数和界面设置）�
 
 默认方案直接使用 `src/combat/meta.py` 的 `META`。自定义方案使用 `user_data/combat/<目录名>/meta.py`。「战斗方案」把所选目录名写入 `user_data/combat/selected.json`，空字符串表示内置方案。列表静态读取名称，查看所选方案及入战时会执行其 Python 代码，只使用可信方案。
 
-在 `meta.py` 中声明 `META` 字典。
+在方案目录中编写调度器。继承 `BaseScheduler` 并实现 `run()`，由自己的代码决定整场的出招、切人和轮换。只需要覆写部分默认行为时，可以继承 `DefaultScheduler` 并覆写相应方法。在同目录的 `meta.py` 中声明 `META` 字典。
 
 - `name` 填写下拉框显示的方案名。建议直接写字符串，列表无法静态读取名称时使用目录名。同名方案会附上目录名。
-- `scheduler` 填写可实例化的 `BaseScheduler` 子类（内置值为 `DefaultScheduler`），或接收一个 `combat` 参数并为它返回全新调度器的工厂，例如 `lambda combat: ComboScheduler(combat, skill="e")`。自定义构造函数调用 `super().__init__(combat)` 后，可以通过 `self.combat` 读取已就绪的队伍，在实例中保存本场角色引用和连招进度。
-- `chars` 包含三项。具名项可以是内置角色类或该角色的自定义子类。直接继承 `BaseChar` 的独立实现按类名匹配已有头像绑定。每个 `None` 接受任意队员，使用识别出的内置类，未知头像使用 `BaseChar`。一人或两人队伍包含所有具名队员时也可使用这份元数据。
+- `scheduler` 填写可实例化的 `BaseScheduler` 子类，或接收一个 `combat` 参数并为它返回全新调度器的工厂，例如 `lambda combat: ComboScheduler(combat, skill="e")`。自定义构造函数调用 `super().__init__(combat)` 后，可以通过 `self.combat` 读取已就绪的队伍，在实例中保存本场角色引用和连招进度。
+- `chars` 包含三项。具名项可以是内置角色类或该角色的自定义子类。直接继承 `BaseChar` 的独立实现按类名匹配已有头像绑定。每个 `None` 接受任意队员。自定义调度器的未指定队员使用通用 `BaseChar`，已识别队员仍保留稳定角色名。内置默认调度器按角色名在自己的目录加载动作。一人或两人队伍包含所有具名队员时也可使用这份元数据。
+- `matches_team` 是可选函数，接收按实机槽位排列的稳定角色名元组，未知头像为 `BaseChar`。若一个方案包含多条轴，只有能确定唯一适用轴时才返回 `True`，无匹配或有歧义时返回 `False`。框架在入战匹配头像后、创建调度器前调用一次。
 
-同一稳定角色只能声明一次，包括为同一角色编写的不同子类。加载队伍时，如果三名队员均为「默认」、缺少必需队员、重复识别同一角色或两个槽位命中同一未命名头像模板，程序会在调度开始前抛出 `CombatTeamError` 并停止任务。
+战斗方案页所选方案缺少必需队员，或 `matches_team` 返回 `False` 时，本场用同一次识别结果运行默认战斗方案。内置调度器按默认顺序轮换。程序直接传入 `Combat(meta=...)` 的固定配置缺少必需队员时仍报错。
+
+同一稳定角色只能声明一次，包括为同一角色编写的不同子类。三名队员均为「默认」、重复识别同一角色或两个槽位命中同一未命名头像模板时，程序会在调度开始前抛出 `CombatTeamError` 并停止任务。
 调度器用 `combat.require_char(角色类或稳定名)` 取得队员，再用 `combat.switch_to(队员)` 切换。角色的 `index` 始终对应实机 HUD 槽位，队伍换序后仍可复用同一份调度。
 
-例如，在自定义战斗包的 `rotation.py` 中实现动作与调度器。
+`combat.switch_to()` 发出切人键前会记录切出者的星鸣技 E 倒计时和星决技 R 就绪状态。队伍轴可以用 `combat.skill_cooldown_blocks_turn(队员)` 查询该队员已记录的 E 冷却是否仍在计时。默认允许使用切出时已就绪的 R 作为替代，必须等 E 的轴可以传入 `allow_burst=False`。
+
+例如，在方案目录的 `characters.py` 中实现该方案的星临者动作，类名沿用已有的头像绑定名。
 
 ```python
-from src.char.starborn import Starborn
-from src.combat import DefaultScheduler
+from src.char.base_char import BaseChar
 
 
-class SkillStarborn(Starborn):
+class Starborn(BaseChar):
     def do_perform(self):
         if self.cast_skill_once("e").sent:
             self.normal_attack(2)
-
-
-class SkillScheduler(DefaultScheduler):
-    def choose_opener(self, current):
-        return self.combat.require_char(SkillStarborn)
 ```
 
-同包的 `meta.py` 导入这两个类。
+在同目录的 `rotation.py` 中实现调度器。
 
 ```python
-from .rotation import SkillScheduler, SkillStarborn
+from src.combat import BaseScheduler
+
+from .characters import Starborn
+
+
+class StarbornScheduler(BaseScheduler):
+    def run(self):
+        combat = self.combat
+        starborn = combat.require_char(Starborn)
+        for _ in combat.frames():
+            combat.switch_to(starborn).perform()
+```
+
+在同目录的 `meta.py` 注册方案。
+
+```python
+from .characters import Starborn
+from .rotation import StarbornScheduler
 
 META = {
-    "name": "星临者首发",
-    "scheduler": SkillScheduler,
-    "chars": (SkillStarborn, None, None),
+    "name": "自定义星临者",
+    "scheduler": StarbornScheduler,
+    "chars": (Starborn, None, None),
 }
 ```
 
-在「战斗方案」刷新并选择「星临者首发」。`SkillStarborn` 继承 `Starborn`，因此界面会检查星临者的头像绑定。至少有一张可读取的已绑定头像时显示已绑定。缺少模板时仍可保存选择，随后到「角色管理」补齐。
+在「战斗方案」刷新并选择「自定义星临者」。界面会检查星临者的头像绑定。
 
 ## 自动收集
 

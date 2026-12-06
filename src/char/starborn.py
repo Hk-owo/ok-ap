@@ -1,5 +1,5 @@
-from src.char.base_char import BaseChar
+"""兼容旧战斗方案的角色导入路径。"""
 
+from src.char.default.starborn import Starborn
 
-class Starborn(BaseChar):
-    display_name = "星临者"
+__all__ = ["Starborn"]

@@ -1,5 +1,5 @@
-from src.char.base_char import BaseChar
+"""兼容旧战斗方案的角色导入路径。"""
 
+from src.char.default.lan_xiangzi import LanXiangzi
 
-class LanXiangzi(BaseChar):
-    display_name = "兰香子"
+__all__ = ["LanXiangzi"]

@@ -1,5 +1,5 @@
-from src.char.base_char import BaseChar
+"""兼容旧战斗方案的角色导入路径。"""
 
+from src.char.default.faridah import Faridah
 
-class Faridah(BaseChar):
-    display_name = "法兰塔"
+__all__ = ["Faridah"]

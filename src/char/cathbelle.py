@@ -1,5 +1,5 @@
-from src.char.base_char import BaseChar
+"""兼容旧战斗方案的角色导入路径。"""
 
+from src.char.default.cathbelle import Cathbelle
 
-class Cathbelle(BaseChar):
-    display_name = "姬瑟贝露"
+__all__ = ["Cathbelle"]

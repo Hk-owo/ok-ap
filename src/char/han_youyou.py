@@ -1,5 +1,5 @@
-from src.char.base_char import BaseChar
+"""兼容旧战斗方案的角色导入路径。"""
 
+from src.char.default.han_youyou import HanYouyou
 
-class HanYouyou(BaseChar):
-    display_name = "寒悠悠"
+__all__ = ["HanYouyou"]

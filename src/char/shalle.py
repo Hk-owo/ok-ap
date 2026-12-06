@@ -1,5 +1,5 @@
-from src.char.base_char import BaseChar
+"""兼容旧战斗方案的角色导入路径。"""
 
+from src.char.default.shalle import Shalle
 
-class Shalle(BaseChar):
-    display_name = "夏儿"
+__all__ = ["Shalle"]

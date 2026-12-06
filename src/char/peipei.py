@@ -1,5 +1,5 @@
-from src.char.base_char import BaseChar
+"""兼容旧战斗方案的角色导入路径。"""
 
+from src.char.default.peipei import Peipei
 
-class Peipei(BaseChar):
-    display_name = "佩佩"
+__all__ = ["Peipei"]

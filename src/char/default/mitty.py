@@ -1,0 +1,34 @@
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from src.char.base_char import BaseChar, SwitchPriority
+from src.char.default.roles import RoleAmplify
+
+if TYPE_CHECKING:
+    pass
+
+
+class Mitty(RoleAmplify):
+    display_name = "米蒂"
+    # 蓄力至 3 段才会产生雷印记，按实机攻速可微调此按住时长（单位：秒）
+    HOLD_ATTACK_TIME = 2.0
+    HOLD_SETTLE_TIME = 0.25
+
+    def get_switch_priority(self, current_char: BaseChar | None = None) -> int:
+        """让其他先手辅助（如米砂）先行动，米蒂再上场蓄力叠雷印记并把离场技留给主 C。"""
+        ready = self.combat.allies_acted_since(self, self.last_perform_end, predicate=lambda ally: not ally.defer_opening)
+        return SwitchPriority.NORMAL if ready else SwitchPriority.LOW
+
+    def do_perform(self) -> None:
+        # 先 E/Q + 按住普攻蓄力 3 段叠加雷印记，再开 R 给全队超限会心，最后切人触发离场技
+        self._cast_skills("e", "q", buff="amplify_buff")
+        with self.uninterruptible(frame_action=False):
+            ok = self.hold_attack(self.HOLD_ATTACK_TIME, settle=self.HOLD_SETTLE_TIME)
+        if not ok:
+            return
+        self._cast_skills("r", buff="amplify_buff")
+        if not self.state.active or not self.is_current_char:
+            return
+        self.emit("mitty.marks_ready")
+        self.emit("role.amplify_ready")

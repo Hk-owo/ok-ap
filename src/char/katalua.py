@@ -1,5 +1,5 @@
-from src.char.base_char import BaseChar
+"""兼容旧战斗方案的角色导入路径。"""
 
+from src.char.default.katalua import Katalua
 
-class Katalua(BaseChar):
-    display_name = "卡塔露"
+__all__ = ["Katalua"]

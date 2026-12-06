@@ -1,5 +1,5 @@
-from src.char.base_char import BaseChar
+"""兼容旧战斗方案的角色导入路径。"""
 
+from src.char.default.lily import Lily
 
-class Lily(BaseChar):
-    display_name = "莉莉"
+__all__ = ["Lily"]
