@@ -24,7 +24,7 @@ Python 模块文件统一用 `snake_case.py`，`tests/` 中的测试文件用 `t
 | `src/core/user_data.py` | 角色模板、战斗方案、路线及其调度配置、路线方案、账号覆盖和日常汇总的持久化路径 |
 | `src/core/local_meta.py` | 路线与战斗方案共用的静态名称读取、临时 Python 包加载和清理 |
 | `src/char/` | 角色身份、专属动作 `BaseChar.do_perform()` 和切入条件 |
-| `src/combat/` | `meta.py` 提供默认战斗方案，`registry.py` 管理本地方案、选择与元数据校验。`Combat` 校验实机队伍，管理战斗生命周期和切人。`CombatState` 保存全队状态，`BaseScheduler` 定义调度接口，`EventDrivenScheduler` 处理战斗事件和默认轮换，`TeamManager` 与 `CharFactory` 识别和实例化队员 |
+| `src/combat/` | `meta.py` 提供默认战斗方案，`registry.py` 管理本地方案、选择与元数据校验。`Combat` 校验实机队伍，管理战斗生命周期和切人。`CombatState` 保存全队状态，`BaseScheduler` 定义调度接口，`DefaultScheduler` 处理战斗事件和默认轮换，`TeamManager` 与 `CharFactory` 识别和实例化队员 |
 | `src/image/team_portraits.py` | 客户区队伍槽位、出战标记和角色头像提取与匹配 |
 | `src/image/map_location.py`、`src/data/game_map.py` | 地形配准与箭头测向、地图目录、传送点及原图像素与世界 X/Z 的双向换算 |
 | `src/image/combat_hud.py`、`src/image/element_marks.py` | 战斗与技能 HUD、首领架势状态、全队元素印记计数 |
@@ -290,7 +290,7 @@ ok-script 维护安装根目录的 `configs/`（任务参数和界面设置）�
 内置事件调度器在看到提示的当前帧优先按 F，连招、切人等待和战斗睡眠检查均可触发。提示持续时每隔至少 0.35 秒重试，消失后继续原动作。
 `uninterruptible()` 默认屏蔽 `FRAME_ACTION`，此时提示如果在区间结束前消失，就会错过自动破盾。可用 `uninterruptible(frame_action=False)` 放行帧动作。
 
-`EventDrivenScheduler` 优先执行事件触发的抢占请求。请求可以直接指定目标，跳过普通轮换的排序和 `SwitchPriority.NO` 过滤。
+`DefaultScheduler` 优先执行事件触发的抢占请求。请求可以直接指定目标，跳过普通轮换的排序和 `SwitchPriority.NO` 过滤。
 没有可执行的切人请求且角色行动完成后，调度器按职业铺场进度、切人冷却、上场时间和槽位轮换，并排除 `SwitchPriority.NO` 的队员。未指定目标的请求也使用这套选人逻辑。普通职业队员的 E 仍在冷却且切出时 R 未就绪时，沿原顺位跳过该队员。首轮铺场尚未完成时，候选限于当前铺场阶段。没有可接棒的队员时留当前角色驻场。常规交接和补增益也会检查技能冷却，破盾窗口的输出交接继续按破盾规则执行。
 角色动作返回 `PerformResult.RETRY` 时留在场上重试，仍可响应已经触发的切人请求。
 
@@ -330,12 +330,12 @@ ok-script 维护安装根目录的 `configs/`（任务参数和界面设置）�
 | 继承的类 | 实现或覆写的方法 | 适用场景 |
 |----------|------------------|----------|
 | `BaseScheduler` | `run()` | 唯一的抽象方法。接管整场流程，按需迭代 `self.combat.frames()`，自行决定破盾时机 |
-| `EventDrivenScheduler` | `choose_opener(current)` | 每场第一次行动时选择首发。返回当前队员可直接开打，返回另一名队员则先等待 HUD 确认切换。 |
-| `EventDrivenScheduler` | `choose_switch_target(current)` | 调整轮换顺序，沿用角色的专属动作和自动破盾 |
-| `EventDrivenScheduler` | `step()` | 在默认循环中逐帧执行自定义技能、按键或切人 |
-| `EventDrivenScheduler` | `try_break_shield()` | 自定义破盾响应，返回 `True` 时优先处理破盾 |
+| `DefaultScheduler` | `choose_opener(current)` | 每场第一次行动时选择首发。返回当前队员可直接开打，返回另一名队员则先等待 HUD 确认切换。 |
+| `DefaultScheduler` | `choose_switch_target(current)` | 调整轮换顺序，沿用角色的专属动作和自动破盾 |
+| `DefaultScheduler` | `step()` | 在默认循环中逐帧执行自定义技能、按键或切人 |
+| `DefaultScheduler` | `try_break_shield()` | 自定义破盾响应，返回 `True` 时优先处理破盾 |
 
-依赖默认循环的子类继承 `EventDrivenScheduler`。旧方案中的 `DefaultScheduler` 导入名仍可使用，指向同一个事件调度器，沿用它的事件规则和轮换顺序。
+依赖默认循环的子类继承 `DefaultScheduler`，复用事件规则和轮换顺序。
 迁移已有打法时，把战前直接赋给 `combat.scheduler` 的实例改为在 `META["scheduler"]` 中配置类或工厂。移除调度方法原有的 `combat` 形参，方法内通过 `self.combat` 访问当前战斗。
 
 ### 自定义战斗元数据
@@ -360,7 +360,7 @@ ok-script 维护安装根目录的 `configs/`（任务参数和界面设置）�
 
 ```python
 from src.char.starborn import Starborn
-from src.combat import EventDrivenScheduler
+from src.combat import DefaultScheduler
 
 
 class SkillStarborn(Starborn):
@@ -369,7 +369,7 @@ class SkillStarborn(Starborn):
             self.normal_attack(2)
 
 
-class SkillScheduler(EventDrivenScheduler):
+class SkillScheduler(DefaultScheduler):
     def choose_opener(self, current):
         return self.combat.require_char(SkillStarborn)
 ```

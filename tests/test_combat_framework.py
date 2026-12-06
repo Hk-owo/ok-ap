@@ -27,7 +27,7 @@ from src.combat import (
     CombatScene,
     CombatState,
     CombatTeamError,
-    EventDrivenScheduler,
+    DefaultScheduler,
     NotInCombatException,
     SkillCastResult,
     SlotState,
@@ -243,7 +243,7 @@ class TestCombatState(unittest.TestCase):
                 self.assertEqual(state.element_marks, expected)
 
     def test_shield_prompt_during_a_switch_is_consumed_before_the_next_action(self):
-        class SwitchingScheduler(EventDrivenScheduler):
+        class SwitchingScheduler(DefaultScheduler):
             def step(self):
                 self.combat.switch_to(self.combat.chars[1], lambda char: char.task.send_key("q"))
                 assert isinstance(self.combat.task, GameTask)
@@ -472,7 +472,7 @@ class TestCombatState(unittest.TestCase):
                 self.assertEqual(combat.task.in_sleep_check, previous)
 
     def test_all_default_team_interrupts_before_dispatch_and_can_retry_after_binding(self):
-        factory = Mock(side_effect=EventDrivenScheduler)
+        factory = Mock(side_effect=DefaultScheduler)
         combat = make_combat(meta=META | {"scheduler": factory})
         combat.team_manager.observe.return_value = (TeamSlot(),) * 3
         with self.assertRaisesRegex(CombatTeamError, "默认.*任务已停止.*角色管理"):
@@ -483,7 +483,7 @@ class TestCombatState(unittest.TestCase):
         self.assertIs(combat.last_result.outcome, CombatOutcome.INTERRUPTED)
 
         combat.team_manager.observe.return_value = (TeamSlot(), TeamSlot(char_name="Starborn"), TeamSlot())
-        with patch.object(EventDrivenScheduler, "run") as run:
+        with patch.object(DefaultScheduler, "run") as run:
             self.assertTrue(combat.combat_once())
         run.assert_called_once()
 
@@ -625,7 +625,7 @@ class TestCombatRotations(unittest.TestCase):
             return task.sent_keys.count(key) < (2 if key == "r" else 1)
 
         with patch("src.char.base_char.skill_ready", side_effect=ready):
-            EventDrivenScheduler(combat).step()
+            DefaultScheduler(combat).step()
         self.assertEqual(task.sent_keys, ["r", "r", "e", "q", "2"])
 
     def test_unavailable_skills_and_external_switch_interrupt_the_rotation(self):
@@ -639,7 +639,7 @@ class TestCombatRotations(unittest.TestCase):
 
         task.send_key = handle_key
         with patch("src.char.base_char.skill_ready", side_effect=lambda frame, key: key != "r"):
-            EventDrivenScheduler(combat).step()
+            DefaultScheduler(combat).step()
         self.assertEqual(task.sent_keys, ["e"])
         self.assertLess(combat.chars[0].last_perform_end, 0)
 
@@ -667,7 +667,7 @@ class TestCombatRotations(unittest.TestCase):
 
         with (patch("src.char.base_char.skill_ready", return_value=False),
               patch("src.char.tushan_xiaoyu.read_xiaoyu_fan", side_effect=fan)):
-            EventDrivenScheduler(combat).step()
+            DefaultScheduler(combat).step()
         self.assertEqual(task.sent_keys, ["2"])
         self.assertGreaterEqual(task.now - start, 29)
         self.assertLess(task.now - start, 30)
@@ -693,7 +693,7 @@ class TestCombatRotations(unittest.TestCase):
 
         with (patch.object(TushanXiaoyu, "cast_rotation", return_value=True),
               patch("src.char.tushan_xiaoyu.read_xiaoyu_fan", side_effect=after_burst)):
-            EventDrivenScheduler(combat).step()
+            DefaultScheduler(combat).step()
         self.assertLess(attacks[0], 1)
         self.assertGreater(attacks[-1], 6.8)
         self.assertEqual(task.sent_keys, ["2"])
@@ -713,7 +713,7 @@ class TestCombatRotations(unittest.TestCase):
 
         with (patch("src.char.base_char.skill_ready", side_effect=ready),
               patch("src.char.tushan_xiaoyu.read_xiaoyu_fan", side_effect=obscured)):
-            EventDrivenScheduler(combat).step()
+            DefaultScheduler(combat).step()
         self.assertEqual(task.sent_keys, ["r", "2"])
         self.assertGreater(task.click.call_count, 30)
         self.assertGreaterEqual(task.now - start, 17)
@@ -734,9 +734,9 @@ class TestCombatRotations(unittest.TestCase):
                       patch("src.char.tushan_xiaoyu.read_xiaoyu_fan", return_value=None)):
                     if end_battle:
                         with self.assertRaises(NotInCombatException):
-                            EventDrivenScheduler(combat).step()
+                            DefaultScheduler(combat).step()
                     else:
-                        EventDrivenScheduler(combat).step()
+                        DefaultScheduler(combat).step()
                 task.click.assert_called_once()
                 self.assertEqual(task.sent_keys, [])
                 self.assertLess(combat.chars[0].last_perform_end, 0)
@@ -823,7 +823,7 @@ class TestMetadataDictionary(unittest.TestCase):
                 super().run()
 
         combat = make_combat(meta=META | {"scheduler": OldScheduler})
-        with self.assertRaisesRegex(NotImplementedError, "EventDrivenScheduler"):
+        with self.assertRaisesRegex(NotImplementedError, "DefaultScheduler"):
             combat.combat_once()
 
     def test_selected_plan_is_loaded_at_entry_and_stays_importable_until_fight_ends(self):
@@ -879,7 +879,7 @@ class TestMetadataDictionary(unittest.TestCase):
         with patch("src.combat.combat.load_plan", side_effect=lambda _: nullcontext(selected)):
             self.assertTrue(combat.load_chars())
             match.assert_not_called()
-            self.assertIs(type(combat._create_scheduler()), EventDrivenScheduler)
+            self.assertIs(type(combat._create_scheduler()), DefaultScheduler)
 
             selected["chars"] = (TushanXiaoyu, None, None)
             self.assertTrue(combat.load_chars())
@@ -888,7 +888,7 @@ class TestMetadataDictionary(unittest.TestCase):
 
         self.assertEqual(observe.call_count, 2)
         factory.assert_not_called()
-        self.assertIs(type(scheduler), EventDrivenScheduler)
+        self.assertIs(type(scheduler), DefaultScheduler)
         self.assertIn("xiaoyu.on_boss_break", {rule.name for rule in scheduler.reload_axis_rules()})
 
     def test_fallback_to_default_plan_rejects_all_default_effective_team(self):
@@ -901,20 +901,20 @@ class TestMetadataDictionary(unittest.TestCase):
         combat = make_combat(meta=None)
         combat.team_manager._read_slots = Mock(return_value=(TeamSlot(char_name="CustomA"), TeamSlot(), TeamSlot()))
         combat.task.hud = (True, 0, 3)
-        selected = {"scheduler": EventDrivenScheduler, "chars": (CustomA, CustomB, None)}
+        selected = {"scheduler": DefaultScheduler, "chars": (CustomA, CustomB, None)}
         with patch("src.combat.combat.load_plan", side_effect=lambda _: nullcontext(selected)), self.assertRaises(CombatTeamError):
             combat.load_chars()
 
     def test_explicit_plan_mismatch_raises_combat_team_error(self):
-        meta = {"scheduler": EventDrivenScheduler, "chars": (None, None, None), "matches_team": lambda _names: False}
+        meta = {"scheduler": DefaultScheduler, "chars": (None, None, None), "matches_team": lambda _names: False}
         combat = make_combat(meta=meta)
         with self.assertRaises(CombatTeamError):
             combat.load_chars()
 
     def test_explicit_metadata_validates_its_declarations(self):
         task = GameTask()
-        self.assertEqual(META, {"name": "默认战斗方案", "scheduler": EventDrivenScheduler, "chars": (None, None, None)})
-        for invalid in ((), EventDrivenScheduler):
+        self.assertEqual(META, {"name": "默认战斗方案", "scheduler": DefaultScheduler, "chars": (None, None, None)})
+        for invalid in ((), DefaultScheduler):
             with self.subTest(meta=invalid), self.assertRaisesRegex(TypeError, "dictionary"):
                 Combat(task, meta=cast(Any, invalid))
         for key in ("scheduler", "chars"):
@@ -943,7 +943,7 @@ class TestMetadataDictionary(unittest.TestCase):
         class SupportStarborn(Starborn):
             pass
 
-        scheduler_factory = Mock(side_effect=EventDrivenScheduler)
+        scheduler_factory = Mock(side_effect=DefaultScheduler)
         task.detect_in_combat = Mock()
         for pair in ((Starborn, Starborn), (Starborn, BurstStarborn), (BurstStarborn, SupportStarborn)):
             with self.subTest(pair=pair), self.assertRaisesRegex(ValueError, "Duplicate.*Starborn"):
@@ -969,10 +969,10 @@ class TestMetadataDictionary(unittest.TestCase):
         factory.assert_not_called()
         self.assertIs(meta["chars"], entries)
         entries[0] = Starborn
-        meta["scheduler"] = EventDrivenScheduler
+        meta["scheduler"] = DefaultScheduler
         self.assertEqual(first.meta["chars"], (None, None, None))
         third = make_combat(meta=meta)
-        self.assertIs(third.meta["scheduler"], EventDrivenScheduler)
+        self.assertIs(third.meta["scheduler"], DefaultScheduler)
         self.assertEqual(third.char_overrides, {"Starborn": Starborn})
         first.team_manager.observe = Mock(return_value=(TeamSlot(), TeamSlot(char_name="Starborn"), TeamSlot()))
         self.assertTrue(first.combat_once())
@@ -1031,7 +1031,7 @@ class TestMetadataDictionary(unittest.TestCase):
                 ])
 
     def test_missing_or_ambiguous_roles_error_before_dispatch_and_can_retry(self):
-        factory = Mock(side_effect=EventDrivenScheduler)
+        factory = Mock(side_effect=DefaultScheduler)
         combat = make_combat(meta={"scheduler": factory, "chars": (None, Starborn, None)})
         named = TeamSlot(char_name="Starborn")
         portrait = TeamSlot(template_id="26c91f8d-6b06-48bb-8740-ea7873dc117c")
@@ -1048,7 +1048,7 @@ class TestMetadataDictionary(unittest.TestCase):
 
         combat.task.hud = (True, 1, 2)
         combat.team_manager.observe = Mock(return_value=(TeamSlot(), named, TeamSlot()))
-        with patch.object(EventDrivenScheduler, "run", autospec=True) as run:
+        with patch.object(DefaultScheduler, "run", autospec=True) as run:
             self.assertTrue(combat.combat_once())
         factory.assert_called_once_with(combat)
         run.assert_called_once()
@@ -1064,7 +1064,7 @@ class TestCombatScheduling(unittest.TestCase):
                 combat.task.hud = (True, initial, 3)
                 self.assertTrue(combat.in_combat())
                 target = combat.chars[2]
-                scheduler = EventDrivenScheduler(combat)
+                scheduler = DefaultScheduler(combat)
                 scheduler.choose_opener = Mock(return_value=target)
                 scheduler.choose_switch_target = Mock(return_value=None)
                 with patch.object(target, "do_perform") as perform:
@@ -1079,13 +1079,13 @@ class TestCombatScheduling(unittest.TestCase):
         self.assertIsNone(combat.last_result)
         combat.switch_char_time_out = .25
         combat.task.send_key = Mock()
-        with patch.object(EventDrivenScheduler, "run", side_effect=lambda: combat.switch_to(combat.chars[1])):
+        with patch.object(DefaultScheduler, "run", side_effect=lambda: combat.switch_to(combat.chars[1])):
             self.assertTrue(combat.combat_once())
         self.assertIs(combat.last_result.outcome, CombatOutcome.SWITCH_TIMEOUT)
         self.assertTrue(combat.last_result.entered)
         self.assertGreaterEqual(combat.last_result.duration, .25)
         self.assertIn("failed switch", combat.last_result.reason)
-        with patch.object(EventDrivenScheduler, "step", side_effect=lambda: setattr(combat.task, "battle_visible", False)):
+        with patch.object(DefaultScheduler, "step", side_effect=lambda: setattr(combat.task, "battle_visible", False)):
             self.assertTrue(combat.combat_once())
         self.assertIs(combat.last_result.outcome, CombatOutcome.ENDED)
         self.assertEqual(combat.last_result.reason, "combat ended")
@@ -1137,7 +1137,7 @@ class TestCombatScheduling(unittest.TestCase):
             patch.object(BaseChar, "on_combat_end", end),
         ):
             self.assertTrue(combat.combat_once(wait_combat_time=1))
-        self.assertIs(type(schedulers[0]), EventDrivenScheduler)
+        self.assertIs(type(schedulers[0]), DefaultScheduler)
         self.assertTrue(all(scheduler is schedulers[0] for scheduler in schedulers))
         self.assertIsNone(combat.scheduler)
         self.assertEqual(events, [0, 1, 2, 0, ("end", 0, 3)])
@@ -1150,7 +1150,7 @@ class TestCombatScheduling(unittest.TestCase):
         combat = make_combat()
         combat.load_chars()
         first, second, third = combat.chars
-        choose = EventDrivenScheduler(combat).choose_switch_target
+        choose = DefaultScheduler(combat).choose_switch_target
         for index, expected in enumerate((second, third, first)):
             combat.task.hud = (True, index, 3)
             combat.task.now += 2
@@ -1178,7 +1178,7 @@ class TestCombatScheduling(unittest.TestCase):
         current = combat.get_current_char()
         current.get_switch_priority = Mock(return_value=SwitchPriority.LOW)
         current.do_perform = Mock()
-        EventDrivenScheduler(combat).step()
+        DefaultScheduler(combat).step()
         current.do_perform.assert_called_once_with()
         self.assertEqual(combat.task.sent_keys, ["2"])
 
@@ -1236,7 +1236,7 @@ class TestCombatScheduling(unittest.TestCase):
     def test_custom_target_only_changes_rotation_order(self):
         events = []
 
-        class ReverseScheduler(EventDrivenScheduler):
+        class ReverseScheduler(DefaultScheduler):
             def choose_switch_target(self, current):
                 return self.combat.chars[current.index - 1]
 
@@ -1255,7 +1255,7 @@ class TestCombatScheduling(unittest.TestCase):
         observed = []
         last_switch = []
 
-        class SkillScheduler(EventDrivenScheduler):
+        class SkillScheduler(DefaultScheduler):
             def step(self):
                 combat = self.combat
                 assert isinstance(combat.task, GameTask)
@@ -1306,7 +1306,7 @@ class TestCombatScheduling(unittest.TestCase):
         self.assertEqual(combat.task.sent_keys, ["2", "q", "2", "q"])
 
     def test_wait_timeout_and_no_entry_do_not_dispatch(self):
-        factory = Mock(side_effect=EventDrivenScheduler)
+        factory = Mock(side_effect=DefaultScheduler)
         combat = make_combat(meta=META | {"scheduler": factory})
         combat.task.battle_visible = False
         combat.on_wait_combat_tick = Mock()
@@ -1328,7 +1328,7 @@ class TestCombatScheduling(unittest.TestCase):
     def test_factory_failure_cleans_up_and_allows_another_fight(self):
         factory = Mock()
         combat = make_combat(meta=META | {"scheduler": factory})
-        factory.side_effect = [None, EventDrivenScheduler(make_combat()), RuntimeError("construction failed")]
+        factory.side_effect = [None, DefaultScheduler(make_combat()), RuntimeError("construction failed")]
         for error, message in ((TypeError, "BaseScheduler"), (ValueError, "bound"), (RuntimeError, "construction failed")):
             with self.subTest(error=error):
                 with self.assertRaisesRegex(error, message):
@@ -1337,16 +1337,16 @@ class TestCombatScheduling(unittest.TestCase):
                 self.assertFalse(combat.state.active)
                 self.assertEqual(combat.chars, [])
                 self.assertEqual(combat.task.sleep_check_interval, -1)
-        factory.side_effect = EventDrivenScheduler
-        with patch.object(EventDrivenScheduler, "run"):
+        factory.side_effect = DefaultScheduler
+        with patch.object(DefaultScheduler, "run"):
             self.assertTrue(combat.combat_once())
         self.assertIs(combat.last_result.outcome, CombatOutcome.SCHEDULER_RETURNED)
         self.assertEqual(factory.call_args_list, [call(combat)] * 4)
 
     def test_factory_cannot_reuse_the_previous_fights_scheduler(self):
-        factory = Mock(side_effect=EventDrivenScheduler)
+        factory = Mock(side_effect=DefaultScheduler)
         combat = make_combat(meta=META | {"scheduler": factory})
-        with patch.object(EventDrivenScheduler, "run", autospec=True) as run:
+        with patch.object(DefaultScheduler, "run", autospec=True) as run:
             self.assertTrue(combat.combat_once())
             factory.side_effect = None
             factory.return_value = run.call_args.args[0]
@@ -1359,7 +1359,7 @@ class TestCombatScheduling(unittest.TestCase):
         def factory(combat):
             with self.assertRaisesRegex(RuntimeError, "already running"):
                 combat.combat_once()
-            return EventDrivenScheduler(combat)
+            return DefaultScheduler(combat)
 
         def run(scheduler):
             with self.assertRaisesRegex(RuntimeError, "already running"):
@@ -1367,7 +1367,7 @@ class TestCombatScheduling(unittest.TestCase):
             self.assertIs(scheduler.combat.scheduler, scheduler)
 
         combat = make_combat(meta=META | {"scheduler": factory})
-        with patch.object(EventDrivenScheduler, "run", run):
+        with patch.object(DefaultScheduler, "run", run):
             self.assertTrue(combat.combat_once())
         self.assertIsNone(combat.scheduler)
 
@@ -1379,7 +1379,7 @@ class TestCombatScheduling(unittest.TestCase):
                 combat = make_combat()
                 combat.task.sleep_check_interval = 0.75
                 with (
-                    patch.object(EventDrivenScheduler, "run", side_effect=error),
+                    patch.object(DefaultScheduler, "run", side_effect=error),
                     patch.object(BaseChar, "on_combat_end") as end,
                     self.assertRaises(type(error)),
                 ):
@@ -1397,7 +1397,7 @@ class TestCombatScheduling(unittest.TestCase):
                     self.assertEqual(combat.chars, [])
 
     def test_frame_driven_scheduler_propagates_death_without_a_switch_or_sleep(self):
-        class DeathScheduler(EventDrivenScheduler):
+        class DeathScheduler(DefaultScheduler):
             def step(self):
                 assert isinstance(self.combat.task, GameTask)
                 self.combat.task.battle_visible = False
@@ -1413,7 +1413,7 @@ class TestCombatScheduling(unittest.TestCase):
     def test_task_disabled_during_end_hook_clears_the_team(self):
         combat = make_combat()
         with (
-            patch.object(EventDrivenScheduler, "run"),
+            patch.object(DefaultScheduler, "run"),
             patch.object(BaseChar, "on_combat_end", side_effect=TaskDisabledException()),
             self.assertRaises(TaskDisabledException),
         ):

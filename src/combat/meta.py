@@ -4,10 +4,10 @@
 例如从同目录的 .rotation 导入 MyScheduler 并设为 scheduler。
 """
 
-from src.combat.event_scheduler import EventDrivenScheduler
+from src.combat.default_scheduler import DefaultScheduler
 
 META = {
     "name": "默认战斗方案",
-    "scheduler": EventDrivenScheduler,
+    "scheduler": DefaultScheduler,
     "chars": (None, None, None),
 }

@@ -2,7 +2,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from src.char.base_char import PerformResult, SkillCastResult
-from src.combat.event_scheduler import EventDrivenScheduler
+from src.combat.default_scheduler import DefaultScheduler
 from src.combat.team_manager import TeamSlot
 from src.image.combat_hud import BossState
 from tests.test_combat_framework import make_combat
@@ -18,7 +18,7 @@ class TestRubyTeam(unittest.TestCase):
     def test_fire_team_starts_with_supplier_and_hands_off_to_starborn(self):
         combat = self.make_team("Starborn", "Ruby", "Terara")
         starborn, _, terara = combat.chars
-        scheduler = EventDrivenScheduler(combat)
+        scheduler = DefaultScheduler(combat)
         scheduler.step()
         self.assertIs(combat.get_current_char(), terara)
 
@@ -59,7 +59,7 @@ class TestRubyTeam(unittest.TestCase):
     def test_all_supports_cooling_hold_ruby_until_first_ready(self):
         combat = self.make_team("Ruby", "HanYouyou", "Starborn")
         ruby, supplier, starborn = combat.chars
-        scheduler = EventDrivenScheduler(combat)
+        scheduler = DefaultScheduler(combat)
         combat.state.timers.set(("skill_cd", supplier.index, "e"), 1.0)
         combat.state.timers.set(("skill_cd", starborn.index, "e"), 3.0)
 
@@ -106,7 +106,7 @@ class TestRubyTeam(unittest.TestCase):
         ruby, faridah, starborn = combat.chars
         combat.state.boss = BossState(present=True)
         combat.state.element_marks["fire"] = 2
-        scheduler = EventDrivenScheduler(combat)
+        scheduler = DefaultScheduler(combat)
         self.assertIs(scheduler.choose_opener(ruby), starborn)
         with (patch.object(ruby, "wait_action", return_value=True),
               patch.object(ruby, "action_frames", return_value=iter([combat.task.frame])),
@@ -281,7 +281,7 @@ class TestRubyTeam(unittest.TestCase):
     def test_break_team_dispatches_luruka_short_support(self):
         combat = self.make_team("Luruka", "Ruby", "Cathbelle")
         luruka, ruby, cathbelle = combat.chars
-        scheduler = EventDrivenScheduler(combat)
+        scheduler = DefaultScheduler(combat)
         self.assertIs(scheduler.choose_opener(ruby), luruka)
         with (patch.object(luruka, "prepare_support_turn", return_value=PerformResult.COMPLETE) as support,
               patch.object(luruka, "do_perform") as default):
@@ -293,7 +293,7 @@ class TestRubyTeam(unittest.TestCase):
     def test_role_match_uses_endow_then_break_with_each_characters_action(self):
         combat = self.make_team("Nono", "Ruby", "Katalua")
         nono, ruby, katalua = combat.chars
-        scheduler = EventDrivenScheduler(combat)
+        scheduler = DefaultScheduler(combat)
         scheduler.step()
         self.assertIs(combat.get_current_char(), katalua)
         with patch.object(katalua, "do_perform") as own_action:
@@ -308,7 +308,7 @@ class TestRubyTeam(unittest.TestCase):
     def test_unknown_teammates_use_generic_actions_and_slot_order(self):
         combat = self.make_team("Ruby", None, None)
         _ruby, first, second = combat.chars
-        scheduler = EventDrivenScheduler(combat)
+        scheduler = DefaultScheduler(combat)
         scheduler.step()
         self.assertIs(combat.get_current_char(), first)
         with patch.object(first, "do_perform") as own_action:

@@ -23,14 +23,14 @@ from src.route.store import RoutePose, RouteStore
 from src.workshop import installer, package, store
 
 META = """from pathlib import Path
-from src.combat import EventDrivenScheduler
+from src.combat import DefaultScheduler
 Path('executed').touch()
 
 def helper():
     from .rotation import number
     return number
 
-META = {'name': '测试', 'scheduler': EventDrivenScheduler, 'chars': (None, None, None), 'read': helper}
+META = {'name': '测试', 'scheduler': DefaultScheduler, 'chars': (None, None, None), 'read': helper}
 """
 
 

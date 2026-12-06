@@ -20,7 +20,6 @@ from src.combat.combat_events import (
 from src.combat.combat_state import CombatOutcome, CombatResult, CombatState, SlotState
 from src.combat.combat_timers import CombatClock, CombatTimers, TimerEntry
 from src.combat.default_scheduler import DefaultScheduler
-from src.combat.event_scheduler import EventDrivenScheduler
 from src.combat.flash_response import FlashDefenseMonitor, FlashResponse, FlashSignal, FlashSignalKind
 from src.combat.meta import META
 from src.combat.team_axis import TeamAxis, resolve_team_axes
@@ -44,7 +43,6 @@ __all__ = [
     "CombatTeamError",
     "CombatTimers",
     "DefaultScheduler",
-    "EventDrivenScheduler",
     "EventQueue",
     "FlashDefenseMonitor",
     "FlashResponse",

@@ -6,7 +6,7 @@ from src.char.metsa import Metsa
 from src.char.mitty import Mitty
 from src.char.morwyn import Morwyn
 from src.combat.combat import NotInCombatException
-from src.combat.event_scheduler import EventDrivenScheduler
+from src.combat.default_scheduler import DefaultScheduler
 from src.combat.team_manager import TeamSlot
 from src.image.combat_hud import BossState
 from tests.test_combat_framework import make_combat, make_rotation_combat
@@ -39,7 +39,7 @@ class TestMorwynTeam(unittest.TestCase):
                 )
                 self.assertTrue(combat.in_combat())
                 starborn, _, _ = combat.chars
-                scheduler = EventDrivenScheduler(combat)
+                scheduler = DefaultScheduler(combat)
                 scheduler._opening = False
                 with (patch.object(starborn, "wait_action", return_value=True),
                       patch.object(starborn, "cast_skill_once") as cast,
@@ -59,7 +59,7 @@ class TestMorwynTeam(unittest.TestCase):
             TeamSlot(char_name=name) for name in ("Mitty", "Morwyn", "Lily")
         )
         self.assertTrue(combat.in_combat())
-        scheduler = EventDrivenScheduler(combat)
+        scheduler = DefaultScheduler(combat)
         mitty, morwyn, lily = combat.chars
         combat.state.boss = BossState(present=True)
         combat.state.element_marks["lightning"] = 2
@@ -86,7 +86,7 @@ class TestMorwynTeam(unittest.TestCase):
         )
         with patch("src.combat.combat_state.read_element_marks", return_value={"lightning": 2, "wind": 2}):
             self.assertTrue(combat.in_combat())
-            scheduler = EventDrivenScheduler(combat)
+            scheduler = DefaultScheduler(combat)
             scheduler.step()
             self.assertTrue(combat.on_switch_cooldown(combat.chars[1]))
             scheduler.step()
@@ -109,7 +109,7 @@ class TestMorwynTeam(unittest.TestCase):
         with (patch("src.combat.combat_state.read_element_marks", return_value=marks),
               patch("src.char.base_char.skill_ready", side_effect=skill_ready)):
             self.assertTrue(combat.in_combat())
-            scheduler = EventDrivenScheduler(combat)
+            scheduler = DefaultScheduler(combat)
             scheduler.step()
             morwyn = combat.chars[1]
             self.assertIs(combat.get_current_char(), morwyn)
@@ -195,9 +195,9 @@ class TestMorwynTeam(unittest.TestCase):
                 with patch("src.char.base_char.skill_ready", return_value=False):
                     if end_battle:
                         with self.assertRaises(NotInCombatException):
-                            EventDrivenScheduler(combat).step()
+                            DefaultScheduler(combat).step()
                     else:
-                        EventDrivenScheduler(combat).step()
+                        DefaultScheduler(combat).step()
 
                 task.click.assert_called_once()
                 self.assertEqual(task.sent_keys, [])
@@ -249,7 +249,7 @@ class TestMorwynTeam(unittest.TestCase):
             return key not in task.sent_keys
 
         with patch("src.char.base_char.skill_ready", side_effect=ready):
-            EventDrivenScheduler(combat).step()
+            DefaultScheduler(combat).step()
 
         self.assertEqual(events[:3], ["r", "e", "q"])
         down, up, switch = events[3:]
@@ -276,7 +276,7 @@ class TestMorwynTeam(unittest.TestCase):
             return key not in task.sent_keys
 
         with patch("src.char.base_char.skill_ready", side_effect=ready):
-            EventDrivenScheduler(combat).step()
+            DefaultScheduler(combat).step()
 
         self.assertEqual(events[:2], ["e", "q"])
         down, up, burst, switch = events[2:]

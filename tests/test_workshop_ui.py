@@ -20,9 +20,9 @@ from src.gui.workshop_dialogs import Jobs, LoginDialog, PublishDialog, SourceDia
 from src.gui.workshop_tab import InstalledDialog, WorkshopTab
 from src.workshop import installer, package
 
-META = """from src.combat import EventDrivenScheduler
+META = """from src.combat import DefaultScheduler
 raise RuntimeError("Browsing must not execute shared Python")
-META = {"name": "测试作品", "scheduler": EventDrivenScheduler, "chars": (None, None, None)}
+META = {"name": "测试作品", "scheduler": DefaultScheduler, "chars": (None, None, None)}
 """
 
 
