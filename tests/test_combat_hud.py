@@ -4,6 +4,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from src.image.buff_bar import read_buff_bar
 from src.image.combat_hud import BossState, battle_visible, read_boss_state, skill_ready
 from src.image.element_marks import ELEMENTS, _orb_color, read_element_marks
 from src.image.xiaoyu_fan import read_xiaoyu_fan
@@ -22,6 +23,11 @@ def hud_frames(name, count, x, y):
 
 
 class TestCombatHud(unittest.TestCase):
+    def test_buff_bar_skips_slots_with_empty_crops(self):
+        reading = read_buff_bar(np.zeros((90, 90, 3), np.uint8), team_size=3)
+        self.assertEqual(reading.active, ())
+        self.assertEqual(reading.team, ((), (), ()))
+
     def test_mark_counts_from_battle_frames(self):
         expected = [
             {}, {"water": 1}, {"water": 2}, {"water": 3},

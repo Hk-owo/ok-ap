@@ -366,6 +366,22 @@ class TestRoleInheritanceAndSynergy(unittest.TestCase):
         han, anais, _shalle = combat.chars
         self.assertIs(DefaultScheduler(combat).choose_switch_target(han), anais)
 
+    def test_ordinary_handoff_does_not_skip_unacted_support_during_break(self):
+        for opener, event in (("HanYouyou", "role.amplify_ready"), ("Abby", "role.break_done")):
+            with self.subTest(event=event):
+                combat = make_synergy_combat(
+                    (TeamSlot(char_name=opener), TeamSlot(char_name="Anais"), TeamSlot(char_name="Shalle"))
+                )
+                self.assertTrue(combat.in_combat())
+                current, support, _burst = combat.chars
+                combat.state.boss = BossState(present=True, broken=True)
+                scheduler = EventDrivenScheduler(combat)
+                scheduler._opening = False
+                current.emit(event)
+                with patch.object(combat, "switch_to") as switch_to:
+                    scheduler.step()
+                self.assertIs(switch_to.call_args.args[0], support)
+
     def test_boss_broken_does_not_reemit_after_hidden_hud_gap(self):
         combat = make_synergy_combat(
             (TeamSlot(char_name="Abby"), TeamSlot(char_name="Shalle"), TeamSlot(char_name="Anais"))

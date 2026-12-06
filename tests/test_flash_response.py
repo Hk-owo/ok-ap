@@ -3,10 +3,11 @@ from __future__ import annotations
 import threading
 import time
 import unittest
+from contextlib import ExitStack
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from src.combat import Combat, CombatScene, DefaultScheduler, TeamManager
+from src.combat import BaseChar, Combat, CombatScene, DefaultScheduler, TeamManager
 from src.combat.flash_response import FlashDefenseMonitor, FlashResponse, FlashSignal, FlashSignalKind
 from src.combat.team_manager import TeamSlot
 from src.tasks.trigger.auto_combat_task import (
@@ -119,6 +120,34 @@ class TestCombatInterruptActionAndAutoCombatFlash(unittest.TestCase):
 
             events = task.combat.state.events.drain()
             self.assertEqual([e.name for e in events], ["combat.flash_yellow"])
+
+    def test_flash_send_rechecks_mask_when_character_enters_protected_action(self):
+        task = self._make_task()
+        combat = task.combat
+        combat.state.active = True
+        combat.state.reset_team(1)
+        combat.state.set_current(0, task.active_time())
+        current = BaseChar(combat, 0)
+        combat.chars = [current]
+        ready_to_send = threading.Event()
+        results = []
+
+        def defend():
+            if task._can_run_flash_monitor():
+                ready_to_send.set()
+                results.append(task._execute_flash_defense("red"))
+
+        with (patch.object(task, "_is_game_foreground", return_value=True), ExitStack() as protection):
+            with combat.input_lock:
+                worker = threading.Thread(target=defend, daemon=True)
+                worker.start()
+                self.assertTrue(ready_to_send.wait(timeout=1))
+                protection.enter_context(current.uninterruptible())
+            worker.join(timeout=1)
+            self.assertFalse(worker.is_alive())
+            self.assertEqual(results, [False])
+            task.send_key.assert_not_called()
+            self.assertEqual(combat.state.events.drain(), [])
 
     def test_respond_to_flash_retries_when_input_send_fails_and_blocks_after_success(self):
         task = self._make_task()
@@ -285,12 +314,13 @@ class TestAsyncFlashDefenseMonitor(unittest.TestCase):
 
             # Send an explicit parry signal into the running monitor while perform is still blocked
             self.assertTrue(task.send_flash_signal(FlashSignal(FlashSignalKind.TRIGGER, color="yellow")))
+            events = []
             deadline = time.monotonic() + 1.0
-            while task.click.call_count == 0 and time.monotonic() < deadline:
+            while "combat.flash_yellow" not in events and time.monotonic() < deadline:
+                events.extend(e.name for e in task.combat.state.events.drain())
                 time.sleep(0.01)
 
             task.click.assert_called_once_with(key="right", down_time=0.08, after_sleep=0)
-            events = [e.name for e in task.combat.state.events.drain()]
             self.assertIn("combat.flash_red", events)
             self.assertIn("combat.flash_yellow", events)
 

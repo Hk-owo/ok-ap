@@ -85,11 +85,15 @@ def _scan_row(frame: np.ndarray, layout, y_offset: float = 0) -> tuple[BuffIcon,
     x, y, icon_width, icon_height, step, count = layout
     top = round((y + y_offset - icon_height / 2) * height / 1440)
     bottom = round((y + y_offset + icon_height / 2) * height / 1440)
+    if bottom <= top:
+        return ()
     start = x - icon_width / 2
     icons = []
     for slot in range(count):
         left = round((start + slot * step) * width / 2560)
         right = round((start + slot * step + icon_width) * width / 2560)
+        if right <= left:
+            continue
         cell = cv2.resize(frame[top:bottom, left:right, :3], (26, 32))
         hue, saturation, value = cv2.split(cv2.cvtColor(cell, cv2.COLOR_BGR2HSV))
         blue = (hue >= 94) & (hue <= 120) & (saturation >= 85) & (value >= 95)

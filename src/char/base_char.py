@@ -157,12 +157,13 @@ class BaseChar:
         from src.combat.combat_events import resolve_interrupt_mask
 
         mask = resolve_interrupt_mask(block, preempt=preempt, frame_action=frame_action, switch=switch)
-        with self._interrupt_lock:
+        # 闪光防御在同一输入锁内确认屏蔽状态并发送输入。
+        with self.combat.input_lock, self._interrupt_lock:
             self._interrupt_masks.append(mask)
         try:
             yield
         finally:
-            with self._interrupt_lock:
+            with self.combat.input_lock, self._interrupt_lock:
                 self._interrupt_masks.pop()
 
     def emit(self, name: str, **payload) -> CombatEvent:

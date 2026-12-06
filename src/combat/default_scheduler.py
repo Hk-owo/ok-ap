@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from src.char.base_char import SwitchPriority
+from src.char.base_char import PerformResult, SwitchPriority
 from src.char.roles import perform_fallback_turn
 from src.combat.base_scheduler import BaseScheduler
 
@@ -49,8 +49,8 @@ class DefaultScheduler(BaseScheduler):
             if opener is not current:
                 combat.switch_to(opener)
                 return
-        current.perform()
-        if not combat.state.active or combat.get_current_char() is not current:
+        result = current.perform()
+        if result is PerformResult.RETRY or not combat.state.active or combat.get_current_char() is not current:
             return
         target = self.choose_switch_target(current)
         if target is None:

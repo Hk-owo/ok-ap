@@ -309,7 +309,9 @@ class Combat:
             return None
         previous_index = self.state.current_index
         now = self.task.active_time()
-        self.state.set_current(index, now)
+        if previous_index != index:
+            with self.input_lock:
+                self.state.set_current(index, now)
         if previous_index is not None and previous_index != index:
             self.state.timers.clear_prefix(("action", previous_index))
             self.state.events.drop_source(previous_index)

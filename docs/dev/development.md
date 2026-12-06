@@ -278,9 +278,11 @@ ok-script 维护安装根目录的 `configs/`（任务参数和界面设置）�
 首领血条可见，并出现带 F 键帽的金色破盾图标时，`combat.state.boss.can_break_shield` 为真。进入击破状态或队伍 HUD 消失时关闭破盾提示。
 战斗底座在确认进入 BREAK 时向 `combat.state.events` 投递一次 `boss.broken`，并通过 `combat.state.buff_icons` 提供每秒采样的场上和队伍 Buff 栏读数。自定义调度器可直接读取这些状态和事件。HUD 暂时不可见时，底座清空当前 Buff 读数并保留破刃判定基准。
 内置事件调度器在看到提示的当前帧优先按 F，连招、切人等待和战斗睡眠检查均可触发。提示持续时每隔至少 0.35 秒重试，消失后继续原动作。
+`uninterruptible()` 默认屏蔽 `FRAME_ACTION`，此时提示如果在区间结束前消失，就会错过自动破盾。可用 `uninterruptible(frame_action=False)` 放行帧动作。
 
-`DefaultScheduler.step()` 调用出战角色的 `perform()`，动作返回后选择下一位。
-它排除优先级为 `SwitchPriority.NO` 的队员，在最高优先级中优先选择切人冷却已结束、最久未上场的角色。
+`EventDrivenScheduler` 优先执行事件触发的抢占请求。请求可以直接指定目标，跳过普通轮换的排序和 `SwitchPriority.NO` 过滤。
+没有可执行的切人请求且角色行动完成后，调度器按职业准备情况、切人冷却、上场时间和槽位轮换，并排除 `SwitchPriority.NO` 的队员。未指定目标的请求也使用这套选人逻辑。
+`DefaultScheduler` 按角色切人优先级选人，同优先级下优先选择切人冷却已结束、最久未上场的角色。角色动作返回 `PerformResult.RETRY` 时留在场上重试。
 
 `combat.allies_acted_since(char, since, predicate=None)` 查询其他队友是否全部在指定时间之后完成过行动，
 可用 `predicate=lambda ally: not ally.defer_opening` 只等待先手队友。没有符合条件的队友时返回 `True`。

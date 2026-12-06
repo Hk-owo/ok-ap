@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 
 from ok import TaskDisabledException
 
-from src.char.base_char import PerformResult, SkillCastResult
+from src.char.base_char import PerformResult, SkillCastResult, SwitchPriority
 from src.char.starborn import Starborn
 from src.char.tushan_xiaoyu import TushanXiaoyu
 from src.combat import (
@@ -15,6 +15,7 @@ from src.combat import (
     CharDeadException,
     Combat,
     CombatScene,
+    DefaultScheduler,
     InterruptKind,
     NotInCombatException,
     PreemptBlockedError,
@@ -82,6 +83,28 @@ def make_combat(meta=None, slots=None, task=None):
 
 
 class TestUninterruptibleAndGuards(unittest.TestCase):
+    def test_default_scheduler_retries_without_switching(self):
+        combat = make_combat()
+        self.assertTrue(combat.in_combat())
+        current = combat.get_current_char()
+        scheduler = DefaultScheduler(combat)
+        with patch.object(current, "perform", side_effect=[PerformResult.RETRY, PerformResult.COMPLETE]) as perform:
+            scheduler.step()
+            self.assertEqual(combat.task.sent_keys, [])
+            scheduler.step()
+        self.assertEqual(perform.call_count, 2)
+        self.assertEqual(combat.task.sent_keys, ["2"])
+
+    def test_event_fallback_respects_no_switch_priority_but_explicit_target_can_override(self):
+        combat = make_combat()
+        self.assertTrue(combat.in_combat())
+        current, excluded, fallback = combat.chars
+        scheduler = EventDrivenScheduler(combat)
+        with patch.object(excluded, "get_switch_priority", return_value=SwitchPriority.NO):
+            self.assertIs(scheduler.choose_switch_target(current), fallback)
+            self.assertIs(scheduler._resolve_switch_target(current, None), fallback)
+            self.assertIs(scheduler._resolve_switch_target(current, excluded), excluded)
+
     def test_uninterruptible_defaults_to_all_and_supports_selective_unblocking(self):
         combat = make_combat()
         self.assertTrue(combat.in_combat())

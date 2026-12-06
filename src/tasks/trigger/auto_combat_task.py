@@ -96,8 +96,9 @@ class AutoCombatTask(BaseGameTask, TriggerTask):
             self.log_warning(str(error))
             return False
         with self.combat.input_lock:
-            if not self._is_game_foreground():
+            if not self._can_run_flash_monitor():
                 return False
+            source_index = self.combat.state.current_index
             if key in MOUSE_BUTTONS:
                 sent = self.click(key=MOUSE_BUTTONS[key], down_time=0.08, after_sleep=0)
             else:
@@ -107,7 +108,7 @@ class AutoCombatTask(BaseGameTask, TriggerTask):
         self.combat.state.events.emit(
             CombatEvent(
                 name=f"combat.flash_{color}",
-                source_index=self.combat.state.current_index,
+                source_index=source_index,
                 timestamp=self.combat.state.clock.now,
                 payload=MappingProxyType({"color": color, "key": key}),
             )

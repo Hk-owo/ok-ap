@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from src.char.base_char import BaseChar, PerformResult
+from src.char.base_char import BaseChar, PerformResult, SwitchPriority
 from src.combat.base_scheduler import BaseScheduler
 from src.combat.combat_events import AxisRule
 
@@ -173,7 +173,7 @@ class EventDrivenScheduler(BaseScheduler):
 
         candidates = []
         for char in self.combat.chars:
-            if char is current:
+            if char is current or char.get_switch_priority(current_char=current) <= SwitchPriority.NO:
                 continue
             if char.defer_opening and not self.combat.allies_acted_since(char, char.last_perform_end):
                 defer_tier = 2
