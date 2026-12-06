@@ -1,6 +1,5 @@
-from PySide6.QtCore import QObject
-
 from ok import og
+from PySide6.QtCore import QObject
 
 from src.patches.startup_patches import install_startup_patches
 

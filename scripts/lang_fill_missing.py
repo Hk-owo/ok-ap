@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 
 """补全 assets/lang/*.json 缺失语言（两阶段，多语言值匹配）。
 
@@ -32,7 +31,6 @@ from _lang_sync_common import (
     build_lang_value_index,
     fill_missing_cross_files,
     fill_missing_from_index,
-    normalize_value,
     write_json,
 )
 

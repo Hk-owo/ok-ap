@@ -120,6 +120,51 @@ class TestCombatState(unittest.TestCase):
             combat.update_state()
             self.assertEqual([event.name for event in combat.state.events.drain()], ["boss.broken"])
 
+    def test_burst_recovery_waits_for_enemy_hud_after_the_full_party_returns(self):
+        task = GameTask()
+        task.detect_in_combat = None
+        combat = make_combat(task)
+        with patch("src.combat.combat.battle_visible", side_effect=lambda frame: task.battle_visible):
+            self.assertTrue(combat.in_combat())
+            started = combat.state.started_at
+            task.battle_visible = False
+            # 演出中可能误读一个槽位。完整队伍也可能比首领血条先淡入。
+            for now, hud in [(100.2, (False, -1, 0)), (102., (True, 0, 1)), (103., (True, 0, 3))]:
+                task.now, task.hud = now, hud
+                task.next_frame()
+                self.assertTrue(combat.in_combat())
+            task.now = 103.6
+            task.battle_visible = True
+            task.next_frame()
+            self.assertTrue(combat.in_combat())
+            self.assertEqual(combat.state.started_at, started)
+
+            # 下一次演出击败了目标，界面恢复后应正常脱战。
+            task.battle_visible = False
+            task.hud = (False, -1, 0)
+            task.next_frame()
+            self.assertTrue(combat.in_combat())
+            task.hud = (True, 0, 3)
+            task.now = 107.
+            task.next_frame()
+            self.assertTrue(combat.in_combat())
+            task.now += 1.5
+            task.next_frame()
+            self.assertFalse(combat.in_combat())
+
+    def test_flickering_party_without_any_enemy_signal_still_times_out(self):
+        task = GameTask()
+        task.detect_in_combat = None
+        combat = make_combat(task)
+        with patch("src.combat.combat.battle_visible", side_effect=lambda frame: task.battle_visible):
+            self.assertTrue(combat.in_combat())
+            task.battle_visible = False
+            for now, visible in [(100.1, False), (103., True), (103.1, False), (105., True), (106., False)]:
+                task.now = now
+                task.hud = (True, 0, 3) if visible else (False, -1, 0)
+                task.next_frame()
+                self.assertEqual(combat.in_combat(), now < 106.)
+
     def test_acquire_target_middle_clicks_then_reads_the_turned_camera(self):
         task = Mock()
         combat = make_combat(task)
@@ -1161,6 +1206,26 @@ class TestCombatScheduling(unittest.TestCase):
         self.assertEqual(combat.state.current_index, 0)
         self.assertEqual(combat.state.slots[1], SlotState())
         self.assertGreaterEqual(len(combat.task.sent_keys), 1)
+
+    def test_switch_waits_for_the_party_to_return_after_a_burst(self):
+        combat = make_combat()
+        task = combat.task
+        self.assertTrue(combat.in_combat())
+        target = combat.chars[1]
+        returns_at = task.now + 5.2
+        combat.team_manager.team_state = lambda frame: task.hud if task.now >= returns_at else (False, -1, 0)
+        self.assertIs(combat.switch_to(target), target)
+        self.assertEqual(task.sent_keys, ["2"])
+
+    def test_switch_with_permanently_hidden_party_still_times_out(self):
+        combat = make_combat()
+        self.assertTrue(combat.in_combat())
+        start = combat.task.now
+        combat.task.hud = (False, -1, 0)
+        with self.assertRaisesRegex(NotInCombatException, "failed switch"):
+            combat.switch_to(combat.chars[1])
+        self.assertLess(combat.task.now - start, 11.1)
+        self.assertEqual(combat.task.sent_keys, [])
 
     def test_custom_target_only_changes_rotation_order(self):
         events = []

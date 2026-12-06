@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """从 git 历史 po 恢复空翻译。
 
 对 i18n/*/LC_MESSAGES/ok.po 的每个条目：

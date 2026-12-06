@@ -16,7 +16,9 @@ from ok import TaskDisabledException
 from ok.task.exceptions import CaptureBusyException
 
 from src.core.game_window import capture_manual_frame
+from src.data.feature_list import FeatureList
 from src.data.game_map import map_catalog
+from src.image.combat_hud import battle_visible, on_foot_attack_visible
 from src.image.route_navigation import MinimapLocator, Scenery, encode_scene, minimap_heading, scene_image
 from src.image.team_portraits import read_team_hud
 from src.route.store import POINT_RADIUS, RoutePose
@@ -350,6 +352,10 @@ class RouteNavigationMixin:
         for frame in self.loop(time_out=8, raise_if_time_out=False):
             riding = self._riding(frame)
             if riding is None:
+                # A boss can hide the mount prompt as the player dismounts.
+                # Its health bar can also appear in flight, so verify the attack control.
+                if not mounted and on_foot_attack_visible(frame) and battle_visible(frame):
+                    return True
                 self.sleep(0.18)
                 continue
             if riding == mounted:
@@ -605,15 +611,35 @@ class RouteNavigationMixin:
         camera_yaw, sector, changed_at = None, 0, now
         jumped = set()
         jump_until = 0.
-        for frame in self.loop(time_out=14 + line.lengths[-1]/1.5, raise_if_time_out=False):
+        travel_time = 14 + line.lengths[-1]/1.5
+        finish_by = now + travel_time
+        cutscene_allowance = 60.
+        for frame in self.loop(time_out=travel_time + cutscene_allowance, raise_if_time_out=False):
             here = locator.locate(frame, radius=33)
             now = self.active_time()
+            if now >= finish_by:
+                break
             if here is None:
                 if now - last_fix > 0.13:
                     keys.set()
-                if now - last_fix > 3:
-                    raise RouteNavigationError(self.tr("小地图定位中断超过 3 秒，已停止移动。"))
-                continue
+                if now - last_fix <= 3:
+                    continue
+                lost = RouteNavigationError(self.tr("小地图定位中断超过 3 秒，已停止移动。"))
+                if not self.find_one(FeatureList.skip_dialog, frame=frame):
+                    raise lost
+                # Boss introductions hide the minimap and can turn the camera.
+                # Keep keys released and resume only from a fresh position.
+                self.logger.info("Waiting for the minimap after a route cutscene")
+                for frame in self.loop(time_out=cutscene_allowance, raise_if_time_out=lost):
+                    here = locator.locate(frame, radius=33)
+                    if here is not None:
+                        break
+                now = self.active_time()
+                finish_by += now - last_fix
+                sampled_at = last_motion = now
+                sample_position, speed, course = here, 0., None
+                camera_yaw, sector, braking = None, 0, False
+                steering = RouteSteering(flight is not None)
             last_fix = now
             if after_transition:
                 line.join_after_mount_change(here)

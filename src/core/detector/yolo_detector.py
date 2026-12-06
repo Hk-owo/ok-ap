@@ -108,7 +108,7 @@ class YoloDetector:
             return width / 2.0, height / 2.0
         return self._box.x + self._box.width / 2.0, self._box.y + self._box.height / 2.0
 
-    def attach(self, task) -> "YoloDetector":
+    def attach(self, task) -> YoloDetector:
         """绑定宿主任务（识别需要调用任务上的 ``yolo_detect``）。"""
         self._task = task
         return self

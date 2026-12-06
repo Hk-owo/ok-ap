@@ -9,8 +9,6 @@
 
 from __future__ import annotations
 
-import re
-
 from ok import Box
 
 from src.core.detector.hit import SOURCE_OCR, Hit
@@ -141,7 +139,7 @@ class OcrDetector:
             )
         return 0.0, 0.0
 
-    def attach(self, task) -> "OcrDetector":
+    def attach(self, task) -> OcrDetector:
         """绑定宿主任务（识别需要调用任务上的 ``ocr``）。"""
         self._task = task
         return self

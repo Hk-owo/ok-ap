@@ -14,9 +14,9 @@ from PySide6.QtWidgets import QApplication, QHBoxLayout, QLineEdit, QListWidget
 
 from src.data.game_map import map_catalog
 from src.interaction.mouse import active_and_send_mouse_delta
-from src.route.store import DisconnectedSegment, route_store
 from src.route.base_scheduler import RoutePause
 from src.route.registry import route_labels
+from src.route.store import DisconnectedSegment, route_store
 from src.route.task import RecordingControl
 from src.tasks.onetime.run_route_task import RunRouteTask
 
@@ -75,6 +75,7 @@ class RouteTab(CustomTab):
         self.share.clicked.connect(self._share)
         row.addWidget(self.share)
         self.run_button = Button(self.tr("运行路线"), variant="primary")
+        self.run_button.setToolTip(self.tr("仅运行所选路线一次。多路线和循环请在「运行路线」任务中设置。"))
         self.run_button.clicked.connect(self._run_route)
         row.addWidget(self.run_button)
         self.addLayout(row)
@@ -141,7 +142,8 @@ class RouteTab(CustomTab):
     def _running_selection(self, task):
         if not self.route or not self._busy(task):
             return False
-        key = task.running_route_key or task.config.get(task.route_config_key)
+        queue = task.config.get(task.route_config_key)
+        key = task.running_route_key or task.single_route_key or (queue and queue[0])
         return key == self.route.directory.name
 
     def _refresh(self, selected=None, index=None):
@@ -288,8 +290,22 @@ class RouteTab(CustomTab):
             self.message.setText(self.tr("请先停止正在运行的任务。"))
         elif self.route.type_id in self.type_labels:
             self.message.clear()
-            task.config[task.route_config_key] = key
-            start_task(task, self)
+            task.single_route_key = key
+
+            # Launch can be cancelled or fail while this tab is hidden. Drop the
+            # override before the next ordinary start, even if run() was never called.
+            def clear_request(changed):
+                if changed is not task:
+                    return
+                if not task.single_route_key or (not task.enabled and not start_pending(task)):
+                    task.single_route_key = None
+                    communicate.task.disconnect(clear_request)
+
+            communicate.task.connect(clear_request)
+            try:
+                start_task(task, self)
+            finally:
+                clear_request(task)
         self._buttons()
 
     def _open_folder(self):
@@ -314,8 +330,10 @@ class RouteTab(CustomTab):
             return
         try:
             self.store.delete(key)
-            if task and task.config.get(task.route_config_key) == key:
-                task.config[task.route_config_key] = ""
+            if task:
+                queue = task.config.get(task.route_config_key, [])
+                if key in queue:
+                    task.config[task.route_config_key] = [item for item in queue if item != key]
         except (OSError, ValueError) as exc:
             self.message.setText(self.tr("删除路线失败。{error}").format(error=exc))
             return

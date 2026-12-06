@@ -51,7 +51,9 @@ base class (`BaseChar`). Select **Default** to restore that binding. Multiple po
 across UI languages and party positions.
 To back up character templates, keep the PNG files and `bindings.json` together in `./user_data/char/`.
 
-Stand near an unlocked teleport and create a named route of type **Shiny hunt** in **Route manager**. At the teleport or the previous endpoint, select **Record next segment**. Walk or fly to the next point, stop, and select **Finish and save**. Your character’s position becomes the endpoint. Recording and replay work without map tracking. You can re-record or replay individual segments. Select **Run route** to repeat it. You can also select the route in the **Run route** on-demand task. To transfer a route, copy its folder under `user_data/route/` to the same location in the other installation.
+Stand near an unlocked teleport and create a named route of type **Shiny hunt** in **Route manager**. At the teleport or the previous endpoint, select **Record next segment**. Walk or fly to the next point, stop, and select **Finish and save**. Your character’s position becomes the endpoint. Recording and replay work without map tracking. You can re-record or replay individual segments. Select **Run route** to run the selected route once.
+
+To queue routes, open the **Run route** on-demand task, select the first route, then click **Add** for each additional entry. The queue runs once in order by default. Enable **Repeat queue** to return to the first route after the last one finishes. To transfer a route, copy its folder under `user_data/route/` to the same location in the other installation.
 
 Select a route in **Route manager**, click **Open route folder**, and edit its `meta.py` to change that route’s scheduler. The next recording, replay or run loads your changes. The file includes a single-pass navigation example. Only use routes whose Python code you trust.
 

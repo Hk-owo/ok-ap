@@ -1,4 +1,4 @@
-"""Sequential navigation with optional point actions, retries and repeat policy."""
+"""One traversal with optional point actions and recovery from blocked movement."""
 
 import math
 from enum import Enum, auto
@@ -16,7 +16,7 @@ class PointResult(Enum):
 
 
 class DefaultScheduler(BaseScheduler):
-    """Walk once by default. Opt into retries only if earlier actions can safely repeat."""
+    """Walk once. Opt into retries only if earlier actions can safely repeat."""
 
     retry_blocked = False
 
@@ -26,10 +26,7 @@ class DefaultScheduler(BaseScheduler):
     def on_point(self, index: int, lap: int) -> PointResult:
         return PointResult.NEXT
 
-    def should_repeat(self, lap: int) -> bool:
-        return False
-
-    def _retry_lap(self, exc: Exception, moving_segment: int | None, retried: set[int]) -> bool:
+    def _retry_route(self, exc: Exception, moving_segment: int | None, retried: set[int]) -> bool:
         if not self.retry_blocked or not isinstance(exc, RoutePathBlocked):
             return False
         if moving_segment is None or moving_segment in retried or not self.task._can_drive():
@@ -39,28 +36,25 @@ class DefaultScheduler(BaseScheduler):
         return True
 
     def run(self):
-        lap = 1
         retried = set()
         for _ in self.task.loop(time_out=math.inf, yield_frame=False):
             moving_segment = None
             try:
-                self.begin_lap(lap)
+                # Existing user meta.py hooks take a lap argument. Each dispatch now walks once.
+                self.begin_lap(1)
                 action = PointResult.NEXT
                 for index in range(len(self.route.points)):
                     moving_segment = index
                     self.go_to_point(index, rejoin=action is PointResult.REJOIN)
                     moving_segment = None
-                    action = self.on_point(index, lap)
+                    action = self.on_point(index, 1)
                     if action is PointResult.STOP:
                         return
             except (TaskDisabledException, FinishedException):
                 # RoutePause is also a request to hand control back to the player.
                 raise
             except Exception as exc:
-                if not self._retry_lap(exc, moving_segment, retried):
+                if not self._retry_route(exc, moving_segment, retried):
                     raise
                 continue
-            if not self.should_repeat(lap):
-                return
-            lap += 1
-            retried.clear()
+            return

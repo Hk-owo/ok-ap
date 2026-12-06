@@ -65,7 +65,7 @@ class ButtonDetectorAdapter:
             return None
         return Hit.from_box(result, source=SOURCE_BUTTON)
 
-    def attach(self, task) -> "ButtonDetectorAdapter":
+    def attach(self, task) -> ButtonDetectorAdapter:
         """绑定宿主任务（识别需要调用任务上的 ``find_button``）。"""
         self._task = task
         return self

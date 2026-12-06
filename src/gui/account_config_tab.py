@@ -2,9 +2,7 @@ from __future__ import annotations
 
 import copy
 from collections import OrderedDict
-from typing import Any, Dict
-
-from PySide6.QtWidgets import QHBoxLayout, QTextEdit, QVBoxLayout, QWidget
+from typing import Any
 
 from ok import ConfigOption, Icon, og
 from ok.ui.qt.kit.buttons import Button
@@ -13,6 +11,7 @@ from ok.ui.qt.kit.inputs import ComboBox
 from ok.ui.qt.kit.labels import Label
 from ok.ui.qt.settings.config_section import ConfigSection
 from ok.ui.qt.widget.CustomTab import CustomTab
+from PySide6.QtWidgets import QHBoxLayout, QTextEdit, QVBoxLayout, QWidget
 
 from src.tasks.account.account_scope_store import (
     load_overrides,
@@ -27,7 +26,7 @@ _EDITOR_CARD_CACHE_MAX = 16
 class InMemoryConfig(dict):
     """A lightweight config object used by ConfigSection for account overrides."""
 
-    def __init__(self, initial: Dict[str, Any], defaults: Dict[str, Any]):
+    def __init__(self, initial: dict[str, Any], defaults: dict[str, Any]):
         super().__init__(initial)
         self.default = defaults
 
@@ -46,15 +45,15 @@ class AccountConfigTab(CustomTab):
         self._loaded_once = False
         self._building = False
 
-        self.overrides_data: Dict[str, Any] = {"accounts": {}}
-        self.task_map: Dict[str, Any] = {}
+        self.overrides_data: dict[str, Any] = {"accounts": {}}
+        self.task_map: dict[str, Any] = {}
         self.current_virtual_config: InMemoryConfig | None = None
         self.current_task = None
         self.current_account_key = ""
         self.current_account_name = ""
         self.current_editor_card = None
-        self.account_display_to_key: Dict[str, str] = {}
-        self.account_display_to_name: Dict[str, str] = {}
+        self.account_display_to_key: dict[str, str] = {}
+        self.account_display_to_name: dict[str, str] = {}
         self._editor_cards: OrderedDict[str, ConfigSection] = OrderedDict()
 
         self._build_ui()
@@ -195,11 +194,10 @@ class AccountConfigTab(CustomTab):
         tasks = []
         seen = set()
         for task in list(getattr(self.executor, "onetime_tasks", [])) + list(getattr(self.executor, "trigger_tasks", [])):
-            if not getattr(task, "support_multi_account", False):
-                # 声明了子任务参数的任务也纳入：家园每日等子任务的参数
-                # 平时只存在子任务自己的配置文件里，按账号覆盖时在账号配置页编辑
-                if not getattr(task, "sub_task_default_config", None):
-                    continue
+            # 声明了子任务参数的任务也纳入：家园每日等子任务的参数
+            # 平时只存在子任务自己的配置文件里，按账号覆盖时在账号配置页编辑
+            if not getattr(task, "support_multi_account", False) and not getattr(task, "sub_task_default_config", None):
+                continue
             class_name = task.__class__.__name__
             if class_name in seen:
                 continue
@@ -233,7 +231,7 @@ class AccountConfigTab(CustomTab):
                 username,
             )
             raw_items.append((key, username))
-        for key in (self.overrides_data.get("accounts") or {}).keys():
+        for key in (self.overrides_data.get("accounts") or {}):
             meta = registry.get(key)
             name = str(meta.get("username", "") or key) if isinstance(meta, dict) else key
             raw_items.append((str(key), name))

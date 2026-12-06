@@ -7,6 +7,8 @@ import numpy as np
 
 from src.image.team_portraits import valid_frame
 
+BOSS_BAR_WIDTH = 610
+
 
 def hud_crop(frame, left, top, right, bottom):
     height, width = frame.shape[:2]
@@ -25,7 +27,7 @@ def _has_challenge_timer(frame):
     stats = cv2.connectedComponentsWithStats(white)[2][1:]
     digits = sorted((x, x + w) for x, y, w, h, area in stats
                     if 14 <= y <= 21 and 3 <= w <= 14 and 13 <= h <= 20 and area >= 16)
-    for a, b, c, d in zip(digits, digits[1:], digits[2:], digits[3:]):
+    for a, b, c, d in zip(digits, digits[1:], digits[2:], digits[3:], strict=False):
         if 1 <= b[0] - a[1] <= 8 and 7 <= c[0] - b[1] <= 17 and 1 <= d[0] - c[1] <= 8:
             return True
     return False
@@ -73,7 +75,19 @@ def _has_enemy_bar(frame):
 
 
 def battle_visible(frame):
-    return valid_frame(frame) and (_has_challenge_timer(frame) or _has_enemy_bar(frame))
+    # 残血首领的红条可能只剩几个像素，扣血闪光还会把它完全盖住。此时外框仍然可见。
+    return valid_frame(frame) and (_boss_bar(frame) is not None or _has_challenge_timer(frame) or _has_enemy_bar(frame))
+
+
+def on_foot_attack_visible(frame):
+    """步行普攻下方的鼠标图标。左键和底部为白色，右键为蓝色。"""
+    if not valid_frame(frame):
+        return False
+    icon = hud_crop(frame, 1444, 1035, 1458, 1050)
+    white = icon.min(axis=2)
+    blue, green, red = icon[2:7, 8:12].mean(axis=(0, 1))
+    return bool(white[3:10, 2:5].mean() > 185 and white[10:13, 3:11].mean() > 185
+                and blue > 175 and blue - red > 45 and green > red + 20)
 
 
 @dataclass(frozen=True)
@@ -97,17 +111,41 @@ def _shield_prompt(frame):
     return bool(strokes > 177 and strokes - backdrop > 14)
 
 
-def read_boss_state(frame) -> BossState:
+def _bar_edge_coverage(rim, inside, contrast):
+    # 整条边使用同一对扫描行。逐列挑亮暗像素会把草地等细碎纹理拼成横线。
+    bright = rim[rim.mean(axis=1).argmax()]
+    dark = inside[inside.mean(axis=1).argmin()]
+    return np.mean(bright - dark > contrast)
+
+
+def _boss_bar(frame):
     if not valid_frame(frame):
-        return BossState()
-    bar = hud_crop(frame, 655, 75, 1265, 150)
+        return None
+    bar = hud_crop(frame, 655, 75, 655 + BOSS_BAR_WIDTH, 150)
     # 血条外框的上下亮线横贯画面，残血、扣血白条和背后的火焰都不改变它们的位置。
     gray = cv2.cvtColor(bar, cv2.COLOR_BGR2GRAY).astype(np.int16)
-    top = gray[13:16].max(axis=0) - gray[16:18].min(axis=0)
-    bottom = gray[31:34].max(axis=0) - gray[28:31].min(axis=0)
+    if _bar_edge_coverage(gray[13:16], gray[16:18], 10) < .42:
+        return None
     b, g, r = bar[22, :60].astype(np.int16).T
     red_fill = np.mean((r > 180) & (r - g > 80) & (r - b > 90)) > .70
-    if np.mean(top > 10) < .42 or (np.mean(bottom > 12) < .64 and not red_fill):
+    if not red_fill and _bar_edge_coverage(gray[31:34], gray[28:31], 12) < .64:
+        return None
+    return bar
+
+
+def boss_health_width(frame):
+    """首领血条中仍为红色的宽度（逻辑像素），遮挡或无法辨认时返回 None。"""
+    bar = _boss_bar(frame)
+    if bar is None:
+        return None
+    b, g, r = cv2.split(bar[20:26].astype(np.int16))
+    filled = (r > 180) & (r - g > 80) & (r - b > 90)
+    return int(np.count_nonzero(filled.mean(axis=0) > .5)) or None
+
+
+def read_boss_state(frame) -> BossState:
+    bar = _boss_bar(frame)
+    if bar is None:
         return BossState()
 
     hue = cv2.cvtColor(bar, cv2.COLOR_BGR2HSV)

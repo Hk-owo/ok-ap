@@ -57,8 +57,8 @@ class Combat:
     """管理一支队伍的战斗。默认在入战时读取所选方案，显式传入 meta 可固定打法。"""
 
     FREEZE_HISTORY_WINDOW = 60.0
-    BATTLE_HUD_GRACE = 1.5
-    HIDDEN_BATTLE_HUD_GRACE = 6.0
+    HUD_HIDE_TIMEOUT = 6.0
+    COMBAT_EXIT_DELAY = 1.5
 
     def __init__(
         self,
@@ -89,8 +89,7 @@ class Combat:
         self.chars: list[BaseChar] = []
         self._detector = detect_in_combat if detect_in_combat is not None else getattr(task, "detect_in_combat", None)
         self._last_battle_hud = -inf
-        self._battle_hud_was_hidden = False
-        self._battle_hud_return_until = -inf
+        self._exit_check_since: float | None = None
         self.combat_end_condition: Callable[[], bool] | None = None
         self.sleep_check_interval = 0.4
         self.switch_char_time_out = 5.0
@@ -149,34 +148,35 @@ class Combat:
                     self.task.tr("队伍中的三名角色均为「默认」，任务已停止。请在「角色管理」中截图并绑定至少一名角色后重试。")
                 )
 
+    def _record_battle_hud(self) -> None:
+        self._last_battle_hud = self.task.active_time()
+        self._exit_check_since = self._last_battle_hud
+
     def detect_in_combat(self) -> bool:
         """场景可覆盖默认的委托倒计时与敌方血条判据。"""
         if self._detector is not None:
             return self._detector()
         frame = self.task.frame
-        now = self.task.active_time()
-        enemy_hud = battle_visible(frame)
-        hud_visible = False
-        if not enemy_hud:
-            if not self.state.active:
-                return False
-            hud_visible, index, count = self.team_manager.team_state(frame)
-            hud_visible = hud_visible and (not self.chars or count == len(self.chars)) and 0 <= index < count
-            # 残血或扣血白条会让红色填充变短，顶部首领血条外框仍可维持已开始的战斗。
-            enemy_hud = hud_visible and read_boss_state(frame).present
-        if enemy_hud:
-            self._last_battle_hud = now
-            self._battle_hud_was_hidden = False
-            self._battle_hud_return_until = -inf
+        if battle_visible(frame):
+            self._record_battle_hud()
             return True
-        # 演出后队伍栏可能先于敌方 HUD 恢复。每次确认敌方 HUD 后只给一次恢复宽限。
-        elapsed = now - self._last_battle_hud
-        if not hud_visible:
-            self._battle_hud_was_hidden = True
-            return elapsed < self.HIDDEN_BATTLE_HUD_GRACE
-        if self._battle_hud_was_hidden and self._battle_hud_return_until == -inf and elapsed < self.HIDDEN_BATTLE_HUD_GRACE:
-            self._battle_hud_return_until = now + self.BATTLE_HUD_GRACE
-        return elapsed < self.BATTLE_HUD_GRACE or now < self._battle_hud_return_until
+        if not self.state.active:
+            return False
+        now = self.task.active_time()
+        hud_visible, index, count = self.team_manager.team_state(frame)
+        full_party = hud_visible and (not self.chars or count == len(self.chars)) and 0 <= index < count
+        if not full_party:
+            # 演出中偶尔能读到单个槽位。始终从最后一次看到敌人计时，避免闪烁无限续期。
+            self._exit_check_since = None
+            return now - self._last_battle_hud < self.HUD_HIDE_TIMEOUT
+        # 残血或扣血白条会让红色填充变短，顶部首领血条外框仍可维持已开始的战斗。
+        if read_boss_state(frame).present:
+            self._record_battle_hud()
+            return True
+        # 队伍可能先于首领血条恢复，演出时间不能算进正常画面的脱战确认时间。
+        if self._exit_check_since is None:
+            self._exit_check_since = now
+        return now - self._exit_check_since < self.COMBAT_EXIT_DELAY
 
     def detect_enter_combat(self) -> bool:
         return self.detect_in_combat()
@@ -524,8 +524,17 @@ class Combat:
             raise PreemptBlockedError(f"Cannot switch out while {current.name} blocks SWITCH")
         last_send = -1.0
         recorded = None
-        for frame in self.task.loop(time_out=self.switch_char_time_out, raise_if_time_out=False):
+        remaining = self.switch_char_time_out
+        visible_since = self.task.active_time()
+        # 演出时无法切人，给界面恢复留出有上限的额外时间。
+        for frame in self.task.loop(time_out=self.switch_char_time_out + self.HUD_HIDE_TIMEOUT, raise_if_time_out=False):
             observed = self.update_state(frame)
+            now = self.task.active_time()
+            if visible_since is not None:
+                remaining -= now - visible_since
+            visible_since = now if observed is not None else None
+            if remaining <= 0 and observed is not target:
+                break
             if self.handle_frame_action():
                 self.check_combat()
                 continue
@@ -541,7 +550,6 @@ class Combat:
             if target.wait_switch():
                 self.sleep(self.switch_poll_interval)
                 continue
-            now = self.task.active_time()
             if last_send < 0 or now - last_send >= self.switch_key_interval:
                 if observed is not recorded:
                     self.remember_skill_cooldown(observed, frame=frame)

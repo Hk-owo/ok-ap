@@ -146,8 +146,28 @@ class Detail:
 class Ingredient:
     x: float
     y: float
-    cost: int
-    displayed_stock: str
+    cost: int | None
+    displayed_stock: str = ""
+    merged: str = ""
+
+    def unit_cost(self, owned):
+        if self.cost is not None:
+            return self.cost
+        # Bound only inferred per-unit costs. A whole batch can need more than 999.
+        prefix = str(owned)
+        required = self.merged[len(prefix) :]
+        if not self.merged.startswith(prefix) or not re.fullmatch(r"[1-9][0-9]{0,2}", required):
+            raise OrderReadError(f"Unreadable ingredient quantity {self.merged!r} with stock {owned}")
+        return int(required)
+
+    def matches_cost(self, expected, owned=None):
+        if self.cost is not None:
+            return self.cost == expected
+        if owned is not None:
+            return self.merged == f"{owned}{expected}"
+        # A suffix is provisional until the material popup confirms the prefix.
+        suffix = str(expected)
+        return len(self.merged) > len(suffix) and self.merged.endswith(suffix)
 
 
 @dataclass(frozen=True)
@@ -168,6 +188,16 @@ class QueueSlot:
     y: float
     done: int
     total: int
+
+
+def _matches_costs(parts, costs, quantity=1, stocks=None):
+    if len(parts) != len(costs):
+        return False
+    if stocks is None:
+        stocks = [None] * len(parts)
+    return all(
+        part.matches_cost(cost * quantity, owned) for part, cost, owned in zip(parts, costs, stocks, strict=True)
+    )
 
 
 class OrderInterface:
@@ -420,19 +450,30 @@ class OrderInterface:
         for text, x, y in words:
             if amount := ratio(text):
                 amounts.append(Ingredient(x, y - 0.039, amount[1], amount[0]))
-        amounts.sort(key=lambda part: part.x)
-        # Every occupied material socket must have a readable denominator. This also
-        # catches OCR losing the red numerator of an insufficient ingredient.
+        # OCR can drop the slash or split the count across several boxes.
+        # Keep unresolved digits local to an occupied socket until its popup opens.
         sockets = ((0.676, 0.334), (0.703, 0.430), (0.777, 0.457), (0.84, 0.450))
         for x, y in sockets:
             grey = cv2.cvtColor(crop(frame, x - 0.010, y - 0.014, x + 0.010, y + 0.014), cv2.COLOR_BGR2GRAY)
             number = cv2.cvtColor(crop(frame, x - 0.022, y + 0.026, x + 0.022, y + 0.053), cv2.COLOR_BGR2GRAY)
             occupied = (grey < 175).mean() > 0.07 or (number < 170).mean() > 0.028
-            if occupied and not any(abs(part.x - x) < 0.030 and abs(part.y - y) < 0.025 for part in amounts):
+            if not occupied or any(abs(part.x - x) < 0.030 and abs(part.y - y) < 0.025 for part in amounts):
+                continue
+            nearby = sorted(
+                (word_x, word)
+                for word, word_x, word_y in words
+                if abs(word_x - x) < 0.030 and abs(word_y - (y + 0.039)) < 0.025
+            )
+            text = clean("".join(word for _, word in nearby))
+            if amount := ratio(text):
+                amounts.append(Ingredient(x, y, amount[1], amount[0]))
+            elif (digits := text.replace(",", "")).isdecimal() and len(digits) >= 2:
+                amounts.append(Ingredient(x, y, None, merged=digits))
+            else:
                 raise OrderReadError(f"Unreadable ingredient at {x:.3f}, {y:.3f}")
         if not amounts:
             raise OrderReadError("Recipe has no readable ingredient quantities")
-        return amounts
+        return sorted(amounts, key=lambda part: part.x)
 
     def _quantity(self, frame):
         value = self._text(frame, (0.730, 0.747, 0.797, 0.789))
@@ -518,7 +559,7 @@ class OrderInterface:
             if number and number <= quantity and settled:
                 try:
                     parts = self._ingredients(frame)
-                    if tuple(p.cost for p in parts) == tuple(c * number for c in costs):
+                    if _matches_costs(parts, costs, number):
                         return number, parts
                 except OrderReadError:
                     pass  # The sockets redraw separately from the quantity field.
@@ -527,17 +568,19 @@ class OrderInterface:
 
     def _start_batch(self, quantity, inputs):
         costs = tuple(cost for _, cost in inputs)
-        totals = self._unit_ingredients()
-        if tuple(p.cost for p in totals) != costs or self._queue(self.next_frame()):
+        units = self._unit_ingredients()
+        if not _matches_costs(units, costs) or self._queue(self.next_frame()):
             raise OrderReadError("Recipe or building queue changed before production")
         actual = 1
+        totals = units
         if quantity != 1:
             self.click(0.765, 0.770)
             for digit in str(quantity):
                 self.send_key(digit)
             self.send_key("enter")
             actual, totals = self._batch_preview(quantity, costs)
-        for part, (name, unit_cost) in zip(totals, inputs, strict=True):
+        stocks = []
+        for unit, part, (name, unit_cost) in zip(units, totals, inputs, strict=True):
             # A substitutable slot can keep the same cost after its material changes.
             # The details also show exact stock even when the socket says e.g. 3.7K.
             self.click(part.x, part.y)
@@ -545,10 +588,14 @@ class OrderInterface:
             self._close_detail()
             if detail.name != name:
                 raise OrderReadError(f"Recipe ingredient changed: expected {name}, found {detail.name}")
+            total_cost = unit_cost * actual
+            if not unit.matches_cost(unit_cost, detail.owned) or not part.matches_cost(total_cost, detail.owned):
+                raise OrderReadError(f"Recipe ingredient quantity changed for {name} with stock {detail.owned}")
             if detail.owned < unit_cost * quantity:
                 raise OrderReadError("Inventory fell below the reserved production quantity")
+            stocks.append(detail.owned)
         frame = self._wait_view(lambda f: is_workshop(f) and self._quantity(f) == actual, "production quantity")
-        if self._queue(frame) or tuple(p.cost for p in self._ingredients(frame)) != tuple(c * actual for c in costs):
+        if self._queue(frame) or not _matches_costs(self._ingredients(frame), costs, actual, stocks):
             raise OrderReadError("Production controls changed before confirming the batch")
         self.click(0.820, 0.839)
         self._wait_view(lambda f: any(s.total == actual for s in self._queue(f)), "confirmed production queue")

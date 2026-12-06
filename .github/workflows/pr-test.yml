@@ -65,6 +65,13 @@ jobs:
           pip install uv==0.11.32
           uv sync --locked
 
+      - name: Lint
+        run: uv run --locked --no-sync ruff check .
+
+      - name: Type check (advisory)
+        continue-on-error: true
+        run: uv run --locked --no-sync ty check
+
       - name: Verify requirements.txt reproducible
         run: |
           uv run --locked --no-sync python scripts/release/gen_release_requirements.py --check

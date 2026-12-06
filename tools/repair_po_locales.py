@@ -11,7 +11,6 @@ import polib
 from deep_translator import GoogleTranslator
 from opencc import OpenCC
 
-
 ROOT = Path(__file__).resolve().parents[1]
 I18N_ROOT = ROOT / "i18n"
 TARGETS = {"es_ES": "es", "ja_JP": "ja", "ko_KR": "ko"}
@@ -105,7 +104,7 @@ def translate_entries(locale: str, entries: list[polib.POEntry]) -> int:
     source_strings = [entry.msgid for entry in entries]
     translated_strings = translator.translate_batch(source_strings)
     changed = 0
-    for entry, translated in zip(entries, translated_strings):
+    for entry, translated in zip(entries, translated_strings, strict=False):
         if not translated or placeholders(translated) != placeholders(entry.msgid):
             raise ValueError(f"Placeholder mismatch for {locale}: {entry.msgid!r} -> {translated!r}")
         if entry.msgstr != translated:

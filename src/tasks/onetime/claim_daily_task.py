@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 
-from ok import Box
+from ok import Box, WaitFailedException
 
 from src.core.account_override_mixin import AccountOverrideMixin
 from src.core.base_game_task import BaseGameTask
@@ -208,6 +208,7 @@ class ClaimDailyTask(BaseGameTask):
             return  # 已领或只有付费商品
 
         confirm_box = self.box_of_screen(*SHOP_DAILY_CONFIRM_BOX)
+        recover_after = 10
         for frame in self.loop(time_out=5, raise_if_time_out=False):
             if self.handle_claim_popup():
                 break
@@ -217,20 +218,41 @@ class ClaimDailyTask(BaseGameTask):
             if button and self.click(button):
                 break
         else:
-            if self.ui_page_appear(page_shop):
-                return
-            # 商品详情未出现可领按钮时关闭弹窗。
-            self.send_key("esc")
+            # 详情没有可领取按钮，可以直接尝试退出。
+            recover_after = 0
 
-        stable_time = self.active_time()
-        for frame in self.loop():
+        self._wait_for_shop_return(recover_after)
+
+    def _wait_for_shop_return(self, recover_after: float) -> None:
+        # 只关闭领奖弹窗或按一次返回，避免在商品详情中重复确认。
+        recover_at = self.active_time() + recover_after
+        sent_back = False
+        stable_since = None
+        timeout = WaitFailedException("Timed out returning to page_shop or page_main after shop claim")
+        for frame in self.loop(time_out=recover_after + 10, raise_if_time_out=timeout):
+            if frame is None or self.is_loading_screen(frame):
+                stable_since = None
+                continue
             if self.handle_claim_popup():
+                stable_since = None
+                # 领奖弹窗可能在恢复阶段才出现，给关闭动画留出时间。
+                recover_at = max(recover_at, self.active_time() + self.once_sleep_time)
                 self.sleep(0.1)
-            elif self.find_one(FeatureList.shop_check, frame=frame):
-                if self.active_time() - stable_time >= 1:
+                continue
+            now = self.active_time()
+            if self.ui_page_appear(page_shop):
+                if stable_since is None:
+                    stable_since = now
+                elif now - stable_since >= 1:
                     return
                 continue
-            stable_time = self.active_time()
+            stable_since = None
+            if self.ui_page_appear(page_main):
+                return
+            if not sent_back and now >= recover_at:
+                logging.getLogger(__name__).warning("商店领取未确认完成，尝试按 Esc 返回")
+                self.send_key("esc")
+                sent_back = True
 
     def claim_active(self):
         self.ui_ensure(page_active)

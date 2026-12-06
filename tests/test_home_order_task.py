@@ -240,6 +240,86 @@ class OrderInterfaceTests(unittest.TestCase):
             self.task._start_batch(1, (("ore", 2005),))
         self.task.click.assert_called_once_with(ingredient.x, ingredient.y)
 
+    def test_recipe_recovers_missing_slash_from_exact_stock_in_socket_order(self):
+        frame = fixture_frame("ja_furnace.jpg", 60, 149)
+        location = MaterialLocation(Mock(), (), None, Detail("硬木板", 0, ("工作室",)))
+        self.task._open_item = Mock(return_value=location.detail)
+        self.task._enter_building = Mock(return_value=frame)
+        self.task._queue = Mock(return_value=[])
+        self.task.next_frame = Mock(return_value=frame)
+        self.task._quantity = Mock(return_value=1)
+        self.task.click = Mock()
+        self.task._close_detail = Mock()
+        self.task._back_to_parent = Mock()
+        self.task._board = Mock()
+        # Replay the OCR box reported in #130, then the same digits in separate boxes.
+        for words, owned, cost in (
+            ([("678213", 1297.5 / 1920, 401.5 / 1080)], 678, 213),
+            ([("１３", 0.688, 0.372), ("6,782", 0.665, 0.372)], 6782, 13),
+            ([("03", 0.676, 0.372)], 0, 3),
+            ([("1.2K", 0.665, 0.372), ("／", 0.676, 0.372), ("3", 0.688, 0.372)], 1234, 3),
+        ):
+            with self.subTest(words=words):
+                catalog = WorkshopCatalog()
+                self.task._words = Mock(return_value=[("3.4K/1", 0.703, 0.469), *words, ("99", 0.84, 0.49)])
+                self.task._detail = Mock(side_effect=[Detail("木材", owned, ()), Detail("辅料", 3400, ())])
+                self.task._read_recipe(catalog, location)
+                self.assertEqual(catalog.recipes["硬木板"].ingredients, (("木材", cost), ("辅料", 1)))
+                self.assertEqual(catalog.locations["木材"].slot, 0)
+                self.assertEqual(catalog.locations["辅料"].slot, 1)
+
+    def test_missing_slash_requires_exact_stock_and_a_positive_unambiguous_unit_cost(self):
+        for digits in ("679213", "678", "6780", "67803", "6781000"):
+            with self.subTest(digits=digits), self.assertRaises(OrderReadError):
+                Ingredient(0.676, 0.334, None, merged=digits).unit_cost(678)
+        self.assertEqual(Ingredient(0.676, 0.334, None, merged="678999").unit_cost(678), 999)
+
+    def test_occupied_socket_cannot_borrow_digits_from_another_position(self):
+        frame = fixture_frame("ja_furnace.jpg", 60, 149)
+        self.task._words = Mock(return_value=[("3.4K/1", 0.703, 0.469), ("678213", 0.676, 0.480)])
+        with self.assertRaisesRegex(OrderReadError, "Unreadable ingredient at 0.676, 0.334"):
+            self.task._ingredients(frame)
+
+    def test_capped_batch_checks_merged_totals_larger_than_three_digits(self):
+        frame = fixture_frame("ja_furnace.jpg", 60, 149)
+        single = [("2000213", 0.676, 0.373), ("3.4K/1", 0.703, 0.469)]
+        batch = [("20001278", 0.676, 0.373), ("3.4K/6", 0.703, 0.469)]
+        self.task._words = Mock(side_effect=[single, single, batch, batch])
+        self.task._quantity = Mock(side_effect=[1, 6, 6, 6, 6])
+        self.task._queue = Mock(side_effect=[[], [], [QueueSlot(0.54, 0, 6)]])
+        self.task.next_frame = Mock(return_value=frame)
+        self.task.loop = Mock(side_effect=[(frame, frame, frame), (frame,), (frame,)])
+        self.task.sleep = Mock()
+        self.task.click = Mock()
+        self.task.send_key = Mock()
+        self.task._detail = Mock(side_effect=[Detail("wood", 2000, ()), Detail("ore", 3400, ())])
+        self.task._close_detail = Mock()
+        self.assertEqual(self.task._start_batch(7, (("wood", 213), ("ore", 1))), 6)
+        self.assertEqual(self.task.click.call_args.args, (0.820, 0.839))
+
+    def test_matching_suffix_alone_cannot_authorize_production(self):
+        frame = fixture_frame("ja_furnace.jpg", 60, 149)
+        self.task.next_frame = Mock(return_value=frame)
+        self.task._quantity = Mock(return_value=2)
+        self.task._queue = Mock(return_value=[])
+        self.task.loop = Mock(return_value=(frame,))
+        self.task.send_key = Mock()
+        self.task._detail = Mock(return_value=Detail("wood", 678, ()))
+        self.task._close_detail = Mock()
+        for unit, preview, final in (
+            ("67813", "6786", "6786"),
+            ("6783", "67816", "6786"),
+            ("6783", "6786", "6796"),
+        ):
+            with self.subTest(unit=unit, preview=preview, final=final):
+                parts = [[Ingredient(0.676, 0.334, None, merged=value)] for value in (unit, preview, final)]
+                self.task._unit_ingredients = Mock(return_value=parts[0])
+                self.task._ingredients = Mock(side_effect=parts[1:])
+                self.task.click = Mock()
+                with self.assertRaises(OrderReadError):
+                    self.task._start_batch(2, (("wood", 3),))
+                self.assertNotIn((0.820, 0.839), [call.args for call in self.task.click.call_args_list])
+
     def test_an_equal_cost_substitute_does_not_spend_the_wrong_material(self):
         wood = Ingredient(0.675, 0.334, 1, "3")
         self.task._unit_ingredients = Mock(return_value=[wood])

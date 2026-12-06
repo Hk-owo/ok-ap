@@ -544,8 +544,80 @@ msgstr "Could not verify arrival at {point}."
 msgid "已传送至「{point}」。当前地图为{area}，X={x:.2f}，Z={z:.2f}，朝向{heading:.0f}°。"
 msgstr "Arrived at {point} on {area}. X={x:.2f}, Z={z:.2f}, heading {heading:.0f}°."
 
-msgid "选择已录制的路线，按路线类型执行导航和途径点动作。"
-msgstr "Select a recorded route. Its type determines how to navigate and what to do at each waypoint."
+msgid "按队列顺序运行已录制的路线，同一条路线可以多次添加。"
+msgstr "Run recorded routes in order. You can add the same route more than once."
+
+msgid "路线队列"
+msgstr "Route queue"
+
+msgid "循环运行"
+msgstr "Repeat queue"
+
+msgid "全部路线完成后，从第一条重新开始。"
+msgstr "After the last route finishes, start again from the first."
+
+msgid "新增"
+msgstr "Add"
+
+msgid "保存方案"
+msgstr "Save plan"
+
+msgid "读取方案"
+msgstr "Load plan"
+
+msgid "方案名称"
+msgstr "Plan name"
+
+msgid "输入新方案名称，或选择要覆盖的方案。"
+msgstr "Enter a new plan name or select a plan to overwrite."
+
+msgid "读取后将替换当前路线队列和循环设置。"
+msgstr "Loading a plan replaces the current route queue and repeat setting."
+
+msgid "尚未保存路线方案。"
+msgstr "No route plans saved yet."
+
+msgid "覆盖已有方案「{name}」？"
+msgstr "Overwrite the saved plan “{name}”?"
+
+msgid "覆盖"
+msgstr "Overwrite"
+
+msgid "已保存方案「{name}」。"
+msgstr "Saved plan “{name}”."
+
+msgid "已读取方案「{name}」。"
+msgstr "Loaded plan “{name}”."
+
+msgid "路线方案格式有误，请检查 {path}。"
+msgstr "Invalid route plan format. Check {path}."
+
+msgid "无法访问路线方案。{error}"
+msgstr "Could not access route plans. {error}"
+
+msgid "上移"
+msgstr "Move up"
+
+msgid "下移"
+msgstr "Move down"
+
+msgid "移除"
+msgstr "Remove"
+
+msgid "不可用 · {route}"
+msgstr "Unavailable · {route}"
+
+msgid "轮次"
+msgstr "Pass"
+
+msgid "请为队列第 {number} 项选择路线。"
+msgstr "Select a route for queue entry {number}."
+
+msgid "无法加载队列第 {number} 项「{route}」。{error}"
+msgstr "Could not load queue entry {number} ({route}). {error}"
+
+msgid "仅运行所选路线一次。多路线和循环请在「运行路线」任务中设置。"
+msgstr "Run the selected route once. Set up multiple routes or repeats in the Run route task."
 
 msgid "选择路线"
 msgstr "Select a route"

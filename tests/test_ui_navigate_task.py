@@ -37,7 +37,7 @@ class TestUINavigateTaskCase(unittest.TestCase):
         self.assertIn("目标界面", config_type)
         self.assertEqual(config_type["目标界面"]["type"], "drop_down")
         # Ensure registered pages are in options
-        for page_name in Page.all_pages.keys():
+        for page_name in Page.all_pages:
             self.assertIn(page_name, config_type["目标界面"]["options"])
 
     @mock.patch.object(TestUINavigateTask, "ui_goto")

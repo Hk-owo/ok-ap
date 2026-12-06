@@ -52,6 +52,14 @@ def has_kibo_target_lock(frame):
 
 def _compact_badge_body(hsv, x, y, scale):
     """Both ears and the body form a bounded blue-purple silhouette above the base."""
+    # Quest markers and companion wings can mimic both ears against grass.
+    # A real badge has a solid violet centre even under the discovery halo.
+    cx, cy = x - round(4 * scale), y + round(2 * scale)
+    r = max(1, round(3 * scale))
+    centre = hsv[cy-r:cy+r+1, cx-r:cx+r+1]
+    violet = cv2.inRange(centre, (110, 16, 145), (155, 255, 255))
+    if np.count_nonzero(violet) < 0.60 * violet.size:
+        return False
     radius = round(22 * scale)
     left, top = max(0, x-radius), max(0, y-radius)
     crop = hsv[top:y+radius+1, left:x+radius+1]

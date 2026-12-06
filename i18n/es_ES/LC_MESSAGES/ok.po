@@ -547,8 +547,80 @@ msgstr "No se ha podido confirmar la llegada a {point}."
 msgid "已传送至「{point}」。当前地图为{area}，X={x:.2f}，Z={z:.2f}，朝向{heading:.0f}°。"
 msgstr "Has llegado a {point} en {area}. X={x:.2f}, Z={z:.2f}, orientación {heading:.0f}°."
 
-msgid "选择已录制的路线，按路线类型执行导航和途径点动作。"
-msgstr "Selecciona una ruta grabada. Su tipo determina cómo recorrerla y qué hacer en cada punto."
+msgid "按队列顺序运行已录制的路线，同一条路线可以多次添加。"
+msgstr "Recorre las rutas grabadas en orden. Puedes añadir la misma ruta varias veces."
+
+msgid "路线队列"
+msgstr "Cola de rutas"
+
+msgid "循环运行"
+msgstr "Repetir la cola"
+
+msgid "全部路线完成后，从第一条重新开始。"
+msgstr "Al terminar la última ruta, vuelve a empezar por la primera."
+
+msgid "新增"
+msgstr "Añadir"
+
+msgid "保存方案"
+msgstr "Guardar plan"
+
+msgid "读取方案"
+msgstr "Cargar plan"
+
+msgid "方案名称"
+msgstr "Nombre del plan"
+
+msgid "输入新方案名称，或选择要覆盖的方案。"
+msgstr "Escribe un nombre nuevo o selecciona el plan que quieres sobrescribir."
+
+msgid "读取后将替换当前路线队列和循环设置。"
+msgstr "Al cargar un plan, se sustituirán la cola de rutas y el ajuste de repetición actuales."
+
+msgid "尚未保存路线方案。"
+msgstr "Todavía no hay planes de rutas guardados."
+
+msgid "覆盖已有方案「{name}」？"
+msgstr "¿Sobrescribir el plan guardado «{name}»?"
+
+msgid "覆盖"
+msgstr "Sobrescribir"
+
+msgid "已保存方案「{name}」。"
+msgstr "Se ha guardado el plan «{name}»."
+
+msgid "已读取方案「{name}」。"
+msgstr "Se ha cargado el plan «{name}»."
+
+msgid "路线方案格式有误，请检查 {path}。"
+msgstr "El formato del plan de rutas no es válido. Revisa {path}."
+
+msgid "无法访问路线方案。{error}"
+msgstr "No se pudo acceder a los planes de rutas. {error}"
+
+msgid "上移"
+msgstr "Subir"
+
+msgid "下移"
+msgstr "Bajar"
+
+msgid "移除"
+msgstr "Quitar"
+
+msgid "不可用 · {route}"
+msgstr "No disponible · {route}"
+
+msgid "轮次"
+msgstr "Vuelta"
+
+msgid "请为队列第 {number} 项选择路线。"
+msgstr "Selecciona una ruta para la posición {number} de la cola."
+
+msgid "无法加载队列第 {number} 项「{route}」。{error}"
+msgstr "No se pudo cargar la ruta {number} de la cola ({route}). {error}"
+
+msgid "仅运行所选路线一次。多路线和循环请在「运行路线」任务中设置。"
+msgstr "Recorre una vez la ruta seleccionada. Configura la cola y las repeticiones en la tarea «Iniciar ruta»."
 
 msgid "选择路线"
 msgstr "Seleccionar ruta"

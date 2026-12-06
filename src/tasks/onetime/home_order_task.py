@@ -93,9 +93,9 @@ class HomeOrderTask(OrderInterface, BaseGameTask):
             for index, part in enumerate(self._unit_ingredients()):
                 self.click(part.x, part.y)
                 child = self._detail()
-                catalog.remember(location.card, route.hops, index, child)
-                inputs.append((child.name, part.cost))
                 self._close_detail()
+                inputs.append((child.name, part.unit_cost(child.owned)))
+                catalog.remember(location.card, route.hops, index, child)
         return tuple(inputs)
 
     def _inspect_existing(self, catalog, route, owned, frame):

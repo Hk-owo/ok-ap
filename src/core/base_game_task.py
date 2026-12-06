@@ -1,9 +1,8 @@
 import threading
 import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 
-import cv2
 from ok import BaseTask, CannotFindException, TaskDisabledException, TriggerTask, WaitFailedException
 
 from src.config import config as app_config
@@ -234,7 +233,7 @@ class BaseGameTask(RuntimeMixin, UIMixin, MapMixin, FrameworkOverrideMixin, Base
             return None
         if hasattr(locale_obj, "name"):
             try:
-                name_attr = getattr(locale_obj, "name")
+                name_attr = locale_obj.name
                 value = name_attr() if callable(name_attr) else name_attr
                 if value:
                     return str(value)
@@ -271,10 +270,8 @@ class BaseGameTask(RuntimeMixin, UIMixin, MapMixin, FrameworkOverrideMixin, Base
         - 根据配置 `发生异常时终止游戏` 决定是继续（记录日志）还是终止（记录并不抛出）
         - 对于 `TaskDisabledException` 总是重新抛出以便上层处理
         """
-        try:
+        with suppress(Exception):
             self.screenshot(prefix)
-        except Exception:
-            pass
 
         if not self.config.get("发生异常时终止游戏", False):
             self.log_info("发生异常，继续游戏", notify=True)
@@ -289,13 +286,11 @@ class BaseGameTask(RuntimeMixin, UIMixin, MapMixin, FrameworkOverrideMixin, Base
     def mark_task_failure(self, message: str, task_name: str | None = None):
         """统一标记任务失败消息，并截图（包含时间和任务名称）。"""
         name = task_name or getattr(self, "current_task", None) or "UnknownTask"
-        try:
+        with suppress(Exception):
             self.screenshot(f"fail_{name}")
-        except Exception:
-            pass
         self.log_info(str(message))
 
-    def _ensure_main(self, esc):
+    def _ensure_main(self, esc, time_out=30.0):
         """单次尝试确保回到主界面。
 
         若已处于主界面或成功通过拓扑导航到达主界面，置 `_logged_in = True` 并返回 True。
@@ -303,7 +298,8 @@ class BaseGameTask(RuntimeMixin, UIMixin, MapMixin, FrameworkOverrideMixin, Base
         若在已知页面间拓扑导航超时（WaitFailedException），按预期不予捕获，直接向外抛出。
         """
         try:
-            self.ui_ensure(page_main)
+            if not self.ui_ensure(page_main, time_out=time_out):
+                raise TaskDisabledException()
             self._logged_in = True
             return True
         except PageNotFoundError:
@@ -319,7 +315,7 @@ class BaseGameTask(RuntimeMixin, UIMixin, MapMixin, FrameworkOverrideMixin, Base
         确保回到主界面（游戏世界）。
 
         采用基于 UI 拓扑图导航与兜底恢复机制回到主界面：
-        1. 尝试通过 `ui_ensure(page_main)` 导航至主界面；
+        1. 将剩余活跃时间传给 `ui_ensure(page_main)`，登录加载和弹窗重试共用总超时；
         2. 若处于未识别页面（捕获 `PageNotFoundError`），依次尝试处理登录弹窗（`handle_login`）、
            确认弹窗（`handle_confirm`）或发送返回键（`back`）；
         3. 在总超时时间（`time_out`）内循环重试。若在已知页面间拓扑导航超时，
@@ -339,8 +335,12 @@ class BaseGameTask(RuntimeMixin, UIMixin, MapMixin, FrameworkOverrideMixin, Base
         """
         self.check_resolution()
         self.info_set("current task", self.tr("wait main esc={esc}").format(esc=esc))
+        deadline = self.active_time() + time_out
         for _ in self.loop(time_out, yield_frame=False, raise_if_time_out=False):
-            if self._ensure_main(esc):
+            remaining = deadline - self.active_time()
+            if remaining <= 0:
+                break
+            if self._ensure_main(esc, time_out=remaining):
                 if after_sleep > 0:
                     self.sleep(after_sleep)
                 self.info_set("current task", self.tr("in main esc={esc}").format(esc=esc))
@@ -419,10 +419,7 @@ class BaseGameTask(RuntimeMixin, UIMixin, MapMixin, FrameworkOverrideMixin, Base
         # 3. 为所有配置项补充默认值（安全处理）
         for group_items in groups.values():
             for item in group_items:
-                if isinstance(item, str):
-                    key = item
-                else:
-                    key = str(item)
+                key = item if isinstance(item, str) else str(item)
 
                 if key not in self.default_config:
                     if hasattr(self, "config") and self.config is not None and key in self.config:

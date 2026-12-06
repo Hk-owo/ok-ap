@@ -341,9 +341,8 @@ class GlowTargetDetector:
             return None
 
         on_circle = residual <= t.max_residual and residual <= radius * t.max_residual_ratio
-        if on_circle and t.require_center_in_roi:
-            if not (0 <= cx < roi_shape[1] and 0 <= cy < roi_shape[0]):
-                return None
+        if on_circle and t.require_center_in_roi and not (0 <= cx < roi_shape[1] and 0 <= cy < roi_shape[0]):
+            return None
 
         span = math.hypot(stats[index, cv2.CC_STAT_WIDTH], stats[index, cv2.CC_STAT_HEIGHT])
         if span < t.min_span:
@@ -380,8 +379,8 @@ class GlowTargetDetector:
 
         cx, cy = candidate["center"]
         radius = candidate["radius"]
-        side = max(8, int(round(2 * radius)))
-        bx, by = int(round(cx - radius)), int(round(cy - radius))
+        side = max(8, round(2 * radius))
+        bx, by = round(cx - radius), round(cy - radius)
 
         return GlowDetection(
             matched=True,

@@ -55,7 +55,7 @@ class Hit:
         )
 
     @classmethod
-    def from_box(cls, box, source: str = "", confidence: float | None = None) -> "Hit":
+    def from_box(cls, box, source: str = "", confidence: float | None = None) -> Hit:
         """从 ``Box`` 构造 Hit，置信度缺省时取 Box 自身的 confidence。
 
         Args:

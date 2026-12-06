@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """从已去重的日志 zip 中恢复完整截图文件集。
 
 用法:

@@ -1,10 +1,8 @@
 import unittest
-from unittest.mock import MagicMock
 
 from ok import WaitFailedException
 
 from src.core.base_game_task import BaseGameTask
-from src.core.base_mixin.runtime_mixin import RuntimeMixin
 
 
 class DummyLoopTask:
@@ -58,7 +56,7 @@ class TestLoop(unittest.TestCase):
 
     def test_loop_early_break(self):
         count = 0
-        for frame in self.task.loop(time_out=10.0):
+        for _frame in self.task.loop(time_out=10.0):
             count += 1
             if count == 2:
                 break

@@ -121,7 +121,7 @@ class InvertedDetector:
         """内部判据序列（供宿主任务递归 attach）。"""
         return [self._detector]
 
-    def attach(self, task) -> "InvertedDetector":
+    def attach(self, task) -> InvertedDetector:
         """绑定宿主任务（透传给内部判据）。"""
         attach = getattr(self._detector, "attach", None)
         if callable(attach):

@@ -631,8 +631,80 @@ msgstr "「{point}」への到着を確認できませんでした。"
 msgid "已传送至「{point}」。当前地图为{area}，X={x:.2f}，Z={z:.2f}，朝向{heading:.0f}°。"
 msgstr "「{point}」に到着しました。現在のマップは{area}、X={x:.2f}、Z={z:.2f}、向きは{heading:.0f}°です。"
 
-msgid "选择已录制的路线，按路线类型执行导航和途径点动作。"
-msgstr "記録したルートを選択します。ルートの種類に応じて移動し、各経由地でアクションを実行します。"
+msgid "按队列顺序运行已录制的路线，同一条路线可以多次添加。"
+msgstr "記録したルートを上から順に実行します。同じルートを複数回追加できます。"
+
+msgid "路线队列"
+msgstr "ルートの実行順"
+
+msgid "循环运行"
+msgstr "繰り返し実行"
+
+msgid "全部路线完成后，从第一条重新开始。"
+msgstr "すべてのルートが完了したら、最初のルートから再開します。"
+
+msgid "新增"
+msgstr "追加"
+
+msgid "保存方案"
+msgstr "プランを保存"
+
+msgid "读取方案"
+msgstr "プランを読み込む"
+
+msgid "方案名称"
+msgstr "プラン名"
+
+msgid "输入新方案名称，或选择要覆盖的方案。"
+msgstr "新しいプラン名を入力するか、上書きするプランを選択してください。"
+
+msgid "读取后将替换当前路线队列和循环设置。"
+msgstr "読み込むと、現在のルートの実行順と繰り返し設定が置き換わります。"
+
+msgid "尚未保存路线方案。"
+msgstr "保存済みのルートプランはありません。"
+
+msgid "覆盖已有方案「{name}」？"
+msgstr "保存済みのプラン「{name}」を上書きしますか？"
+
+msgid "覆盖"
+msgstr "上書き"
+
+msgid "已保存方案「{name}」。"
+msgstr "プラン「{name}」を保存しました。"
+
+msgid "已读取方案「{name}」。"
+msgstr "プラン「{name}」を読み込みました。"
+
+msgid "路线方案格式有误，请检查 {path}。"
+msgstr "ルートプランの形式が正しくありません。{path} を確認してください。"
+
+msgid "无法访问路线方案。{error}"
+msgstr "ルートプランにアクセスできません。{error}"
+
+msgid "上移"
+msgstr "上へ移動"
+
+msgid "下移"
+msgstr "下へ移動"
+
+msgid "移除"
+msgstr "リストから外す"
+
+msgid "不可用 · {route}"
+msgstr "利用不可 · {route}"
+
+msgid "轮次"
+msgstr "周回"
+
+msgid "请为队列第 {number} 项选择路线。"
+msgstr "リストの {number} 番目のルートを選択してください。"
+
+msgid "无法加载队列第 {number} 项「{route}」。{error}"
+msgstr "リストの {number} 番目のルート「{route}」を読み込めません。{error}"
+
+msgid "仅运行所选路线一次。多路线和循环请在「运行路线」任务中设置。"
+msgstr "選択したルートを1回実行します。複数のルートや繰り返しは「ルートを実行」タスクで設定してください。"
 
 msgid "选择路线"
 msgstr "ルートを選択"

@@ -6,8 +6,9 @@ from typing import Any, ClassVar
 
 from src.core.detector.template_detector import TemplateDetector
 from src.data.feature_list import FeatureList
-from src.image.hsv_config import HSVRange
 from src.image.frame_processes import make_hsv_isolator
+from src.image.hsv_config import HSVRange
+
 
 class PageNotFoundError(Exception):
     """当前画面持续未匹配到任何已注册的 Page 拓扑节点时抛出。"""

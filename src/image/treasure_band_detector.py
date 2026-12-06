@@ -36,7 +36,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field, fields, replace
+from dataclasses import dataclass, fields, replace
 
 import cv2
 import numpy as np
@@ -190,7 +190,7 @@ class TreasureBandDetector:
             bx, by, bw, bh = cv2.boundingRect(contour)
             area = bw * bh
             aspect = bh / max(bw, 1)
-            common = dict(width=bw, height=bh, area=area, aspect=aspect, x=x + bx, y=y + by)
+            common = {"width": bw, "height": bh, "area": area, "aspect": aspect, "x": x + bx, "y": y + by}
 
             if area < t.min_area:
                 results.append(BandDetection(False, failed="area", **common))

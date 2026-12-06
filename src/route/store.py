@@ -11,9 +11,9 @@ from tempfile import NamedTemporaryFile
 from threading import RLock
 from uuid import uuid4
 
-from PySide6.QtCore import QFile
+from PySide6.QtCore import QFile, QLockFile
 
-from src.core.user_data import ROUTE_DIR, ROUTE_META_NAME
+from src.core.user_data import ROUTE_DIR, ROUTE_META_NAME, ROUTE_PLANS_FILE
 from src.data.game_map import map_catalog
 from src.workshop import store as workshop
 
@@ -160,6 +160,60 @@ def _write_lines(file, records):
             tmp.unlink(missing_ok=True)
 
 
+def _read_plans():
+    try:
+        plans = json.loads(ROUTE_PLANS_FILE.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    if not isinstance(plans, dict) or any(not name.strip() or name != name.strip() for name in plans):
+        raise ValueError("Invalid route plan names")
+    return plans
+
+
+def route_plan_names():
+    return sorted(_read_plans(), key=str.casefold)
+
+
+def _valid_route_key(key):
+    return isinstance(key, str) and bool(key.strip()) and key not in (".", "..") and Path(key).name == key
+
+
+def _validate_plan(plan):
+    if not isinstance(plan, dict) or not isinstance(plan.get("repeat"), bool):
+        raise ValueError("Invalid route plan")
+    queue = plan.get("queue")
+    if not isinstance(queue, list) or not queue or not all(_valid_route_key(key) for key in queue):
+        raise ValueError("Invalid route queue")
+
+
+def load_route_plan(name):
+    plan = _read_plans()[name]
+    _validate_plan(plan)
+    return plan["queue"], plan["repeat"]
+
+
+def save_route_plan(name, queue, repeat, *, overwrite=False):
+    """Return False when replacing an existing plan needs confirmation."""
+    name = name.strip()
+    if not name:
+        raise ValueError("Missing route plan name")
+    plan = {"queue": queue, "repeat": repeat}
+    _validate_plan(plan)
+    ROUTE_PLANS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    lock = QLockFile(str(ROUTE_PLANS_FILE) + ".lock")
+    if not lock.tryLock(0):
+        raise OSError(str(lock.error()))
+    try:
+        plans = _read_plans()
+        if name in plans and not overwrite:
+            return False
+        plans[name] = plan
+        _write_lines(ROUTE_PLANS_FILE, [plans])
+        return True
+    finally:
+        lock.unlock()
+
+
 def _ensure_meta(folder):
     target = folder / ROUTE_META_NAME
     if target.exists():
@@ -205,7 +259,7 @@ class RouteStore:
         return self.load(key)
 
     def _folder(self, key):
-        if not key or Path(key).name != key or key in (".", ".."):
+        if not _valid_route_key(key):
             raise ValueError("Invalid route directory")
         folder = self.directory / key
         if folder.is_symlink() or folder.is_junction():

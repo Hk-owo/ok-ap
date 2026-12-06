@@ -1,5 +1,8 @@
 """Framework entry point shared by all route types."""
 
+import math
+
+from src.core.config_migration import _NO_MIGRATION
 from src.route.base_scheduler import RoutePause
 from src.route.navigation import RouteNavigationError
 from src.route.registry import route_labels
@@ -7,18 +10,29 @@ from src.route.store import route_store
 from src.route.task import BaseRouteTask
 
 
+def _single_route_to_queue(config, key):
+    value = config.get(key)
+    if isinstance(value, str):
+        return [value] if value else []
+    return _NO_MIGRATION
+
+
 class RunRouteTask(BaseRouteTask):
-    route_config_key = "路线"
+    config_key_migrations = {"路线": "路线队列"}
+    config_value_migrations = {"路线队列": _single_route_to_queue}
+    route_config_key = "路线队列"
+    repeat_config_key = "循环运行"
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.name = self.tr("运行路线")
-        self.description = self.tr("选择已录制的路线，按路线类型执行导航和途径点动作。")
-        self.default_config = {self.route_config_key: ""}
+        self.description = self.tr("按队列顺序运行已录制的路线，同一条路线可以多次添加。")
+        self.default_config = {self.route_config_key: [], self.repeat_config_key: False}
+        self.config_description = {self.repeat_config_key: "全部路线完成后，从第一条重新开始。"}
         self.config_type = {self.route_config_key: {
-            "type": "drop_down", "options": [], "options_provider": self.route_choices, "placeholder": "选择路线",
-            "empty_text": "请先在路线管理中录制路线，再选择路线。",
+            "type": "route_queue", "options_provider": self.route_choices, "repeat_key": self.repeat_config_key,
         }}
+        self.single_route_key = None
 
     def route_choices(self):
         choices = {}
@@ -32,10 +46,34 @@ class RunRouteTask(BaseRouteTask):
         return choices
 
     def run(self):
-        key = self.config.get(self.route_config_key)
-        if not key:
+        # A launch from the editor is a single run and leaves the saved queue intact.
+        single = self.single_route_key
+        self.single_route_key = None
+        queue = (single,) if single else tuple(self.config.get(self.route_config_key, ()))
+        repeat = not single and self.config.get(self.repeat_config_key, False)
+        if not queue:
             raise RouteNavigationError(self.tr("请先在路线管理中录制路线，再选择路线。"))
-        try:
-            self.run_route(route_store.load(key))
-        except RoutePause:
-            return
+        for position, key in enumerate(queue, 1):
+            if not isinstance(key, str) or not key:
+                raise RouteNavigationError(self.tr("请为队列第 {number} 项选择路线。").format(number=position))
+
+        for cycle, _ in enumerate(self.loop(time_out=math.inf, yield_frame=False), 1):
+            for position, key in enumerate(queue, 1):
+                # Custom schedulers can return without taking frames. Honor stop and
+                # task-level pause before loading the next route's Python code.
+                self.executor.check_enabled()
+                if self.paused:
+                    self.executor.sleep(0.1)
+                try:
+                    route = route_store.load(key)
+                except (OSError, ValueError, KeyError) as exc:
+                    raise RouteNavigationError(self.tr("无法加载队列第 {number} 项「{route}」。{error}").format(
+                        number=position, route=key, error=exc)) from exc
+                self.info_set(self.tr("轮次"), cycle)
+                self.info_set(self.tr("路线"), f"{position}/{len(queue)} · {route.name}")
+                try:
+                    self.run_route(route)
+                except RoutePause:
+                    return
+            if not repeat:
+                return

@@ -4,6 +4,7 @@ from unittest.mock import Mock
 
 import cv2
 import numpy as np
+from ok import WaitFailedException
 from ok.feature.Box import relative_box
 from ok.feature.FeatureSet import FeatureSet
 
@@ -48,11 +49,12 @@ class TestClaimShop(unittest.TestCase):
                 frame[y:y + height, x:x + width] = patch[:, :, :3]
         return frame
 
-    def replay(self, scenes, click_results=None):
+    def replay(self, scenes, click_results=None, after_escape=None):
         task = object.__new__(ClaimDailyTask)
         task.ui_ensure = Mock(return_value=True)
         task.box_of_screen = lambda *coords: relative_box(1920, 1080, *coords)
-        task.active_time = itertools.count(step=0.25).__next__
+        now = 0.0
+        task.active_time = lambda: now
         task.sleep = Mock()
         task.click = Mock(return_value=True, side_effect=click_results)
         task.scroll = Mock()
@@ -60,7 +62,8 @@ class TestClaimShop(unittest.TestCase):
         features = set()
 
         def next_frame():
-            nonlocal features
+            nonlocal features, now
+            now += 0.25
             features, frame = next(frames)
             return frame
 
@@ -72,10 +75,11 @@ class TestClaimShop(unittest.TestCase):
 
         def close_detail(_key):
             nonlocal frames
-            frames = itertools.repeat((SHOP, self.shop))
+            frames = itertools.repeat(after_escape or (SHOP, self.shop))
 
         task.next_frame = next_frame
         task.find_one = find_one
+        task.is_loading_screen = lambda frame: "loading" in features
         task.send_key = Mock(side_effect=close_detail)
         task.claim_shop()
         return task
@@ -99,6 +103,36 @@ class TestClaimShop(unittest.TestCase):
                     self.assertTrue(left < x < right and top < y < bottom)
                 self.assertEqual(reward.center(), task.safe_box.center())
                 task.send_key.assert_not_called()
+
+    def free_claim_scenes(self):
+        listing, detail = self.shop.copy(), self.empty.copy()
+        draw_button(listing, CARD, YELLOW, BROWN, 4)
+        draw_button(detail, CONFIRM, YELLOW, BROWN, 4)
+        return [(SHOP, listing), (SHOP, listing), (set(), detail)]
+
+    def test_stuck_after_confirmation_recovers_without_clicking_again(self):
+        for destination in (SHOP, {FeatureList.char_button}):
+            with self.subTest(destination=destination):
+                task = self.replay(self.free_claim_scenes(), after_escape=(destination, self.shop))
+                self.assertEqual(task.click.call_count, 2)
+                task.send_key.assert_called_once_with("esc")
+
+    def test_late_reward_after_loading_is_closed_without_escape(self):
+        scenes = self.free_claim_scenes()
+        scenes.extend([({"loading"}, self.empty)] * 48)  # 加载 12 秒
+        scenes.extend([
+            ({FeatureList.claim_popup}, self.empty),
+            (set(), self.empty),  # 关闭动画
+            (SHOP, self.shop),
+        ])
+        task = self.replay(scenes)
+        self.assertEqual(task.click.call_count, 3)
+        self.assertEqual(task.click.call_args.args[0].center(), task.safe_box.center())
+        task.send_key.assert_not_called()
+
+    def test_unrecoverable_shop_does_not_report_success(self):
+        with self.assertRaisesRegex(WaitFailedException, "page_shop"):
+            self.replay(self.free_claim_scenes(), after_escape=(set(), self.empty))
 
     def test_paid_locked_and_unlabelled_cards_skip_the_confirmation(self):
         for face, ink, glyphs in (

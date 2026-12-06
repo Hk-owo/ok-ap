@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import ctypes
 import gc
 import inspect
 import threading
@@ -10,11 +12,11 @@ from enum import Enum
 
 import cv2
 import numpy as np
+import win32gui
 from ok import Box, WaitFailedException
 
-from src.core.detector.hit import Hit
-
 from src.config import config as app_config
+from src.core.detector.hit import Hit
 from src.data.feature_list import FeatureList as fL
 from src.image.button_detector import (
     DEFAULT_BUTTON_THRESHOLDS,
@@ -22,7 +24,6 @@ from src.image.button_detector import (
     ButtonDetector,
     ButtonThresholds,
 )
-from src.image.frame_processes import isolate_by_hsv_ranges
 from src.interaction.key import move_keys as send_move_keys
 from src.interaction.mouse import (
     active_and_send_mouse_delta as send_mouse_delta,
@@ -36,10 +37,6 @@ from src.interaction.mouse import (
 from src.yolo.loader import YoloModelLoader
 
 feature_values = [f.value for f in fL]
-
-import ctypes
-
-import win32gui
 
 _user32 = ctypes.windll.user32
 
@@ -92,10 +89,8 @@ class RuntimeMixin:
                 result[0] = hwnd
                 return False
             return True
-        try:
+        with contextlib.suppress(Exception):
             win32gui.EnumChildWindows(game_hwnd, enum_child, None)
-        except Exception:
-            pass
         return result[0]
 
     # ── 坐标 / 窗口 ────────────────────────────────────
@@ -270,7 +265,7 @@ class RuntimeMixin:
         Returns:
             int: 缩放后的距离。
         """
-        return max(minimum, int(round(value * self.resolution_scale())))
+        return max(minimum, round(value * self.resolution_scale()))
 
     def get_feature_by_resolution(self, base_name: str):
         """
@@ -340,14 +335,7 @@ class RuntimeMixin:
             def target_visible():
                 if match is not None and self.ocr(match=match, box=box):
                     return True
-                if feature is not None and self.find_one(
-                    feature,
-                    vertical_variance=0.05,
-                    horizontal_variance=0.05,
-                    box=box,
-                ):
-                    return True
-                return False
+                return bool(feature is not None and self.find_one(feature, vertical_variance=0.05, horizontal_variance=0.05, box=box))
 
             if self.wait_until(
                 target_visible,
@@ -701,7 +689,7 @@ class RuntimeMixin:
             raise ValueError("yolo_detect 至少需要传入一个 name")
         raw_names = [name] if isinstance(name, str) else name
         ordered_target_names = [str(n.value) if isinstance(n, Enum) else str(n) for n in raw_names if n is not None]
-        target_names = {n for n in ordered_target_names}
+        target_names = set(ordered_target_names)
         if not ordered_target_names:
             raise ValueError("yolo_detect 至少需要一个有效 name")
 
@@ -1055,7 +1043,7 @@ class RuntimeMixin:
             for item in inner:
                 self._resolve_detector(item)
         elif hasattr(detector, "_detector"):
-            self._resolve_detector(getattr(detector, "_detector"))
+            self._resolve_detector(detector._detector)
 
         if not hasattr(detector, "detect"):
             raise TypeError(
@@ -1232,7 +1220,7 @@ class RuntimeMixin:
         if max_attempts < 1:
             max_attempts = 1
 
-        for attempt in range(max_attempts):
+        for _attempt in range(max_attempts):
             # 条件在 t0 命中，但若 settle_time > 0，动作发生在 t0 + settle_time，
             # 此时目标可能已位移（会动的图标）。重取一帧；取不到则沿用旧值，
             # 不因单帧抖动放弃。
@@ -1264,8 +1252,7 @@ class RuntimeMixin:
         if while_condition is None or repeat_action is None:
             return None
 
-        repeat_count = 0
-        for frame in self.loop(time_out, yield_frame=True, raise_if_time_out=False):
+        for repeat_count, frame in enumerate(self.loop(time_out, yield_frame=True, raise_if_time_out=False)):
             if max_repeat and repeat_count >= max_repeat:
                 break
 
@@ -1280,7 +1267,6 @@ class RuntimeMixin:
             if repeat_interval > 0:
                 self.sleep(repeat_interval)
             self._invoke_action(repeat_action, hit_b)
-            repeat_count += 1
 
             if expect is not None:
                 result = self.wait_expectation(

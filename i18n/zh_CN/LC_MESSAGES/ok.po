@@ -534,8 +534,80 @@ msgstr "未能确认传送到「{point}」。"
 msgid "已传送至「{point}」。当前地图为{area}，X={x:.2f}，Z={z:.2f}，朝向{heading:.0f}°。"
 msgstr "已传送至「{point}」。当前地图为{area}，X={x:.2f}，Z={z:.2f}，朝向{heading:.0f}°。"
 
-msgid "选择已录制的路线，按路线类型执行导航和途径点动作。"
-msgstr "选择已录制的路线，按路线类型执行导航和途径点动作。"
+msgid "按队列顺序运行已录制的路线，同一条路线可以多次添加。"
+msgstr "按队列顺序运行已录制的路线，同一条路线可以多次添加。"
+
+msgid "路线队列"
+msgstr "路线队列"
+
+msgid "循环运行"
+msgstr "循环运行"
+
+msgid "全部路线完成后，从第一条重新开始。"
+msgstr "全部路线完成后，从第一条重新开始。"
+
+msgid "新增"
+msgstr "新增"
+
+msgid "保存方案"
+msgstr "保存方案"
+
+msgid "读取方案"
+msgstr "读取方案"
+
+msgid "方案名称"
+msgstr "方案名称"
+
+msgid "输入新方案名称，或选择要覆盖的方案。"
+msgstr "输入新方案名称，或选择要覆盖的方案。"
+
+msgid "读取后将替换当前路线队列和循环设置。"
+msgstr "读取后将替换当前路线队列和循环设置。"
+
+msgid "尚未保存路线方案。"
+msgstr "尚未保存路线方案。"
+
+msgid "覆盖已有方案「{name}」？"
+msgstr "覆盖已有方案「{name}」？"
+
+msgid "覆盖"
+msgstr "覆盖"
+
+msgid "已保存方案「{name}」。"
+msgstr "已保存方案「{name}」。"
+
+msgid "已读取方案「{name}」。"
+msgstr "已读取方案「{name}」。"
+
+msgid "路线方案格式有误，请检查 {path}。"
+msgstr "路线方案格式有误，请检查 {path}。"
+
+msgid "无法访问路线方案。{error}"
+msgstr "无法访问路线方案。{error}"
+
+msgid "上移"
+msgstr "上移"
+
+msgid "下移"
+msgstr "下移"
+
+msgid "移除"
+msgstr "移除"
+
+msgid "不可用 · {route}"
+msgstr "不可用 · {route}"
+
+msgid "轮次"
+msgstr "轮次"
+
+msgid "请为队列第 {number} 项选择路线。"
+msgstr "请为队列第 {number} 项选择路线。"
+
+msgid "无法加载队列第 {number} 项「{route}」。{error}"
+msgstr "无法加载队列第 {number} 项「{route}」。{error}"
+
+msgid "仅运行所选路线一次。多路线和循环请在「运行路线」任务中设置。"
+msgstr "仅运行所选路线一次。多路线和循环请在「运行路线」任务中设置。"
 
 msgid "选择路线"
 msgstr "选择路线"

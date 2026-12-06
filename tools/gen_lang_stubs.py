@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """生成 src/data/lang/_lang_typed.py 类型提示文件。
 
 扫描 assets/lang/*.json，为 self.lang.<模块>.<key> 生成静态类型定义，
@@ -93,10 +92,7 @@ def build_module_class(module_name: str, data: dict) -> tuple[str, int]:
         if picked is None:
             continue
         node_type, value = picked
-        if node_type == "pattern":
-            ann = "re.Pattern[str]"
-        else:
-            ann = "str"
+        ann = "re.Pattern[str]" if node_type == "pattern" else "str"
         lines.append("")
         lines.append(f"    {key}: {ann}")
         lines.append(f'    """{_doc(value)}"""')
@@ -111,7 +107,7 @@ def main() -> int:
         try:
             with f.open(encoding="utf-8") as fh:
                 data = json.load(fh)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             print(f"[warn] 跳过 {f.name}: {exc}")
             continue
         if not isinstance(data, dict) or not data:

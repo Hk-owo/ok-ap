@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import cv2
 
-from src.data.feature_list import FeatureList as fL
-from src.image.hsv_config import HSVRange as hR
 from src.interaction.mouse import run_at_window_pos
 
 

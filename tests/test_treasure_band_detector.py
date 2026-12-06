@@ -6,7 +6,6 @@ from ok import Box
 
 from src.image.treasure_band_detector import (
     DEFAULT_BAND_THRESHOLDS,
-    BandThresholds,
     TreasureBandDetector,
 )
 

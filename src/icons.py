@@ -12,11 +12,12 @@ import threading
 import weakref
 from pathlib import Path
 
+from ok.core.icons import Icon
+from ok.ui.qt.kit.theme import Theme
+from ok.ui.qt.kit.theme import theme as app_theme
 from PySide6.QtCore import QObject, QRectF, QSize, Qt
 from PySide6.QtGui import QIcon, QIconEngine, QMovie, QPixmap
 from PySide6.QtWidgets import QWidget
-from ok.core.icons import Icon
-from ok.ui.qt.kit.theme import Theme, theme as app_theme
 
 _ICONS_DIR = Path("assets") / "ui" / "material_icons"
 _CACHE_DIR = Path("cache") / "icons"

@@ -106,7 +106,7 @@ class TemplateDetector:
             return None
         return Hit.from_box(result, source=SOURCE_TEMPLATE)
 
-    def attach(self, task) -> "TemplateDetector":
+    def attach(self, task) -> TemplateDetector:
         """绑定宿主任务（识别需要调用任务上的 ``find_feature`` / ``find_one``）。
 
         由 ``RuntimeMixin`` 在解析判据时自动调用；手动构造后直接传给

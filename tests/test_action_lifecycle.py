@@ -12,6 +12,9 @@ import unittest
 
 from ok import Box
 
+from src.core.base_game_task import BaseGameTask
+from src.core.base_mixin.framework_override_mixin import FrameworkOverrideMixin
+from src.core.base_mixin.runtime_mixin import RuntimeMixin
 from src.core.detector import (
     SOURCE_BUTTON,
     SOURCE_OCR,
@@ -27,9 +30,6 @@ from src.core.detector import (
     TemplateDetector,
     YoloDetector,
 )
-from src.core.base_game_task import BaseGameTask
-from src.core.base_mixin.framework_override_mixin import FrameworkOverrideMixin
-from src.core.base_mixin.runtime_mixin import RuntimeMixin
 
 
 class FakeTask(RuntimeMixin):
@@ -179,7 +179,7 @@ class TestTemplateDetector(unittest.TestCase):
         detector = TemplateDetector("f", box=box(0, 0))
         self.task._resolve_detector(detector)
         detector.detect(sentinel)
-        call = [c for c in self.task.calls if c[0] == "find_feature"][0]
+        call = next(c for c in self.task.calls if c[0] == "find_feature")
         self.assertIs(call[1]["frame"], sentinel)
 
     def test_variance_defaults_applied_when_zero(self):
@@ -187,7 +187,7 @@ class TestTemplateDetector(unittest.TestCase):
         detector = TemplateDetector("f")
         self.task._resolve_detector(detector)
         detector.detect(object())
-        call = [c for c in self.task.calls if c[0] == "find_feature"][0]
+        call = next(c for c in self.task.calls if c[0] == "find_feature")
         self.assertGreater(call[1]["horizontal_variance"], 0)
         self.assertGreater(call[1]["vertical_variance"], 0)
 
@@ -285,7 +285,7 @@ class TestOcrDetector(unittest.TestCase):
         detector = OcrDetector("x", x=0.1, y=0.2, to_x=0.3, to_y=0.4, lib="paddleocr")
         self.task._resolve_detector(detector)
         detector.detect(object())
-        call = [c for c in self.task.calls if c[0] == "ocr"][0][1]
+        call = next(c for c in self.task.calls if c[0] == "ocr")[1]
         self.assertEqual(call["lib"], "paddleocr")
         self.assertAlmostEqual(call["to_y"], 0.4)
 
@@ -324,7 +324,7 @@ class TestButtonDetectorAdapter(unittest.TestCase):
         adapter = ButtonDetectorAdapter(box=box(0, 0), thresholds=sentinel)
         self.task._resolve_detector(adapter)
         adapter.detect(object())
-        call = [c for c in self.task.calls if c[0] == "find_button"][0][1]
+        call = next(c for c in self.task.calls if c[0] == "find_button")[1]
         self.assertIs(call["thresholds"], sentinel)
 
     def test_miss(self):
@@ -590,7 +590,6 @@ class TestWaitActionResult(unittest.TestCase):
 
     def test_while_condition_c_hit_ends_success(self):
         """C 在持续阶段命中 → 结束并判定成功。"""
-        time_holder = {}
 
         call_count = {"n": 0}
 

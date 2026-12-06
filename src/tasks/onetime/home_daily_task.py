@@ -1,15 +1,14 @@
 from __future__ import annotations
 
-from ok import WaitFailedException
-
 from src.core.account_override_mixin import AccountOverrideMixin
 from src.core.base_game_task import BaseGameTask
-from src.data.page import page_main, page_home, page_home_building, page_home_building_pot, page_home_restaurant
-from src.data.feature_list import FeatureList
-from src.core.detector.template_detector import TemplateDetector
 from src.core.detector.ocr_detector import OcrDetector
+from src.core.detector.template_detector import TemplateDetector
+from src.data.feature_list import FeatureList
+from src.data.page import page_home, page_home_building_pot, page_home_restaurant, page_main
 from src.icons import Icons
 from src.image.frame_processes import local_contrast_map
+
 
 class HomeDailyTask(BaseGameTask):
     """家园每日任务：收菜 → 做饭 → 喂饭 → 回主界面。

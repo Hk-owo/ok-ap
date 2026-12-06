@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from threading import Event
 
 from ok import TaskDisabledException, og
+from ok.core.events import communicate
 from ok.device.capture_methods.bitblt import ForegroundBitBltCaptureMethod
 
 from src.core.base_game_task import BaseGameTask
@@ -208,6 +209,7 @@ class BaseRouteTask(RouteNavigationMixin, BaseGameTask):
         with self.watching(route.type_id, route, scheduler=scheduler) as instance:
             self.running_route_key = route.directory.name
             try:
+                communicate.task.emit(self)
                 instance.execute()
             finally:
                 self.running_route_key = None

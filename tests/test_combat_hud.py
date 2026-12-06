@@ -124,6 +124,23 @@ class TestCombatHud(unittest.TestCase):
                 for size in ((1280, 720), (1920, 1080), (2560, 1440)):
                     self.assertTrue(battle_visible(cv2.resize(frame, size)), size)
 
+    def test_boss_bar_frame_survives_low_health_and_damage_flash(self):
+        frame, = hud_frames("boss_bar.png", 1, 643, 82)
+        frame[93:104, 678:1266] = 0
+        flash = frame.copy()
+        flash[93:104, 643:678] = 255
+        for size in ((1280, 720), (1920, 1080), (2560, 1440)):
+            with self.subTest(size=size):
+                self.assertTrue(battle_visible(cv2.resize(frame, size)))
+                self.assertTrue(battle_visible(cv2.resize(flash, size)))
+
+    def test_scattered_highlights_cannot_form_a_boss_bar(self):
+        frame = np.zeros((1080, 1920, 3), np.uint8)
+        for offset in range(3):
+            frame[88 + offset, 655 + offset:1265:3] = 255
+            frame[106 + offset, 655 + offset:1265:3] = 255
+        self.assertFalse(battle_visible(frame))
+
     def test_xiaoyu_fan_clothing_and_attack_trail_are_not_health_bars(self):
         for index, frame in enumerate(hud_frames("xiaoyu_attacks.webp", 3, 860, 600)):
             for size in ((1280, 720), (1920, 1080), (2560, 1440)):

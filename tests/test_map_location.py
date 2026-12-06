@@ -18,7 +18,7 @@ from src.core.base_mixin.map_mixin import (
 )
 from src.data.game_map import map_catalog
 from src.data.lang import LangAccessor
-from src.image.map_location import locate_map_view, locate_player, player_arrow
+from src.image.map_location import MapView, locate_map_view, locate_player, player_arrow
 
 FIXTURES = Path(__file__).parent / "fixtures" / "map"
 
@@ -90,10 +90,72 @@ class TestMapLocation(unittest.TestCase):
 
 
 class TestMapDecisions(unittest.TestCase):
+    @patch("src.core.base_mixin.map_mixin.locate_map_view")
+    def test_blocked_pan_changes_origin_before_zoom_and_resets_after_motion(self, locate):
+        task = Mock()
+        frame = SimpleNamespace(shape=(1080, 1920, 3))
+        task.loop.return_value = [frame] * 5
+        area = map_catalog()[100000]
+        point = area.waypoint(1000004)
+        px, py = point.pixel
+        # The first drag lands on an icon. A missing observation and subpixel jitter are not motion.
+        locate.side_effect = [
+            MapView(area, 1, px - 3286, py - 602, 50, 0.1),
+            None,
+            MapView(area, 1, px - 3285.8, py - 602, 50, 0.1),
+            MapView(area, 1, px - 2300, py - 560, 50, 0.1),
+            MapView(area, 1, px - 1300, py - 540, 50, 0.1),
+        ]
+        self.assertEqual(MapMixin._reveal_waypoint(task, area, point), (1300, 540))
+        first, retry, moved = task._pan_map.call_args_list
+        self.assertNotEqual(first.kwargs["origin"], retry.kwargs["origin"])
+        self.assertEqual(first.args, retry.args)
+        self.assertEqual(moved.kwargs["origin"], first.kwargs["origin"])
+        task.click_relative.assert_not_called()
+
+    @patch("src.core.base_mixin.map_mixin.locate_map_view")
+    def test_clamped_map_tries_distinct_origins_then_checks_zoom(self, locate):
+        area = map_catalog()[100000]
+        point = area.waypoint(1000004)
+        px, py = point.pixel
+        blocked = MapView(area, 1, px - 1620, py - 540, 50, 0.1)
+        visible = MapView(area, 1.03, px - 1600 * 1.03, py - 540 * 1.03, 50, 0.1)
+        for zoom_works in (True, False):
+            with self.subTest(zoom_works=zoom_works):
+                task = Mock()
+                task.loop.return_value = [SimpleNamespace(shape=(1080, 1920, 3))] * 20
+                locate.side_effect = [blocked] * 4 + [visible if zoom_works else blocked]
+                if zoom_works:
+                    self.assertEqual(MapMixin._reveal_waypoint(task, area, point), (1600, 540))
+                else:
+                    with self.assertRaises(MapUnavailableError):
+                        MapMixin._reveal_waypoint(task, area, point)
+                origins = [call.kwargs["origin"] for call in task._pan_map.call_args_list]
+                self.assertEqual(len(set(origins)), 3)
+                task.click_relative.assert_called_once_with(0.393, 0.933, after_sleep=0.45)
+
+    def test_position_retries_blocked_pan_even_without_terrain_registration(self):
+        task = Mock()
+        frame = np.zeros((36, 64, 3), np.uint8)
+        task.loop.return_value = [frame] * 4
+        task.active_time.side_effect = [0, 4, 8]
+        task._map_text.return_value = [object()]
+        pos = SimpleNamespace(area_id=100000, x=2, z=3, heading_deg=359)
+        with (
+            patch("src.core.base_mixin.map_mixin.locate_map_view", side_effect=[None, None, True, True]),
+            patch("src.core.base_mixin.map_mixin.locate_player", return_value=pos),
+        ):
+            self.assertIs(MapMixin._read_map_position(task), pos)
+        first, retry = task._pan_map.call_args_list
+        self.assertNotEqual(first.kwargs["origin"], retry.kwargs["origin"])
+        task.click_relative.assert_not_called()
+
     def test_remeasure_after_occlusion_needs_two_consistent_frames(self):
         task = Mock()
         frame = np.zeros((36, 64, 3), np.uint8)
-        task.loop.return_value = iter([frame] * 5)
+        shifted = frame.copy()
+        shifted[5:20, 10:35] = 255
+        task.loop.return_value = iter([frame] + [shifted] * 4)
         task.active_time.side_effect = [0, 4, 8]
         task._map_text.return_value = [object()]
         pos = SimpleNamespace(area_id=100000, x=2, z=3, heading_deg=359)
@@ -143,11 +205,26 @@ class TestMapDecisions(unittest.TestCase):
             MapMixin._select_waypoint(task, map_catalog()[101000], point)
         self.assertNotIsInstance(exc.exception, WaypointLockedError)
 
+    def test_waypoint_titles_accept_traditional_and_mixed_ocr(self):
+        area = map_catalog()[100000]
+        for point_id, text in (
+            (1000004, "緣岩山地·星脈節點"),
+            (1000013, "沐風小徑·簡易節點"),
+            (1000013, "沐风小徑・简易節點"),
+        ):
+            with self.subTest(text=text):
+                point = area.waypoint(point_id)
+                title = Box(0, 0, 200, 24, name=text)
+                others = [p.name for p in area.waypoints if p.id != point_id]
+                self.assertIs(_named_box([title], [point.name], others), title)
+
     def test_overlapping_rows_require_unique_target(self):
         labels = [Mock(), Mock()]
         labels[0].name, labels[1].name = "追踪目标", "缤纷巡游团·简易节点"
         self.assertIs(_named_box(labels, [labels[1].name]), labels[1])
         self.assertIsNone(_named_box([labels[1], labels[1]], [labels[1].name]))
+        labels[0].name = "繽紛巡遊團·簡易節點"
+        self.assertIsNone(_named_box(labels, [labels[1].name]))
         labels[0].name, labels[1].name = "委托·夏露露村", "夏露露村"
         self.assertIsNone(_named_box([labels[0]], ["夏露露村"], ["委托·夏露露村"]))
         self.assertIs(_named_box(labels, ["夏露露村"], ["委托·夏露露村"]), labels[1])
