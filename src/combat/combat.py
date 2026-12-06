@@ -562,6 +562,8 @@ class Combat:
                     last_send = self.task.active_time()
         finally:
             self._switching_chars -= 1
+            if self._switching_chars == 0 and self.state.hud_visible:
+                self.state.clock.advance(frozen=False)
         self.raise_not_in_combat(f"failed switch chars {current} -> {target}", error_type=SwitchTimeoutException)
 
     def wait_combat(self, time_out: float = 10.0, raise_if_not_found: bool = True) -> bool:
