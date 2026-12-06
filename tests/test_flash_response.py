@@ -3,9 +3,9 @@ from __future__ import annotations
 import threading
 import time
 import unittest
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from src.combat import BaseChar, Combat, CombatScene, DefaultScheduler, TeamManager
 from src.combat.flash_response import FlashDefenseMonitor, FlashResponse, FlashSignal, FlashSignalKind
@@ -65,6 +65,31 @@ class TestCombatInterruptActionAndAutoCombatFlash(unittest.TestCase):
         task.send_key = Mock(return_value=True)
         task.click = Mock(return_value=True)
         return task
+
+    def test_auto_combat_locks_once_before_scheduler_when_entry_is_unlocked(self):
+        for entered, already_locked in ((False, False), (True, True), (True, False)):
+            with self.subTest(entered=entered, already_locked=already_locked):
+                task = self._make_task()
+                actions = Mock()
+                task.middle_click = actions.middle_click
+                task.next_frame = actions.next_frame
+                task.use_sleep_check = Mock(side_effect=lambda *_: nullcontext())
+                task.combat.detect_enter_combat = Mock(return_value=entered)
+                task.combat.load_chars = Mock(return_value=True)
+                task.combat._create_scheduler = Mock(return_value=SimpleNamespace(run=actions.run))
+                task.combat.combat_end = Mock()
+
+                with patch(
+                    "src.tasks.trigger.auto_combat_task.has_kibo_target_lock", return_value=already_locked,
+                ) as check_lock:
+                    task.run()
+
+                locking = [
+                    call.middle_click(name="acquire target", down_time=0.05, after_sleep=0.20),
+                    call.next_frame(),
+                ] if entered and not already_locked else []
+                self.assertEqual(actions.mock_calls, locking + ([call.run()] if entered else []))
+                self.assertEqual(check_lock.call_count, int(entered))
 
     def test_interrupt_action_respects_uninterruptible_frame_action_guard(self):
         triggered = []

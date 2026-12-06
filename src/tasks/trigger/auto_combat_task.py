@@ -9,6 +9,7 @@ from src.combat.flash_response import FlashDefenseMonitor, FlashResponse, FlashS
 from src.core.base_game_task import BaseGameTask
 from src.icons import Icons
 from src.image.combat_flash import read_combat_flash
+from src.image.kibo_hunt import has_kibo_target_lock
 
 FLASH_SAMPLE_HZ = "闪光采样频率（Hz）"
 FLASH_DEFENSE = "自动闪避与弹反"
@@ -38,7 +39,11 @@ class AutoCombatTask(BaseGameTask, TriggerTask):
             )
         self._flash_response = None
         self._flash_monitor: FlashDefenseMonitor | None = None
-        self.combat = Combat(self, interrupt_action=self._respond_to_flash)
+        self.combat = Combat(self, interrupt_action=self._respond_to_flash, on_enter=self._lock_target_on_entry)
+
+    def _lock_target_on_entry(self) -> None:
+        if not has_kibo_target_lock(self.frame):
+            self.combat.acquire_target()
 
     def flash_sample_hz(self):
         options = self.config or self.default_config

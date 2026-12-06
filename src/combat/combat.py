@@ -69,6 +69,7 @@ class Combat:
         team_manager: TeamManager | None = None,
         detect_in_combat: Callable[[], bool] | None = None,
         interrupt_action: Callable[[], bool] | None = None,
+        on_enter: Callable[[], None] | None = None,
     ) -> None:
         self.task = task
         self.team_manager = team_manager if team_manager is not None else default_team_manager
@@ -78,6 +79,7 @@ class Combat:
         self._scheduler: BaseScheduler | None = None
         self.frame_action: Callable[[], bool] | None = None
         self._interrupt_action = interrupt_action
+        self._on_enter = on_enter
         self.flash_monitor: FlashDefenseMonitor | None = None
         self._dispatch_lock = Lock()
         self.input_lock = RLock()
@@ -180,7 +182,7 @@ class Combat:
         """等待入战期间每帧触发，可用于索敌或移动。"""
 
     def acquire_target(self) -> np.ndarray:
-        """大世界接敌时按一次中键索敌，返回镜头转向后的新帧。"""
+        """按一次中键锁定目标，返回镜头转向后的新帧。"""
         with self.input_lock:
             self.task.middle_click(name="acquire target", down_time=0.05, after_sleep=0.20)
         return self.task.next_frame()
@@ -551,6 +553,8 @@ class Combat:
                             raise WaitFailedException(reason)
                         return False
                     started_at = self.state.started_at
+                    if self._on_enter is not None:
+                        self._on_enter()
                     self._scheduler = self._create_scheduler()
                     self._scheduler.run()
                     outcome = CombatOutcome.SCHEDULER_RETURNED if self.state.active else CombatOutcome.ENDED
