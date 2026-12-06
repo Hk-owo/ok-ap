@@ -150,7 +150,7 @@ class Combat:
 
     def _record_battle_hud(self) -> None:
         self._last_battle_hud = self.task.active_time()
-        self._exit_check_since = None
+        self._exit_check_since = self._last_battle_hud
 
     def detect_in_combat(self) -> bool:
         """场景可覆盖默认的委托倒计时与敌方血条判据。"""
@@ -166,7 +166,9 @@ class Combat:
         hud_visible, index, count = self.team_manager.team_state(frame)
         full_party = hud_visible and (not self.chars or count == len(self.chars)) and 0 <= index < count
         if not full_party:
-            # 演出中偶尔能读到单个槽位。始终从最后一次看到敌人计时，避免闪烁无限续期。
+            # 演出中偶尔能读到单个槽位；一旦完整队伍已恢复并开始脱战确认，闪烁不再重置计时。
+            if self._exit_check_since == self._last_battle_hud:
+                self._exit_check_since = None
             return now - self._last_battle_hud < self.HUD_HIDE_TIMEOUT
         # 残血或扣血白条会让红色填充变短，顶部首领血条外框仍可维持已开始的战斗。
         if read_boss_state(frame).present:
