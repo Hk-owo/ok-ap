@@ -24,7 +24,7 @@ Python 模块文件统一用 `snake_case.py`，`tests/` 中的测试文件用 `t
 | `src/core/user_data.py` | 角色模板、战斗方案、路线及其调度配置、账号覆盖和日常汇总的持久化路径 |
 | `src/core/local_meta.py` | 路线与战斗方案共用的静态名称读取、临时 Python 包加载和清理 |
 | `src/char/` | 角色身份、专属动作 `BaseChar.do_perform()` 和切入条件 |
-| `src/combat/` | `meta.py` 提供默认战斗方案，`registry.py` 管理本地方案、选择与元数据校验。`Combat` 校验实机队伍，管理战斗生命周期和切人。`CombatState` 保存全队状态，`BaseScheduler` 定义调度接口，`DefaultScheduler` 决定默认行动和轮换，`TeamManager` 与 `CharFactory` 识别和实例化队员 |
+| `src/combat/` | `meta.py` 提供默认战斗方案，`registry.py` 管理本地方案、选择与元数据校验。`Combat` 校验实机队伍，管理战斗生命周期和切人。`CombatState` 保存全队状态，`BaseScheduler` 定义调度接口，`EventDrivenScheduler` 处理战斗事件和默认轮换，`TeamManager` 与 `CharFactory` 识别和实例化队员 |
 | `src/image/team_portraits.py` | 客户区队伍槽位、出战标记和角色头像提取与匹配 |
 | `src/image/map_location.py`、`src/data/game_map.py` | 地形配准与箭头测向、地图目录、传送点及原图像素与世界 X/Z 的双向换算 |
 | `src/image/combat_hud.py`、`src/image/element_marks.py` | 战斗与技能 HUD、首领架势状态、全队元素印记计数 |
@@ -276,14 +276,29 @@ ok-script 维护安装根目录的 `configs/`（任务参数和界面设置）�
 
 首领架势条显示 FURY 时 `combat.state.boss.fury` 为真，显示 BREAK 时 `combat.state.boss.broken` 为真。
 首领血条可见，并出现带 F 键帽的金色破盾图标时，`combat.state.boss.can_break_shield` 为真。进入击破状态或队伍 HUD 消失时关闭破盾提示。
-`DefaultScheduler.run()` 在看到提示的当前帧优先按 F，连招、切人等待和战斗睡眠检查均可触发。提示持续时每隔至少 0.35 秒重试，消失后继续原动作。
+战斗底座在确认进入 BREAK 时向 `combat.state.events` 投递一次 `boss.broken`，并通过 `combat.state.buff_icons` 提供每秒采样的场上和队伍 Buff 栏读数。自定义调度器可直接读取这些状态和事件。HUD 暂时不可见时，底座清空当前 Buff 读数并保留破刃判定基准。
+内置事件调度器在看到提示的当前帧优先按 F，连招、切人等待和战斗睡眠检查均可触发。提示持续时每隔至少 0.35 秒重试，消失后继续原动作。
+`uninterruptible()` 默认屏蔽 `FRAME_ACTION`，此时提示如果在区间结束前消失，就会错过自动破盾。可用 `uninterruptible(frame_action=False)` 放行帧动作。
 
-`DefaultScheduler.step()` 调用出战角色的 `perform()`，动作返回后选择下一位。
-它排除优先级为 `SwitchPriority.NO` 的队员，在最高优先级中优先选择切人冷却已结束、最久未上场的角色。
+`EventDrivenScheduler` 优先执行事件触发的抢占请求。请求可以直接指定目标，跳过普通轮换的排序和 `SwitchPriority.NO` 过滤。
+没有可执行的切人请求且角色行动完成后，调度器按职业铺场进度、切人冷却、上场时间和槽位轮换，并排除 `SwitchPriority.NO` 的队员。未指定目标的请求也使用这套选人逻辑。普通职业队员的 E 仍在冷却且切出时 R 未就绪时，沿原顺位跳过该队员。首轮铺场尚未完成时，候选限于当前铺场阶段。没有可接棒的队员时留当前角色驻场。常规交接和补增益也会检查技能冷却，破盾窗口的输出交接继续按破盾规则执行。
+角色动作返回 `PerformResult.RETRY` 时留在场上重试，仍可响应已经触发的切人请求。
 
 `combat.allies_acted_since(char, since, predicate=None)` 查询其他队友是否全部在指定时间之后完成过行动，
 可用 `predicate=lambda ally: not ally.defer_opening` 只等待先手队友。没有符合条件的队友时返回 `True`。
 末音和小玉以自己的 `last_perform_end` 作为每轮的起点，米蒂使用先手队友过滤。
+专属轴按各自顺位跳过必需技能仍在冷却的候选。小玉的供印位都暂不可用时由当前角色继续驻场。末音在首领破架时可优先接棒，佩佩队里能用重击削韧的破坏位仍可照常接棒。
+
+默认事件调度器识别红宝石火印队和破架队，首发与接力顺序由实机角色决定。
+火印队按寒悠悠或忒拉拉 → 星临者或艾妮丝 → 红宝石轮换。忒拉拉至少看到四枚火印才放星决，给红宝石留续弹用的印记。
+破架队按璐璐卡、星临者、兰香子、芃芃或艾妮丝 → 法兰塔、姬瑟贝露或阿比 → 红宝石轮换，首领进入 BREAK 时优先切红宝石。
+红宝石在进场、星决结束及普通射击期间每约 0.25 秒读取身侧 HUD 的弹药数量。先打现有弹药，读到 0 后停手，再按火印和星鸣就绪状态决定补弹。若普攻中首领破架且星决就绪，立即结束该段普攻并接星决。
+寒悠悠、忒拉拉、星临者和法兰塔结束铺场时读取出战 HUD 上的星鸣冷却，交棒时跳过关键技仍在冷却的队友。寒悠悠、星临者和法兰塔有可用星决时仍可接力。若全员都在冷却，当前角色留场等待；首领破架仍优先切红宝石。
+读数缺失或持续四秒没有观测到弹量下降时结束射击，单段普通射击最多十二秒。
+随后重击回弹到 1 不会重启已经结束的射击段。星决的无限弹药窗口按火雷印记每枚五秒估算。
+璐璐卡优先铺场挂减防，重击长按 2 秒。法兰塔使用星鸣后的连点追击窗口。
+未匹配指定配队时，按赋予、增幅等职业安排铺场，破坏位紧接红宝石之前行动。职业相同或未知时按槽位排定顺序。
+有另一位主输出提供专属队伍轴时，红宝石沿用通用切人规则，避免同时接管团队。
 
 角色动作均在当前出战者的可操作帧执行。自定义角色可以直接使用以下接口。
 
@@ -305,12 +320,12 @@ ok-script 维护安装根目录的 `configs/`（任务参数和界面设置）�
 | 继承的类 | 实现或覆写的方法 | 适用场景 |
 |----------|------------------|----------|
 | `BaseScheduler` | `run()` | 唯一的抽象方法。接管整场流程，按需迭代 `self.combat.frames()`，自行决定破盾时机 |
-| `DefaultScheduler` | `choose_opener(current)` | 每场第一次行动时选择首发。返回当前队员可直接开打，返回另一名队员则先等待 HUD 确认切换。 |
-| `DefaultScheduler` | `choose_switch_target(current)` | 调整轮换顺序，沿用角色的专属动作和自动破盾 |
-| `DefaultScheduler` | `step()` | 由默认循环优先处理破盾，再逐帧执行自定义技能、按键或切人 |
-| `DefaultScheduler` | `try_break_shield()` | 自定义破盾响应，返回 `True` 时本帧跳过常规动作 |
+| `EventDrivenScheduler` | `choose_opener(current)` | 每场第一次行动时选择首发。返回当前队员可直接开打，返回另一名队员则先等待 HUD 确认切换。 |
+| `EventDrivenScheduler` | `choose_switch_target(current)` | 调整轮换顺序，沿用角色的专属动作和自动破盾 |
+| `EventDrivenScheduler` | `step()` | 在默认循环中逐帧执行自定义技能、按键或切人 |
+| `EventDrivenScheduler` | `try_break_shield()` | 自定义破盾响应，返回 `True` 时优先处理破盾 |
 
-旧脚本中直接配置或实例化 `BaseScheduler` 的位置改用 `DefaultScheduler`。依赖默认循环的子类也改为继承 `DefaultScheduler`，包括通过 `super().run()` 调用默认循环的写法。
+依赖默认循环的子类继承 `EventDrivenScheduler`。旧方案中的 `DefaultScheduler` 导入名仍可使用，指向同一个事件调度器，沿用它的事件规则和轮换顺序。
 迁移已有打法时，把战前直接赋给 `combat.scheduler` 的实例改为在 `META["scheduler"]` 中配置类或工厂。移除调度方法原有的 `combat` 形参，方法内通过 `self.combat` 访问当前战斗。
 
 ### 自定义战斗元数据
@@ -320,17 +335,22 @@ ok-script 维护安装根目录的 `configs/`（任务参数和界面设置）�
 在 `meta.py` 中声明 `META` 字典。
 
 - `name` 填写下拉框显示的方案名。建议直接写字符串，列表无法静态读取名称时使用目录名。同名方案会附上目录名。
-- `scheduler` 填写可实例化的 `BaseScheduler` 子类（内置值为 `DefaultScheduler`），或接收一个 `combat` 参数并为它返回全新调度器的工厂，例如 `lambda combat: ComboScheduler(combat, skill="e")`。自定义构造函数调用 `super().__init__(combat)` 后，可以通过 `self.combat` 读取已就绪的队伍，在实例中保存本场角色引用和连招进度。
+- `scheduler` 填写可实例化的 `BaseScheduler` 子类，或接收一个 `combat` 参数并为它返回全新调度器的工厂，例如 `lambda combat: ComboScheduler(combat, skill="e")`。自定义构造函数调用 `super().__init__(combat)` 后，可以通过 `self.combat` 读取已就绪的队伍，在实例中保存本场角色引用和连招进度。
 - `chars` 包含三项。具名项可以是内置角色类或该角色的自定义子类。直接继承 `BaseChar` 的独立实现按类名匹配已有头像绑定。每个 `None` 接受任意队员，使用识别出的内置类，未知头像使用 `BaseChar`。一人或两人队伍包含所有具名队员时也可使用这份元数据。
+- `matches_team` 是可选函数，接收按实机槽位排列的稳定角色名元组，未知头像为 `BaseChar`。若一个方案包含多条轴，只有能确定唯一适用轴时才返回 `True`，无匹配或有歧义时返回 `False`。框架在入战匹配头像后、创建调度器前调用一次。
 
-同一稳定角色只能声明一次，包括为同一角色编写的不同子类。加载队伍时，如果三名队员均为「默认」、缺少必需队员、重复识别同一角色或两个槽位命中同一未命名头像模板，程序会在调度开始前抛出 `CombatTeamError` 并停止任务。
+战斗方案页所选方案缺少必需队员，或 `matches_team` 返回 `False` 时，本场用同一次识别结果运行默认战斗方案。事件调度器从识别出的角色收集轴规则，并在没有可执行的切人请求时按默认顺序轮换。程序直接传入 `Combat(meta=...)` 的固定配置缺少必需队员时仍报错。
+
+同一稳定角色只能声明一次，包括为同一角色编写的不同子类。三名队员均为「默认」、重复识别同一角色或两个槽位命中同一未命名头像模板时，程序会在调度开始前抛出 `CombatTeamError` 并停止任务。
 调度器用 `combat.require_char(角色类或稳定名)` 取得队员，再用 `combat.switch_to(队员)` 切换。角色的 `index` 始终对应实机 HUD 槽位，队伍换序后仍可复用同一份调度。
+
+`combat.switch_to()` 发出切人键前会记录切出者的星鸣技 E 倒计时和星决技 R 就绪状态。队伍轴可以用 `combat.skill_cooldown_blocks_turn(队员)` 查询该队员已记录的 E 冷却是否仍在计时。默认允许使用切出时已就绪的 R 作为替代，必须等 E 的轴可以传入 `allow_burst=False`。
 
 例如，在自定义战斗包的 `rotation.py` 中实现动作与调度器。
 
 ```python
 from src.char.starborn import Starborn
-from src.combat import DefaultScheduler
+from src.combat import EventDrivenScheduler
 
 
 class SkillStarborn(Starborn):
@@ -339,7 +359,7 @@ class SkillStarborn(Starborn):
             self.normal_attack(2)
 
 
-class SkillScheduler(DefaultScheduler):
+class SkillScheduler(EventDrivenScheduler):
     def choose_opener(self, current):
         return self.combat.require_char(SkillStarborn)
 ```

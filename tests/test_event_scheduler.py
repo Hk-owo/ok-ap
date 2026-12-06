@@ -8,6 +8,7 @@ from ok import TaskDisabledException
 
 from src.char.base_char import PerformResult, SwitchPriority
 from src.char.starborn import Starborn
+from src.char.tushan_xiaoyu import TushanXiaoyu
 from src.combat import (
     AxisRule,
     BaseChar,
@@ -24,6 +25,7 @@ from src.combat.meta import META
 from src.combat.team_manager import TeamSlot
 from src.core.base_game_task import BaseGameTask
 from src.image.combat_hud import BossState
+from src.image.xiaoyu_fan import FanReading
 
 
 class EventTestTask(BaseGameTask):
@@ -469,3 +471,410 @@ class TestUninterruptibleAndGuards(unittest.TestCase):
         combat.update_state()
         self.assertEqual(fired, [])
 
+
+class TestPeipeiEventDrivenAxis(unittest.TestCase):
+    def test_switch_checks_peipei_skill_cooldown_and_keeps_break_priority(self):
+        combat = make_combat(slots=(TeamSlot(char_name="Nono"), TeamSlot(char_name="Peipei"), TeamSlot()))
+        self.assertTrue(combat.in_combat())
+        breaker, peipei, _ = combat.chars
+        scheduler = EventDrivenScheduler(combat)
+        combat.state.timers.set(("skill_cd", peipei.index, "e"), 10)
+        breaker.emit("role.break_done")
+        scheduler.process_events()
+        request = combat.consume_preempt()
+        if request is not None:
+            self.assertIsNot(scheduler._resolve_switch_target(breaker, request.target), peipei)
+        self.assertIsNot(scheduler.choose_switch_target(breaker), peipei)
+
+        combat.slot_state(peipei).burst_ready = True
+        self.assertIs(scheduler._resolve_switch_target(breaker, peipei), peipei)
+        combat.slot_state(peipei).burst_ready = False
+        combat.state.timers.set(("buff", peipei.index, "peipei.enhancement"), 5)
+        self.assertIs(scheduler._resolve_switch_target(breaker, peipei), peipei)
+        self.assertFalse(peipei.should_defer_skill_turn())
+        combat.state.timers.cancel(("buff", peipei.index, "peipei.enhancement"))
+
+        with patch("src.combat.combat_state.read_boss_state", return_value=BossState(broken=True, present=True)):
+            combat.update_state()
+        scheduler.process_events()
+        self.assertIs(combat.consume_preempt().target, peipei)
+
+    def test_scheduler_dispatches_named_team_actions_through_perform(self):
+        for slot_index, expected_skills in ((0, ["e", "r"]), (1, ["e", "q", "r"])):
+            with self.subTest(slot=slot_index):
+                combat = make_combat(slots=(TeamSlot(char_name="Luruka"), TeamSlot(char_name="Nono"),
+                                            TeamSlot(char_name="Peipei")))
+                self.assertTrue(combat.in_combat())
+                char, peipei = combat.chars[slot_index], combat.chars[2]
+                combat.state.set_current(slot_index, combat.task.active_time())
+                combat.state.boss = BossState(present=True)
+                scheduler = EventDrivenScheduler(combat)
+                scheduler._opening = False
+
+                with (patch.object(char, "do_perform") as default_action,
+                      patch.object(char, "cast_skill_once", return_value=SkillCastResult.CONFIRMED) as cast,
+                      patch.object(char, "normal_attack", return_value=True),
+                      patch.object(char, "hold_attack", return_value=True),
+                      patch.object(combat, "switch_to") as switch_to):
+                    scheduler.step()
+                default_action.assert_not_called()
+                self.assertEqual([call.args[0] for call in cast.call_args_list], expected_skills)
+                self.assertGreaterEqual(char.last_perform_end, char.last_switch_in_time)
+                self.assertIs(switch_to.call_args.args[0], peipei)
+
+    def test_exact_team_hands_off_and_stays_on_peipei_after_one_breaker_turn(self):
+        combat = make_combat(slots=(TeamSlot(char_name="Luruka"), TeamSlot(char_name="Nono"),
+                                    TeamSlot(char_name="Peipei")))
+        self.assertTrue(combat.in_combat())
+        support, breaker, peipei = combat.chars
+        scheduler = EventDrivenScheduler(combat)
+        scheduler._opening = False
+        support.emit("role.endow_ready")
+        scheduler.process_events()
+        self.assertIs(combat.consume_preempt().target, peipei)
+
+        def complete():
+            peipei.emit("peipei.burst_ended")
+            peipei.emit("role.dps_done")
+            return PerformResult.COMPLETE
+
+        combat.state.set_current(peipei.index, combat.task.active_time())
+        combat.state.boss = BossState(present=True)
+        combat.state.timers.set(("skill_cd", breaker.index, "e"), 10)
+        with (patch.object(peipei, "do_perform", side_effect=complete),
+              patch.object(combat, "switch_to") as switch_to):
+            scheduler.step()
+            self.assertIs(switch_to.call_args.args[0], breaker)
+
+            combat.task.now += 2
+            combat.state.set_current(breaker.index, combat.task.active_time())
+            combat.task.now += 2
+            breaker.emit("role.break_done")
+            scheduler.process_events()
+            self.assertIs(combat.consume_preempt().target, peipei)
+            combat.state.set_current(peipei.index, combat.task.active_time())
+
+            switch_to.reset_mock()
+            scheduler.step()
+            switch_to.assert_not_called()
+
+            combat.task.now += peipei.SUPPORT_REFRESH_INTERVAL
+            combat.state.boss = BossState(broken=True, present=True)
+            scheduler.step()
+            switch_to.assert_not_called()
+
+            combat.state.boss = BossState(present=True)
+            combat.state.timers.set(("skill_cd", support.index, "e"), 3)
+            scheduler.step()
+            switch_to.assert_not_called()
+
+            combat.slot_state(support).burst_ready = True
+            scheduler.step()
+            self.assertIs(switch_to.call_args.args[0], support)
+
+    def test_named_peipei_team_opens_with_luruka_and_waits_to_refresh_in_either_slot_order(self):
+        orders = (("Peipei", "Luruka", "Nono"), ("Luruka", "Peipei", "Nono"))
+        for names in orders:
+            with self.subTest(names=names):
+                combat = make_combat(slots=tuple(TeamSlot(char_name=name) for name in names))
+                peipei_slot = names.index("Peipei")
+                combat.task.hud = (True, peipei_slot, 3)
+                self.assertTrue(combat.in_combat())
+                peipei = combat.get_current_char()
+                support = combat.has_char("Luruka")
+                breaker = combat.has_char("Nono")
+                scheduler = EventDrivenScheduler(combat)
+                scheduler.step()
+                self.assertIs(combat.get_current_char(), support)
+
+                combat.task.now += 2
+                combat.state.set_current(peipei.index, combat.task.active_time())
+                combat.task.now += 14
+                combat.state.set_current(breaker.index, combat.task.active_time())
+                combat.state.set_current(peipei.index, combat.task.active_time())
+                combat.state.boss = BossState(present=True)
+                peipei.emit("peipei.burst_ended")
+                peipei.emit("role.dps_done")
+                scheduler.process_events()
+                self.assertIsNone(combat.consume_preempt())
+
+                combat.task.now += 10
+                peipei.emit("peipei.burst_ended")
+                scheduler.process_events()
+                self.assertIs(combat.consume_preempt().target, support)
+
+    def test_other_known_teammates_use_the_role_handoff(self):
+        for partner, partner_event in (("Abby", "role.break_done"), ("Starborn", "role.endow_ready")):
+            with self.subTest(partner=partner):
+                combat = make_combat(slots=(TeamSlot(char_name="Anais"), TeamSlot(char_name=partner),
+                                            TeamSlot(char_name="Peipei")))
+                self.assertTrue(combat.in_combat())
+                support, next_ally, peipei = combat.chars
+                self.assertIsNone(peipei.team_action_for(support))
+                self.assertIsNone(peipei.team_action_for(next_ally))
+                scheduler = EventDrivenScheduler(combat)
+                combat.state.boss = BossState(present=True)
+                combat.slot_state(support).last_perform_end = combat.task.active_time()
+                if partner == "Abby":
+                    combat.state.timers.set(("skill_cd", next_ally.index, "e"), 10)
+                support.emit("role.endow_ready")
+                scheduler.process_events()
+                handoff = combat.consume_preempt()
+                self.assertIs(handoff.target, next_ally)
+                self.assertTrue(handoff.rule_name.startswith("peipei.role_handoff:"))
+
+                combat.state.set_current(next_ally.index, combat.task.active_time())
+                next_ally.emit(partner_event)
+                scheduler.process_events()
+                self.assertIs(combat.consume_preempt().target, peipei)
+
+    def test_unknown_teammates_keep_default_rotation(self):
+        combat = make_combat(slots=(TeamSlot(), TeamSlot(),
+                                    TeamSlot(char_name="Peipei")))
+        self.assertTrue(combat.in_combat())
+        peipei = combat.chars[2]
+        scheduler = EventDrivenScheduler(combat)
+        self.assertFalse(any(rule.name.startswith(("peipei.role_handoff:", "peipei.team."))
+                             for rule in scheduler.reload_axis_rules()))
+        combat.state.set_current(peipei.index, combat.task.active_time())
+        peipei.emit("role.dps_done")
+        scheduler.process_events()
+        self.assertIsNotNone(combat.consume_preempt())
+
+    def test_team_scheduler_hands_off_from_breaker_to_peipei(self):
+        combat = make_combat(slots=(TeamSlot(char_name="Nono"), TeamSlot(char_name="Peipei"), TeamSlot()))
+        self.assertTrue(combat.in_combat())
+        breaker, peipei, _ = combat.chars
+        scheduler = EventDrivenScheduler(combat)
+        scheduler._opening = False
+        with (patch("src.combat.combat_state.read_boss_state", return_value=BossState(broken=True, present=True)),
+              patch.object(breaker, "perform") as perform,
+              patch.object(combat, "switch_to") as switch_to):
+            combat.update_state()
+            scheduler.step()
+        perform.assert_not_called()
+        switch_to.assert_called_once_with(peipei, post_action=None, abort_on_unexpected_switch=True)
+
+    def test_confirmed_break_uses_short_combo_and_unconfirmed_cast_does_not_open_window(self):
+        for result, expected_combo, heavy_count in (
+            (SkillCastResult.CONFIRMED, [2, 2], 4),
+            (SkillCastResult.SENT, [2], 0),
+        ):
+            with self.subTest(result=result):
+                combat = make_combat(slots=(TeamSlot(char_name="Peipei"), TeamSlot(), TeamSlot(char_name="Starborn")))
+                self.assertTrue(combat.in_combat())
+                combat.state.boss = BossState(broken=True, present=True)
+                peipei = combat.chars[0]
+                casts = [result, SkillCastResult.NOT_SENT]
+                if result is SkillCastResult.SENT:
+                    casts.append(SkillCastResult.NOT_SENT)
+                with (patch.object(peipei, "cast_skill_once", side_effect=casts),
+                      patch.object(peipei, "wait_action", return_value=True),
+                      patch.object(peipei, "normal_attack", return_value=True) as normal,
+                      patch.object(peipei, "hold_attack", return_value=True) as heavy):
+                    self.assertIs(peipei.perform(), PerformResult.COMPLETE)
+                self.assertEqual([call.args[0] for call in normal.call_args_list], expected_combo)
+                self.assertEqual(heavy.call_count, heavy_count)
+
+    def test_interrupted_heavy_retries_and_keeps_confirmed_enhancement(self):
+        combat = make_combat(slots=(TeamSlot(char_name="Peipei"), TeamSlot(), TeamSlot(char_name="Starborn")))
+        self.assertTrue(combat.in_combat())
+        peipei = combat.chars[0]
+        scheduler = EventDrivenScheduler(combat)
+        scheduler._opening = False
+        events = []
+        original_emit = peipei.emit
+
+        def emit(name, **payload):
+            events.append(name)
+            return original_emit(name, **payload)
+
+        def cast(key):
+            return SkillCastResult.CONFIRMED if key == "e" else SkillCastResult.NOT_SENT
+
+        window = ("buff", peipei.index, "peipei.enhancement")
+        with (patch.object(peipei, "emit", side_effect=emit),
+              patch.object(peipei, "cast_skill_once", side_effect=cast) as cast_skill,
+              patch.object(peipei, "normal_attack", return_value=True) as normal,
+              patch.object(peipei, "hold_attack", side_effect=[False, True, True, True, True]),
+              patch.object(peipei, "wait_action", return_value=True),
+              patch.object(combat, "switch_to") as switch_to):
+            scheduler.step()
+            switch_to.assert_not_called()
+            self.assertEqual(peipei.last_perform_end, -1)
+            self.assertTrue(peipei.timers.is_active(window))
+            self.assertEqual(events, ["action.interrupted"])
+
+            scheduler.step()
+            switch_to.assert_called_once()
+            self.assertGreater(peipei.last_perform_end, 0)
+            self.assertEqual([call.args[0] for call in cast_skill.call_args_list], ["q", "e", "r"])
+            self.assertEqual([call.args[0] for call in normal.call_args_list], [3] * 5)
+            self.assertEqual(events, ["action.interrupted", "action.recovered",
+                                      "peipei.burst_ended", "role.dps_done"])
+
+    def test_pending_event_switch_takes_precedence_over_retry(self):
+        combat = make_combat(slots=(TeamSlot(char_name="Peipei"), TeamSlot(), TeamSlot(char_name="Starborn")))
+        self.assertTrue(combat.in_combat())
+        peipei, _, target = combat.chars
+        scheduler = EventDrivenScheduler(combat)
+        scheduler._opening = False
+
+        def interrupted():
+            combat.request_preempt(target, priority=20)
+            return PerformResult.RETRY
+
+        with (patch.object(peipei, "do_perform", side_effect=interrupted),
+              patch.object(combat, "switch_to") as switch_to):
+            scheduler.step()
+        switch_to.assert_called_once_with(target, post_action=None, abort_on_unexpected_switch=True)
+        self.assertEqual(peipei.last_perform_end, -1)
+
+
+class TestXiaoyuEventDrivenAxis(unittest.TestCase):
+    def test_xiaoyu_bond_keeps_observing_past_old_timeout_when_hud_was_hidden(self):
+        combat = make_combat(slots=(TeamSlot(char_name="TushanXiaoyu"), TeamSlot(), TeamSlot(char_name="Starborn")))
+        self.assertTrue(combat.in_combat())
+        xiaoyu = combat.get_current_char()
+        bond = ("buff", xiaoyu.index, "bond")
+        entered = combat.task.now
+
+        def simulate_frames(timeout):
+            for elapsed in (8.5, 9.0, 12.0, 12.1, 13.0, 13.1):
+                if elapsed >= timeout:
+                    return
+                combat.task.now = entered + elapsed
+                frozen = elapsed in (9.0, 12.0)
+                combat.state.clock.advance(frozen=frozen)
+                if not frozen:
+                    if elapsed == 12.1:
+                        self.assertTrue(combat.state.timers.is_active(bond))
+                        self.assertEqual(combat.state.events.drain(), [])
+                    yield elapsed
+
+        opened = FanReading(angle=60.0, lit=True)
+        almost_closed = FanReading(angle=6.0, lit=True)
+        closed = FanReading(angle=60.0, lit=False)
+        with (patch.object(xiaoyu, "action_frames", side_effect=simulate_frames),
+              patch.object(xiaoyu, "normal_attack"),
+              patch.object(xiaoyu, "skill_ready", return_value=False),
+              patch("src.char.tushan_xiaoyu.read_xiaoyu_fan",
+                    side_effect=[almost_closed, None, closed, closed])):
+            self.assertIs(xiaoyu._finish_bond(opened, ("buff", xiaoyu.index, "burst_window"),
+                                             allow_refresh=False), PerformResult.COMPLETE)
+        self.assertEqual([event.name for event in combat.state.events.drain()],
+                         ["xiaoyu.bond_ended", "role.dps_done"])
+
+    def test_xiaoyu_default_axis_emits_events_and_finishes_bond(self):
+        combat = make_combat(slots=(TeamSlot(char_name="TushanXiaoyu"), TeamSlot(), TeamSlot(char_name="Starborn")))
+        self.assertTrue(combat.in_combat())
+        xiaoyu = combat.chars[0]
+        self.assertIsInstance(xiaoyu, TushanXiaoyu)
+
+        emitted = []
+        orig_emit = xiaoyu.emit
+
+        def record_emit(name, **payload):
+            emitted.append(name)
+            return orig_emit(name, **payload)
+
+        xiaoyu.emit = record_emit
+
+        fans = [
+            FanReading(angle=15.0, lit=False),
+            FanReading(angle=45.0, lit=True),
+            FanReading(angle=45.0, lit=True),
+            FanReading(angle=60.0, lit=False),
+            FanReading(angle=60.0, lit=False),
+        ]
+
+        def next_fan(_frame):
+            return fans.pop(0) if fans else FanReading(angle=60.0, lit=False)
+
+        def fake_cast_rotation():
+            return True
+
+        scheduler = EventDrivenScheduler(combat)
+        combat.frame_action = scheduler._on_frame
+        combat.task.hud = (True, 0, 3)
+
+        with (
+            patch.object(TushanXiaoyu, "cast_rotation", side_effect=fake_cast_rotation),
+            patch("src.char.tushan_xiaoyu.read_xiaoyu_fan", side_effect=next_fan),
+            patch("src.char.base_char.skill_ready", return_value=False),
+        ):
+            # Force bond_key expiration immediately when fans are empty
+            orig_set_until = xiaoyu.timers.set_until
+
+            def quick_bond_set_until(key, expires_at, **kwargs):
+                if key == ("buff", xiaoyu.index, "bond"):
+                    return orig_set_until(key, xiaoyu.clock.now, **kwargs)
+                return orig_set_until(key, expires_at, **kwargs)
+
+            xiaoyu.timers.set_until = quick_bond_set_until
+            scheduler._opening = False
+            scheduler.step()
+
+        self.assertIn("xiaoyu.burst_started", emitted)
+        self.assertIn("xiaoyu.bond_started", emitted)
+        self.assertIn("xiaoyu.bond_ended", emitted)
+        self.assertGreater(xiaoyu.last_perform_end, 0)
+        self.assertIs(combat.get_current_char(), combat.chars[2])  # 星临者的职业铺场优先于默认角色。
+
+    def test_external_meta_axis_preempts_xiaoyu_on_bond_started_and_keeps_bond_timer_frozen_off_hud(self):
+        meta = {
+            "scheduler": EventDrivenScheduler,
+            "chars": (TushanXiaoyu, None, Starborn),
+            "axis_rules": (
+                AxisRule(name="xiaoyu.default_bond_end", event="xiaoyu.bond_ended", enabled=False),
+                AxisRule(
+                    name="quickswap_on_bond",
+                    event="xiaoyu.bond_started",
+                    target=Starborn,
+                    switch=True,
+                    priority=10,
+                ),
+            ),
+        }
+        combat = make_combat(
+            meta=meta,
+            slots=(TeamSlot(char_name="TushanXiaoyu"), TeamSlot(), TeamSlot(char_name="Starborn")),
+        )
+        self.assertTrue(combat.in_combat())
+        xiaoyu = combat.chars[0]
+        bond_key = ("buff", xiaoyu.index, "bond")
+
+        fans = [
+            FanReading(angle=45.0, lit=True),
+            FanReading(angle=45.0, lit=True),
+            FanReading(angle=45.0, lit=True),
+        ]
+
+        def next_fan(_frame):
+            return fans.pop(0) if fans else FanReading(angle=45.0, lit=True)
+
+        scheduler = EventDrivenScheduler(combat)
+        combat.frame_action = scheduler._on_frame
+        scheduler._opening = False
+
+        with (
+            patch.object(TushanXiaoyu, "cast_rotation", return_value=True),
+            patch("src.char.tushan_xiaoyu.read_xiaoyu_fan", side_effect=next_fan),
+            patch("src.char.base_char.skill_ready", return_value=False),
+        ):
+            scheduler.step()
+
+        # Preempted out of _finish_bond() into Starborn while bond timer remains active
+        self.assertIs(combat.get_current_char(), combat.chars[2])
+        self.assertTrue(combat.state.timers.is_active(bond_key))
+        remaining_before_cutscene = combat.state.timers.remaining(bond_key)
+        self.assertGreater(remaining_before_cutscene, 6.0)
+
+        # Simulate cutscene / burst animation with hidden HUD: bond timer stays frozen
+        combat.task.hud = (False, -1, 0)
+        combat.task.now += 3.0
+        self.assertIsNone(combat.update_state())
+        self.assertAlmostEqual(combat.state.timers.remaining(bond_key), remaining_before_cutscene, places=6)
+
+        # Disabled default rule is not loaded
+        self.assertFalse(any(rule.name == "xiaoyu.default_bond_end" for rule in scheduler._axis_rules))

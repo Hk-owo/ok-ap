@@ -1,5 +1,5 @@
-from src.char.base_char import BaseChar
+from src.char.roles import RoleBreak
 
 
-class Faridah(BaseChar):
+class Faridah(RoleBreak):
     display_name = "法兰塔"

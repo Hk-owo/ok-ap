@@ -1,5 +1,5 @@
-from src.char.base_char import BaseChar
+from src.char.roles import RoleAmplify
 
 
-class Pengpeng(BaseChar):
+class Pengpeng(RoleAmplify):
     display_name = "芃芃"

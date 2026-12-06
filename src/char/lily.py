@@ -1,5 +1,5 @@
-from src.char.base_char import BaseChar
+from src.char.roles import RoleAmplify
 
 
-class Lily(BaseChar):
+class Lily(RoleAmplify):
     display_name = "莉莉"

@@ -1,5 +1,5 @@
-from src.char.base_char import BaseChar
+from src.char.roles import RoleBurst
 
 
-class MinamotoChiyo(BaseChar):
+class MinamotoChiyo(RoleBurst):
     display_name = "源千代"

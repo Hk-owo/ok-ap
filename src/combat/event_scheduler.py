@@ -200,7 +200,9 @@ class EventDrivenScheduler(BaseScheduler):
         return current
 
     def choose_switch_target(self, current: BaseChar) -> BaseChar | None:
-        """沿原有轮换顺序，跳过技能仍在冷却的队员。"""
+        """沿原有职业轮换顺序，跳过技能仍在冷却的队员。"""
+        from src.char.roles import RoleAmplify
+
         candidates = []
         for char in self.combat.chars:
             priority = char.get_switch_priority(current_char=current)
@@ -208,6 +210,15 @@ class EventDrivenScheduler(BaseScheduler):
                 continue
             if char.defer_opening and not self.combat.allies_acted_since(char, char.last_perform_end):
                 defer_tier = 2
+            elif (
+                isinstance(char, RoleAmplify)
+                and not self.combat.allies_acted_since(
+                    char,
+                    char.last_perform_end,
+                    predicate=lambda ally: not ally.defer_opening and not isinstance(ally, RoleAmplify),
+                )
+            ):
+                defer_tier = 1
             else:
                 defer_tier = 0
             rank = (-priority, defer_tier, self.combat.on_switch_cooldown(char), char.last_switch_in_time, char.index)

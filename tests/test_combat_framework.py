@@ -838,6 +838,7 @@ class TestMetadataDictionary(unittest.TestCase):
         self.assertEqual(observe.call_count, 2)
         factory.assert_not_called()
         self.assertIs(type(scheduler), EventDrivenScheduler)
+        self.assertIn("xiaoyu.on_boss_break", {rule.name for rule in scheduler.reload_axis_rules()})
 
     def test_fallback_to_default_plan_rejects_all_default_effective_team(self):
         class CustomA(BaseChar):
