@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Sequence
-from contextlib import ExitStack
+from collections.abc import Callable, Generator, Iterator, Sequence
+from contextlib import ExitStack, contextmanager
 from math import inf
 from threading import Lock, RLock
 from typing import TYPE_CHECKING, Any, NoReturn, overload
@@ -11,14 +11,24 @@ from ok import BaseScene, TaskDisabledException, WaitFailedException
 from src.char import BASE_CHAR_NAME
 from src.char.base_char import BaseChar
 from src.combat.base_scheduler import BaseScheduler
-from src.combat.combat_events import InterruptKind, PreemptBlockedError, PreemptRequest
+from src.combat.combat_events import (
+    CombatEvent,
+    InterruptKind,
+    PreemptBlockedError,
+    PreemptRequest,
+    resolve_interrupt_mask,
+)
+from src.combat.combat_policy import CombatPolicy
 from src.combat.combat_state import CombatOutcome, CombatResult, CombatState, SlotState
+from src.combat.flash_defense import CombatFlashDefense, FlashDefenseSettings
 from src.combat.meta import META
 from src.combat.registry import load_plan, selected_plan, validate_meta
 from src.combat.team_manager import TeamManager, TeamSlot
 from src.combat.team_manager import team_manager as default_team_manager
 from src.image.combat_hud import battle_visible, read_boss_state, skill_e_cooldown_crop, skill_ready
+from src.image.kibo_hunt import has_kibo_target_lock
 from src.image.team_portraits import SLOT_COUNT, valid_frame
+from src.interaction.game_interaction import GameInteraction
 
 if TYPE_CHECKING:
     import numpy as np
@@ -71,6 +81,8 @@ class Combat:
         keep_battle_visible: Callable[[], bool] | None = None,
         interrupt_action: Callable[[], bool] | None = None,
         on_enter: Callable[[], None] | None = None,
+        flash_settings: Callable[[], FlashDefenseSettings] = FlashDefenseSettings,
+        auto_lock_by_default: bool = False,
     ) -> None:
         self.task = task
         self.team_manager = team_manager if team_manager is not None else default_team_manager
@@ -81,9 +93,15 @@ class Combat:
         self.frame_action: Callable[[], bool] | None = None
         self._interrupt_action = interrupt_action
         self._on_enter = on_enter
+        self._flash_settings = flash_settings
+        self._auto_lock_by_default = auto_lock_by_default
+        self._defer_optional_hud = False
+        self._last_break_press = -inf
         self.flash_monitor: FlashDefenseMonitor | None = None
         self._dispatch_lock = Lock()
-        self.input_lock = RLock()
+        self._input_lock = RLock()
+        self._interrupt_lock = RLock()
+        self._interrupt_masks: dict[object, InterruptKind] = {}
         self._state_lock = RLock()
         self.state = CombatState()
         self.state.clock.bind(self.task.active_time)
@@ -110,6 +128,49 @@ class Combat:
         self.switch_poll_interval = 0.1
         self.switch_cd = 1.0
         self.wait_combat_interval = 0.02
+
+    @property
+    def input_lock(self):
+        interaction = getattr(getattr(self.task, "executor", None), "interaction", None)
+        return interaction.input_lock if isinstance(interaction, GameInteraction) else self._input_lock
+
+    @property
+    def blocked_interrupts(self) -> InterruptKind:
+        with self._interrupt_lock:
+            mask = InterruptKind.NONE
+            for entry in self._interrupt_masks.values():
+                mask |= entry
+            return mask
+
+    def is_interrupt_blocked(self, kind: InterruptKind) -> bool:
+        return bool(self.blocked_interrupts & kind)
+
+    @contextmanager
+    def uninterruptible(
+        self,
+        block: InterruptKind | None = None,
+        *,
+        preempt: bool | None = None,
+        frame_action: bool | None = None,
+        switch: bool | None = None,
+    ) -> Generator[None, None, None]:
+        """临时屏蔽选定的抢占、帧动作或切人。"""
+        mask = resolve_interrupt_mask(block, preempt=preempt, frame_action=frame_action, switch=switch)
+        key = object()
+        with self.input_lock, self._interrupt_lock:
+            self._interrupt_masks[key] = mask
+        try:
+            yield
+        finally:
+            with self.input_lock, self._interrupt_lock:
+                del self._interrupt_masks[key]
+
+    def emit(self, name: str, *, source: BaseChar | None = None, **payload: Any) -> CombatEvent:
+        """登记全局事件或指定队员的事件。"""
+        if source is not None:
+            self.slot_state(source)
+        event = CombatEvent(name, source.index if source is not None else None, self.state.clock.now, payload)
+        return self.state.events.emit(event)
 
     @property
     def scheduler(self) -> BaseScheduler | None:
@@ -214,7 +275,7 @@ class Combat:
                 self._exit_check_since = None
             return now - self._last_battle_hud < self.HUD_HIDE_TIMEOUT
         # 残血或扣血白条会让红色填充变短，顶部首领血条外框仍可维持已开始的战斗。
-        if read_boss_state(frame).present:
+        if self.state.policy.collect_boss and read_boss_state(frame).present:
             self._record_battle_hud()
             return True
         # 队伍可能先于首领血条恢复，演出时间不能算进正常画面的脱战确认时间。
@@ -266,7 +327,7 @@ class Combat:
             return False
         slot = self.slot_state(char)
         last = slot.last_switch_time
-        if slot._switch_cd_stamp is not None and last == slot._switch_cd_stamp:
+        if self.state.policy.track_timers and slot._switch_cd_stamp is not None and last == slot._switch_cd_stamp:
             return self.state.timers.is_active(("switch_cd", char.index))
         return last >= 0 and self.time_elapsed_accounting_for_freeze(last) <= self.switch_cd
 
@@ -277,6 +338,8 @@ class Combat:
 
     def remember_skill_cooldown(self, char: BaseChar, *, frame: np.ndarray | None = None) -> None:
         """记录当前角色的 E 倒计时和 R 就绪状态，供后台排轴使用。"""
+        if not self.state.policy.collect_skill_cooldowns or not self.state.policy.track_timers:
+            return
         if frame is None:
             frame = self.task.frame
         if (not self.state.hud_visible or not valid_frame(frame)
@@ -305,8 +368,12 @@ class Combat:
 
     def skill_cooldown_blocks_turn(self, char: BaseChar, *, allow_burst: bool = True) -> bool:
         """E 明确仍在冷却且切出前 R 未就绪时，暂缓安排技能回合。"""
-        return (self.state.timers.is_active(("skill_cd", char.index, "e"))
-                and not (allow_burst and self.slot_state(char).burst_ready))
+        return (
+            self.state.policy.track_timers
+            and self.state.policy.collect_skill_cooldowns
+            and self.state.timers.is_active(("skill_cd", char.index, "e"))
+            and not (allow_burst and self.slot_state(char).burst_ready)
+        )
 
     def record_perform(self, char: BaseChar) -> None:
         self.slot_state(char).last_perform = self.task.active_time()
@@ -341,7 +408,7 @@ class Combat:
         self.state.end_reason = ""
         self.state.started_at = now
         self.state.set_current(index, now)
-        self.state.read_hud(frame)
+        self._read_optional_hud(frame)
         if chars != previous:
             names = [self.task.tr(self.team_manager.factory.display_msgid(char.char_name)) for char in chars]
             self.task.info_set("Chars", ", ".join(names))
@@ -383,6 +450,13 @@ class Combat:
             raise CombatTeamError(f"{name} uses {char.name}, expected {char_cls.__name__}")
         return char
 
+    def _read_optional_hud(self, frame: np.ndarray) -> None:
+        if self._defer_optional_hud:
+            self.state.hud_visible = True
+            return
+        sample_time = None if self.state.policy.track_timers else self.task.active_time()
+        self.state.read_hud(frame, sample_time=sample_time)
+
     def update_state(self, frame: np.ndarray | None = None) -> BaseChar | None:
         """从同一帧更新槽位、元素印记、首领状态，并推进逻辑时钟与定时器。"""
         if frame is None:
@@ -390,9 +464,12 @@ class Combat:
         in_team, index, count = self.team_manager.team_state(frame)
         hud_visible = in_team and count == len(self.chars) and 0 <= index < count
         self.state.hud_visible = hud_visible
-        self.state.clock.advance(frozen=not hud_visible or self._switching_chars > 0)
+        track_timers = self.state.policy.track_timers and not self._defer_optional_hud
+        if track_timers:
+            self.state.clock.advance(frozen=not hud_visible or self._switching_chars > 0)
         if not hud_visible:
-            self.state.timers.tick()
+            if track_timers:
+                self.state.timers.tick()
             self.state.hide_hud()
             return None
         previous_index = self.state.current_index
@@ -404,11 +481,12 @@ class Combat:
             self.state.timers.clear_prefix(("action", previous_index))
             self.state.events.drop_source(previous_index)
             self.state.pending_preempt = None
-            if self.switch_cd > 0:
+            if track_timers and self.switch_cd > 0:
                 self.state.slots[previous_index]._switch_cd_stamp = now
                 self.state.timers.set(("switch_cd", previous_index), self.switch_cd)
-        self.state.timers.tick()
-        self.state.read_hud(frame)
+        if track_timers:
+            self.state.timers.tick()
+        self._read_optional_hud(frame)
         return self.chars[index]
 
     def request_preempt(
@@ -422,6 +500,8 @@ class Combat:
     ) -> bool:
         """登记一次待执行切轴请求；仅在更高或同级优先级时覆盖现有挂起请求。"""
         with self._state_lock:
+            if not self.state.policy.allow_preempt:
+                return False
             current = self.state.pending_preempt
             if current is not None and priority < current.priority:
                 return False
@@ -437,11 +517,12 @@ class Combat:
     def should_yield_perform(self, char: BaseChar | None = None) -> bool:
         """是否存在挂起抢占且当前角色未屏蔽 PREEMPT。"""
         with self._state_lock:
-            active_char = self.get_current_char() if char is None else char
             return (
                 self.state.active
+                and (char is None or char is self.get_current_char())
+                and self.state.policy.allow_preempt
                 and self.state.pending_preempt is not None
-                and (active_char is None or not active_char.is_interrupt_blocked(InterruptKind.PREEMPT))
+                and not self.is_interrupt_blocked(InterruptKind.PREEMPT)
             )
 
     def consume_preempt(self) -> PreemptRequest | None:
@@ -458,14 +539,28 @@ class Combat:
         monitor.send_signal(signal)
         return True
 
+    def try_break_shield(self) -> bool:
+        if not self.state.hud_visible:
+            return False
+        boss = self.state.boss if self.state.policy.collect_boss else read_boss_state(self.task.frame)
+        if not boss.can_break_shield:
+            return False
+        now = self.task.active_time()
+        if now - self._last_break_press >= 0.35:
+            with self.input_lock:
+                self._last_break_press = now
+                self.task.send_key("f")
+        return True
+
     def handle_frame_action(self) -> bool:
         """调度器可以消费当前帧，在技能、普攻或切人之前插入优先动作。"""
-        current = self.get_current_char()
-        if current is not None and current.is_interrupt_blocked(InterruptKind.FRAME_ACTION):
+        if self.is_interrupt_blocked(InterruptKind.FRAME_ACTION):
             return False
         if not self.state.active:
             return False
         if self._interrupt_action is not None and self._interrupt_action():
+            return True
+        if self._scheduler is not None and self.state.policy.auto_break_shield and self._scheduler.try_break_shield():
             return True
         return self.frame_action is not None and self.frame_action()
 
@@ -564,7 +659,7 @@ class Combat:
         """切到指定队员，等待 HUD 确认后再返回。调度器决定目标与后续动作。"""
         self.slot_state(target)
         current = self.get_current_char()
-        if current is not None and current is not target and current.is_interrupt_blocked(InterruptKind.SWITCH):
+        if current is not None and current is not target and self.is_interrupt_blocked(InterruptKind.SWITCH):
             raise PreemptBlockedError(f"Cannot switch out while {current.name} blocks SWITCH")
         last_send = -1.0
         recorded = None
@@ -604,7 +699,7 @@ class Combat:
                     last_send = self.task.active_time()
         finally:
             self._switching_chars -= 1
-            if self._switching_chars == 0 and self.state.hud_visible:
+            if self._switching_chars == 0 and self.state.hud_visible and self.state.policy.track_timers:
                 self.state.clock.advance(frozen=False)
         self.raise_not_in_combat(f"failed switch chars {current} -> {target}", error_type=SwitchTimeoutException)
 
@@ -641,6 +736,7 @@ class Combat:
             return self._dispatch_combat(wait_combat_time, raise_if_not_found)
         finally:
             self._scheduler = None
+            self.state.set_policy(CombatPolicy())
             self._plan_modules.close()
             self._dispatch_lock.release()
 
@@ -652,16 +748,18 @@ class Combat:
         try:
             try:
                 with self.task.use_sleep_check(self.sleep_check, self.sleep_check_interval):
-                    entered = (self.wait_combat(wait_combat_time, False) if wait_combat_time > 0 else self.in_combat())
+                    self._defer_optional_hud = True
+                    try:
+                        entered = (self.wait_combat(wait_combat_time, False) if wait_combat_time > 0 else self.in_combat())
+                    finally:
+                        self._defer_optional_hud = False
                     if not entered:
                         if raise_if_not_found:
                             raise WaitFailedException(reason)
                         return False
                     started_at = self.state.started_at
-                    if self._on_enter is not None:
-                        self._on_enter()
                     self._scheduler = self._create_scheduler()
-                    self._scheduler.run()
+                    self._run_scheduler(self._scheduler)
                     outcome = CombatOutcome.SCHEDULER_RETURNED if self.state.active else CombatOutcome.ENDED
                     reason = self.state.end_reason or "scheduler returned"
             except CharDeadException:
@@ -693,6 +791,29 @@ class Combat:
         finally:
             duration = max(0.0, self.task.active_time() - started_at) if entered else 0.0
             self.last_result = CombatResult(entered, outcome, reason, duration)
+
+    def _run_scheduler(self, scheduler: BaseScheduler) -> None:
+        policy = scheduler.policy
+        self.state.set_policy(policy)
+        self._last_break_press = -inf
+        if self.state.hud_visible:
+            self._read_optional_hud(self.task.frame)
+        if self._on_enter is not None:
+            self._on_enter()
+        auto_lock = self._auto_lock_by_default if policy.auto_lock is None else policy.auto_lock
+        if auto_lock and not has_kibo_target_lock(self.task.frame):
+            self.acquire_target()
+        if policy.auto_dodge is False and policy.auto_parry is False:
+            scheduler.run()
+            return
+        settings = self._flash_settings()
+        dodge = settings.enabled if policy.auto_dodge is None else policy.auto_dodge
+        parry = settings.enabled if policy.auto_parry is None else policy.auto_parry
+        if dodge or parry:
+            with CombatFlashDefense(self, settings).running(dodge=dodge, parry=parry):
+                scheduler.run()
+        else:
+            scheduler.run()
 
     def combat_end(self) -> None:
         reason = self.state.end_reason or "combat ended"

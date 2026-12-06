@@ -49,12 +49,12 @@ class EventTestTask(BaseGameTask):
             self.scene.reset()
         return self.frame
 
-    def sleep(self, seconds: float) -> None:
-        self.now += seconds
+    def sleep(self, timeout: float) -> None:
+        self.now += timeout
         for check in self._sleep_checks:
             check()
 
-    def send_key(self, key: str, down_time: float = 0.02) -> None:
+    def send_key(self, key: str, down_time: float = 0.02, interval: float = -1, after_sleep: float = 0) -> None:
         self.sent_keys.append(key)
         if key in ("1", "2", "3"):
             self.hud = (True, int(key) - 1, self.hud[2])
@@ -79,42 +79,40 @@ class TestCombatEventInterfaces(unittest.TestCase):
     def test_uninterruptible_defaults_to_all_and_supports_selective_unblocking(self):
         combat = make_combat()
         self.assertTrue(combat.in_combat())
-        char = combat.chars[0]
-        self.assertEqual(char.blocked_interrupts, InterruptKind.NONE)
+        self.assertEqual(combat.blocked_interrupts, InterruptKind.NONE)
 
-        with char.uninterruptible():
-            self.assertEqual(char.blocked_interrupts, InterruptKind.ALL)
-            self.assertTrue(char.is_interrupt_blocked(InterruptKind.PREEMPT))
-            self.assertTrue(char.is_interrupt_blocked(InterruptKind.FRAME_ACTION))
-            self.assertTrue(char.is_interrupt_blocked(InterruptKind.SWITCH))
+        with combat.uninterruptible():
+            self.assertEqual(combat.blocked_interrupts, InterruptKind.ALL)
+            self.assertTrue(combat.is_interrupt_blocked(InterruptKind.PREEMPT))
+            self.assertTrue(combat.is_interrupt_blocked(InterruptKind.FRAME_ACTION))
+            self.assertTrue(combat.is_interrupt_blocked(InterruptKind.SWITCH))
 
-            with char.uninterruptible(InterruptKind.PREEMPT):
-                self.assertEqual(char.blocked_interrupts, InterruptKind.ALL)
+            with combat.uninterruptible(InterruptKind.PREEMPT):
+                self.assertEqual(combat.blocked_interrupts, InterruptKind.ALL)
 
-        self.assertEqual(char.blocked_interrupts, InterruptKind.NONE)
+        self.assertEqual(combat.blocked_interrupts, InterruptKind.NONE)
 
-        with char.uninterruptible(frame_action=False):
-            self.assertTrue(char.is_interrupt_blocked(InterruptKind.PREEMPT))
-            self.assertFalse(char.is_interrupt_blocked(InterruptKind.FRAME_ACTION))
-            self.assertTrue(char.is_interrupt_blocked(InterruptKind.SWITCH))
+        with combat.uninterruptible(frame_action=False):
+            self.assertTrue(combat.is_interrupt_blocked(InterruptKind.PREEMPT))
+            self.assertFalse(combat.is_interrupt_blocked(InterruptKind.FRAME_ACTION))
+            self.assertTrue(combat.is_interrupt_blocked(InterruptKind.SWITCH))
 
-        with char.uninterruptible(InterruptKind.PREEMPT):
-            self.assertTrue(char.is_interrupt_blocked(InterruptKind.PREEMPT))
-            self.assertFalse(char.is_interrupt_blocked(InterruptKind.FRAME_ACTION))
-            self.assertFalse(char.is_interrupt_blocked(InterruptKind.SWITCH))
+        with combat.uninterruptible(InterruptKind.PREEMPT):
+            self.assertTrue(combat.is_interrupt_blocked(InterruptKind.PREEMPT))
+            self.assertFalse(combat.is_interrupt_blocked(InterruptKind.FRAME_ACTION))
+            self.assertFalse(combat.is_interrupt_blocked(InterruptKind.SWITCH))
 
         try:
-            with char.uninterruptible():
+            with combat.uninterruptible():
                 raise ValueError("boom")
         except ValueError:
             pass
-        self.assertEqual(char.blocked_interrupts, InterruptKind.NONE)
+        self.assertEqual(combat.blocked_interrupts, InterruptKind.NONE)
 
 
     def test_frame_action_blocked_by_default_and_allowed_when_selective(self):
         combat = make_combat()
         self.assertTrue(combat.in_combat())
-        char = combat.chars[0]
         scheduler = DefaultScheduler(combat)
         combat.frame_action = scheduler.try_break_shield
 
@@ -123,11 +121,11 @@ class TestCombatEventInterfaces(unittest.TestCase):
             patch("src.combat.combat_state.read_boss_state", return_value=BossState(can_break_shield=True)),
         ):
             combat.update_state()
-            with char.uninterruptible():
+            with combat.uninterruptible():
                 self.assertFalse(combat.handle_frame_action())
                 self.assertEqual(combat.task.sent_keys, [])
 
-            with char.uninterruptible(frame_action=False):
+            with combat.uninterruptible(frame_action=False):
                 self.assertTrue(combat.handle_frame_action())
                 self.assertEqual(combat.task.sent_keys, ["f"])
 
@@ -135,13 +133,12 @@ class TestCombatEventInterfaces(unittest.TestCase):
     def test_switch_to_guard_blocks_switch_unless_selective_switch_false(self):
         combat = make_combat()
         self.assertTrue(combat.in_combat())
-        char = combat.chars[0]
         target = combat.chars[2]
 
-        with char.uninterruptible(), self.assertRaises(PreemptBlockedError):
+        with combat.uninterruptible(), self.assertRaises(PreemptBlockedError):
             combat.switch_to(target)
 
-        with char.uninterruptible(switch=False):
+        with combat.uninterruptible(switch=False):
             switched = combat.switch_to(target)
             self.assertIs(switched, target)
 
@@ -157,10 +154,10 @@ class TestCombatEventInterfaces(unittest.TestCase):
                 self.assertTrue(combat.in_combat())
                 char = combat.chars[0]
                 setup(combat)
-                with self.assertRaises(exc_cls), char.uninterruptible():
+                with self.assertRaises(exc_cls), combat.uninterruptible():
                     for _ in char.action_frames(1.0):
                         pass
-                self.assertEqual(char.blocked_interrupts, InterruptKind.NONE)
+                self.assertEqual(combat.blocked_interrupts, InterruptKind.NONE)
 
 
     def test_slot_change_drops_stale_events_and_preempt_requests(self):
@@ -172,9 +169,9 @@ class TestCombatEventInterfaces(unittest.TestCase):
         self.assertTrue(combat.request_preempt(combat.chars[2], priority=5))
         self.assertFalse(combat.request_preempt(combat.chars[1], priority=1))
         self.assertTrue(combat.should_yield_perform())
-        with current.uninterruptible():
+        with combat.uninterruptible():
             self.assertFalse(combat.should_yield_perform())
-        current.emit("combat.flash_red")
+        combat.emit("combat.flash_red", source=current)
         combat.state.events.emit(CombatEvent(name="boss.broken", source_index=None, timestamp=1.0))
         combat.task.hud = (True, 1, 3)
         combat.update_state()

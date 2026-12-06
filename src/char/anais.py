@@ -1,5 +1,5 @@
-from src.char.roles import RoleEndow
+from src.char.base_char import BaseChar
 
 
-class Anais(RoleEndow):
+class Anais(BaseChar):
     display_name = "艾妮丝"

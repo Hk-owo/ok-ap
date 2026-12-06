@@ -1,5 +1,5 @@
-from src.char.roles import RoleBreak
+from src.char.base_char import BaseChar
 
 
-class Abby(RoleBreak):
+class Abby(BaseChar):
     display_name = "阿比"

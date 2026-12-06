@@ -77,10 +77,18 @@ class EventQueue:
     def __init__(self) -> None:
         self._queue: deque[CombatEvent] = deque()
         self._lock = RLock()
+        self._enabled = True
+
+    def set_enabled(self, enabled: bool) -> None:
+        with self._lock:
+            self._enabled = enabled
+            if not enabled:
+                self._queue.clear()
 
     def emit(self, event: CombatEvent) -> CombatEvent:
         with self._lock:
-            self._queue.append(event)
+            if self._enabled:
+                self._queue.append(event)
             return event
 
     def drain(self) -> list[CombatEvent]:

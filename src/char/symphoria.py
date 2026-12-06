@@ -1,5 +1,5 @@
-from src.char.roles import RoleAssault
+from src.char.base_char import BaseChar
 
 
-class Symphoria(RoleAssault):
+class Symphoria(BaseChar):
     display_name = "西芙莉雅"

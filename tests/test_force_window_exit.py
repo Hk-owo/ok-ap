@@ -4,6 +4,7 @@ import unittest
 from types import SimpleNamespace
 
 from src.combat.combat import Combat
+from src.combat.combat_state import CombatState
 
 
 class ForceWindowExitTest(unittest.TestCase):
@@ -18,7 +19,7 @@ class ForceWindowExitTest(unittest.TestCase):
         )
         combat = Combat.__new__(Combat)
         combat.task = task
-        combat.state = SimpleNamespace(active=True, skip_combat_check=False)
+        combat.state = CombatState(active=True)
         combat.chars = [object()] * 3
         combat._detector = None
         combat._battle_evidence = lambda: False

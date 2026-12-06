@@ -3,6 +3,8 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING
 
+from src.combat.combat_policy import CombatPolicy
+
 if TYPE_CHECKING:
     from src.combat.combat import Combat
 
@@ -10,10 +12,14 @@ if TYPE_CHECKING:
 class BaseScheduler(ABC):
     """一场战斗的调度器，队伍就绪后由 Combat 创建并调用。"""
 
+    policy = CombatPolicy()
     _dispatched: bool = False
 
     def __init__(self, combat: Combat) -> None:
         self.combat = combat
+
+    def try_break_shield(self) -> bool:
+        return self.combat.try_break_shield()
 
     @abstractmethod
     def run(self) -> None:

@@ -1,5 +1,5 @@
-from src.char.roles import RoleAssault
+from src.char.base_char import BaseChar
 
 
-class Terara(RoleAssault):
+class Terara(BaseChar):
     display_name = "忒拉拉"

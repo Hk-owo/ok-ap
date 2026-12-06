@@ -695,7 +695,7 @@ class TestCombatRotations(unittest.TestCase):
               patch("src.char.tushan_xiaoyu.read_xiaoyu_fan", side_effect=after_burst)):
             DefaultScheduler(combat).step()
         self.assertLess(attacks[0], 1)
-        self.assertGreater(attacks[-1], 6.8)
+        self.assertGreater(attacks[-1], 7)
         self.assertEqual(task.sent_keys, ["2"])
 
     def test_xiaoyu_can_trigger_bond_with_newly_charged_burst_and_finish_under_occlusion(self):

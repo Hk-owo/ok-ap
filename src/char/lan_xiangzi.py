@@ -1,5 +1,5 @@
-from src.char.roles import RoleAmplify
+from src.char.base_char import BaseChar
 
 
-class LanXiangzi(RoleAmplify):
+class LanXiangzi(BaseChar):
     display_name = "兰香子"

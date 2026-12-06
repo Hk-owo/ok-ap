@@ -1,5 +1,5 @@
-from src.char.roles import RoleEndow
+from src.char.base_char import BaseChar
 
 
-class Katalua(RoleEndow):
+class Katalua(BaseChar):
     display_name = "卡塔露"

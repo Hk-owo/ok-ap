@@ -4,6 +4,7 @@ from math import inf
 from typing import ClassVar
 
 from src.combat.combat_events import CombatEvent, EventQueue, PreemptRequest
+from src.combat.combat_policy import CombatPolicy
 from src.combat.combat_timers import CombatClock, CombatTimers
 from src.image.buff_bar import BuffBarReading, read_buff_bar
 from src.image.combat_hud import BossState, read_boss_state
@@ -59,6 +60,7 @@ class CombatState:
     boss: BossState = field(default_factory=BossState)
     buff_icons: BuffBarReading | None = None
     hud_visible: bool = False
+    policy: CombatPolicy = field(default_factory=CombatPolicy)
     clock: CombatClock = field(default_factory=CombatClock)
     timers: CombatTimers = field(init=False, repr=False, compare=False)
     events: EventQueue = field(default_factory=EventQueue, repr=False, compare=False)
@@ -70,24 +72,45 @@ class CombatState:
     def __post_init__(self) -> None:
         self.timers = CombatTimers(self.clock)
 
-    def read_hud(self, frame) -> None:
+    def set_policy(self, policy: CombatPolicy) -> None:
+        self.policy = policy
+        self.events.set_enabled(policy.collect_events)
+        if not policy.allow_preempt:
+            self.pending_preempt = None
+        if not policy.track_timers:
+            self.clock.reset()
+            self.timers.clear()
+        if not policy.collect_element_marks:
+            self.element_marks = dict.fromkeys(ELEMENTS, 0)
+            self._previous_marks = None
+        if not policy.collect_boss:
+            self.boss = BossState()
+            self._was_boss_broken = False
+        if not policy.collect_buff_icons:
+            self.buff_icons = None
+            self._last_buff_sample = -inf
+
+    def read_hud(self, frame, *, sample_time: float | None = None) -> None:
         self.hud_visible = True
-        marks = read_element_marks(frame)
-        # 印记生成、消耗时的光效可短暂遮住相邻球。入战直接取值，之后逐元素确认变化。
-        if self._previous_marks is None:
-            self.element_marks = marks.copy()
-        else:
-            for element, count in marks.items():
-                if count == self._previous_marks[element]:
-                    self.element_marks[element] = count
-        self._previous_marks = marks
-        boss = self.boss = read_boss_state(frame)
-        if boss.broken and not self._was_boss_broken:
-            self.events.emit(CombatEvent("boss.broken", source_index=None, timestamp=self.clock.now))
-        if boss.present or boss.broken:
-            self._was_boss_broken = boss.broken
-        if self.clock.now - self._last_buff_sample >= self.BUFF_SAMPLE_INTERVAL:
-            self._last_buff_sample = self.clock.now
+        if self.policy.collect_element_marks:
+            marks = read_element_marks(frame)
+            # 印记生成、消耗时的光效可短暂遮住相邻球。入战直接取值，之后逐元素确认变化。
+            if self._previous_marks is None:
+                self.element_marks = marks.copy()
+            else:
+                for element, count in marks.items():
+                    if count == self._previous_marks[element]:
+                        self.element_marks[element] = count
+            self._previous_marks = marks
+        if self.policy.collect_boss:
+            boss = self.boss = read_boss_state(frame)
+            if boss.broken and not self._was_boss_broken:
+                self.events.emit(CombatEvent("boss.broken", source_index=None, timestamp=self.clock.now))
+            if boss.present or boss.broken:
+                self._was_boss_broken = boss.broken
+        now = self.clock.now if sample_time is None else sample_time
+        if self.policy.collect_buff_icons and now - self._last_buff_sample >= self.BUFF_SAMPLE_INTERVAL:
+            self._last_buff_sample = now
             self.buff_icons = read_buff_bar(frame, len(self.slots))
 
     def hide_hud(self) -> None:

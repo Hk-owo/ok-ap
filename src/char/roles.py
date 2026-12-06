@@ -1,34 +1,55 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from enum import Enum
 
-from src.char.base_char import BaseChar, PerformResult, SwitchPriority
+from src.char.base_char import BaseChar, SwitchPriority
 
-if TYPE_CHECKING:
-    pass
+
+class PerformResult(Enum):
+    COMPLETE = "complete"
+    RETRY = "retry"
 
 
 class _RoleChar(BaseChar):
     """通用职业派生基类。以下划线命名，避免被 CharFactory 注册为可选角色。"""
 
     BUFF_DURATION: float
+    _role_result: PerformResult | None = None
+
+    def perform(self) -> None:
+        self.combat.record_perform(self)
+        self._role_result = None
+        self.do_perform()
+        if self._role_result is not PerformResult.RETRY and self._can_continue():
+            self.combat.slot_state(self).last_perform_end = self.task.active_time()
+        self.logger.debug(f"perform finished char={self.name} index={self.index}")
+
+    def do_perform(self) -> None:
+        self._role_result = self._perform_role()
+
+    def _perform_role(self) -> PerformResult | None:
+        super().do_perform()
+        return None
+
+    def _can_continue(self) -> bool:
+        return self.state.active and self.is_current_char and not self.combat.should_yield_perform(self)
 
     def should_defer_skill_turn(self) -> bool:
         return self.combat.skill_cooldown_blocks_turn(self)
 
     def _cast_skills(self, *keys: str, buff: str | None = None) -> None:
         for key in keys:
-            if not self.state.active or not self.is_current_char:
+            if not self._can_continue():
                 return
-            with self.uninterruptible():
-                if self.cast_skill(key) and buff is not None:
-                    self.timers.set(("team", buff), self.BUFF_DURATION)
+            with self.combat.uninterruptible():
+                if self.cast_skill(key) and buff is not None and self.state.policy.track_timers:
+                    self.state.timers.set(("team", buff), self.BUFF_DURATION)
 
     def _combo_attacks(self, count: int, heavy_time: float = 0.0, *, settle: float = 0.25) -> bool:
         if count > 0 and not self.normal_attack(count):
             return False
         if heavy_time > 0:
-            with self.uninterruptible():
+            with self.combat.uninterruptible():
                 return self.hold_attack(heavy_time, settle=settle)
         return True
 
@@ -51,13 +72,13 @@ class RoleEndow(_RoleChar):
     HEAVY_DOWN_TIME = 0.6
     BUFF_DURATION = 12.0
 
-    def do_perform(self) -> PerformResult | None:
+    def _perform_role(self) -> PerformResult | None:
         self._cast_skills("r", "e", "q", buff="endow_buff")
         if not self._combo_attacks(self.ATTACK_COUNT, self.HEAVY_DOWN_TIME):
             return PerformResult.RETRY
-        if not self.state.active or not self.is_current_char:
+        if not self._can_continue():
             return PerformResult.RETRY
-        self.emit("role.endow_ready")
+        self.combat.emit("role.endow_ready", source=self)
         return PerformResult.COMPLETE
 
 
@@ -78,14 +99,14 @@ class RoleAmplify(_RoleChar):
         )
         return SwitchPriority.NORMAL if other_openers_acted else SwitchPriority.NORMAL - 10
 
-    def do_perform(self) -> PerformResult | None:
+    def _perform_role(self) -> PerformResult | None:
         self._cast_skills("e", "q", buff="amplify_buff")
         if not self._combo_attacks(self.ATTACK_COUNT, self.HEAVY_DOWN_TIME):
             return PerformResult.RETRY
         self._cast_skills("r", buff="amplify_buff")
-        if not self.state.active or not self.is_current_char:
+        if not self._can_continue():
             return PerformResult.RETRY
-        self.emit("role.amplify_ready")
+        self.combat.emit("role.amplify_ready", source=self)
         return PerformResult.COMPLETE
 
 
@@ -106,14 +127,14 @@ class RoleBreak(_RoleChar):
             return SwitchPriority.HIGH + 10
         return SwitchPriority.NORMAL
 
-    def do_perform(self) -> PerformResult:
+    def _perform_role(self) -> PerformResult:
         self._cast_skills("e", "q")
         if not self._combo_attacks(self.ATTACK_COUNT, self.HEAVY_DOWN_TIME):
             return PerformResult.RETRY
         self._cast_skills("r")
-        if not self.state.active or not self.is_current_char:
+        if not self._can_continue():
             return PerformResult.RETRY
-        self.emit("role.break_done")
+        self.combat.emit("role.break_done", source=self)
         return PerformResult.COMPLETE
 
 
@@ -136,15 +157,15 @@ class RoleBurst(_RoleChar):
             return SwitchPriority.HIGH
         return SwitchPriority.LOW
 
-    def do_perform(self) -> None:
+    def _perform_role(self) -> None:
         self._cast_skills("q", "r", "e")
         if not self._combo_attacks(self.PRE_HEAVY_ATTACKS, self.HEAVY_DOWN_TIME):
             return
-        if not self.state.active or not self.is_current_char:
+        if not self._can_continue():
             return
         if not self.normal_attack(self.POST_HEAVY_ATTACKS) or not self.state.active or not self.is_current_char:
             return
-        self.emit("role.dps_done")
+        self.combat.emit("role.dps_done", source=self)
 
 
 class RoleAssault(_RoleChar):
@@ -163,36 +184,40 @@ class RoleAssault(_RoleChar):
             return SwitchPriority.HIGH
         return SwitchPriority.LOW
 
-    def do_perform(self) -> None:
-        with self.uninterruptible():
+    def _perform_role(self) -> None:
+        with self.combat.uninterruptible():
             self.cast_rotation()
+        if not self.state.policy.track_timers:
+            return
         attack_key = ("action", self.index, "attack_cd")
         heavy_key = ("action", self.index, "heavy_cd")
         skill_keys = {key: ("action", self.index, f"skill_cd_{key}") for key in ("r", "e")}
-        self.timers.cancel(attack_key)
-        self.timers.set(heavy_key, 1.0)
+        self.state.timers.cancel(attack_key)
+        self.state.timers.set(heavy_key, 1.0)
         for key in skill_keys.values():
-            self.timers.set(key, self.SKILL_CHECK_INTERVAL)
+            self.state.timers.set(key, self.SKILL_CHECK_INTERVAL)
 
         for frame in self.action_frames(self.FIELD_DURATION):
+            if not self._can_continue():
+                return
             casted = False
             for key, timer_key in skill_keys.items():
-                if not self.timers.is_active(timer_key) and self.skill_ready(key, frame=frame):
-                    with self.uninterruptible():
+                if not self.state.timers.is_active(timer_key) and self.skill_ready(key, frame=frame):
+                    with self.combat.uninterruptible():
                         self.cast_skill(key)
-                    self.timers.set(timer_key, self.SKILL_CHECK_INTERVAL)
+                    self.state.timers.set(timer_key, self.SKILL_CHECK_INTERVAL)
                     casted = True
                     break
-            if casted or self.timers.is_active(attack_key):
+            if casted or self.state.timers.is_active(attack_key):
                 continue
-            if not self.timers.is_active(heavy_key):
-                with self.uninterruptible():
+            if not self.state.timers.is_active(heavy_key):
+                with self.combat.uninterruptible():
                     ok = self.hold_attack(self.HEAVY_DOWN_TIME)
                 if not ok:
                     return
-                self.timers.set(heavy_key, self.HEAVY_CYCLE_INTERVAL)
+                self.state.timers.set(heavy_key, self.HEAVY_CYCLE_INTERVAL)
             elif not self.normal_attack(interval=0):
                 return
-            self.timers.set(attack_key, self.ATTACK_STEP_INTERVAL)
+            self.state.timers.set(attack_key, self.ATTACK_STEP_INTERVAL)
         if self.state.active and self.is_current_char and self.state.pending_preempt is None:
-            self.emit("role.dps_done")
+            self.combat.emit("role.dps_done", source=self)

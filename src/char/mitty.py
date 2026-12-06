@@ -1,18 +1,10 @@
-from __future__ import annotations
-
-from typing import TYPE_CHECKING
-
 from src.char.base_char import BaseChar, SwitchPriority
-from src.char.roles import RoleAmplify
-
-if TYPE_CHECKING:
-    pass
 
 
-class Mitty(RoleAmplify):
+class Mitty(BaseChar):
     display_name = "米蒂"
     # 蓄力至 3 段才会产生雷印记，按实机攻速可微调此按住时长（单位：秒）
-    HOLD_ATTACK_TIME = 2.0
+    HOLD_ATTACK_TIME = 1.4
     HOLD_SETTLE_TIME = 0.25
 
     def get_switch_priority(self, current_char: BaseChar | None = None) -> int:
@@ -22,13 +14,7 @@ class Mitty(RoleAmplify):
 
     def do_perform(self) -> None:
         # 先 E/Q + 按住普攻蓄力 3 段叠加雷印记，再开 R 给全队超限会心，最后切人触发离场技
-        self._cast_skills("e", "q", buff="amplify_buff")
-        with self.uninterruptible(frame_action=False):
-            ok = self.hold_attack(self.HOLD_ATTACK_TIME, settle=self.HOLD_SETTLE_TIME)
-        if not ok:
-            return
-        self._cast_skills("r", buff="amplify_buff")
-        if not self.state.active or not self.is_current_char:
-            return
-        self.emit("mitty.marks_ready")
-        self.emit("role.amplify_ready")
+        self.cast_skill("e")
+        self.cast_skill("q")
+        self.hold_attack(self.HOLD_ATTACK_TIME, settle=self.HOLD_SETTLE_TIME)
+        self.cast_skill("r")

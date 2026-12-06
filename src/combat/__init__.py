@@ -16,6 +16,7 @@ from src.combat.combat_events import (
     PreemptBlockedError,
     PreemptRequest,
 )
+from src.combat.combat_policy import CombatPolicy
 from src.combat.combat_state import CombatOutcome, CombatResult, CombatState, SlotState
 from src.combat.combat_timers import CombatClock, CombatTimers, TimerEntry
 from src.combat.default_scheduler import DefaultScheduler
@@ -34,6 +35,7 @@ __all__ = [
     "CombatClock",
     "CombatEvent",
     "CombatOutcome",
+    "CombatPolicy",
     "CombatResult",
     "CombatScene",
     "CombatState",

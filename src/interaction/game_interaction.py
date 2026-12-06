@@ -7,6 +7,8 @@ windows.interaction 中引用。
 """
 import ctypes
 import time
+from functools import wraps
+from threading import RLock
 
 import win32api
 import win32con
@@ -31,10 +33,20 @@ class RECT(ctypes.Structure):
                 ("bottom", ctypes.c_long)]
 
 
+def _serialized_input(method):
+    @wraps(method)
+    def locked(self, *args, **kwargs):
+        with self.input_lock:
+            return method(self, *args, **kwargs)
+
+    return locked
+
+
 class GameInteraction(PostMessageInteraction):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.input_lock = RLock()
         self.cursor_position = None
         self._pressed_keys = {}  # 已成功按下的按键计数映射（规范化身份 -> 次数）
         self.keyboard = Controller()
@@ -85,6 +97,7 @@ class GameInteraction(PostMessageInteraction):
             win32api.SetCursorPos(self.cursor_position)
             self.move_Cursor = False
 
+    @_serialized_input
     def click(self, x=-1, y=-1, move_back=False, name=None, down_time=0.001, move=True, key="left"):
         if key == "middle":
             self._click_middle(x, y, down_time)
@@ -102,6 +115,7 @@ class GameInteraction(PostMessageInteraction):
         if x >= 0:
             self._restore_cursor()
 
+    @_serialized_input
     def mouse_down(self, x=-1, y=-1, name=None, key="right"):
         """按下鼠标按钮（保持按下状态）。"""
         self.try_activate()
@@ -112,6 +126,7 @@ class GameInteraction(PostMessageInteraction):
         self.post(btn_down, btn_mk, self.click_pos)
         self._mouse_button_down = True
 
+    @_serialized_input
     def mouse_up(self, key="right", name=None):
         """释放鼠标按钮。"""
         if not self._mouse_button_down:
@@ -183,6 +198,7 @@ class GameInteraction(PostMessageInteraction):
             return "esc"
         return k
 
+    @_serialized_input
     def send_key_down(self, key, activate=True):
         """发送按键按下。所有按键统一走 pynput，需要窗口处于前台。"""
         if activate:
@@ -208,6 +224,7 @@ class GameInteraction(PostMessageInteraction):
         self._pressed_keys[norm] = self._pressed_keys.get(norm, 0) + 1
         return True
 
+    @_serialized_input
     def send_key_up(self, key):
         # 配对保护：仅释放实际按下过的按键，避免向原前台应用发送未配对释放
         norm = self._normalize_key(key)
