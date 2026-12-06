@@ -41,17 +41,26 @@
 
 from __future__ import annotations
 
-from ok import TriggerTask
+import threading
+from time import monotonic
+
+import win32con
+import win32gui
+from ok import Handler, Logger, TriggerTask
+from pynput import keyboard
 
 from src.core.base_game_task import BaseGameTask
 from src.data.feature_list import FeatureList
 from src.icons import Icons
+from src.tasks.trigger.star_link_state import set_star_link_visible
 from src.image.glow_target_detector import (
     ALL_GLOW_COLORS,
     DEFAULT_GLOW_THRESHOLDS,
     GLOW_COLOR_LABELS,
     GlowTargetDetector,
 )
+
+logger = Logger.get_logger(__name__)
 
 # ── 检测区域（比例坐标，取自 1920x1080 实测） ──────────────────
 ROI_X, ROI_Y, ROI_TO_X, ROI_TO_Y = 0.4724, 0.4426, 0.5365, 0.5611
@@ -62,6 +71,117 @@ COLOR_SWITCHES = {
     "检测黄色": "yellow",
     "检测红色": "red",
 }
+
+E_TOGGLE_KEY = "按 E 开关星结"
+E_TOGGLE_DEBOUNCE = 0.2  # 秒，防止一次物理按键触发多次 toggle
+SCENE_POLL_INTERVAL = 0.1  # 秒，常驻 Handler 维护识别状态的轮询间隔
+E_VK = ord("E")
+INJECTED = win32con.LLKHF_INJECTED | win32con.LLKHF_LOWER_IL_INJECTED
+KEY_DOWN = (win32con.WM_KEYDOWN, win32con.WM_SYSKEYDOWN)
+
+
+class _StarLinkEInput:
+    """常驻监听物理 E，把请求交给 Handler 线程判定场景并 toggle 任务。
+
+    Windows 钩子线程只置标志（不推进帧、不做特征识别、不调用 enable/disable）；
+    场景判定与 toggle 都在随任务创建而常驻的 Handler 线程里完成，
+    这样任务禁用时 run() 不跑也能响应 E 键。监听器始终返回 False 透传按键。
+    """
+
+    def __init__(self, task: StarLinkAssistTask):
+        self.task = task
+        self._lock = threading.Lock()
+        self._toggle_requested = False
+        self._star_link_detected = False
+        self._last_toggle_at = 0.0
+        self._closed = False
+        self.listener = keyboard.Listener(win32_event_filter=self._filter)
+        self._handler = Handler(task.executor.exit_event, name="star-link-e-toggle", daemon=True)
+
+    def start(self) -> None:
+        self.listener.start()
+        self.listener.wait()
+        self._handler.post(self._poll, delay=SCENE_POLL_INTERVAL)
+
+    def stop(self) -> None:
+        with self._lock:
+            self._closed = True
+        try:
+            self.listener.stop()
+        except Exception:
+            logger.exception("停止辅助星结 E 键监听失败")
+        finally:
+            # 不 join：_sync_e_input 持锁调用 stop()，而轮询线程可能在 toggle 里等这把锁。
+            self._handler.stop()
+
+    def _filter(self, msg: int, data) -> bool:
+        """只读取物理 E 按下，返回 False 让按键照常透传给游戏。"""
+        if data.flags & INJECTED or msg not in KEY_DOWN or data.vkCode != E_VK:
+            return False
+        with self._lock:
+            if self._closed:
+                return False
+            self._toggle_requested = True
+        return False
+
+    def _poll(self) -> None:
+        """Handler 线程：维护星结识别状态，消费一次 toggle 请求，然后继续轮询。"""
+        if self._closed or self.task._destroyed or self.task.executor.exit_event.is_set():
+            return
+        try:
+            # 只要监听常驻就维护星结界面状态，供自动战斗的 E/R 做场景隔离。
+            frame = self.task.frame
+            detected = bool(frame is not None and self.task.find_feature(
+                feature_name=FeatureList.star_link_icon, frame=frame
+            ))
+            set_star_link_visible(detected)
+            if not self.task.toggle_key_enabled() or not self._can_toggle():
+                with self._lock:
+                    self._toggle_requested = False
+                    self._star_link_detected = False
+            else:
+                with self._lock:
+                    self._star_link_detected = detected
+                    requested = self._toggle_requested
+                    self._toggle_requested = False
+                if requested and detected:
+                    self._toggle()
+        except Exception:
+            logger.exception("辅助星结 E 键轮询失败")
+        finally:
+            if not self._closed:
+                self._handler.post(self._poll, delay=SCENE_POLL_INTERVAL)
+
+    def _can_toggle(self) -> bool:
+        executor = self.task.executor
+        window = getattr(executor.device_manager, "hwnd_window", None)
+        hwnd = getattr(window, "hwnd", None)
+        return bool(
+            self.task.enabled  # 任务禁用时 E 不改变状态
+            and hwnd
+            and win32gui.GetForegroundWindow() == hwnd
+            and not executor.paused
+            and not executor.exit_event.is_set()
+        )
+
+    def _toggle(self) -> None:
+        now = monotonic()
+        if now - self._last_toggle_at < E_TOGGLE_DEBOUNCE:
+            return
+        self._last_toggle_at = now
+        if not self.task.enabled:
+            # 任务已被 UI 开关禁用：E 不改变任何状态，避免“已武装但任务关闭”的假状态。
+            self.task.log_info("自动星结未启用，请先在任务列表开启", notify=True)
+            return
+        if self.task.is_armed():
+            # 已武装：直接关掉最外层 UI 开关，功能彻底禁用。
+            self.task.disable()
+            self.task.disarm()  # 显式复位，不依赖 disable() 的副作用保持状态一致
+            self.task.log_info("自动星结已关闭（UI 开关已关闭）", notify=True)
+        else:
+            # 未武装：真正启动星结自动点击。
+            self.task.arm()
+            self.task.log_info("自动星结已开启", notify=True)
 
 
 class StarLinkAssistTask(BaseGameTask, TriggerTask):
@@ -90,8 +210,13 @@ class StarLinkAssistTask(BaseGameTask, TriggerTask):
             "_点击后等待(秒)": 0.0,
             "记录点击日志": True,
             "画调试框": True,
+            E_TOGGLE_KEY: True,
         })
         self.config_description.update({
+            E_TOGGLE_KEY: "任务启用后默认待机，需在星结识别状态下按物理 E 键才会真正启动自动点击；"
+                          "已启动时再按 E 会关闭任务的 UI 开关（彻底禁用）。"
+                          "关闭后必须先到任务列表重新启用，E 键无法从禁用状态恢复。"
+                          "关闭本项后只能通过任务列表开关控制。",
             "要求环形": "只认圆环形 / 弧形的彩色光效（可射击标识）；关掉后退回「最大彩色团块」模式，可匹配实心提示。",
             "_最小面积": "光效像素数下限，按 1920x1080 为基准，随分辨率自动缩放。",
             "_连续命中帧数": "连续多少帧命中才点击，用于过滤淡入淡出的过渡帧。",
@@ -103,10 +228,98 @@ class StarLinkAssistTask(BaseGameTask, TriggerTask):
         self._detector_cache: GlowTargetDetector | None = None
         self._detector_key: tuple | None = None
         self._roi_cache = None
+        self._destroyed = False
+        # E 键真正启动的内部状态：UI 开关开启但默认不工作，按 E 才武装。
+        self._armed = False
+        self._lifecycle_lock = threading.Lock()
+        self._e_input: _StarLinkEInput | None = None
+
+    # ── E 键 toggle 生命周期 ───────────────────────────────
+
+    def toggle_key_enabled(self) -> bool:
+        """测试用 __new__ 构造时可能没有 config，回退到 default_config/默认值。"""
+        config = getattr(self, "config", None) or getattr(self, "default_config", None) or {}
+        return bool(config.get(E_TOGGLE_KEY, True))
+
+    def is_armed(self) -> bool:
+        """是否允许进入检测流程。
+
+        E 快捷键开启且监听可用时才需要按 E 武装；
+        关闭快捷键或监听启动失败时退回原始行为——任务列表启用即直接工作。
+        """
+        if not getattr(self, "toggle_key_enabled", lambda: True)():
+            return True
+        if getattr(self, "_e_input", None) is None:
+            return True
+        return bool(getattr(self, "_armed", False))
+
+    def arm(self) -> None:
+        """真正启动星结自动点击（UI 大开关保持开启）。"""
+        self._armed = True
+
+    def disarm(self) -> None:
+        """停止星结自动点击，回到“UI 开关开启但默认不工作”的待机态。"""
+        self._armed = False
+        self._streak = 0
+
+    def enable(self):
+        super().enable()
+        self._armed = False  # 重新启用后回到待机态，需再次按 E 才真正启动
+        self._sync_e_input()
+
+    def disable(self):
+        super().disable()
+        self._armed = False
+        self._sync_e_input()
+
+    def _sync_e_input(self) -> None:
+        """常驻监听：随任务创建 / 销毁启停，不随 enable/disable 变化。"""
+        if not hasattr(self, "_lifecycle_lock"):
+            return
+        # 测试可能用极简 executor（没有 exit_event），此时没有可绑定的生命周期，跳过监听。
+        exit_event = getattr(getattr(self, "executor", None), "exit_event", None)
+        if exit_event is None or not hasattr(exit_event, "bind_stop"):
+            return
+        with self._lifecycle_lock:
+            enabled = (
+                self.toggle_key_enabled()
+                and not getattr(self, "_destroyed", False)
+                and not exit_event.is_set()
+            )
+            if self._e_input:
+                if enabled and self._e_input.listener.is_alive():
+                    return
+                try:
+                    self._e_input.stop()
+                finally:
+                    self._e_input = None
+            if enabled:
+                e_input = _StarLinkEInput(self)
+                try:
+                    e_input.start()
+                except Exception:
+                    e_input.stop()
+                    logger.exception("辅助星结 E 键监听启动失败，已降级为纯任务列表开关")
+                    self._e_input = None
+                else:
+                    self._e_input = e_input
+
+    def on_create(self):
+        super().on_create()
+        self._sync_e_input()
+
+    def on_destroy(self):
+        self._destroyed = True
+        set_star_link_visible(False)
+        self._sync_e_input()
+        super().on_destroy()
 
     # ── 主循环 ──────────────────────────────────────────────
 
     def run(self):
+        # 待机闸门：UI 大开关开启但未按 E 武装时，不检测不点击。
+        if not self.is_armed():
+            return
         frame = self.next_frame()
         if frame is None:
             return

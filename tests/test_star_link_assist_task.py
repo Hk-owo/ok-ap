@@ -41,6 +41,7 @@ DEFAULT_CONFIG = {
     "_点击后等待(秒)": 0.0,
     "记录点击日志": True,
     "画调试框": False,
+    "按 E 开关星结": True,
 }
 
 
@@ -78,6 +79,8 @@ class TaskHarness:
         task._detector_cache = None
         task._detector_key = None
         task._roi_cache = None
+        # 这些测试只验证“星结界面 → 检测 → 点击”链路，默认按已武装处理。
+        task._armed = True
 
         def _find_feature(feature_name, frame=None, **kwargs):
             # FeatureList 是 str Enum，取 .value 才是 'star_link_icon'

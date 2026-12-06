@@ -16,6 +16,7 @@ from pynput.keyboard import Controller, Key, KeyCode
 
 from src.core.base_game_task import BaseGameTask
 from src.icons import Icons
+from src.tasks.trigger.combat_disable_link import disable_combat_on_sprint, set_sprint_suppression
 
 logger = Logger.get_logger(__name__)
 
@@ -26,6 +27,7 @@ HOLD_SECONDS = 0.5
 SPRINT_GAP = "Shift 连按间隔 (ms)"
 SWITCH_GAP = "切换角色间隔 (ms)"
 SPRINT_AFTER_SWITCH_KEY = "切人后首次冲刺延迟 (ms)"
+DISABLE_COMBAT_ON_HOLD = "长按 Shift 时关闭自动战斗"
 INTERVALS = {
     SPRINT_GAP: (150, 50, 10000),
     SWITCH_GAP: (1000, 300, 10000),
@@ -130,6 +132,8 @@ class _SprintInput:
                 if not self._held_shifts and hold:
                     hold.released.set()
                     self._hold = None
+                    # 全部 Shift 已松开：恢复自动战斗的 E/R 强制启动。
+                    set_sprint_suppression(False)
         if suppress:
             self.listener.suppress_event()
         return False
@@ -146,9 +150,14 @@ class _SprintInput:
                 if not self._can_send(hold):
                     return
                 shifts = ()
-                if hold.owned_shifts is None:
+                first_step = hold.owned_shifts is None
+                if first_step:
                     shifts = tuple(self._held_shifts)
                     hold.owned_shifts = set()
+            # 长按 Shift 真正生效的那一刻，按需彻底关闭自动战斗。
+            # 在锁外调用：force_disable 可能触发任务/监听器状态变更。
+            if first_step and self.task.disable_combat_on_hold():
+                disable_combat_on_sprint()
             # 原始 Shift 按下已透传。直接配平它，之后只由本次长按生成按键边沿。
             # 发键会回到 Win32 钩子，不能在持锁期间调用 Controller。
             for key in shifts:
@@ -200,6 +209,11 @@ class AutoSprintTask(BaseGameTask, TriggerTask):
         self.config_description[SPRINT_AFTER_SWITCH_KEY] = self.tr(
             "切换角色后，等待多久再按第一次 Shift（毫秒）；仅多名角色时生效。"
         )
+        self.default_config[DISABLE_COMBAT_ON_HOLD] = False
+        self.config_description[DISABLE_COMBAT_ON_HOLD] = self.tr(
+            "开启后，长按 Shift 开始连续闪避的那一刻会彻底关闭自动战斗并清除其状态，"
+            "避免手动躲技能时自动战斗仍在攻击。关闭则两者互不影响。"
+        )
         self.trigger_interval = 1  # 框架仅检查监听器是否存活，冲刺节奏由 Handler 驱动。
         self._lifecycle_lock = threading.Lock()
         self._input: _SprintInput | None = None
@@ -216,6 +230,9 @@ class AutoSprintTask(BaseGameTask, TriggerTask):
 
     def sprint_after_switch(self) -> float:
         return self.interval_ms(SPRINT_AFTER_SWITCH_KEY) / 1000
+
+    def disable_combat_on_hold(self) -> bool:
+        return bool((self.config or self.default_config).get(DISABLE_COMBAT_ON_HOLD, False))
 
     def load_config(self):
         super().load_config()

@@ -37,15 +37,15 @@ def _has_challenge_timer(frame):
     return False
 
 
-def _has_health_gradient(strip):
+def _has_health_gradient(strip, threshold=0.55):
     # 小怪血条上沿浅红、下沿深红，两条色带横贯同一段。
     # 小玉挥扇的粉色弧光和扇缘都能形成红色横线，但没有这对色带。
     b, g, r = cv2.split(strip.astype(np.int16))
     red = (abs(g - b) < 25) & (r - g > 65)
     light = red & (r > 214) & (g >= 105)
     dark = red & (r > 182) & (g < 105) & (r - g > 116)
-    light_rows = np.flatnonzero(light.mean(axis=1) > .55)
-    dark_rows = np.flatnonzero(dark.mean(axis=1) > .55)
+    light_rows = np.flatnonzero(light.mean(axis=1) > threshold)
+    dark_rows = np.flatnonzero(dark.mean(axis=1) > threshold)
     if light_rows.size and dark_rows.size and light_rows[0] < dark_rows[-1]:
         return True
     # 镜头随攻击倾斜时，两条色带不再水平。此时要求几乎每列都上浅下深。
@@ -53,13 +53,14 @@ def _has_health_gradient(strip):
     return bool(paired.any(axis=0).mean() > .90)
 
 
-def _has_enemy_bar(frame):
+def _has_enemy_bar(frame, threshold=0.55, red_threshold=1.0):
     # 小怪头顶、首领画面上方的红色血条。横向开运算去掉角色、伤害数字和粒子。
     origin_x, origin_y = 120, 50
     region = hud_crop(frame, origin_x, origin_y, 1800, 900)
     small = cv2.resize(region, (840, 425), interpolation=cv2.INTER_AREA)
     b, g, r = cv2.split(small.astype(np.int16))
-    red = ((r > 177) & (r - g > 98) & (r - b > 95) & (abs(g - b) < 34)).astype(np.uint8)
+    red = ((r > 177) & (r - g > 98 * red_threshold) & (r - b > 95 * red_threshold)
+           & (abs(g - b) < 34)).astype(np.uint8)
     # 短横核保留轻微倾斜的细血条，再按整段的宽度、长宽比和填充颜色确认。
     bars = cv2.morphologyEx(red, cv2.MORPH_OPEN, np.ones((1, 7), np.uint8))
     for x, y, w, h, _ in cv2.connectedComponentsWithStats(bars)[2][1:]:
@@ -73,14 +74,18 @@ def _has_enemy_bar(frame):
             if np.median(tint) > 10:
                 return True
         strip = region[max(0, top - 2):bottom + 2, left:right]
-        if _has_health_gradient(strip):
+        if _has_health_gradient(strip, threshold=threshold):
             return True
     return False
 
 
-def battle_visible(frame):
+def battle_visible(frame, bar_threshold=0.55, red_threshold=1.0, detect_timer=True):
     # 残血首领的红条可能只剩几个像素，扣血闪光还会把它完全盖住。此时外框仍然可见。
-    return valid_frame(frame) and (_boss_bar(frame) is not None or _has_challenge_timer(frame) or _has_enemy_bar(frame))
+    if not valid_frame(frame):
+        return False
+    return (_boss_bar(frame) is not None
+            or (detect_timer and _has_challenge_timer(frame))
+            or _has_enemy_bar(frame, bar_threshold, red_threshold))
 
 
 def on_foot_attack_visible(frame):
