@@ -63,3 +63,14 @@ class TestCombatFlash(unittest.TestCase):
         cv2.line(frame, (480, 270), (558, 270), self.YELLOW, 16)
         cv2.line(frame, (480, 270), (480, 348), self.YELLOW, 16)
         self.assertEqual(read_combat_flash(frame), "yellow")
+
+    def test_red_cross_near_roi_border_and_thin_arm_clamps_both_endpoints(self):
+        from src.image.combat_flash import _has_thin_arm
+
+        # Full red cross at (150, 270) has left arm x=72..150 extending outside ROI x>=112
+        self.assertEqual(read_combat_flash(self.cross(150, 270, self.RED)), "red")
+
+        # Near left edge x=8, distant thin line at x=800 must NOT satisfy the left arm
+        mask = np.zeros((40, 960), dtype=np.uint8)
+        mask[20, 790:820] = 1
+        self.assertFalse(_has_thin_arm(mask, 8, 20))

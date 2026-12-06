@@ -31,7 +31,8 @@ def _has_thin_arm(mask, x, y):
     # Look farther out and accept either arm along this axis.
     top = max(0, y - 12)
     bottom = y + 13
-    arms = ((max(0, x - 63), x - 23), (x + 24, x + 64))
+    width = mask.shape[1]
+    arms = ((max(0, x - 63), max(0, x - 23)), (min(width, x + 24), min(width, x + 64)))
     for start, stop in arms:
         if stop <= start:
             continue
@@ -42,13 +43,17 @@ def _has_thin_arm(mask, x, y):
     return False
 
 
-def _has_cross(mask, brightness, *, allow_clipped=False):
+def _has_cross(mask, brightness, *, allow_clipped=False, center_bounds=None):
     horizontal = cv2.morphologyEx(cv2.morphologyEx(mask, cv2.MORPH_CLOSE, _H_CLOSE), cv2.MORPH_OPEN, _H_LONG)
     vertical = cv2.morphologyEx(cv2.morphologyEx(mask, cv2.MORPH_CLOSE, _V_CLOSE), cv2.MORPH_OPEN, _V_LONG)
     intersections = cv2.dilate(horizontal, _JOIN) & cv2.dilate(vertical, _JOIN)
     _, _, _, centers = cv2.connectedComponentsWithStats(intersections)
     for cx, cy in centers[1:]:
         x, y = round(cx), round(cy)
+        if center_bounds is not None:
+            x_min, x_max, y_min, y_max = center_bounds
+            if not (x_min <= x < x_max and y_min <= y < y_max):
+                continue
         if brightness[max(0, y - 8):y + 9, max(0, x - 8):x + 9].max() < 240:
             continue
         if 64 <= x < mask.shape[1] - 64 and 64 <= y < mask.shape[0] - 64:
@@ -68,10 +73,8 @@ def read_combat_flash(frame):
         return None
     view = cv2.resize(frame[:, :, :3], (960, 540), interpolation=cv2.INTER_AREA)
     hue, saturation, brightness = cv2.split(cv2.cvtColor(view, cv2.COLOR_BGR2HSV))
-    center = np.s_[65:485, 112:851]
-    red_hue = hue[center]
-    red = ((red_hue <= 12) | (red_hue >= 166)) & (saturation[center] >= 58) & (brightness[center] >= 150)
-    if _has_cross(red.astype(np.uint8), brightness[center]):
+    red = ((hue <= 12) | (hue >= 166)) & (saturation >= 58) & (brightness >= 150)
+    if _has_cross(red.astype(np.uint8), brightness, center_bounds=(112, 851, 65, 485)):
         return "red"
     yellow = (hue >= 12) & (hue <= 39) & (saturation >= 30) & (brightness >= 151)
     if _has_cross(yellow.astype(np.uint8), brightness, allow_clipped=True):

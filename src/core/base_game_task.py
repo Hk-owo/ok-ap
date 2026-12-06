@@ -92,11 +92,11 @@ class BaseGameTask(RuntimeMixin, UIMixin, MapMixin, FrameworkOverrideMixin, Base
                     self._active_time_paused_total += pause_duration
                     self._seen_executor_pause_start = executor_pause_start
 
-        current_task_pause = 0.0
-        if self._task_pause_started_at is not None:
-            current_task_pause = max(0.0, now - self._task_pause_started_at)
+            current_task_pause = 0.0
+            if self._task_pause_started_at is not None:
+                current_task_pause = max(0.0, now - self._task_pause_started_at)
 
-        return now - self._active_time_paused_total - current_executor_pause - current_task_pause
+            return now - self._active_time_paused_total - current_executor_pause - current_task_pause
 
     def sleep(self, timeout):
         """Sleep for active task time, keeping the deadline across pauses."""

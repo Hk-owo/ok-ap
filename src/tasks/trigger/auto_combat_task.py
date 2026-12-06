@@ -1,3 +1,4 @@
+import time
 from types import MappingProxyType
 
 import win32gui
@@ -99,6 +100,20 @@ class AutoCombatTask(BaseGameTask, TriggerTask):
             return False
         return self._is_game_foreground()
 
+    def _send_flash_key(self, key: str) -> bool:
+        if "send_key" in self.__dict__:
+            return self.send_key(key, down_time=0.08, after_sleep=0) is not False
+        interaction = getattr(self.executor, "interaction", None)
+        if interaction is not None and hasattr(interaction, "send_key_down") and hasattr(interaction, "send_key_up"):
+            if interaction.send_key_down(key) is False:
+                return False
+            try:
+                time.sleep(0.08)
+            finally:
+                interaction.send_key_up(key)
+            return True
+        return self.send_key(key, down_time=0.08, after_sleep=0) is not False
+
     def _execute_flash_defense(self, color: str, *, monitor: FlashDefenseMonitor | None = None) -> bool:
         try:
             key = self._flash_key(FLASH_DODGE_KEY if color == "red" else FLASH_PARRY_KEY)
@@ -112,10 +127,10 @@ class AutoCombatTask(BaseGameTask, TriggerTask):
                 return False
             source_index = self.combat.state.current_index
             if key in MOUSE_BUTTONS:
-                sent = self.click(key=MOUSE_BUTTONS[key], down_time=0.08, after_sleep=0)
+                sent = self.click(key=MOUSE_BUTTONS[key], down_time=0.08, after_sleep=0) is not False
             else:
-                sent = self.send_key(key, down_time=0.08, after_sleep=0)
-            if sent is False:
+                sent = self._send_flash_key(key)
+            if not sent:
                 return False
             try:
                 self.combat.state.events.emit(

@@ -428,3 +428,27 @@ class TestAsyncFlashDefenseMonitor(unittest.TestCase):
         with patch("src.tasks.trigger.auto_combat_task.win32gui.GetForegroundWindow", return_value=1001):
             self.assertFalse(task._execute_flash_defense("red", monitor=stale_monitor))
         task.send_key.assert_not_called()
+
+    def test_execute_flash_defense_propagates_send_key_down_failure(self):
+        hwnd_window = SimpleNamespace(hwnd=1001, top_hwnd=1001)
+        interaction = SimpleNamespace(
+            hwnd_window=hwnd_window,
+            send_key_down=Mock(return_value=False),
+            send_key_up=Mock(),
+        )
+        executor = SimpleNamespace(
+            _frame=None,
+            scene=CombatScene(),
+            debug=False,
+            paused=False,
+            exit_event=threading.Event(),
+            interaction=interaction,
+            reset_scene=Mock(),
+        )
+        task = AutoCombatTask(executor, SimpleNamespace(tr=str))
+        task.combat.state.active = True
+        with patch("src.tasks.trigger.auto_combat_task.win32gui.GetForegroundWindow", return_value=1001):
+            self.assertFalse(task._execute_flash_defense("red"))
+        interaction.send_key_down.assert_called_once_with("lshift")
+        interaction.send_key_up.assert_not_called()
+        self.assertEqual(task.combat.state.events.drain(), [])
