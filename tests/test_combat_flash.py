@@ -41,3 +41,25 @@ class TestCombatFlash(unittest.TestCase):
             with self.subTest(expected=expected):
                 self.assertEqual(read_combat_flash(self.cross(480, 270, color)), expected)
         self.assertIsNone(read_combat_flash(self.cross(24, 270, self.RED)))
+
+    def test_a_wide_band_cannot_supply_both_arms_on_one_axis(self):
+        for color in (self.RED, self.YELLOW):
+            for end_points in (((402, 270), (558, 270)), ((480, 192), (480, 348))):
+                with self.subTest(color=color, end_points=end_points):
+                    frame = self.cross(480, 270, color)
+                    cv2.line(frame, *end_points, color, 16)
+                    self.assertIsNone(read_combat_flash(frame))
+
+    def test_solid_yellow_block_at_screen_edge_does_not_count_as_a_flash(self):
+        flash = self.cross(480, 270, self.YELLOW)
+        block = np.zeros_like(flash)
+        block[210:331, :111] = self.YELLOW
+        self.assertIsNone(read_combat_flash(block))
+        self.assertEqual(read_combat_flash(cv2.bitwise_or(block, flash)), "yellow")
+
+    def test_bloom_and_partial_obscuring_effect_keep_thin_arm_evidence(self):
+        frame = self.cross(480, 270, self.YELLOW)
+        cv2.circle(frame, (480, 270), 38, self.YELLOW, -1)
+        cv2.line(frame, (480, 270), (558, 270), self.YELLOW, 16)
+        cv2.line(frame, (480, 270), (480, 348), self.YELLOW, 16)
+        self.assertEqual(read_combat_flash(frame), "yellow")

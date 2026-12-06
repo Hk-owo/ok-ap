@@ -26,6 +26,22 @@ def _has_clipped_yellow_cross(mask, x, y):
     return len(arm) < 52 and (len(arm) < 8 or bool(arm[-4:].any()))
 
 
+def _has_thin_arm(mask, x, y):
+    # Near the core, bloom and other effects can swallow the thin line.
+    # Look farther out and accept either arm along this axis.
+    top = max(0, y - 12)
+    bottom = y + 13
+    arms = ((max(0, x - 63), x - 23), (x + 24, x + 64))
+    for start, stop in arms:
+        if stop <= start:
+            continue
+        strip = mask[top:bottom, start:stop]
+        on_axis = strip[max(0, y - 2) - top:y + 3 - top].any(axis=0)
+        if np.count_nonzero(on_axis & (strip.sum(axis=0) <= 10)) >= 12:
+            return True
+    return False
+
+
 def _has_cross(mask, brightness, *, allow_clipped=False):
     horizontal = cv2.morphologyEx(cv2.morphologyEx(mask, cv2.MORPH_CLOSE, _H_CLOSE), cv2.MORPH_OPEN, _H_LONG)
     vertical = cv2.morphologyEx(cv2.morphologyEx(mask, cv2.MORPH_CLOSE, _V_CLOSE), cv2.MORPH_OPEN, _V_LONG)
@@ -35,14 +51,14 @@ def _has_cross(mask, brightness, *, allow_clipped=False):
         x, y = round(cx), round(cy)
         if brightness[max(0, y - 8):y + 9, max(0, x - 8):x + 9].max() < 240:
             continue
-        if not (64 <= x < mask.shape[1] - 64 and 64 <= y < mask.shape[0] - 64):
-            if allow_clipped and _has_clipped_yellow_cross(mask, x, y):
-                return True
+        if 64 <= x < mask.shape[1] - 64 and 64 <= y < mask.shape[0] - 64:
+            row = mask[y - 2:y + 3, x - 64:x + 64].max(axis=0)
+            column = mask[y - 64:y + 64, x - 2:x + 3].max(axis=1)
+            if min(row[:40].sum(), row[-40:].sum(), column[:40].sum(), column[-40:].sum()) < 28:
+                continue
+        elif not (allow_clipped and _has_clipped_yellow_cross(mask, x, y)):
             continue
-        row = mask[y - 2:y + 3, x - 64:x + 64].max(axis=0)
-        column = mask[y - 64:y + 64, x - 2:x + 3].max(axis=1)
-        # Require four thin, extended arms. A bright core or expanding ring alone is insufficient.
-        if min(row[:40].sum(), row[-40:].sum(), column[:40].sum(), column[-40:].sum()) >= 28:
+        if _has_thin_arm(mask, x, y) and _has_thin_arm(mask.T, y, x):
             return True
     return False
 
