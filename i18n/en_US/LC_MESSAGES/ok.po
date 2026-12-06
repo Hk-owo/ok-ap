@@ -1134,3 +1134,27 @@ msgstr "The new version must have the same type as the original work."
 
 msgid "本地文件摘要"
 msgstr "Local file digest"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "闪光采样频率（Hz）"
+msgstr "Flash Sample Rate (Hz)"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "闪光采样的目标帧率，实际帧率取决于游戏和截图方式。"
+msgstr "Target frame rate for flash sampling; actual rate depends on the game and capture method."
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "自动闪避与弹反"
+msgstr "Auto Dodge & Parry"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "红光闪避键"
+msgstr "Red Flash Dodge Key"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "黄光弹反键"
+msgstr "Yellow Flash Parry Key"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "游戏改键时填写对应键名。鼠标键用 mouse_left、mouse_right 或 mouse_middle。"
+msgstr "Enter the key name if rebound in game. Use mouse_left, mouse_right, or mouse_middle for mouse buttons."

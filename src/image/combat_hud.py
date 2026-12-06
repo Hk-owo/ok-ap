@@ -104,6 +104,7 @@ class BossState:
     fury: bool = False
     can_break_shield: bool = False
     broken: bool = False
+    present: bool = False
 
 
 def _shield_prompt(frame):
@@ -169,13 +170,21 @@ def read_boss_state(frame) -> BossState:
     letters = [(x, x + w) for x, y, w, h, area in glyphs
                if y <= 2 and 4 <= w <= 20 and h >= 7 and 16 <= area <= 145]
     broken = len(letters) >= 3 and max(right for _, right in letters) - min(left for left, _ in letters) >= 34
-    return BossState(fury=fury, can_break_shield=not broken and _shield_prompt(frame), broken=bool(broken))
+    return BossState(fury=fury, can_break_shield=not broken and _shield_prompt(frame), broken=bool(broken), present=True)
 
 
 _RING_ANGLES = np.linspace(0, 2 * np.pi, 32, endpoint=False)
 _RING_X = np.rint(40 + 36.5 * np.cos(_RING_ANGLES)).astype(int)
 _RING_Y = np.rint(40 + 36.5 * np.sin(_RING_ANGLES)).astype(int)
 _DIGIT_KERNEL = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
+_SKILL_E_TIMER_BOX = (1719, 968, 1766, 1005)
+
+
+def skill_e_cooldown_crop(frame):
+    """仅在星鸣技图标上发现倒计时笔画时返回 OCR 裁图。"""
+    if not valid_frame(frame) or skill_ready(frame, "e"):
+        return None
+    return hud_crop(frame, *_SKILL_E_TIMER_BOX)
 
 
 def skill_ready(frame, key):
@@ -188,7 +197,7 @@ def skill_ready(frame, key):
         return np.count_nonzero(ring[_RING_Y, _RING_X].min(axis=1) > 166) >= 23
 
     # E 没有充能环。白顶帽提取深色描边内的细笔画，读到个位数时也能与明亮的技能图案分开。
-    brightness = hud_crop(frame, 1719, 968, 1766, 1005).min(axis=2)
+    brightness = hud_crop(frame, *_SKILL_E_TIMER_BOX).min(axis=2)
     strokes = cv2.morphologyEx(brightness, cv2.MORPH_TOPHAT, _DIGIT_KERNEL)
     # 小尺寸客户区重新采样后细笔画对比度下降，保留更亮的笔画中心。
     contrast, white = (40, 175) if frame.shape[0] < 1080 else (60, 155)

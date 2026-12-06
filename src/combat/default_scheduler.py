@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING
 
 from src.char.base_char import SwitchPriority
 from src.combat.base_scheduler import BaseScheduler
+from src.combat.combat_policy import CombatPolicy
 
 if TYPE_CHECKING:
     from src.char.base_char import BaseChar
@@ -13,29 +14,21 @@ if TYPE_CHECKING:
 class DefaultScheduler(BaseScheduler):
     """逐帧执行角色动作与轮换，优先响应首领破盾提示。"""
 
+    policy = CombatPolicy(auto_break_shield=True)
+
     def __init__(self, combat: Combat) -> None:
         super().__init__(combat)
         self._opening = True
-        self._last_break_press = -float("inf")
 
     def run(self) -> None:
         previous = self.combat.frame_action
-        self.combat.frame_action = self.try_break_shield
+        if self.combat.scheduler is not self and self.policy.auto_break_shield:
+            self.combat.frame_action = self.try_break_shield
         try:
             for _ in self.combat.frames():
                 self.step()
         finally:
             self.combat.frame_action = previous
-
-    def try_break_shield(self) -> bool:
-        if not self.combat.state.boss.can_break_shield:
-            return False
-        # 按键后提示会短暂保留；若第一次输入被技能动作挡住，仍可在窗口内重试。
-        now = self.combat.task.active_time()
-        if now - self._last_break_press >= 0.35:
-            self._last_break_press = now
-            self.combat.task.send_key("f")
-        return True
 
     def step(self) -> None:
         combat = self.combat

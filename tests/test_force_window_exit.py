@@ -4,6 +4,7 @@ import unittest
 from types import SimpleNamespace
 
 from src.combat.combat import Combat
+from src.combat.combat_state import CombatState
 
 
 class ForceWindowExitTest(unittest.TestCase):
@@ -18,7 +19,7 @@ class ForceWindowExitTest(unittest.TestCase):
         )
         combat = Combat.__new__(Combat)
         combat.task = task
-        combat.state = SimpleNamespace(active=True, skip_combat_check=False)
+        combat.state = CombatState(active=True)
         combat.chars = [object()] * 3
         combat._detector = None
         combat._battle_evidence = lambda: False
@@ -31,7 +32,7 @@ class ForceWindowExitTest(unittest.TestCase):
         self.combat = combat
 
     def test_window_end_restarts_exit_delay(self):
-        """窗口内清 _exit_check_since；窗口结束瞬间不脱战，0.8 秒后才脱战。"""
+        """窗口内清 _exit_check_since；窗口结束瞬间不脱战，脱战宽限耗尽后才脱战。"""
         self.now = 0.0
         self.combat._force_combat_until = 3.0
         self.now = 2.99
@@ -42,7 +43,9 @@ class ForceWindowExitTest(unittest.TestCase):
         self.assertTrue(self.combat.detect_in_combat(), "窗口结束瞬间不应脱战")
         self.assertIsNotNone(self.combat._exit_check_since)
 
-        self.now = 3.01 + 0.85
+        self.now = 3.01 + Combat.COMBAT_EXIT_DELAY - 0.05
+        self.assertTrue(self.combat.detect_in_combat())
+        self.now = 3.01 + Combat.COMBAT_EXIT_DELAY + 0.05
         self.assertFalse(self.combat.detect_in_combat())
 
     def test_hud_hidden_uses_long_grace(self):

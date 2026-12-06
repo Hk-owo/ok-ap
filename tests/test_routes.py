@@ -2136,12 +2136,12 @@ class TestHuntSequence(unittest.TestCase):
                 self.assertTrue(combat.detect_enter_combat())
                 combat.state.active = True
                 frame.fill(0)
-                for now, sample in zip((.2, .5, .7, .9), samples, strict=True):
+                for now, sample in zip((.2, .9, 1.4, 1.6), samples, strict=True):
                     frame[360:472, 880:992] = sample
                     task.frame = cv2.resize(frame, size)
                     task.active_time.return_value = now
                     self.assertFalse(has_kibo_target_lock(task.frame))
-                    self.assertEqual(combat.detect_in_combat(), now < .8)
+                    self.assertEqual(combat.detect_in_combat(), now < 1.5)
 
     def test_shiny_after_lock_on_stops_before_attack(self):
         task = Mock(tr=str)

@@ -20,7 +20,7 @@ def _char_classes() -> Iterator[type[BaseChar]]:
     prefix = char.__name__ + "."
     for module_info in sorted(walk_packages(char.__path__, prefix), key=lambda info: info.name):
         parts = module_info.name.removeprefix(prefix).split(".")
-        if module_info.name == BaseChar.__module__ or any(part.startswith("_") for part in parts):
+        if module_info.name in (BaseChar.__module__, f"{prefix}roles") or any(part.startswith("_") for part in parts):
             continue
         module = import_module(module_info.name)
         for name, cls in getmembers(module, isclass):

@@ -1,3 +1,4 @@
+import threading
 import time
 from collections.abc import Callable, Generator
 from contextlib import contextmanager, suppress
@@ -67,6 +68,7 @@ class BaseGameTask(RuntimeMixin, UIMixin, MapMixin, FrameworkOverrideMixin, Base
         self._task_pause_started_at = None
         self._active_time_paused_total = 0.0
         self._seen_executor_pause_start = getattr(self.executor, "pause_start", None)
+        self._active_time_lock = threading.Lock()
         self._logged_in = False
         self._sleep_checks: tuple[Callable[[], None], ...] = ()
 
@@ -82,21 +84,22 @@ class BaseGameTask(RuntimeMixin, UIMixin, MapMixin, FrameworkOverrideMixin, Base
         executor_pause_start = getattr(executor, "pause_start", None)
         current_executor_pause = 0.0
 
-        if executor_pause_start is not None and executor_pause_start != self._seen_executor_pause_start:
-            pause_duration = max(0.0, time.time() - executor_pause_start)
-            if executor.paused:
-                current_executor_pause = pause_duration
-            else:
-                self._active_time_paused_total += pause_duration
-                self._seen_executor_pause_start = executor_pause_start
-        elif executor_pause_start is None:
-            self._seen_executor_pause_start = None
+        with self._active_time_lock:
+            if executor_pause_start is not None and executor_pause_start != self._seen_executor_pause_start:
+                pause_duration = max(0.0, time.time() - executor_pause_start)
+                if executor.paused:
+                    current_executor_pause = pause_duration
+                else:
+                    self._active_time_paused_total += pause_duration
+                    self._seen_executor_pause_start = executor_pause_start
+            elif executor_pause_start is None:
+                self._seen_executor_pause_start = None
 
-        current_task_pause = 0.0
-        if self._task_pause_started_at is not None:
-            current_task_pause = max(0.0, now - self._task_pause_started_at)
+            current_task_pause = 0.0
+            if self._task_pause_started_at is not None:
+                current_task_pause = max(0.0, now - self._task_pause_started_at)
 
-        return now - self._active_time_paused_total - current_executor_pause - current_task_pause
+            return now - self._active_time_paused_total - current_executor_pause - current_task_pause
 
     def sleep(self, timeout):
         """Sleep for active task time, keeping the deadline across pauses."""

@@ -10,6 +10,17 @@ from ok import Handler, Logger, TriggerTask
 from pynput import keyboard
 
 from src.combat import Combat
+from src.combat.flash_defense import (
+    DEFAULT_FLASH_SAMPLE_HZ,
+    FLASH_DEFENSE,
+    FLASH_DODGE_KEY,
+    FLASH_KEY_DEFAULTS,
+    FLASH_PARRY_KEY,
+    FLASH_SAMPLE_HZ,
+    MAX_FLASH_SAMPLE_HZ,
+    FlashDefenseSettings,
+)
+from src.combat.flash_response import FlashSignal
 from src.core.base_game_task import BaseGameTask
 from src.icons import Icons
 from src.tasks.trigger.combat_disable_link import register_combat_task
@@ -131,10 +142,22 @@ class AutoCombatTask(BaseGameTask, TriggerTask):
             EXIT_RED_THRESHOLD: {"min": 30, "max": 200, "step": 5},
             EXIT_BAR_FILL: {"min": 30, "max": 100, "step": 1},
         })
+        self.default_config[FLASH_SAMPLE_HZ] = DEFAULT_FLASH_SAMPLE_HZ
+        self.config_type[FLASH_SAMPLE_HZ] = {"min": 1, "max": MAX_FLASH_SAMPLE_HZ, "step": 1}
+        self.config_description[FLASH_SAMPLE_HZ] = self.tr(
+            "闪光采样的目标帧率，实际帧率取决于游戏和截图方式。"
+        )
+        self.default_config.update({FLASH_DEFENSE: False, **FLASH_KEY_DEFAULTS})
+        for key in FLASH_KEY_DEFAULTS:
+            self.config_description[key] = self.tr(
+                "游戏改键时填写对应键名。鼠标键用 mouse_left、mouse_right 或 mouse_middle。"
+            )
         self.combat = Combat(
             self,
             battle_visible=self._battle_evidence,
             keep_battle_visible=self._keep_evidence,
+            flash_settings=self._flash_settings,
+            auto_lock_by_default=True,
         )
         # 战斗中按下的 E/R 由此轮询消费，直接刷新当前这场战斗的强制窗口。
         self.combat.poll_force_request = self._consume_skill_key
@@ -185,10 +208,12 @@ class AutoCombatTask(BaseGameTask, TriggerTask):
         from src.image.combat_hud import battle_visible
 
         config = self.config or self.default_config
+        fill = config.get(fill_key)
+        red = config.get(red_key)
         return battle_visible(
             self.frame,
-            bar_threshold=max(0.0, min(1.0, config.get(fill_key, _EVIDENCE_DEFAULTS[fill_key]) / 100)),
-            red_threshold=max(0.1, config.get(red_key, _EVIDENCE_DEFAULTS[red_key]) / 100),
+            bar_threshold=max(0.0, min(1.0, (fill if fill is not None else _EVIDENCE_DEFAULTS[fill_key]) / 100)),
+            red_threshold=max(0.1, (red if red is not None else _EVIDENCE_DEFAULTS[red_key]) / 100),
             detect_timer=bool(config.get(DETECT_TIMER, True)),
         )
 
@@ -262,6 +287,21 @@ class AutoCombatTask(BaseGameTask, TriggerTask):
                     self._listener = None
                 else:
                     self._listener = listener
+
+    def _flash_settings(self) -> FlashDefenseSettings:
+        options = self.config or self.default_config
+        sample_hz = options.get(FLASH_SAMPLE_HZ)
+        dodge_key = options.get(FLASH_DODGE_KEY)
+        parry_key = options.get(FLASH_PARRY_KEY)
+        return FlashDefenseSettings(
+            enabled=bool(options.get(FLASH_DEFENSE, False)),
+            sample_hz=int(sample_hz if sample_hz is not None else DEFAULT_FLASH_SAMPLE_HZ),
+            dodge_key=dodge_key if isinstance(dodge_key, str) else FLASH_KEY_DEFAULTS[FLASH_DODGE_KEY],
+            parry_key=parry_key if isinstance(parry_key, str) else FLASH_KEY_DEFAULTS[FLASH_PARRY_KEY],
+        )
+
+    def send_flash_signal(self, signal: FlashSignal) -> bool:
+        return self.combat.send_flash_signal(signal)
 
     def run(self):
         self._sync_listener()
