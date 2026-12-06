@@ -120,9 +120,14 @@ class TushanXiaoyu(RoleAssault):
         return self._complete_support_turn(char)
 
     def _complete_support_turn(self, char: BaseChar, *, interrupted_hold: bool = False) -> PerformResult:
-        if interrupted_hold and self.state.active and char.is_current_char and self.state.pending_preempt is None:
-            if not char.normal_attack(interval=0):
-                return PerformResult.RETRY
+        if (
+            interrupted_hold
+            and self.state.active
+            and char.is_current_char
+            and self.state.pending_preempt is None
+            and not char.normal_attack(interval=0)
+        ):
+            return PerformResult.RETRY
         if (not self.state.active or not self.state.hud_visible or not char.is_current_char
                 or self.state.pending_preempt is not None):
             return PerformResult.RETRY

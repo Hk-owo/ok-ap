@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 
 from ok import TaskDisabledException
 
-from src.char.base_char import PerformResult, SwitchPriority
+from src.char.base_char import PerformResult, SkillCastResult, SwitchPriority
 from src.char.starborn import Starborn
 from src.char.tushan_xiaoyu import TushanXiaoyu
 from src.combat import (

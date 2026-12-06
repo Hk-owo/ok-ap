@@ -297,7 +297,7 @@ class TestRubyTeam(unittest.TestCase):
 
     def test_unknown_teammates_use_generic_actions_and_slot_order(self):
         combat = self.make_team("Ruby", None, None)
-        ruby, first, second = combat.chars
+        _ruby, first, second = combat.chars
         scheduler = EventDrivenScheduler(combat)
         scheduler.step()
         self.assertIs(combat.get_current_char(), first)

@@ -4,7 +4,6 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-
 from src.char.abby import Abby
 from src.char.anais import Anais
 from src.char.base_char import PerformResult
@@ -494,9 +493,15 @@ class TestRoleInheritanceAndSynergy(unittest.TestCase):
                 attack_counts: list[int] = []
                 orig_normal_attack = char.normal_attack
 
-                def tracked_normal_attack(count=1, **kwargs):
-                    attack_counts.append(count)
-                    return orig_normal_attack(count, **kwargs)
+                def tracked_normal_attack(
+                    count=1,
+                    *,
+                    _attack_counts=attack_counts,
+                    _orig=orig_normal_attack,
+                    **kwargs,
+                ):
+                    _attack_counts.append(count)
+                    return _orig(count, **kwargs)
 
                 combat.task.click = Mock(side_effect=click_results)
 
@@ -549,17 +554,17 @@ class TestRoleInheritanceAndSynergy(unittest.TestCase):
                 timer_key = ("team", buff)
                 confirmed_at = None
 
-                def cast_skill(key):
+                def cast_skill(key, *, _combat=combat, _confirmed_key=confirmed_key):
                     nonlocal confirmed_at
-                    combat.state.clock.now += 0.5
-                    if key != confirmed_key:
+                    _combat.state.clock.now += 0.5
+                    if key != _confirmed_key:
                         return False
-                    confirmed_at = combat.state.clock.now
+                    confirmed_at = _combat.state.clock.now
                     return True
 
-                def interrupt_attack(*_args, **_kwargs):
-                    self.assertTrue(combat.state.timers.is_active(timer_key))
-                    combat.state.clock.now += 1
+                def interrupt_attack(*_args, _combat=combat, _timer_key=timer_key, **_kwargs):
+                    self.assertTrue(_combat.state.timers.is_active(_timer_key))
+                    _combat.state.clock.now += 1
                     return False
 
                 with (
@@ -590,9 +595,14 @@ class TestRoleInheritanceAndSynergy(unittest.TestCase):
                 char = combat.chars[0]
                 emitted: list[str] = []
                 orig_emit = char.emit
-                char.emit = lambda name, **kw: (emitted.append(name), orig_emit(name, **kw))[1]
+                char.emit = (
+                    lambda name, _emitted=emitted, _orig=orig_emit, **kw: (_emitted.append(name), _orig(name, **kw))[1]
+                )
 
-                with patch("src.char.base_char.skill_ready", side_effect=lambda _f, k: k not in combat.task.sent_keys):
+                with patch(
+                    "src.char.base_char.skill_ready",
+                    side_effect=lambda _f, k, _combat=combat: k not in _combat.task.sent_keys,
+                ):
                     char.perform()
 
                 for ev in expected_events:

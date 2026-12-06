@@ -98,9 +98,10 @@ class Morwyn(RoleAssault):
                     char.cast_skill_once("r")
         elif name in self.THUNDER_SUPPLIERS or name == "Faridah":
             char.cast_skill_once("e")
-            if self.state.boss.present and not self.state.boss.broken:
-                if not char.hold_attack(char.HEAVY_DOWN_TIME, settle=0.25):
-                    return PerformResult.RETRY
+            if self.state.boss.present and not self.state.boss.broken and not char.hold_attack(
+                char.HEAVY_DOWN_TIME, settle=0.25
+            ):
+                return PerformResult.RETRY
         elif marks["wind"] < 2:
             char.cast_skill_once("e")
             if self.state.element_marks["wind"] < 2:

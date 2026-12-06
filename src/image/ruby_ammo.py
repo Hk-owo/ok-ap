@@ -58,7 +58,7 @@ def read_ruby_ammo(frame, recognize: Callable[[np.ndarray], tuple[str, float]]) 
     ink = np.isin(glyphs, [index for index, *_ in digits])
     if len(digits) == 1:
         contours, hierarchy = cv2.findContours(ink.astype(np.uint8), cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
-        holes = [cv2.boundingRect(contour) for contour, node in zip(contours, hierarchy[0]) if node[3] >= 0]
+        holes = [cv2.boundingRect(contour) for contour, node in zip(contours, hierarchy[0], strict=True) if node[3] >= 0]
         height = bottom - top
         # 单字 0 的内孔贯穿中段，6、8、9 的内孔更短或偏向一端。
         if len(holes) == 1:
