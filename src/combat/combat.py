@@ -23,6 +23,7 @@ from src.image.team_portraits import SLOT_COUNT, valid_frame
 if TYPE_CHECKING:
     import numpy as np
 
+    from src.combat.flash_response import FlashDefenseMonitor, FlashSignal
     from src.core.base_game_task import BaseGameTask
 
 
@@ -67,6 +68,7 @@ class Combat:
         team_manager: TeamManager | None = None,
         detect_in_combat: Callable[[], bool] | None = None,
         interrupt_action: Callable[[], bool] | None = None,
+        on_enter: Callable[[], None] | None = None,
     ) -> None:
         self.task = task
         self.team_manager = team_manager if team_manager is not None else default_team_manager
@@ -76,6 +78,8 @@ class Combat:
         self._scheduler: BaseScheduler | None = None
         self.frame_action: Callable[[], bool] | None = None
         self._interrupt_action = interrupt_action
+        self._on_enter = on_enter
+        self.flash_monitor: FlashDefenseMonitor | None = None
         self._dispatch_lock = Lock()
         self.input_lock = RLock()
         self._state_lock = RLock()
@@ -402,6 +406,14 @@ class Combat:
             self.state.pending_preempt = None
             return request
 
+    def send_flash_signal(self, signal: FlashSignal) -> bool:
+        """向异步闪避/弹反监控器发送控制或触发信号。"""
+        monitor = self.flash_monitor
+        if monitor is None:
+            return False
+        monitor.send_signal(signal)
+        return True
+
     def handle_frame_action(self) -> bool:
         """调度器可以消费当前帧，在技能、普攻或切人之前插入优先动作。"""
         current = self.get_current_char()
@@ -588,6 +600,8 @@ class Combat:
                             raise WaitFailedException(reason)
                         return False
                     started_at = self.state.started_at
+                    if self._on_enter is not None:
+                        self._on_enter()
                     self._scheduler = self._create_scheduler()
                     self._scheduler.run()
                     outcome = CombatOutcome.SCHEDULER_RETURNED if self.state.active else CombatOutcome.ENDED
