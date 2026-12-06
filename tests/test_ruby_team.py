@@ -305,3 +305,20 @@ class TestRubyTeam(unittest.TestCase):
             scheduler.step()
         own_action.assert_called_once_with()
         self.assertIs(combat.get_current_char(), second)
+
+    def test_heavy_reload_resamples_ammo_and_wait_handoff_catches_new_break(self):
+        combat = self.make_team("Ruby", "Nono", "HanYouyou")
+        ruby = combat.chars[0]
+        combat.state.boss = BossState(present=True)
+        combat.state.element_marks["fire"] = 0
+        with (
+            patch.object(ruby, "hold_attack", return_value=True),
+            patch.object(ruby, "_ammo_count", return_value=4),
+            patch.object(ruby, "_fire_rounds", return_value=True) as fire_rounds,
+        ):
+            self.assertTrue(ruby._shoot_magazine(allow_heavy=True, prioritize_burst=True))
+        fire_rounds.assert_called_once()
+
+        combat.state.boss = BossState(present=True, broken=True)
+        with patch.object(ruby, "skill_ready", return_value=True):
+            self.assertFalse(ruby._wait_handoff(ruby))

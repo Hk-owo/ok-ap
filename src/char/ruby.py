@@ -154,7 +154,9 @@ class Ruby(RoleAssault):
                          ally, allow_burst=ally.char_name in self.BURST_ALTERNATIVES,
                      )), None)
 
-    def _wait_handoff(self, current: BaseChar) -> bool:
+    def _wait_handoff(self, current: BaseChar, *, allow_burst_interrupt: bool = True) -> bool:
+        if allow_burst_interrupt and current is self and self.state.boss.broken and self.skill_ready("r"):
+            return False
         order = self._team_order()
         target = self._handoff_target(current, order)
         if not order or (target is not None and not self.combat.on_switch_cooldown(target)):
@@ -201,6 +203,11 @@ class Ruby(RoleAssault):
         if allow_heavy and not self.state.element_marks["fire"] and not self.state.boss.broken:
             if not self.hold_attack(self.HEAVY_DOWN_TIME, settle=0.25):
                 return False
+            if prioritize_burst and self.state.boss.broken and self.skill_ready("r"):
+                return True
+            ammo = self._ammo_count(self.task.frame)
+            if ammo is not None and ammo > 0:
+                return self._fire_rounds(self.MAGAZINE_FIRE_TIME, stop_on_empty=True, prioritize_burst=prioritize_burst)
             if not self.state.element_marks["fire"]:
                 return self.normal_attack(3)
         if prioritize_burst and self.state.boss.broken and self.skill_ready("r"):
@@ -257,7 +264,8 @@ class Ruby(RoleAssault):
             self.cast_skill_once("q")
             if not self._shoot_magazine(use_existing=True, allow_heavy=True, prioritize_burst=True):
                 return PerformResult.RETRY
-        if broken_on_entry or self.state.boss.broken or not (break_team and self.state.boss.present):
+        checked_burst = broken_on_entry or self.state.boss.broken or not (break_team and self.state.boss.present)
+        if checked_burst:
             burst_fire_time = self._burst_fire_time()
             if broken_on_entry:
                 self.cast_skill_once("q")
@@ -266,7 +274,7 @@ class Ruby(RoleAssault):
             if (broken_on_entry or burst_fire_time is not None) and not self._shoot_magazine(use_existing=True):
                 return PerformResult.RETRY
 
-        if not self.wait_action() or not self._wait_handoff(self):
+        if not self.wait_action() or not self._wait_handoff(self, allow_burst_interrupt=not checked_burst):
             return PerformResult.RETRY
         self.emit("ruby.rotation_ended")
         self.emit("role.dps_done")

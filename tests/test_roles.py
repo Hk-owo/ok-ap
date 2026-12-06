@@ -597,3 +597,19 @@ class TestRoleInheritanceAndSynergy(unittest.TestCase):
 
                 for ev in expected_events:
                     self.assertIn(ev, emitted)
+
+    def test_shalle_returns_retry_on_failed_heavy_or_normal_attack(self):
+        combat = make_synergy_combat((TeamSlot(char_name="Shalle"), TeamSlot(), TeamSlot()))
+        self.assertTrue(combat.in_combat())
+        shalle = combat.chars[0]
+        with (
+            patch.object(shalle, "_cast_skills"),
+            patch.object(shalle, "hold_attack", return_value=False),
+        ):
+            self.assertIs(shalle.do_perform(), PerformResult.RETRY)
+        with (
+            patch.object(shalle, "_cast_skills"),
+            patch.object(shalle, "hold_attack", return_value=True),
+            patch.object(shalle, "normal_attack", return_value=False),
+        ):
+            self.assertIs(shalle.do_perform(), PerformResult.RETRY)

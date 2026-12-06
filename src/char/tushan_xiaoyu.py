@@ -19,6 +19,7 @@ class TushanXiaoyu(RoleAssault):
     BOND_DURATION = 10.0
     CHARGE_DURATION = 22.0
     BURST_WINDOW = 6.0
+    MAX_HANDOFF_WAIT = 3.0
     # 先匹配具名配队，其次按小玉队友的职业和当前战况铺场。
     TEAM_ORDERS = (
         ("Metsa", "Maple"),
@@ -127,21 +128,49 @@ class TushanXiaoyu(RoleAssault):
         char.emit("xiaoyu.support_done")
         return PerformResult.COMPLETE
 
+    def _select_handoff_target(self, current: BaseChar, order: tuple[str, ...]) -> BaseChar | None:
+        eligible = [ally for ally in self.combat.chars if ally is not current and not self.combat.on_switch_cooldown(ally)]
+        ordered = sorted((ally for ally in eligible if ally is not self),
+                         key=lambda ally: self._teammate_order(ally, order))
+        ready = [ally for ally in ordered if not self.combat.skill_cooldown_blocks_turn(ally)]
+        unplayed = [ally for ally in ready if ally.last_perform_end <= self.last_perform_end]
+        if self in eligible and (self.state.boss.broken or not unplayed):
+            return self
+        return next(iter(unplayed or ready), None)
+
     def _request_handoff(self, combat: "Combat", event: "CombatEvent", *, order: tuple[str, ...]) -> None:
         current = combat.get_current_char()
         if current is None or event.source_index != current.index:
             return
-        eligible = [ally for ally in combat.chars if ally is not current and not combat.on_switch_cooldown(ally)]
-        ordered = sorted((ally for ally in eligible if ally is not self),
-                         key=lambda ally: self._teammate_order(ally, order))
-        ready = [ally for ally in ordered if not combat.skill_cooldown_blocks_turn(ally)]
-        unplayed = [ally for ally in ready if ally.last_perform_end <= self.last_perform_end]
-        if self in eligible and (self.state.boss.broken or not unplayed):
-            target = self
-        else:
-            target = next(iter(unplayed or ready), None)
+        target = self._select_handoff_target(current, order)
         if target is not None:
             combat.request_preempt(target, reason=f"event:{event.name}", priority=9)
+
+    def _wait_handoff_ready(self) -> bool:
+        """若暂无可接棒队友但很快有人转好冷却，短暂等待并穿插普攻后再交棒。"""
+        order = self._team_order()
+        if self._select_handoff_target(self, order) is not None:
+            return True
+        waits = []
+        for ally in self.combat.chars:
+            if ally is self:
+                continue
+            skill_rem = self.timers.remaining(("skill_cd", ally.index, "e"))
+            switch_rem = self.combat.switch_cd if self.combat.on_switch_cooldown(ally) else 0.0
+            wait_for = max(skill_rem, switch_rem)
+            if 0.0 < wait_for <= self.MAX_HANDOFF_WAIT:
+                waits.append(wait_for)
+        if not waits:
+            return True
+        attack_at = self.clock.now
+        for _ in self.action_frames(min(min(waits) + 0.25, self.MAX_HANDOFF_WAIT)):
+            if self.state.boss.broken or self._select_handoff_target(self, order) is not None:
+                return True
+            if self.clock.now >= attack_at:
+                self.normal_attack(interval=0)
+                self.clock.advance(frozen=self.clock._frozen)
+                attack_at = self.clock.now + 0.15
+        return bool(self.state.active and self.is_current_char and self.state.pending_preempt is None)
 
     def _teammate_order(self, ally: BaseChar, order: tuple[str, ...]) -> tuple[int, float, int]:
         if ally.char_name in order:
@@ -206,7 +235,10 @@ class TushanXiaoyu(RoleAssault):
                 attack_at = self.clock.now + 0.15
 
         if self.state.active and self.is_current_char and self.state.pending_preempt is None:
-            self.emit("xiaoyu.charge_expired")
+            if not self._wait_handoff_ready():
+                return PerformResult.RETRY
+            if self.state.active and self.is_current_char and self.state.pending_preempt is None:
+                self.emit("xiaoyu.charge_expired")
 
     def _has_burst_marks(self) -> bool:
         return all(self.state.element_marks.get(element, 0) >= 3 for element in ("wind", "light"))
@@ -282,6 +314,8 @@ class TushanXiaoyu(RoleAssault):
 
         self.timers.cancel(bond_key)
         self.timers.cancel(obscured_key)
+        if not self._wait_handoff_ready():
+            return PerformResult.RETRY
         self.emit("xiaoyu.bond_ended")
         self.emit("role.dps_done")
         return PerformResult.COMPLETE

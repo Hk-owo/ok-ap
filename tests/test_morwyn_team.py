@@ -299,6 +299,25 @@ class TestMorwynTeam(unittest.TestCase):
 
         self.assertEqual(order, ["Metsa", "Mitty", "Morwyn", "Metsa", "Mitty", "Morwyn"])
 
+    def test_unconfirmed_r_does_not_count_as_completed_output(self):
+        combat = make_rotation_combat(Morwyn)
+        combat.task.hud = (True, 2, 3)
+        self.assertTrue(combat.in_combat())
+        morwyn = combat.chars[2]
+        marks = {"lightning": 2, "wind": 0, "fire": 0, "water": 0, "ice": 0, "earth": 0, "light": 0, "dark": 0}
+        combat.state.element_marks.update(marks)
+        combat.state._previous_marks = marks.copy()
+        with (
+            patch("src.combat.combat_state.read_element_marks", return_value=marks),
+            patch.object(morwyn, "normal_attack", return_value=True) as normal_attack,
+            patch.object(morwyn, "skill_ready", side_effect=lambda k, frame=None: k == "r"),
+            patch.object(morwyn, "cast_skill", return_value=False) as cast_r,
+        ):
+            result = morwyn.perform()
+        cast_r.assert_called_once_with("r")
+        self.assertGreaterEqual(normal_attack.call_count, 2)
+        self.assertIs(result, PerformResult.RETRY)
+
 
 if __name__ == "__main__":
     unittest.main()

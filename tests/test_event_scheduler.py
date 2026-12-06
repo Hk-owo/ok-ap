@@ -878,3 +878,36 @@ class TestXiaoyuEventDrivenAxis(unittest.TestCase):
 
         # Disabled default rule is not loaded
         self.assertFalse(any(rule.name == "xiaoyu.default_bond_end" for rule in scheduler._axis_rules))
+
+    def test_xiaoyu_ends_bond_on_two_empty_frames_and_waits_short_teammate_cd(self):
+        combat = make_combat(
+            slots=(TeamSlot(char_name="TushanXiaoyu"), TeamSlot(char_name="Maple"), TeamSlot(char_name="Lily"))
+        )
+        self.assertTrue(combat.in_combat())
+        xiaoyu, maple, lily = combat.chars
+        combat.state.timers.set(("skill_cd", maple.index, "e"), 0.2)
+        combat.state.timers.set(("skill_cd", lily.index, "e"), 8.0)
+
+        bond_frames = [
+            FanReading(angle=45.0, lit=True),
+            FanReading(angle=60.0, lit=False),
+            FanReading(angle=60.0, lit=False),
+        ]
+
+        def fake_fan(_f):
+            return bond_frames.pop(0) if bond_frames else FanReading(angle=60.0, lit=False)
+
+        with (
+            patch("src.char.tushan_xiaoyu.read_xiaoyu_fan", side_effect=fake_fan),
+            patch.object(xiaoyu, "normal_attack", return_value=True),
+            patch.object(xiaoyu, "skill_ready", return_value=False),
+        ):
+            result = xiaoyu._finish_bond(FanReading(angle=45.0, lit=True), ("buff", 0, "burst_window"), allow_refresh=False)
+
+        self.assertIs(result, PerformResult.COMPLETE)
+        self.assertFalse(combat.state.timers.is_active(("skill_cd", maple.index, "e")))
+        scheduler = EventDrivenScheduler(combat)
+        scheduler.process_events()
+        preempt = combat.consume_preempt()
+        self.assertIsNotNone(preempt)
+        self.assertIs(preempt.target, maple)

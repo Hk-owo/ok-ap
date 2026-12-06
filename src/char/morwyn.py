@@ -182,16 +182,18 @@ class Morwyn(RoleAssault):
                 return PerformResult.RETRY
 
         used_e = 0
-        used_r = False
+        tried_r = False
+        confirmed_r = False
         used_q = False
         for frame in self.action_frames(8):
             marks = self.state.element_marks
             thunder = marks["lightning"]
-            r_ready = not used_r and self.skill_ready("r", frame=frame)
+            r_ready = not tried_r and self.skill_ready("r", frame=frame)
             e_ready = used_e < 2 and thunder and self.skill_ready("e", frame=frame)
             if r_ready and (self.state.boss.broken or (not e_ready and (thunder or marks["wind"]))):
-                used_r = True
+                tried_r = True
                 if self.cast_skill("r"):
+                    confirmed_r = True
                     used_e = 0
                     self.emit("morwyn.burst_started")
                     if not self.wait_action(self.POST_BURST_DELAY):
@@ -208,7 +210,7 @@ class Morwyn(RoleAssault):
                 used_q = True
                 self.cast_skill_once("q")
             else:
-                if not (used_e or used_r):
+                if not (used_e or confirmed_r):
                     if not self.normal_attack(5 if not thunder else 1):
                         return PerformResult.RETRY
                     marks = self.state.element_marks
