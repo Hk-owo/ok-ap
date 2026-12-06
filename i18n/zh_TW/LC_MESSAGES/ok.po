@@ -1052,3 +1052,27 @@ msgstr "新版本的作品類型必須與原作品一致。"
 
 msgid "本地文件摘要"
 msgstr "本機檔案摘要"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "闪光采样频率（Hz）"
+msgstr "閃光取樣頻率（Hz）"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "闪光采样的目标帧率，实际帧率取决于游戏和截图方式。"
+msgstr "閃光取樣的目標影格率，實際影格率取決於遊戲和截圖方式。"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "自动闪避与弹反"
+msgstr "自動閃避與彈反"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "红光闪避键"
+msgstr "紅光閃避鍵"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "黄光弹反键"
+msgstr "黃光彈反鍵"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "游戏改键时填写对应键名。鼠标键用 mouse_left、mouse_right 或 mouse_middle。"
+msgstr "遊戲改鍵時填寫對應鍵名。滑鼠鍵用 mouse_left、mouse_right 或 mouse_middle。"

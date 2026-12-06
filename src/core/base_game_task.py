@@ -1,10 +1,10 @@
+import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
 import cv2
-
-from ok import BaseTask, TaskDisabledException, TriggerTask, WaitFailedException, CannotFindException
+from ok import BaseTask, CannotFindException, TaskDisabledException, TriggerTask, WaitFailedException
 
 from src.config import config as app_config
 from src.core.base_mixin.framework_override_mixin import FrameworkOverrideMixin
@@ -14,12 +14,12 @@ from src.core.base_mixin.ui_mixin import UIMixin
 from src.core.config_migration import migrate_config_file_keys, migrate_config_values, migrate_trigger_task_config
 from src.core.game_window import find_game_hwnd
 from src.data.feature_list import FeatureList
-from src.data.page import PageNotFoundError, page_main
 from src.data.lang import get_lang_accessor
+from src.data.page import PageNotFoundError, page_main
 from src.image.button_detector import ButtonThresholds
-from src.image.hsv_config import HSVRange
 from src.image.frame_processes import make_hsv_isolator
-from src.image.stability import perceptual_hash, hamming_distance
+from src.image.hsv_config import HSVRange
+from src.image.stability import hamming_distance, perceptual_hash
 from src.interaction.screen_position import ScreenPosition
 
 # 剧情梗概页右侧「跳过剧情 / ストーリーをスキップ」完整按钮区域（1920x1080: 1083,770 -> 1513,826）。
@@ -66,6 +66,7 @@ class BaseGameTask(RuntimeMixin, UIMixin, MapMixin, FrameworkOverrideMixin, Base
         self._task_pause_started_at = None
         self._active_time_paused_total = 0.0
         self._seen_executor_pause_start = getattr(self.executor, "pause_start", None)
+        self._active_time_lock = threading.Lock()
         self._logged_in = False
         self._sleep_checks: tuple[Callable[[], None], ...] = ()
 
@@ -81,19 +82,20 @@ class BaseGameTask(RuntimeMixin, UIMixin, MapMixin, FrameworkOverrideMixin, Base
         executor_pause_start = getattr(executor, "pause_start", None)
         current_executor_pause = 0.0
 
-        if executor_pause_start != self._seen_executor_pause_start:
-            pause_duration = max(0.0, time.time() - executor_pause_start)
-            if executor.paused:
-                current_executor_pause = pause_duration
-            else:
-                self._active_time_paused_total += pause_duration
-                self._seen_executor_pause_start = executor_pause_start
+        with self._active_time_lock:
+            if executor_pause_start != self._seen_executor_pause_start:
+                pause_duration = max(0.0, time.time() - executor_pause_start)
+                if executor.paused:
+                    current_executor_pause = pause_duration
+                else:
+                    self._active_time_paused_total += pause_duration
+                    self._seen_executor_pause_start = executor_pause_start
 
-        current_task_pause = 0.0
-        if self._task_pause_started_at is not None:
-            current_task_pause = max(0.0, now - self._task_pause_started_at)
+            current_task_pause = 0.0
+            if self._task_pause_started_at is not None:
+                current_task_pause = max(0.0, now - self._task_pause_started_at)
 
-        return now - self._active_time_paused_total - current_executor_pause - current_task_pause
+            return now - self._active_time_paused_total - current_executor_pause - current_task_pause
 
     def sleep(self, timeout):
         """Sleep for active task time, keeping the deadline across pauses."""

@@ -1149,3 +1149,27 @@ msgstr "新しいバージョンは元の作品と同じ種類にしてくださ
 
 msgid "本地文件摘要"
 msgstr "ローカルファイルのハッシュ"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "闪光采样频率（Hz）"
+msgstr "フラッシュ検出レート（Hz）"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "闪光采样的目标帧率，实际帧率取决于游戏和截图方式。"
+msgstr "フラッシュ検出の目標フレームレート。実際のレートはゲームとキャプチャ方式に依存します。"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "自动闪避与弹反"
+msgstr "自動回避・パリィ"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "红光闪避键"
+msgstr "赤閃光回避キー"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "黄光弹反键"
+msgstr "黄閃光パリィキー"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "游戏改键时填写对应键名。鼠标键用 mouse_left、mouse_right 或 mouse_middle。"
+msgstr "キー設定を変更している場合は対応するキー名を入力してください。マウスボタンは mouse_left、mouse_right、mouse_middle を使用します。"

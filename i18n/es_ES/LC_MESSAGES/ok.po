@@ -1065,3 +1065,27 @@ msgstr "La nueva versión debe ser del mismo tipo que la obra original."
 
 msgid "本地文件摘要"
 msgstr "Hash de los archivos locales"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "闪光采样频率（Hz）"
+msgstr "Frecuencia de muestreo de destellos (Hz)"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "闪光采样的目标帧率，实际帧率取决于游戏和截图方式。"
+msgstr "Frecuencia objetivo para detectar destellos; la tasa real depende del juego y del método de captura."
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "自动闪避与弹反"
+msgstr "Esquiva y contraataque automáticos"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "红光闪避键"
+msgstr "Tecla de esquiva (destello rojo)"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "黄光弹反键"
+msgstr "Tecla de contraataque (destello amarillo)"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "游戏改键时填写对应键名。鼠标键用 mouse_left、mouse_right 或 mouse_middle。"
+msgstr "Si reasignaste teclas en el juego, indica el nombre de la tecla. Para el ratón usa mouse_left, mouse_right o mouse_middle."
