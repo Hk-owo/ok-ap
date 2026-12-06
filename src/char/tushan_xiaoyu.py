@@ -53,6 +53,7 @@ class TushanXiaoyu(BaseChar):
                     self.timers.set(heavy_key, 1.6)
                 else:
                     self.normal_attack(interval=0)
+                self.clock.advance(frozen=self.clock._frozen)
                 self.timers.set(attack_key, 0.15)
 
     def _finish_bond(self, frames, fan, burst_key, attack_key) -> None:
@@ -61,6 +62,7 @@ class TushanXiaoyu(BaseChar):
         obscured_key = ("buff", self.index, "bond_obscured")
         self.timers.set(obscured_key, self.BOND_DURATION)
         self.timers.set_until(bond_key, self.clock.now + self.BOND_DURATION * fan.angle / 60)
+        hard_deadline = self.task.active_time() + self.BOND_DURATION
         empty_frames = 0
         for frame in frames:
             fan = read_xiaoyu_fan(frame)
@@ -70,11 +72,14 @@ class TushanXiaoyu(BaseChar):
             else:
                 empty = fan is not None and not fan.lit and fan.angle >= 58
                 empty_frames = empty_frames + 1 if empty else 0
-                if not self.timers.is_active(bond_key) and (empty_frames >= 2 or not self.timers.is_active(obscured_key)):
+                if (self.task.active_time() >= hard_deadline
+                        or (not self.timers.is_active(bond_key)
+                            and (empty_frames >= 2 or not self.timers.is_active(obscured_key)))):
                     self.timers.cancel(bond_key)
                     self.timers.cancel(obscured_key)
                     return
 
             if not self.timers.is_active(attack_key):
                 self.normal_attack(interval=0)
+                self.clock.advance(frozen=self.clock._frozen)
                 self.timers.set(attack_key, 0.15)

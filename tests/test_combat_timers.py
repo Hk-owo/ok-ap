@@ -217,6 +217,41 @@ class TestCombatTimerIntegration(unittest.TestCase):
         self.assertAlmostEqual(combat.state.clock.now, 1.5)
         self.assertAlmostEqual(combat.state.timers.remaining(("buff", 0, "bond")), 3.5)
 
+    def test_finish_bond_exits_on_active_time_hard_deadline_when_clock_frozen(self):
+        from unittest.mock import patch
+        from src.char.tushan_xiaoyu import TushanXiaoyu
+        from src.image.xiaoyu_fan import FanReading
+
+        combat = make_combat()
+        xiaoyu = TushanXiaoyu(combat, 0)
+        combat.chars = [xiaoyu]
+        combat.state.reset_team(1)
+        combat.state.active = True
+        combat.state.set_current(0, combat.task.active_time())
+
+        def fake_frames():
+            for _ in range(30):
+                # 模拟交替冻结，使 clock.now 无法推进
+                combat.task.now += 1.0
+                combat.state.clock.advance(frozen=True)
+                yield combat.task.frame
+
+        start = combat.task.now
+        with (
+            patch("src.char.tushan_xiaoyu.read_xiaoyu_fan", return_value=None),
+            patch.object(xiaoyu, "normal_attack", side_effect=lambda **_: setattr(combat.task, "now", combat.task.now + 0.05) or True),
+        ):
+            xiaoyu._finish_bond(
+                fake_frames(),
+                FanReading(angle=60.0, lit=True),
+                ("buff", 0, "burst_window"),
+                ("action", 0, "attack_cd"),
+            )
+
+        self.assertLess(combat.task.now - start, 12.0)
+        self.assertFalse(combat.state.timers.is_active(("buff", 0, "bond")))
+        self.assertFalse(combat.state.timers.is_active(("buff", 0, "bond_obscured")))
+
 
 if __name__ == "__main__":
     unittest.main()

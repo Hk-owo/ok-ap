@@ -259,11 +259,13 @@ clock = self.state.clock
 timers = self.state.timers
 
 bond_key = ("buff", self.index, "bond")
+obscured_key = ("buff", self.index, "bond_obscured")
 burst_key = ("buff", self.index, "burst_window")
 heavy_key = ("action", self.index, "heavy_cd")
 attack_key = ("action", self.index, "attack_cd")
 
 # 进入 _finish_bond 时先设兜底时长
+timers.set(obscured_key, self.BOND_DURATION)
 timers.set(bond_key, self.BOND_DURATION)
 
 for frame in frames:
@@ -275,8 +277,9 @@ for frame in frames:
     else:
         empty = fan is not None and not fan.lit and fan.angle >= 58
         empty_frames = empty_frames + 1 if empty else 0
-        if not timers.is_active(bond_key) and (empty_frames >= 2 or not timers.is_active(bond_key)):
+        if not timers.is_active(bond_key) and (empty_frames >= 2 or not timers.is_active(obscured_key)):
             timers.cancel(bond_key)
+            timers.cancel(obscured_key)
             return
 
     if not timers.is_active(attack_key):
