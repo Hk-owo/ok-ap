@@ -132,6 +132,15 @@ class Combat:
         if missing or (matches_team is not None and not matches_team(tuple(slot.char_name for slot in slots))):
             self.task.logger.info("战斗方案与当前队伍不匹配，使用默认战斗方案")
             self.meta, self.char_overrides = validate_meta(META, self.team_manager.factory)
+            effective_names = [
+                slot.char_name if slot.char_name in self.char_overrides
+                else self.team_manager.factory.resolve_name(slot.char_name)
+                for slot in slots
+            ]
+            if len(slots) == SLOT_COUNT and all(name == BASE_CHAR_NAME for name in effective_names):
+                raise CombatTeamError(
+                    self.task.tr("队伍中的三名角色均为「默认」，任务已停止。请在「角色管理」中截图并绑定至少一名角色后重试。")
+                )
 
     def detect_in_combat(self) -> bool:
         """场景可覆盖默认的委托倒计时与敌方血条判据。"""
@@ -173,6 +182,12 @@ class Combat:
 
     def on_wait_combat_tick(self) -> None:
         """等待入战期间每帧触发，可用于索敌或移动。"""
+
+    def acquire_target(self) -> np.ndarray:
+        """按一次中键锁定目标，返回镜头转向后的新帧。"""
+        with self.input_lock:
+            self.task.middle_click(name="acquire target", down_time=0.05, after_sleep=0.20)
+        return self.task.next_frame()
 
     def send_switch_char_key(self, target: BaseChar) -> None:
         with self.input_lock:

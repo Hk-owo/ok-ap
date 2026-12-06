@@ -83,7 +83,7 @@ class CombatState:
         self._previous_marks = marks
         boss = self.boss = read_boss_state(frame)
         if boss.broken and not self._was_boss_broken:
-            self.events.emit(CombatEvent("boss.broken", source_index=self.current_index, timestamp=self.clock.now))
+            self.events.emit(CombatEvent("boss.broken", source_index=None, timestamp=self.clock.now))
         if boss.present or boss.broken:
             self._was_boss_broken = boss.broken
         if self.clock.now - self._last_buff_sample >= self.BUFF_SAMPLE_INTERVAL:

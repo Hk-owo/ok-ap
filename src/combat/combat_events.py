@@ -57,6 +57,10 @@ class CombatEvent:
     timestamp: float = 0.0
     payload: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
 
+    def __post_init__(self) -> None:
+        if not isinstance(self.payload, MappingProxyType):
+            object.__setattr__(self, "payload", MappingProxyType(dict(self.payload)))
+
 
 @dataclass(frozen=True)
 class PreemptRequest:

@@ -104,7 +104,7 @@ class TestCombatState(unittest.TestCase):
 
             combat.update_state()
             event, = combat.state.events.drain()
-            self.assertEqual((event.name, event.source_index), ("boss.broken", 0))
+            self.assertEqual((event.name, event.source_index), ("boss.broken", None))
             read_buffs.assert_called_once_with(combat.task.frame, 3)
 
             combat.task.hud = (False, -1, 0)
@@ -119,6 +119,13 @@ class TestCombatState(unittest.TestCase):
             self.assertEqual(read_buffs.call_count, 2)
             combat.update_state()
             self.assertEqual([event.name for event in combat.state.events.drain()], ["boss.broken"])
+
+    def test_acquire_target_middle_clicks_then_reads_the_turned_camera(self):
+        task = Mock()
+        combat = make_combat(task)
+        self.assertIs(combat.acquire_target(), task.next_frame.return_value)
+        self.assertEqual(task.method_calls, [call.middle_click(name="acquire target", down_time=0.05, after_sleep=0.20),
+                                             call.next_frame()])
 
     def test_shared_hud_gaps_and_new_fights(self):
         combat = make_combat()
@@ -832,6 +839,21 @@ class TestMetadataDictionary(unittest.TestCase):
         factory.assert_not_called()
         self.assertIs(type(scheduler), EventDrivenScheduler)
 
+    def test_fallback_to_default_plan_rejects_all_default_effective_team(self):
+        class CustomA(BaseChar):
+            pass
+
+        class CustomB(BaseChar):
+            pass
+
+        combat = make_combat(meta=None)
+        combat.team_manager._read_slots = Mock(return_value=(TeamSlot(char_name="CustomA"), TeamSlot(), TeamSlot()))
+        combat.task.hud = (True, 0, 3)
+        selected = {"scheduler": EventDrivenScheduler, "chars": (CustomA, CustomB, None)}
+        with patch("src.combat.combat.load_plan", side_effect=lambda _: nullcontext(selected)):
+            with self.assertRaises(CombatTeamError):
+                combat.load_chars()
+
     def test_explicit_metadata_validates_its_declarations(self):
         task = GameTask()
         self.assertEqual(META, {"name": "默认战斗方案", "scheduler": EventDrivenScheduler, "chars": (None, None, None)})
@@ -1081,6 +1103,9 @@ class TestCombatScheduling(unittest.TestCase):
         slots[0].last_switch_time = combat.task.now - 0.2
         slots[1].last_switch_time = combat.task.now - 5
         self.assertIs(choose(third), second)
+        first.get_switch_priority = lambda current_char: SwitchPriority.HIGH + 1
+        self.assertIs(choose(third), first)
+        first.get_switch_priority = lambda current_char: SwitchPriority.NORMAL
         second.get_switch_priority = lambda current_char: SwitchPriority.NO
         self.assertIs(choose(third), first)
         first.get_switch_priority = second.get_switch_priority = lambda current_char: SwitchPriority.NO

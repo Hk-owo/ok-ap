@@ -120,35 +120,42 @@ class EventDrivenScheduler(BaseScheduler):
 
     def step(self) -> None:
         self._ensure_rules_loaded()
-        self._stay_index = None
         combat = self.combat
         current = combat.get_current_char()
         if current is None:
+            self._stay_index = None
             combat.raise_not_in_combat("cannot find current char")
+        if self._stay_index != current.index:
+            self._stay_index = None
         if self._opening:
             self._opening = False
             opener = self.choose_opener(current)
             if opener is not current:
+                self._stay_index = None
                 combat.switch_to(opener)
                 return
         self.process_events()
         if (preempt := combat.consume_preempt()) is not None:
             target = self._resolve_switch_target(current, preempt.target)
             if target is not None:
+                self._stay_index = None
                 combat.switch_to(target, post_action=preempt.post_action, abort_on_unexpected_switch=True)
                 return
         team_actions = [action for ally in combat.chars if ally is not current
                         if (action := ally.team_action_for(current)) is not None]
         result = current.perform(team_actions[0]) if len(team_actions) == 1 else current.perform()
         if not combat.state.active or combat.get_current_char() is not current:
+            self._stay_index = None
             return
         self.process_events()
+        stay = self._stay_index == current.index
+        self._stay_index = None
         if (preempt := combat.consume_preempt()) is not None:
             target = self._resolve_switch_target(current, preempt.target)
             if target is not None:
                 combat.switch_to(target, post_action=preempt.post_action, abort_on_unexpected_switch=True)
                 return
-        if result is PerformResult.RETRY or self._stay_index == current.index:
+        if result is PerformResult.RETRY or stay:
             # 显式切轴请求仍优先。只跳过当前回合的默认轮换。
             return
         target = self.choose_switch_target(current)
@@ -173,16 +180,17 @@ class EventDrivenScheduler(BaseScheduler):
         """沿原有轮换顺序，跳过技能仍在冷却的队员。"""
         candidates = []
         for char in self.combat.chars:
-            if char is current or not char.can_take_turn() or char.get_switch_priority(current_char=current) <= SwitchPriority.NO:
+            priority = char.get_switch_priority(current_char=current)
+            if char is current or not char.can_take_turn() or priority <= SwitchPriority.NO:
                 continue
             if char.defer_opening and not self.combat.allies_acted_since(char, char.last_perform_end):
                 defer_tier = 2
             else:
                 defer_tier = 0
-            rank = (defer_tier, self.combat.on_switch_cooldown(char), char.last_switch_in_time, char.index)
+            rank = (defer_tier, -priority, self.combat.on_switch_cooldown(char), char.last_switch_in_time, char.index)
             candidates.append((rank, char))
         pending_opening_tier = None
-        for (tier, _, _, _), char in sorted(candidates, key=lambda candidate: candidate[0]):
+        for (tier, _, _, _, _), char in sorted(candidates, key=lambda candidate: candidate[0]):
             if pending_opening_tier is not None and tier > pending_opening_tier:
                 break
             if not char.should_defer_skill_turn():

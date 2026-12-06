@@ -380,3 +380,45 @@ class TestUninterruptibleAndGuards(unittest.TestCase):
         self.assertIs(combat.get_current_char(), combat.chars[1])
         post_action.assert_not_called()
 
+    def test_combat_event_copies_payload_and_boss_broken_survives_slot_switch(self):
+        from src.combat.combat_events import CombatEvent
+
+        raw = {"count": 1}
+        ev = CombatEvent(name="test.ev", payload=raw)
+        raw["count"] = 999
+        self.assertEqual(ev.payload["count"], 1)
+
+        combat = make_combat(slots=(TeamSlot(char_name="Starborn"), TeamSlot(), TeamSlot()))
+        self.assertTrue(combat.in_combat())
+        with patch("src.combat.combat_state.read_boss_state", return_value=BossState(broken=True, present=True)):
+            combat.update_state()
+        combat.task.hud = (True, 1, 3)
+        combat.update_state()
+        self.assertIn("boss.broken", [item.name for item in combat.state.events.drain()])
+
+    def test_stay_index_from_on_frame_prevents_rotation_once_without_leaking(self):
+        meta = {
+            "scheduler": EventDrivenScheduler,
+            "chars": (None, None, None),
+            "axis_rules": (
+                AxisRule(name="stay_once", event="pre_step_stay", stay=True, switch=False, priority=5),
+            ),
+        }
+        combat = make_combat(meta=meta)
+        self.assertTrue(combat.in_combat())
+        scheduler = EventDrivenScheduler(combat)
+        scheduler._opening = False
+        combat.frame_action = scheduler._on_frame
+
+        combat.chars[0].emit("pre_step_stay")
+        self.assertTrue(scheduler._on_frame() is False)
+        self.assertEqual(scheduler._stay_index, 0)
+        with patch.object(combat.chars[0], "do_perform"):
+            scheduler.step()
+        self.assertIs(combat.get_current_char(), combat.chars[0])
+        self.assertIsNone(scheduler._stay_index)
+
+        with patch.object(combat.chars[0], "do_perform"):
+            scheduler.step()
+        self.assertIs(combat.get_current_char(), combat.chars[1])
+
