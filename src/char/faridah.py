@@ -1,5 +1,5 @@
-"""兼容旧战斗方案的角色导入路径。"""
+from src.char.roles import RoleBreak
 
-from src.char.default.faridah import Faridah
 
-__all__ = ["Faridah"]
+class Faridah(RoleBreak):
+    display_name = "法兰塔"

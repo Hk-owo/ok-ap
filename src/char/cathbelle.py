@@ -1,5 +1,5 @@
-"""兼容旧战斗方案的角色导入路径。"""
+from src.char.roles import RoleBreak
 
-from src.char.default.cathbelle import Cathbelle
 
-__all__ = ["Cathbelle"]
+class Cathbelle(RoleBreak):
+    display_name = "姬瑟贝露"

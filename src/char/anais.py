@@ -1,5 +1,5 @@
-"""兼容旧战斗方案的角色导入路径。"""
+from src.char.roles import RoleEndow
 
-from src.char.default.anais import Anais
 
-__all__ = ["Anais"]
+class Anais(RoleEndow):
+    display_name = "艾妮丝"

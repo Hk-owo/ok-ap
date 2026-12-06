@@ -1,5 +1,5 @@
-"""兼容旧战斗方案的角色导入路径。"""
+from src.char.roles import RoleBreak
 
-from src.char.default.abby import Abby
 
-__all__ = ["Abby"]
+class Abby(RoleBreak):
+    display_name = "阿比"

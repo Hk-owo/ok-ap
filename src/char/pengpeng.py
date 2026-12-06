@@ -1,5 +1,5 @@
-"""兼容旧战斗方案的角色导入路径。"""
+from src.char.roles import RoleAmplify
 
-from src.char.default.pengpeng import Pengpeng
 
-__all__ = ["Pengpeng"]
+class Pengpeng(RoleAmplify):
+    display_name = "芃芃"

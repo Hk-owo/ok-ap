@@ -23,7 +23,7 @@ Python 模块文件统一用 `snake_case.py`，`tests/` 中的测试文件用 `t
 | `src/core/game_window.py` | 定位游戏窗口，手动截图时恢复窗口、确认前台焦点并获取新帧 |
 | `src/core/user_data.py` | 角色模板、战斗方案、路线及其调度配置、路线方案、账号覆盖和日常汇总的持久化路径 |
 | `src/core/local_meta.py` | 路线与战斗方案共用的静态名称读取、临时 Python 包加载和清理 |
-| `src/char/` | 稳定角色身份和共享的 `BaseChar`。默认调度器的角色动作在 `src/char/default/` |
+| `src/char/` | 角色身份、专属动作 `BaseChar.do_perform()` 和切入条件 |
 | `src/combat/` | `meta.py` 提供默认战斗方案，`registry.py` 管理本地方案、选择与元数据校验。`Combat` 校验实机队伍，管理战斗生命周期和切人。`CombatState` 保存全队状态，`BaseScheduler` 定义调度接口，`DefaultScheduler` 决定默认行动和轮换，`TeamManager` 与 `CharFactory` 识别和实例化队员 |
 | `src/image/team_portraits.py` | 客户区队伍槽位、出战标记和角色头像提取与匹配 |
 | `src/image/map_location.py`、`src/data/game_map.py` | 地形配准与箭头测向、地图目录、传送点及原图像素与世界 X/Z 的双向换算 |
@@ -344,7 +344,7 @@ ok-script 维护安装根目录的 `configs/`（任务参数和界面设置）�
 
 - `name` 填写下拉框显示的方案名。建议直接写字符串，列表无法静态读取名称时使用目录名。同名方案会附上目录名。
 - `scheduler` 填写可实例化的 `BaseScheduler` 子类，或接收一个 `combat` 参数并为它返回全新调度器的工厂，例如 `lambda combat: ComboScheduler(combat, skill="e")`。自定义构造函数调用 `super().__init__(combat)` 后，可以通过 `self.combat` 读取已就绪的队伍，在实例中保存本场角色引用和连招进度。
-- `chars` 包含三项。具名项可以是内置角色类或该角色的自定义子类。直接继承 `BaseChar` 的独立实现按类名匹配已有头像绑定。每个 `None` 接受任意队员。自定义调度器的未指定队员使用通用 `BaseChar`，已识别队员仍保留稳定角色名。内置默认调度器按角色名在自己的目录加载动作。一人或两人队伍包含所有具名队员时也可使用这份元数据。
+- `chars` 包含三项。具名项可以是内置角色类或该角色的自定义子类。直接继承 `BaseChar` 的独立实现按类名匹配已有头像绑定。每个 `None` 接受任意队员，使用识别出的内置角色类，未知头像使用 `BaseChar`。一人或两人队伍包含所有具名队员时也可使用这份元数据。
 - `matches_team` 是可选函数，接收按实机槽位排列的稳定角色名元组，未知头像为 `BaseChar`。若一个方案包含多条轴，只有能确定唯一适用轴时才返回 `True`，无匹配或有歧义时返回 `False`。框架在入战匹配头像后、创建调度器前调用一次。
 
 战斗方案页所选方案缺少必需队员，或 `matches_team` 返回 `False` 时，本场用同一次识别结果运行默认战斗方案。内置调度器按默认顺序轮换。程序直接传入 `Combat(meta=...)` 的固定配置缺少必需队员时仍报错。
@@ -354,48 +354,7 @@ ok-script 维护安装根目录的 `configs/`（任务参数和界面设置）�
 
 `combat.switch_to()` 发出切人键前会记录切出者的星鸣技 E 倒计时和星决技 R 就绪状态。队伍轴可以用 `combat.skill_cooldown_blocks_turn(队员)` 查询该队员已记录的 E 冷却是否仍在计时。默认允许使用切出时已就绪的 R 作为替代，必须等 E 的轴可以传入 `allow_burst=False`。
 
-例如，在方案目录的 `characters.py` 中实现该方案的星临者动作，类名沿用已有的头像绑定名。
-
-```python
-from src.char.base_char import BaseChar
-
-
-class Starborn(BaseChar):
-    def do_perform(self):
-        if self.cast_skill_once("e").sent:
-            self.normal_attack(2)
-```
-
-在同目录的 `rotation.py` 中实现调度器。
-
-```python
-from src.combat import BaseScheduler
-
-from .characters import Starborn
-
-
-class StarbornScheduler(BaseScheduler):
-    def run(self):
-        combat = self.combat
-        starborn = combat.require_char(Starborn)
-        for _ in combat.frames():
-            combat.switch_to(starborn).perform()
-```
-
-在同目录的 `meta.py` 注册方案。
-
-```python
-from .characters import Starborn
-from .rotation import StarbornScheduler
-
-META = {
-    "name": "自定义星临者",
-    "scheduler": StarbornScheduler,
-    "chars": (Starborn, None, None),
-}
-```
-
-在「战斗方案」刷新并选择「自定义星临者」。界面会检查星临者的头像绑定。
+完整的三文件示例和运行时 API 见[自定义战斗调度器接口](combat_scheduler_api.md)。
 
 ## 自动收集
 

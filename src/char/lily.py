@@ -1,5 +1,5 @@
-"""兼容旧战斗方案的角色导入路径。"""
+from src.char.roles import RoleAmplify
 
-from src.char.default.lily import Lily
 
-__all__ = ["Lily"]
+class Lily(RoleAmplify):
+    display_name = "莉莉"

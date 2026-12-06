@@ -4,31 +4,31 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from src.char.abby import Abby
+from src.char.anais import Anais
 from src.char.base_char import PerformResult
-from src.char.default.abby import Abby
-from src.char.default.anais import Anais
-from src.char.default.cathbelle import Cathbelle
-from src.char.default.faridah import Faridah
-from src.char.default.han_youyou import HanYouyou
-from src.char.default.katalua import Katalua
-from src.char.default.lan_xiangzi import LanXiangzi
-from src.char.default.lily import Lily
-from src.char.default.luruka import Luruka
-from src.char.default.maple import Maple
-from src.char.default.metsa import Metsa
-from src.char.default.minamoto_chiyo import MinamotoChiyo
-from src.char.default.mitty import Mitty
-from src.char.default.morwyn import Morwyn
-from src.char.default.nono import Nono
-from src.char.default.peipei import Peipei
-from src.char.default.pengpeng import Pengpeng
-from src.char.default.roles import RoleAmplify, RoleAssault, RoleBreak, RoleBurst, RoleEndow
-from src.char.default.ruby import Ruby
-from src.char.default.shalle import Shalle
-from src.char.default.starborn import Starborn
-from src.char.default.symphoria import Symphoria
-from src.char.default.terara import Terara
-from src.char.default.tushan_xiaoyu import TushanXiaoyu
+from src.char.cathbelle import Cathbelle
+from src.char.faridah import Faridah
+from src.char.han_youyou import HanYouyou
+from src.char.katalua import Katalua
+from src.char.lan_xiangzi import LanXiangzi
+from src.char.lily import Lily
+from src.char.luruka import Luruka
+from src.char.maple import Maple
+from src.char.metsa import Metsa
+from src.char.minamoto_chiyo import MinamotoChiyo
+from src.char.mitty import Mitty
+from src.char.morwyn import Morwyn
+from src.char.nono import Nono
+from src.char.peipei import Peipei
+from src.char.pengpeng import Pengpeng
+from src.char.roles import RoleAmplify, RoleAssault, RoleBreak, RoleBurst, RoleEndow
+from src.char.ruby import Ruby
+from src.char.shalle import Shalle
+from src.char.starborn import Starborn
+from src.char.symphoria import Symphoria
+from src.char.terara import Terara
+from src.char.tushan_xiaoyu import TushanXiaoyu
 from src.combat import CharFactory, Combat, CombatScene, DefaultScheduler, TeamManager
 from src.combat.team_manager import TeamSlot
 from src.core.base_game_task import BaseGameTask

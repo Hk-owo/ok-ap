@@ -11,7 +11,6 @@ import numpy as np
 from src.char import BASE_CHAR_NAME, normalize_binding_name
 from src.char.base_char import BaseChar
 from src.combat.char_factory import CharFactory
-from src.combat.default_scheduler import DefaultScheduler
 from src.data.char_templates import (
     BUILTIN_CHAR_PORTRAITS_DIR,
     CharTemplate,
@@ -159,12 +158,10 @@ class TeamManager:
         observed = self._read_slots(frame, extra_names=local_names) if local_names else self.observe(frame)
         slots = observed[:count]
         combat.validate_team(slots)
-        use_default_behavior = combat.meta["scheduler"] is DefaultScheduler
 
         return [
             self.factory.create(combat, i, slot.char_name, slot.confidence, previous[i] if i < len(previous) else None,
-                                behavior=combat.char_overrides.get(slot.char_name),
-                                use_default_behavior=use_default_behavior)
+                                behavior=combat.char_overrides.get(slot.char_name))
             for i, slot in enumerate(slots)
         ]
 

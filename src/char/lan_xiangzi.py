@@ -1,5 +1,5 @@
-"""兼容旧战斗方案的角色导入路径。"""
+from src.char.roles import RoleAmplify
 
-from src.char.default.lan_xiangzi import LanXiangzi
 
-__all__ = ["LanXiangzi"]
+class LanXiangzi(RoleAmplify):
+    display_name = "兰香子"

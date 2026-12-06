@@ -1,5 +1,5 @@
-"""兼容旧战斗方案的角色导入路径。"""
+from src.char.roles import RoleAmplify
 
-from src.char.default.han_youyou import HanYouyou
 
-__all__ = ["HanYouyou"]
+class HanYouyou(RoleAmplify):
+    display_name = "寒悠悠"

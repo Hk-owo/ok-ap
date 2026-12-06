@@ -1,5 +1,5 @@
-"""兼容旧战斗方案的角色导入路径。"""
+from src.char.roles import RoleAssault
 
-from src.char.default.terara import Terara
 
-__all__ = ["Terara"]
+class Terara(RoleAssault):
+    display_name = "忒拉拉"

@@ -14,8 +14,8 @@ from unittest.mock import Mock, call, patch
 from ok import TaskDisabledException, TriggerTask, WaitFailedException
 from ok.task.TaskExecutor import TaskExecutor
 
-from src.char.default.starborn import Starborn
-from src.char.default.tushan_xiaoyu import TushanXiaoyu
+from src.char.starborn import Starborn
+from src.char.tushan_xiaoyu import TushanXiaoyu
 from src.combat import (
     META,
     BaseChar,
@@ -666,7 +666,7 @@ class TestCombatRotations(unittest.TestCase):
             return FanReading(60, False)
 
         with (patch("src.char.base_char.skill_ready", return_value=False),
-              patch("src.char.default.tushan_xiaoyu.read_xiaoyu_fan", side_effect=fan)):
+              patch("src.char.tushan_xiaoyu.read_xiaoyu_fan", side_effect=fan)):
             DefaultScheduler(combat).step()
         self.assertEqual(task.sent_keys, ["2"])
         self.assertGreaterEqual(task.now - start, 29)
@@ -692,7 +692,7 @@ class TestCombatRotations(unittest.TestCase):
             return FanReading(60 if elapsed < 5.5 else 24, True)
 
         with (patch.object(TushanXiaoyu, "cast_rotation", return_value=True),
-              patch("src.char.default.tushan_xiaoyu.read_xiaoyu_fan", side_effect=after_burst)):
+              patch("src.char.tushan_xiaoyu.read_xiaoyu_fan", side_effect=after_burst)):
             DefaultScheduler(combat).step()
         self.assertLess(attacks[0], 1)
         self.assertGreater(attacks[-1], 6.8)
@@ -712,7 +712,7 @@ class TestCombatRotations(unittest.TestCase):
             return FanReading(42, True) if 7 < task.now - start < 8 else None
 
         with (patch("src.char.base_char.skill_ready", side_effect=ready),
-              patch("src.char.default.tushan_xiaoyu.read_xiaoyu_fan", side_effect=obscured)):
+              patch("src.char.tushan_xiaoyu.read_xiaoyu_fan", side_effect=obscured)):
             DefaultScheduler(combat).step()
         self.assertEqual(task.sent_keys, ["r", "2"])
         self.assertGreater(task.click.call_count, 30)
@@ -731,7 +731,7 @@ class TestCombatRotations(unittest.TestCase):
                         task.hud = (True, 2, 3)
                 task.click = Mock(side_effect=interrupt)
                 with (patch("src.char.base_char.skill_ready", return_value=False),
-                      patch("src.char.default.tushan_xiaoyu.read_xiaoyu_fan", return_value=None)):
+                      patch("src.char.tushan_xiaoyu.read_xiaoyu_fan", return_value=None)):
                     if end_battle:
                         with self.assertRaises(NotInCombatException):
                             DefaultScheduler(combat).step()
@@ -844,7 +844,7 @@ class TestMetadataDictionary(unittest.TestCase):
             (folder / "helper.py").write_text(f"tag = {key!r}", encoding="utf-8")
             (folder / "meta.py").write_text(dedent("""\
                 from src.combat import BaseScheduler
-                from src.char.default.starborn import Starborn
+                from src.char.starborn import Starborn
                 class Opening(Starborn):
                     pass
                 class Rotation(BaseScheduler):
@@ -950,7 +950,7 @@ class TestMetadataDictionary(unittest.TestCase):
         scheduler_factory.assert_not_called()
         task.detect_in_combat.assert_not_called()
 
-    def test_custom_schedulers_share_identity_catalog_but_not_default_character_actions(self):
+    def test_same_meta_creates_independent_schedulers_and_wildcards_use_builtin_classes(self):
         runs = []
 
         class Scheduler(BaseScheduler):
@@ -979,10 +979,7 @@ class TestMetadataDictionary(unittest.TestCase):
         self.assertEqual(factory.call_args_list, [call(first), call(second)])
         self.assertIsNot(runs[0], runs[1])
         self.assertEqual([(s.combat, s.skill) for s in runs], [(first, "e"), (second, "e")])
-        self.assertEqual([type(char) for char in first.chars], [BaseChar, BaseChar, BaseChar])
-        self.assertIs(type(first.require_char("Starborn")), BaseChar)
-        self.assertTrue(third.load_chars())
-        self.assertIs(type(third.require_char("Starborn")), Starborn)
+        self.assertEqual([type(char) for char in first.chars], [BaseChar, Starborn, BaseChar])
         with self.assertRaisesRegex(CombatTeamError, "ambiguous.*BaseChar"):
             first.require_char(BaseChar)
 
@@ -1010,7 +1007,7 @@ class TestMetadataDictionary(unittest.TestCase):
                 self.combat.task.send_key("e")
                 self.combat.switch_to(self.support)
 
-        meta = {"scheduler": ComboScheduler, "chars": (FastSupport, Healer, BurstStarborn)}
+        meta = {"scheduler": ComboScheduler, "chars": (FastSupport, None, BurstStarborn)}
         with patch("src.combat.char_factory._char_classes", return_value=(Starborn, Support, Healer)):
             combat = make_combat(meta=meta)
         for order in permutations(("Starborn", "Support", "Healer")):

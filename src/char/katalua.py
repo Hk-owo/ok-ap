@@ -1,5 +1,5 @@
-"""兼容旧战斗方案的角色导入路径。"""
+from src.char.roles import RoleEndow
 
-from src.char.default.katalua import Katalua
 
-__all__ = ["Katalua"]
+class Katalua(RoleEndow):
+    display_name = "卡塔露"
