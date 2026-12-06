@@ -12,7 +12,10 @@ from src.char import BASE_CHAR_NAME, normalize_binding_name
 from src.char.base_char import BaseChar
 from src.combat.char_factory import CharFactory
 from src.data.char_templates import (
-    BUILTIN_CHAR_PORTRAITS_DIR, CharTemplate, CharTemplateStore, load_builtin_char_templates,
+    BUILTIN_CHAR_PORTRAITS_DIR,
+    CharTemplate,
+    CharTemplateStore,
+    load_builtin_char_templates,
 )
 from src.image.team_portraits import SLOT_COUNT, portrait_score, read_team_hud, slot_portrait, valid_frame
 

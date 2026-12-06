@@ -17,7 +17,6 @@ from src.char import normalize_binding_name
 from src.core.user_data import CHAR_DIR, LEGACY_CHAR_DIR
 from src.image.team_portraits import PORTRAIT_SIZE
 
-
 BUILTIN_CHAR_PORTRAITS_DIR = Path("assets/char_portraits")
 
 

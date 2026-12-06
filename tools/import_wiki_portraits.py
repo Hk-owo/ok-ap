@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from src.image.team_portraits import PORTRAIT_SIZE
+from src.image.team_portraits import PORTRAIT_SIZE  # noqa: E402
 
 WIKI_API = (
     "https://wiki.biligame.com/ap/api.php"
