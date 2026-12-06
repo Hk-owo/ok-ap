@@ -159,11 +159,11 @@ class TestCombatState(unittest.TestCase):
         with patch("src.combat.combat.battle_visible", side_effect=lambda frame: task.battle_visible):
             self.assertTrue(combat.in_combat())
             task.battle_visible = False
-            for now, visible in [(100.1, False), (103., True), (103.1, False), (105., True), (106., False)]:
+            for now, visible in [(100.1, False), (103., True), (103.1, False), (104.0, True), (104.5, True), (106., False)]:
                 task.now = now
                 task.hud = (True, 0, 3) if visible else (False, -1, 0)
                 task.next_frame()
-                self.assertEqual(combat.in_combat(), now < 106.)
+                self.assertEqual(combat.in_combat(), now < 104.5)
 
     def test_acquire_target_middle_clicks_then_reads_the_turned_camera(self):
         task = Mock()
