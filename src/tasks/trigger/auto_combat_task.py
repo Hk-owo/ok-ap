@@ -4,7 +4,7 @@ import win32gui
 from ok import TriggerTask
 from ok.task.exceptions import HotkeyConfigException
 
-from src.combat import Combat, CombatEvent, InterruptKind
+from src.combat import Combat, CombatEvent, CombatScene, InterruptKind
 from src.combat.flash_response import FlashDefenseMonitor, FlashResponse, FlashSignal
 from src.core.base_game_task import BaseGameTask
 from src.icons import Icons
@@ -67,16 +67,21 @@ class AutoCombatTask(BaseGameTask, TriggerTask):
     def send_flash_signal(self, signal: FlashSignal) -> bool:
         return self.combat.send_flash_signal(signal)
 
-    def _capture_flash_frame(self):
+    def _capture_flash_frame(self, monitor: FlashDefenseMonitor | None = None):
         executor = self.executor
         can_capture = getattr(executor, "can_capture", None)
         method = getattr(executor, "method", None)
         if callable(can_capture) and can_capture() and method is not None:
             frame = method.get_frame(busy_wait=0)
             if frame is not None:
+                if monitor is not None and (monitor.is_stopped or self._flash_monitor is not monitor):
+                    return None
                 executor._frame = frame
+                scene = getattr(executor, "scene", None)
+                if isinstance(scene, CombatScene):
+                    scene.checked.discard(self.combat)
                 return frame
-        return getattr(executor, "_frame", None) if getattr(executor, "_frame", None) is not None else self.frame
+        return getattr(executor, "_frame", None)
 
     def _can_run_flash_monitor(self) -> bool:
         if not self.combat.state.active:
@@ -94,13 +99,15 @@ class AutoCombatTask(BaseGameTask, TriggerTask):
             return False
         return self._is_game_foreground()
 
-    def _execute_flash_defense(self, color: str) -> bool:
+    def _execute_flash_defense(self, color: str, *, monitor: FlashDefenseMonitor | None = None) -> bool:
         try:
             key = self._flash_key(FLASH_DODGE_KEY if color == "red" else FLASH_PARRY_KEY)
         except HotkeyConfigException as error:
             self.log_warning(str(error))
             return False
         with self.combat.input_lock:
+            if monitor is not None and (monitor.is_stopped or self._flash_monitor is not monitor):
+                return False
             if not self._can_run_flash_monitor():
                 return False
             source_index = self.combat.state.current_index
@@ -108,17 +115,20 @@ class AutoCombatTask(BaseGameTask, TriggerTask):
                 sent = self.click(key=MOUSE_BUTTONS[key], down_time=0.08, after_sleep=0)
             else:
                 sent = self.send_key(key, down_time=0.08, after_sleep=0)
-        if sent is False:
-            return False
-        self.combat.state.events.emit(
-            CombatEvent(
-                name=f"combat.flash_{color}",
-                source_index=source_index,
-                timestamp=self.combat.state.clock.now,
-                payload=MappingProxyType({"color": color, "key": key}),
-            )
-        )
-        self.log_info(f"Combat flash: {color}, input: {key}")
+            if sent is False:
+                return False
+            try:
+                self.combat.state.events.emit(
+                    CombatEvent(
+                        name=f"combat.flash_{color}",
+                        source_index=source_index,
+                        timestamp=self.combat.state.clock.now,
+                        payload=MappingProxyType({"color": color, "key": key}),
+                    )
+                )
+                self.log_info(f"Combat flash: {color}, input: {key}")
+            except Exception as exc:
+                self.log_warning(f"Flash defense post-send logging error: {exc}")
         return True
 
     def _respond_to_flash(self):
@@ -138,17 +148,18 @@ class AutoCombatTask(BaseGameTask, TriggerTask):
         options = self.config or self.default_config
         if options.get(FLASH_DEFENSE, False):
             self._flash_response = FlashResponse(self.flash_sample_hz())
-            self._flash_monitor = FlashDefenseMonitor(
+            monitor = FlashDefenseMonitor(
                 self._flash_response,
-                get_frame=self._capture_flash_frame,
+                get_frame=lambda: self._capture_flash_frame(monitor),
                 get_time=self.active_time,
                 detect=read_combat_flash,
-                on_flash=self._execute_flash_defense,
+                on_flash=lambda color: self._execute_flash_defense(color, monitor=monitor),
                 can_run=self._can_run_flash_monitor,
                 on_error=lambda exc: self.log_warning(f"Flash defense monitor error: {exc}"),
             )
-            self.combat.flash_monitor = self._flash_monitor
-            self._flash_monitor.start()
+            self._flash_monitor = monitor
+            self.combat.flash_monitor = monitor
+            monitor.start()
         try:
             self.combat.combat_once(raise_if_not_found=False)
         finally:

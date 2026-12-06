@@ -53,6 +53,7 @@ class TestCombatInterruptActionAndAutoCombatFlash(unittest.TestCase):
     def _make_task(self):
         hwnd_window = SimpleNamespace(hwnd=1001, top_hwnd=1001)
         executor = SimpleNamespace(
+            _frame=object(),
             frame=object(),
             scene=CombatScene(),
             debug=False,
@@ -279,6 +280,7 @@ class TestAsyncFlashDefenseMonitor(unittest.TestCase):
     def test_auto_combat_runs_flash_defense_async_while_char_perform_is_blocked(self):
         hwnd_window = SimpleNamespace(hwnd=1001, top_hwnd=1001)
         executor = SimpleNamespace(
+            _frame=object(),
             frame=object(),
             scene=CombatScene(),
             debug=False,
@@ -316,7 +318,7 @@ class TestAsyncFlashDefenseMonitor(unittest.TestCase):
 
         def next_frame_gen():
             while combat_active:
-                executor.frame = object()
+                executor._frame = object()
                 yield "red"
 
         colors = next_frame_gen()
@@ -331,7 +333,7 @@ class TestAsyncFlashDefenseMonitor(unittest.TestCase):
             # Wait for background monitor to detect red flash while perform is blocked
             deadline = time.monotonic() + 1.0
             while task.send_key.call_count == 0 and time.monotonic() < deadline:
-                executor.frame = object()
+                executor._frame = object()
                 time.sleep(0.01)
 
             self.assertGreaterEqual(task.send_key.call_count, 1)
@@ -355,3 +357,74 @@ class TestAsyncFlashDefenseMonitor(unittest.TestCase):
             self.assertFalse(runner.is_alive())
             self.assertIsNone(task._flash_monitor)
             self.assertIsNone(task.combat.flash_monitor)
+
+    def test_disallowed_color_and_pre_send_exception_reset_confirmation(self):
+        response = FlashResponse(60)
+        on_flash = Mock(side_effect=[RuntimeError("before send"), True])
+        t = [0.0]
+
+        def next_t():
+            t[0] += 0.05
+            return t[0]
+
+        monitor = FlashDefenseMonitor(
+            response,
+            get_frame=object,
+            get_time=next_t,
+            detect=lambda _f: "red",
+            on_flash=on_flash,
+        )
+        monitor.send_signal(FlashSignal(FlashSignalKind.SET_MODE, allow_red=False, allow_yellow=True))
+        self.assertFalse(monitor.step_once())
+        self.assertFalse(response._confirmed)
+
+        monitor.send_signal(FlashSignal(FlashSignalKind.SET_MODE, allow_red=True, allow_yellow=True))
+        with self.assertRaises(RuntimeError):
+            monitor.step_once()
+        self.assertFalse(response._confirmed)
+        self.assertTrue(monitor.step_once())
+        self.assertTrue(response._confirmed)
+
+    def test_capture_flash_frame_avoids_self_frame_invalidates_scene_and_blocks_stale_monitor(self):
+        hwnd_window = SimpleNamespace(hwnd=1001, top_hwnd=1001)
+        scene = CombatScene()
+        executor = SimpleNamespace(
+            _frame=None,
+            scene=scene,
+            debug=False,
+            paused=False,
+            exit_event=threading.Event(),
+            interaction=SimpleNamespace(hwnd_window=hwnd_window),
+            reset_scene=Mock(),
+        )
+        task = AutoCombatTask(executor, SimpleNamespace(tr=str))
+        task.send_key = Mock(return_value=True)
+        task.click = Mock(return_value=True)
+        scene.checked.add(task.combat)
+        task.executor.can_capture = Mock(return_value=False)
+        task.next_frame = Mock(side_effect=AssertionError("must not call next_frame"))
+        self.assertIsNone(task._capture_flash_frame())
+
+        stale_monitor = FlashDefenseMonitor(
+            FlashResponse(60),
+            get_frame=lambda: None,
+            get_time=lambda: 1.0,
+            detect=lambda _f: None,
+            on_flash=lambda _c: False,
+        )
+        stale_monitor._stop_event.set()
+        new_frame = object()
+        task.executor.can_capture = Mock(return_value=True)
+        task.executor.method = SimpleNamespace(get_frame=Mock(return_value=new_frame))
+        self.assertIsNone(task._capture_flash_frame(stale_monitor))
+        self.assertIsNone(task.executor._frame)
+
+        task._flash_monitor = None
+        self.assertIs(task._capture_flash_frame(), new_frame)
+        self.assertIs(task.executor._frame, new_frame)
+        self.assertNotIn(task.combat, scene.checked)
+
+        task.combat.state.active = True
+        with patch("src.tasks.trigger.auto_combat_task.win32gui.GetForegroundWindow", return_value=1001):
+            self.assertFalse(task._execute_flash_defense("red", monitor=stale_monitor))
+        task.send_key.assert_not_called()

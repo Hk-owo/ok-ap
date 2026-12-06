@@ -220,10 +220,17 @@ class FlashDefenseMonitor:
             return fired
         now = self._get_time()
         color = self.response.observe(frame, now, self._detect)
-        if color is None or not self._is_color_allowed(color):
+        if color is None:
             return fired
-        if self._on_flash(color):
-            return True
+        if not self._is_color_allowed(color):
+            self.response.reset_confirmation()
+            return fired
+        try:
+            if self._on_flash(color):
+                return True
+        except Exception:
+            self.response.reset_confirmation()
+            raise
         self.response.reset_confirmation()
         return fired
 
@@ -243,6 +250,10 @@ class FlashDefenseMonitor:
             if self._has_pending_signals():
                 continue
             self._wake_event.wait(timeout=self.response.interval)
+
+    @property
+    def is_stopped(self) -> bool:
+        return self._stop_event.is_set()
 
     def start(self) -> None:
         with self._state_lock:
