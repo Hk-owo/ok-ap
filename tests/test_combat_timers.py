@@ -219,6 +219,7 @@ class TestCombatTimerIntegration(unittest.TestCase):
 
     def test_finish_bond_exits_on_active_time_hard_deadline_when_clock_frozen(self):
         from unittest.mock import patch
+
         from src.char.tushan_xiaoyu import TushanXiaoyu
         from src.image.xiaoyu_fan import FanReading
 
@@ -254,6 +255,7 @@ class TestCombatTimerIntegration(unittest.TestCase):
 
     def test_finish_bond_refreshes_unreadable_watchdog_on_valid_reading(self):
         from unittest.mock import patch
+
         from src.char.tushan_xiaoyu import TushanXiaoyu
         from src.image.xiaoyu_fan import FanReading
 
