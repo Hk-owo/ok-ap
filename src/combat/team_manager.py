@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Collection
 from dataclasses import dataclass, replace
+from pathlib import Path
 from threading import RLock
 from typing import TYPE_CHECKING
 
@@ -10,7 +11,9 @@ import numpy as np
 from src.char import BASE_CHAR_NAME, normalize_binding_name
 from src.char.base_char import BaseChar
 from src.combat.char_factory import CharFactory
-from src.data.char_templates import CharTemplate, CharTemplateStore
+from src.data.char_templates import (
+    BUILTIN_CHAR_PORTRAITS_DIR, CharTemplate, CharTemplateStore, load_builtin_char_templates,
+)
 from src.image.team_portraits import SLOT_COUNT, portrait_score, read_team_hud, slot_portrait, valid_frame
 
 if TYPE_CHECKING:
@@ -34,12 +37,30 @@ class TeamManager:
 
     MATCH_THRESHOLD = 0.82
     REUSE_THRESHOLD = 0.98
+    BUILTIN_MATCH_THRESHOLD = 0.78
 
-    def __init__(self, store: CharTemplateStore | None = None, factory: CharFactory | None = None):
+    def __init__(
+        self,
+        store: CharTemplateStore | None = None,
+        factory: CharFactory | None = None,
+        *,
+        builtin_dir: Path | None = None,
+    ):
         self.store = store or CharTemplateStore()
         self.factory = factory or CharFactory()
+        self._builtin_dir: Path | None = (
+            BUILTIN_CHAR_PORTRAITS_DIR if builtin_dir is None and store is None else builtin_dir
+        )
+        self._builtin_templates: tuple[CharTemplate, ...] | None = None
         self.current_team = (TeamSlot(),) * SLOT_COUNT
         self._lock = RLock()
+
+    def _builtin(self) -> tuple[CharTemplate, ...]:
+        if self._builtin_templates is None:
+            self._builtin_templates = (
+                load_builtin_char_templates(self._builtin_dir) if self._builtin_dir is not None else ()
+            )
+        return self._builtin_templates
 
     @staticmethod
     def team_state(frame: np.ndarray | None) -> tuple[bool, int, int]:
@@ -65,6 +86,21 @@ class TeamManager:
                 # 截图中的新外观有独立 UUID，用户改绑时只影响该头像。
                 key = None if capture and score < self.REUSE_THRESHOLD else template.uuid
                 best = TeamSlot(portrait, key, name, score)
+        if best.char_name == BASE_CHAR_NAME and best.template_id is None:
+            builtin_best = TeamSlot(portrait)
+            for template in self._builtin():
+                if template.image is None:
+                    continue
+                name = template.char_name
+                if name not in extra_names:
+                    name = self.factory.resolve_name(name)
+                if name == BASE_CHAR_NAME:
+                    continue
+                score = portrait_score(portrait, template.image)
+                if score >= self.BUILTIN_MATCH_THRESHOLD and score > builtin_best.similarity:
+                    builtin_best = TeamSlot(portrait, None, name, score)
+            if builtin_best.char_name != BASE_CHAR_NAME:
+                return builtin_best
         return best
 
     def _read_slots(self, frame: np.ndarray | None, *, capture: bool = False,

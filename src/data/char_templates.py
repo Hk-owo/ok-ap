@@ -1,5 +1,7 @@
 """本机头像 PNG 和 UUID → 稳定 Char 名索引。"""
 
+from __future__ import annotations
+
 import json
 import os
 from dataclasses import dataclass
@@ -14,6 +16,40 @@ import numpy as np
 from src.char import normalize_binding_name
 from src.core.user_data import CHAR_DIR, LEGACY_CHAR_DIR
 from src.image.team_portraits import PORTRAIT_SIZE
+
+
+BUILTIN_CHAR_PORTRAITS_DIR = Path("assets/char_portraits")
+
+
+def _decode_portrait(path: Path) -> np.ndarray | None:
+    try:
+        encoded = np.frombuffer(path.read_bytes(), np.uint8)
+        image = cv2.imdecode(encoded, cv2.IMREAD_COLOR) if encoded.size else None
+    except (FileNotFoundError, cv2.error):
+        return None
+    if image is not None and image.shape[:2] != (PORTRAIT_SIZE, PORTRAIT_SIZE):
+        image = cv2.resize(image, (PORTRAIT_SIZE, PORTRAIT_SIZE), interpolation=cv2.INTER_AREA)
+    return image
+
+
+def load_builtin_char_templates(directory: Path = BUILTIN_CHAR_PORTRAITS_DIR) -> tuple[CharTemplate, ...]:
+    """加载随应用内置的角色参考头像（用于角色管理截图自动预识别）。"""
+    index_path = directory / "index.json"
+    try:
+        data = json.loads(index_path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return ()
+    if not isinstance(data, dict):
+        return ()
+    result = []
+    for filename, name in data.items():
+        if not isinstance(filename, str) or not isinstance(name, str) or not name:
+            continue
+        image = _decode_portrait(directory / filename)
+        if image is None:
+            continue
+        result.append(CharTemplate("", normalize_binding_name(name), image))
+    return tuple(result)
 
 
 @dataclass(frozen=True, eq=False)
@@ -74,14 +110,7 @@ class CharTemplateStore:
         with self._lock:
             result = []
             for key, name in self._bindings().items():
-                path = self.directory / f"{key}.png"
-                try:
-                    encoded = np.frombuffer(path.read_bytes(), np.uint8)
-                    image = cv2.imdecode(encoded, cv2.IMREAD_COLOR) if encoded.size else None
-                except (FileNotFoundError, cv2.error):
-                    image = None
-                if image is not None and image.shape[:2] != (PORTRAIT_SIZE, PORTRAIT_SIZE):
-                    image = cv2.resize(image, (PORTRAIT_SIZE, PORTRAIT_SIZE), interpolation=cv2.INTER_AREA)
+                image = _decode_portrait(self.directory / f"{key}.png")
                 result.append(CharTemplate(key, name, image))
             return tuple(result)
 
