@@ -30,7 +30,7 @@ class EventTestTask(BaseGameTask):
             frame=object(),
             scene=CombatScene(),
             debug=False,
-            interaction=Mock(),
+            interaction=Mock(click=Mock(return_value=True)),
             reset_scene=Mock(),
         )
         super().__init__(executor, SimpleNamespace(tr=str))
@@ -61,8 +61,8 @@ class EventTestTask(BaseGameTask):
         if key in ("1", "2", "3"):
             self.hud = (True, int(key) - 1, self.hud[2])
 
-    def click(self, *args, **kwargs) -> bool:
-        return True
+    def click(self, *, key: str, down_time: float, after_sleep: float) -> bool:
+        return self.executor.interaction.click(key=key, down_time=down_time)
 
 
 def make_combat(meta=None, slots=None, task=None):
@@ -116,7 +116,7 @@ class TestCombatEventInterfaces(unittest.TestCase):
 
         with patch.object(defense, "_is_game_foreground", return_value=True):
             with combat.preempt_perform_on_flash() as preempted:
-                with patch.object(combat.task, "click", return_value=False):
+                with patch.object(combat.task.executor.interaction, "click", return_value=False):
                     self.assertFalse(defense._execute_flash_defense("yellow"))
                 self.assertFalse(preempted.is_set())
 
