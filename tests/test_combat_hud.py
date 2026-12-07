@@ -143,6 +143,12 @@ class TestCombatHud(unittest.TestCase):
                 with self.subTest(expected=expected, red_threshold=red_threshold):
                     self.assertEqual(battle_visible(sample, red_threshold=red_threshold), expected)
 
+    def test_enemy_bar_can_use_a_badge_above_the_bar_search_region(self):
+        frame, = hud_frames("enemy_bar.png", 1, 936, 0)
+        for size in ((1280, 720), (1920, 1080), (2560, 1440)):
+            with self.subTest(size=size):
+                self.assertTrue(battle_visible(cv2.resize(frame, size), detect_timer=False))
+
     def test_low_health_elite_requires_remaining_fill_empty_track_and_badge(self):
         # 实机截图去掉了倒计时和其他 HUD。精英只剩十几个逻辑像素的红色填充。
         sample = cv2.imread(str(FIXTURES / "elite_low_health.webp"))
@@ -150,6 +156,8 @@ class TestCombatHud(unittest.TestCase):
         frame[495:575, 1470:1755] = sample
         no_track = frame.copy()
         no_track[538:558, 1517:1724] = 0
+        detached_track = frame.copy()
+        detached_track[538:558, 1515:1521] = 0
         no_badge = frame.copy()
         no_badge[506:534, 1490:1555] = 0
         no_fill = frame.copy()
@@ -157,7 +165,9 @@ class TestCombatHud(unittest.TestCase):
         for size in ((1280, 720), (1920, 1080), (2556, 1426)):
             for red_threshold in (1.0, .70):
                 with self.subTest(size=size, red_threshold=red_threshold):
-                    for shot, expected in ((frame, True), (no_track, False), (no_badge, False), (no_fill, False)):
+                    for shot, expected in (
+                        (frame, True), (no_track, False), (detached_track, False), (no_badge, False), (no_fill, False),
+                    ):
                         self.assertEqual(
                             battle_visible(cv2.resize(shot, size), red_threshold=red_threshold, detect_timer=False),
                             expected,

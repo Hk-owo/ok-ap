@@ -58,13 +58,14 @@ def _has_health_gradient(strip, threshold=0.55):
     return bool(paired.any(axis=0).mean() > .90)
 
 
-def _has_enemy_element(region, left, top, right):
+def _has_enemy_element(frame, left, top, right):
     # 单、双属性圆徽从血条左端附近排向右。只在该候选血条上方找彩色圆底与浅色内纹。
     search_left = max(0, left - 18)
     search_top = max(0, top - 60)
-    badge_row = region[search_top:top, search_left:min(right + 8, left + 60)]
-    if badge_row.shape[0] < 8 or badge_row.shape[1] < 8:
+    search_right = min(right + 8, left + 60)
+    if top - search_top < 8 or search_right - search_left < 8:
         return False
+    badge_row = hud_crop(frame, search_left, search_top, search_right, top)
     hue, saturation, value = cv2.split(cv2.cvtColor(badge_row, cv2.COLOR_BGR2HSV))
     saturated = saturation >= 58
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
@@ -94,10 +95,11 @@ def _enemy_bar_end(region, right, top, bottom):
     track_end = right + 52
     if track_end > region.shape[1]:
         return right
-    track = region[max(0, top - 2):bottom + 4, right + 4:track_end]
+    track = region[max(0, top - 2):bottom + 4, right:track_end]
     neutral = track.min(axis=2).astype(np.int16)
     bright, dark = neutral[:-3], neutral[3:]
-    if np.any(((bright >= 112) & (bright - dark >= 48)).mean(axis=1) >= .80):
+    edge = (bright >= 112) & (bright - dark >= 48)
+    if np.any(edge[:, :4].all(axis=1) & (edge[:, 4:].mean(axis=1) >= .80)):
         return track_end
     return right
 
@@ -129,7 +131,7 @@ def _has_enemy_bar(frame, threshold=0.55, red_threshold=1.0):
         badge_right = _enemy_bar_end(region, right, top, bottom) if short else right
         if short and badge_right == right:
             continue
-        if _has_enemy_element(region, left, top, badge_right):
+        if _has_enemy_element(frame, origin_x + left, origin_y + top, origin_x + badge_right):
             return True
     return False
 
