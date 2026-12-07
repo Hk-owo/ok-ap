@@ -129,6 +129,40 @@ class TestCombatHud(unittest.TestCase):
                 for size in ((1280, 720), (1920, 1080), (2560, 1440)):
                     self.assertTrue(battle_visible(cv2.resize(frame, size)), size)
 
+    def test_enemy_bar_requires_a_nearby_element_badge_at_both_thresholds(self):
+        frame, = hud_frames("enemy_bar.png", 1, 936, 440)
+        badge = frame[462:488, 936:964].copy()
+        badge_only = np.zeros_like(frame)
+        badge_only[462:488, 936:964] = badge
+        bar_only = frame.copy()
+        bar_only[462:488, 936:964] = 0
+        unrelated_badge = bar_only.copy()
+        unrelated_badge[462:488, 1050:1078] = badge
+        for red_threshold in (1.0, .70):
+            for sample, expected in ((frame, True), (bar_only, False), (badge_only, False), (unrelated_badge, False)):
+                with self.subTest(expected=expected, red_threshold=red_threshold):
+                    self.assertEqual(battle_visible(sample, red_threshold=red_threshold), expected)
+
+    def test_low_health_elite_requires_remaining_fill_empty_track_and_badge(self):
+        # 实机截图去掉了倒计时和其他 HUD。精英只剩十几个逻辑像素的红色填充。
+        sample = cv2.imread(str(FIXTURES / "elite_low_health.webp"))
+        frame = np.zeros((1426, 2556, 3), np.uint8)
+        frame[495:575, 1470:1755] = sample
+        no_track = frame.copy()
+        no_track[538:558, 1517:1724] = 0
+        no_badge = frame.copy()
+        no_badge[506:534, 1490:1555] = 0
+        no_fill = frame.copy()
+        no_fill[540:553, 1493:1517] = 0
+        for size in ((1280, 720), (1920, 1080), (2556, 1426)):
+            for red_threshold in (1.0, .70):
+                with self.subTest(size=size, red_threshold=red_threshold):
+                    for shot, expected in ((frame, True), (no_track, False), (no_badge, False), (no_fill, False)):
+                        self.assertEqual(
+                            battle_visible(cv2.resize(shot, size), red_threshold=red_threshold, detect_timer=False),
+                            expected,
+                        )
+
     def test_boss_bar_frame_survives_low_health_and_damage_flash(self):
         frame, = hud_frames("boss_bar.png", 1, 643, 82)
         frame[93:104, 678:1266] = 0

@@ -8,6 +8,11 @@ import numpy as np
 from src.image.team_portraits import valid_frame
 
 BOSS_BAR_WIDTH = 610
+# HSV 色相区间及最低亮度。水徽在同色背景上可用更亮的圆底再分割一次。
+_ELEMENT_COLORS = (
+    (0, 8, 145), (8, 36, 145), (63, 86, 145), (82, 108, 145),
+    (106, 142, 145), (170, 179, 145), (91, 106, 215),
+)
 
 
 def _in_range(image: np.ndarray, lower: tuple[int, int, int], upper: tuple[int, int, int]) -> np.ndarray:
@@ -53,6 +58,50 @@ def _has_health_gradient(strip, threshold=0.55):
     return bool(paired.any(axis=0).mean() > .90)
 
 
+def _has_enemy_element(region, left, top, right):
+    # 单、双属性圆徽从血条左端附近排向右。只在该候选血条上方找彩色圆底与浅色内纹。
+    search_left = max(0, left - 18)
+    search_top = max(0, top - 60)
+    badge_row = region[search_top:top, search_left:min(right + 8, left + 60)]
+    if badge_row.shape[0] < 8 or badge_row.shape[1] < 8:
+        return False
+    hue, saturation, value = cv2.split(cv2.cvtColor(badge_row, cv2.COLOR_BGR2HSV))
+    saturated = saturation >= 58
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+    for low, high, min_value in _ELEMENT_COLORS:
+        mask = (saturated & (value >= min_value) & (low <= hue) & (hue <= high)).astype(np.uint8)
+        closed = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
+        contours, _ = cv2.findContours(closed, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        for contour in contours:
+            x, y, w, h = cv2.boundingRect(contour)
+            diameter = max(w, h)
+            if not 8 <= diameter <= 46 or min(w, h) < .68 * diameter:
+                continue
+            if not .49 <= cv2.contourArea(contour) / (w * h) <= .91:
+                continue
+            gap = badge_row.shape[0] - (y + h)
+            if not 1 <= gap <= 1.15 * diameter:
+                continue
+            center = np.s_[y + h // 4:y + h - h // 4, x + w // 4:x + w - w // 4]
+            glyph = (value[center] >= 174) & (saturation[center] < 85)
+            if glyph.mean() >= .16:
+                return True
+    return False
+
+
+def _enemy_bar_end(region, right, top, bottom):
+    # 残血时沿红条右端核对空槽。槽顶灰亮边和下方暗色必须横贯同一段。
+    track_end = right + 52
+    if track_end > region.shape[1]:
+        return right
+    track = region[max(0, top - 2):bottom + 4, right + 4:track_end]
+    neutral = track.min(axis=2).astype(np.int16)
+    bright, dark = neutral[:-3], neutral[3:]
+    if np.any(((bright >= 112) & (bright - dark >= 48)).mean(axis=1) >= .80):
+        return track_end
+    return right
+
+
 def _has_enemy_bar(frame, threshold=0.55, red_threshold=1.0):
     # 小怪头顶、首领画面上方的红色血条。横向开运算去掉角色、伤害数字和粒子。
     origin_x, origin_y = 120, 50
@@ -61,20 +110,26 @@ def _has_enemy_bar(frame, threshold=0.55, red_threshold=1.0):
     b, g, r = cv2.split(small.astype(np.int16))
     red = ((r > 177) & (r - g > 98 * red_threshold) & (r - b > 95 * red_threshold)
            & (abs(g - b) < 34)).astype(np.uint8)
-    # 短横核保留轻微倾斜的细血条，再按整段的宽度、长宽比和填充颜色确认。
-    bars = cv2.morphologyEx(red, cv2.MORPH_OPEN, np.ones((1, 7), np.uint8))
+    # 保留轻微倾斜的细血条和残血短条，短条另需验证邻接空槽。
+    bars = cv2.morphologyEx(red, cv2.MORPH_OPEN, np.ones((1, 3), np.uint8))
     for x, y, w, h, _ in cv2.connectedComponentsWithStats(bars)[2][1:]:
-        if w < max(24, 5 * h):
+        short = w < max(24, 5 * h)
+        if short and (w < 4 or h > 5 or w < h):
             continue
         # 在缩小前的区域核对颜色，保留远处血条仅一像素的亮边。
         left, top, right, bottom = 2 * x, 2 * y, 2 * (x + w), 2 * (y + h)
         # 首领血条固定在画面顶部，金红色填充的绿色分量高于蓝色。
-        if 90 <= origin_y + top <= 108 and 640 <= origin_x + left <= 1265:
+        if not short and 90 <= origin_y + top <= 108 and 640 <= origin_x + left <= 1265:
             tint = g[y:y+h, x:x+w] - b[y:y+h, x:x+w]
             if np.median(tint) > 10:
                 return True
         strip = region[max(0, top - 2):bottom + 2, left:right]
-        if _has_health_gradient(strip, threshold=threshold):
+        if not _has_health_gradient(strip, threshold=threshold):
+            continue
+        badge_right = _enemy_bar_end(region, right, top, bottom) if short else right
+        if short and badge_right == right:
+            continue
+        if _has_enemy_element(region, left, top, badge_right):
             return True
     return False
 
