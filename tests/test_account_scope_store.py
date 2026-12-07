@@ -77,6 +77,73 @@ class TestAccountScopeStore(unittest.TestCase):
             store.load_overrides(force=True)
         self.assertTrue(Path(f"{self._store_path}.corrupt").exists())
 
+    def test_load_overrides_accepts_utf8_bom_without_moving_valid_file(self):
+        path = Path(self._store_path)
+        raw = json.dumps({"account_list_text": "测试用户"}, ensure_ascii=False).encode("utf-8-sig")
+        path.write_bytes(raw)
+
+        self.assertEqual(store.load_overrides(force=True)["account_list_text"], "测试用户")
+        self.assertEqual(path.read_bytes(), raw)
+        self.assertFalse(path.with_suffix(".json.corrupt").exists())
+        store.set_account_task_overrides("测试用户", "TestTask", {"count": 2})
+        self.assertEqual(store.get_account_task_overrides("测试用户", "TestTask"), {"count": 2})
+
+    def test_invalid_utf8_is_backed_up_during_update_without_running_updater(self):
+        path = Path(self._store_path)
+        raw = b'{"account_list_text":"\xff"}'
+        path.write_bytes(raw)
+        updater = mock.Mock()
+
+        with self.assertRaisesRegex(RuntimeError, "已备份到"):
+            store.update_overrides(updater)
+
+        updater.assert_not_called()
+        self.assertFalse(path.exists())
+        self.assertEqual(path.with_suffix(".json.corrupt").read_bytes(), raw)
+
+    def test_second_corrupt_file_does_not_overwrite_existing_backup(self):
+        path = Path(self._store_path)
+        first_backup = path.with_suffix(".json.corrupt")
+        path.write_bytes(b'{"accounts": {"old":')
+        with self.assertRaisesRegex(RuntimeError, "已备份到"):
+            store.load_overrides(force=True)
+
+        path.write_bytes(b"[]")
+        with self.assertRaisesRegex(RuntimeError, "已备份到") as error:
+            store.load_overrides(force=True)
+
+        self.assertFalse(path.exists())
+        self.assertEqual(first_backup.read_bytes(), b'{"accounts": {"old":')
+        backups = list(path.parent.glob("account_scoped_overrides.json.corrupt-*"))
+        self.assertEqual(len(backups), 1)
+        self.assertEqual(backups[0].read_bytes(), b"[]")
+        self.assertIn(str(backups[0]), str(error.exception))
+
+    def test_failed_backup_leaves_original_and_reports_failure(self):
+        path = Path(self._store_path)
+        path.write_bytes(b"not JSON")
+        with (
+            mock.patch.object(store.os, "replace", side_effect=PermissionError("locked")),
+            self.assertRaisesRegex(RuntimeError, "备份失败") as error,
+        ):
+            store.load_overrides(force=True)
+
+        self.assertNotIn("已备份到", str(error.exception))
+        self.assertEqual(path.read_bytes(), b"not JSON")
+        self.assertEqual(list(path.parent.glob("*.corrupt*")), [])
+
+    def test_read_permission_error_is_not_treated_as_corruption(self):
+        path = Path(self._store_path)
+        path.write_bytes(b"{}")
+        with (
+            mock.patch.object(store, "open", side_effect=PermissionError("locked"), create=True),
+            self.assertRaises(PermissionError),
+        ):
+            store.load_overrides(force=True)
+
+        self.assertEqual(path.read_bytes(), b"{}")
+        self.assertEqual(list(path.parent.glob("*.corrupt*")), [])
+
 
 if __name__ == "__main__":
     unittest.main()

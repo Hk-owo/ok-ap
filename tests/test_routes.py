@@ -1905,7 +1905,7 @@ class TestHuntSequence(unittest.TestCase):
         scheduler = ShinyScheduler(task, None)
         scheduler.combat = Mock()
         scheduler._search_view = Mock(side_effect=[False, True, False, False])
-        scheduler._wait_for_field_after_combat = Mock()
+        scheduler._wait_for_field_after_combat = Mock(return_value=np.zeros((540, 960, 3), np.uint8))
         # The second view locks east, then Combat leaves the camera facing west.
         with patch("src.route.shiny_scheduler.minimap_heading", side_effect=[350, 80, 260, 170, 260]):
             self.assertTrue(scheduler._clear_site())
@@ -1935,10 +1935,36 @@ class TestHuntSequence(unittest.TestCase):
         scheduler = ShinyScheduler(task, None)
         scheduler.combat = Mock()
         scheduler._search_view = Mock(side_effect=[False, False, False, True])
-        scheduler._wait_for_field_after_combat = Mock()
+        scheduler._wait_for_field_after_combat = Mock(return_value=np.zeros((540, 960, 3), np.uint8))
         with patch("src.route.shiny_scheduler.minimap_heading", return_value=None):
             scheduler._clear_site()
         scheduler._wait_for_field_after_combat.assert_called_once_with()
+
+    def test_final_view_fights_a_visible_follow_up_once_even_if_the_marker_persists(self):
+        task = Mock(tr=str)
+        scheduler = ShinyScheduler(task, None)
+        combat = Mock()
+        scheduler.combat = combat
+        empty = np.zeros((1080, 1920, 3), np.uint8)
+        locked = empty.copy()
+        locked[246:334, 720:840] = cv2.imread(str(FIXTURES / "kibo/locked_butterfly.png"))
+        # First three angles are empty, the last one finds an enemy on arrival.
+        task.next_frame.side_effect = lambda: locked if task._route_turn.call_count == 3 else empty
+        combat.acquire_target.return_value = empty
+        scheduler._wait_for_field_after_combat = Mock(return_value=locked)
+
+        def fight(*, raise_if_not_found):
+            combat.last_result.reason = ("combat ended" if combat.combat_once.call_count == 1
+                                         else ShinyRouteCombat.REPOSITION_REASON)
+            return True
+
+        combat.combat_once.side_effect = fight
+        with patch("src.route.shiny_scheduler.minimap_heading", return_value=None):
+            self.assertTrue(scheduler._clear_site())
+        self.assertEqual(combat.combat_once.call_count, 2)
+        self.assertEqual(combat.acquire_target.call_count, 3)
+        self.assertEqual(task._route_turn.call_count, 3)
+        task._pulse.assert_not_called()
 
     def test_sweep_adapts_to_a_different_mouse_sensitivity_without_extra_turns(self):
         task = Mock(tr=str)
@@ -1967,6 +1993,7 @@ class TestHuntSequence(unittest.TestCase):
         scheduler = ShinyScheduler(task, None)
         scheduler.combat = Mock()
         world = np.zeros((1080, 1920, 3), np.uint8)
+        task.next_frame.return_value = world
         frame = world.copy()
         frame[246:334, 720:840] = cv2.imread(str(FIXTURES / "kibo/locked_butterfly.png"))
         scheduler.combat.acquire_target.return_value = frame
@@ -1978,6 +2005,21 @@ class TestHuntSequence(unittest.TestCase):
         combat = ShinyRouteCombat.__new__(ShinyRouteCombat)
         combat.task = Mock(frame=frame)
         self.assertTrue(combat.detect_enter_combat())
+
+    def test_lock_appearing_before_or_after_middle_click_dispatches_combat(self):
+        empty = np.zeros((1080, 1920, 3), np.uint8)
+        locked = empty.copy()
+        locked[246:334, 720:840] = cv2.imread(str(FIXTURES / "kibo/locked_butterfly.png"))
+        for frames, clicks in (([locked], 0), ([empty, locked], 1)):
+            with self.subTest(clicks=clicks):
+                task = Mock(tr=str)
+                task.next_frame.side_effect = frames
+                scheduler = ShinyScheduler(task, None)
+                scheduler.combat = Mock()
+                scheduler.combat.acquire_target.return_value = empty
+                self.assertTrue(scheduler._search_view(empty))
+                self.assertEqual(scheduler.combat.acquire_target.call_count, clicks)
+                scheduler.combat.combat_once.assert_called_once_with(raise_if_not_found=False)
 
     def test_arrival_in_combat_dispatches_before_search_inputs(self):
         task = Mock(tr=str)
@@ -2080,9 +2122,11 @@ class TestHuntSequence(unittest.TestCase):
         task = Mock(tr=str)
         scheduler = ShinyScheduler(task, None)
         scheduler.combat = Mock()
-        task._map_hud.return_value = False
+        field = np.zeros((540, 960, 3), np.uint8)
+        task._map_hud.side_effect = lambda frame: frame is field
+        task.next_frame.return_value = field.copy()
         with self.assertRaises(RouteNavigationError):
-            scheduler._search_view(np.zeros((540, 960, 3), np.uint8))
+            scheduler._search_view(field)
         scheduler.combat.acquire_target.assert_not_called()
         task.click.assert_not_called()
 
@@ -2095,6 +2139,7 @@ class TestHuntSequence(unittest.TestCase):
                 scheduler.combat = Mock()
                 task._map_hud.return_value = False
                 task._riding.return_value = riding
+                task.next_frame.return_value = frame
                 scheduler.combat.acquire_target.return_value = frame
                 with patch("src.route.navigation.read_team_hud", return_value=(212, 214, 104)), patch(
                     "src.route.navigation.minimap_heading", return_value=100.,
@@ -2119,6 +2164,17 @@ class TestHuntSequence(unittest.TestCase):
         frame = np.zeros((540, 960, 3), np.uint8)
         frame[98:387, 352:477] = cv2.imread(str(FIXTURES / "kibo/combat_glow.webp"))
         self.assertFalse(has_kibo_target_lock(frame))
+
+    def test_airborne_lock_at_top_edge_excludes_side_hud(self):
+        sample = cv2.imread(str(FIXTURES / "kibo/upper_lock.png"))
+        assert sample is not None, "Missing upper-edge lock fixture"
+        height, width = sample.shape[:2]
+        for left, expected in ((700, True), (300, False), (1300, False)):
+            frame = np.zeros((1080, 1920, 3), np.uint8)
+            frame[:height, left:left+width] = sample
+            for size in ((1280, 720), (1920, 1080), (2560, 1440)):
+                with self.subTest(left=left, size=size):
+                    self.assertEqual(has_kibo_target_lock(cv2.resize(frame, size)), expected)
 
     def test_xiaoyu_attacks_after_last_kibo_do_not_extend_combat(self):
         # 实机清怪后，飞花和发饰轮流出现，间隔短于脱战等待时间。
@@ -2147,11 +2203,26 @@ class TestHuntSequence(unittest.TestCase):
         task = Mock(tr=str)
         scheduler = ShinyScheduler(task, None)
         scheduler.combat = Mock()
+        task.next_frame.return_value = np.zeros((540, 960, 3), np.uint8)
         scheduler.combat.acquire_target.side_effect = RoutePause("found", None)
         with self.assertRaises(RoutePause):
             scheduler._search_view(np.zeros((540, 960, 3), np.uint8))
         task.click.assert_not_called()
         scheduler.combat.combat_once.assert_not_called()
+
+    def test_shiny_pause_during_lock_confirmation_preempts_combat(self):
+        empty = np.zeros((540, 960, 3), np.uint8)
+        for frames, clicks in (([], 0), ([empty], 1)):
+            with self.subTest(clicks=clicks):
+                task = Mock(tr=str)
+                task.next_frame.side_effect = [*frames, RoutePause("found", empty)]
+                scheduler = ShinyScheduler(task, None)
+                scheduler.combat = Mock()
+                scheduler.combat.acquire_target.return_value = empty
+                with self.assertRaises(RoutePause):
+                    scheduler._search_view(empty)
+                self.assertEqual(scheduler.combat.acquire_target.call_count, clicks)
+                scheduler.combat.combat_once.assert_not_called()
 
     def test_live_discovery_halo_stops_the_route_without_distance_ocr(self):
         # At 101 m the animated gold ring filled the gap below the badge's base.

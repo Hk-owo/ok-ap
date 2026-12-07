@@ -52,13 +52,13 @@ from pynput import keyboard
 from src.core.base_game_task import BaseGameTask
 from src.data.feature_list import FeatureList
 from src.icons import Icons
-from src.tasks.trigger.star_link_state import set_star_link_visible
 from src.image.glow_target_detector import (
     ALL_GLOW_COLORS,
     DEFAULT_GLOW_THRESHOLDS,
     GLOW_COLOR_LABELS,
     GlowTargetDetector,
 )
+from src.tasks.trigger.star_link_state import set_star_link_visible
 
 logger = Logger.get_logger(__name__)
 

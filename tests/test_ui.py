@@ -1,7 +1,7 @@
 import time
 import unittest
 from typing import Any, cast
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from ok import WaitFailedException
 
@@ -52,10 +52,8 @@ class MockTask(UIMixin):
 class TestPage(unittest.TestCase):
 
     def setUp(self):
-        Page.clear_all_pages()
-
-    def tearDown(self):
-        Page.clear_all_pages()
+        # clear_all_pages 也会清掉真实页面的导航边，测试使用独立注册表。
+        self.enterContext(patch.object(Page, "all_pages", {}))
 
     def test_page_explicit_name(self):
         p = Page(check_feature="feat_main", name="page_main")
@@ -201,11 +199,8 @@ class TestPage(unittest.TestCase):
 class TestUIMixin(unittest.TestCase):
 
     def setUp(self):
-        Page.clear_all_pages()
+        self.enterContext(patch.object(Page, "all_pages", {}))
         self.task = MockTask()
-
-    def tearDown(self):
-        Page.clear_all_pages()
 
     def replay_frames(self, timeline):
         frames = iter(timeline)

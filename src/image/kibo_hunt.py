@@ -36,14 +36,20 @@ def has_kibo_target_lock(frame):
     if frame is None:
         return False
     view = hunt_view(frame)
-    field = view[48:465, 108:850]
+    field = view[:465, 108:850]
     white = _in_range(field, (189, 205, 245), (255, 255, 255))
+    # Flying targets can reach the top edge. Exclude the flanking HUD icons there.
+    white[:48, :215-108] = 0
+    white[:48, 605-108:] = 0
     _, _, stats, centers = cv2.connectedComponentsWithStats(white)
     for (_, _, w, h, area), (cx, cy) in zip(stats[1:], centers[1:], strict=True):
         if not (3 <= w <= 10 and 3 <= h <= 10 and 7 <= area <= 42):
             continue
-        x, y = round(cx) + 108, round(cy) + 48
-        b, g, r = view[y-11:y+12, x-11:x+12].astype(np.int16).transpose(2, 0, 1)
+        x, y = round(cx) + 108, round(cy)
+        patch = view[max(y-11, 0):y+12, x-11:x+12]
+        if y < 11:
+            patch = cv2.copyMakeBorder(patch, 11-y, 0, 0, 0, cv2.BORDER_REPLICATE)
+        b, g, r = patch.astype(np.int16).transpose(2, 0, 1)
         # A blue-purple body can tint the halo while its red light still peaks at the star.
         red = r - np.maximum((b + g) // 2, g)
         halo = red[_LOCK_HALO]

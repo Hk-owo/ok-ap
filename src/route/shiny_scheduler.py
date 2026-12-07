@@ -94,16 +94,24 @@ class ShinyScheduler(DefaultScheduler):
                     or self.task._map_text(frame, "marker_distance", label)):
                 raise RoutePause(self.task.tr("发现闪光奇波！已停止操作，请前往捕捉。"), frame)
 
+    def _target_visible(self, frame):
+        return self.has_target_lock(frame) or battle_visible(frame)
+
+    def _acquire_target(self):
+        # Middle click toggles the lock. Check for a late lock or battle before sending it.
+        frame = self.task.next_frame()
+        if self._target_visible(frame):
+            return True
+        # The white character menu icon can blend into a bright sky mid-turn.
+        # The minimap, party slots and explicit Mount prompt also establish the on-foot HUD.
+        if (not self.task._map_hud(frame)
+                and not (party_and_minimap_visible(frame) and self.task._riding(frame) is False)):
+            raise RouteNavigationError(self.task.tr("无法确认本途径点已清空。"))
+        return self._target_visible(self.combat.acquire_target()) or self._target_visible(self.task.next_frame())
+
     def _search_view(self, frame):
-        if not (has_kibo_target_lock(frame) or battle_visible(frame)):
-            # The white character menu icon can blend into a bright sky mid-turn.
-            # The minimap, party slots and explicit Mount prompt also establish the on-foot HUD.
-            if (not self.task._map_hud(frame)
-                    and not (party_and_minimap_visible(frame) and self.task._riding(frame) is False)):
-                raise RouteNavigationError(self.task.tr("无法确认本途径点已清空。"))
-            frame = self.combat.acquire_target()
-            if not (has_kibo_target_lock(frame) or battle_visible(frame)):
-                return False
+        if not self._target_visible(frame) and not self._acquire_target():
+            return False
         engaged = False
         for sidestep in ("a", "d", None):
             entered = self.combat.combat_once(raise_if_not_found=False)
@@ -140,6 +148,11 @@ class ShinyScheduler(DefaultScheduler):
             engaged |= fought
             if fought:
                 frame = self._wait_for_field_after_combat()
+                # Handle a visible follow-up before turning, even on the last view.
+                # Leave obstacle recovery to the initial search so a blocked follow-up cannot restart the route.
+                has_follow_up = self.has_target_lock(frame) or battle_visible(frame)
+                if has_follow_up and self.combat.combat_once(raise_if_not_found=False):
+                    frame = self._wait_for_field_after_combat()
             if side == 3:
                 break
             if fought:

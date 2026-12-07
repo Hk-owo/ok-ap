@@ -40,6 +40,7 @@ def make_bottom_left_black(frame):  # 可选. 某些游戏截图时遮挡UID使�
 
 config: dict[str, Any] = {
     "custom_tasks": True,
+    "plugin": True,
     "debug": False,  # Optional, default: False
     "gui": {"type": "qt"},
     # The CLI supplies its own gui mapping and also reads this shared window size.

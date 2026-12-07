@@ -272,8 +272,11 @@ page_commission_daily_equipment.link(_click_box(0.4932, 0.9361, 0.5146, 0.9602),
 page_commission_daily_material.link(_click_box(0.6885, 0.9389, 0.7089, 0.9593), page_commission_daily_equipment)
 page_commission_daily_boss.link(_click_box(0.6885, 0.9389, 0.7089, 0.9593), page_commission_daily_equipment)
 
-# mail
-page_mail = Page(FeatureList.mail_button_claim_all, check_kwargs={'mask_function': make_hsv_isolator(HSVRange.WHITE, invert=False)})
+# 空邮箱会隐藏底部按钮。保留按钮匹配，兼容左栏「全部邮件」未选中的情况。
+page_mail = Page(
+    [FeatureList.mail_all_icon, FeatureList.mail_button_claim_all],
+    check_kwargs={"mask_function": make_hsv_isolator(HSVRange.WHITE, invert=False)},
+)
 page_menu.link(_click_box(0.1401, 0.0972, 0.1563, 0.1194), page_mail, back_button=_send_key('esc'))
 
 # shop

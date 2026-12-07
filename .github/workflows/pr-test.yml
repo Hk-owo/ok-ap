@@ -65,12 +65,48 @@ jobs:
           pip install uv==0.11.32
           uv sync --locked
 
-      - name: Lint
-        run: uv run --locked --no-sync ruff check .
+      - name: Collect changed files
+        id: changed
+        shell: pwsh
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # 三点比较：只看 merge-base 到 head 的改动。base.sha 是 base 分支当前提交，
+          # 不是分叉点，两点 diff 会把 base 上别人的改动算进来。
+          $files = git diff --name-only --diff-filter=ACMR "$env:BASE_SHA...$env:HEAD_SHA" -- '*.py'
+          $files = @($files | Where-Object { $_ -and (Test-Path $_) })
+          "py=$($files.Count)" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          $files | Out-File -FilePath py-files.txt -Encoding utf8
+          "Python files: $($files.Count)"
 
-      - name: Type check (advisory)
-        continue-on-error: true
-        run: uv run --locked --no-sync ty check
+      - name: Lint
+        if: steps.changed.outputs.py != '0'
+        shell: pwsh
+        run: |
+          $fail = 0
+          foreach ($file in (Get-Content py-files.txt)) {
+            uv run --locked --no-sync ruff check $file
+            if ($LASTEXITCODE -ne 0) { $fail = 1 }
+          }
+          if ($fail -ne 0) {
+            Write-Output "::error::ruff 未通过。自动修复：uv run --locked --no-sync ruff check --fix <文件>"
+            exit 1
+          }
+
+      - name: Type check
+        if: steps.changed.outputs.py != '0'
+        shell: pwsh
+        run: |
+          $fail = 0
+          foreach ($file in (Get-Content py-files.txt)) {
+            uv run --locked --no-sync ty check $file
+            if ($LASTEXITCODE -ne 0) { $fail = 1 }
+          }
+          if ($fail -ne 0) {
+            Write-Output "::error::ty 未通过。确属误报的行加 # ty: ignore 并说明原因。"
+            exit 1
+          }
 
       - name: Verify requirements.txt reproducible
         run: |

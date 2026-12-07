@@ -4,6 +4,8 @@ import os
 import threading
 import uuid
 from collections.abc import Callable
+from contextlib import suppress
+from pathlib import Path
 from typing import Any
 
 from ok.util.file import ensure_dir_for_file, get_relative_path
@@ -43,29 +45,38 @@ def _new_store() -> dict[str, Any]:
 
 
 def _backup_corrupt_store() -> str:
-    backup_path = f"{_STORE_PATH}.corrupt"
+    default_path = f"{_STORE_PATH}.corrupt"
+    backup_path = Path(default_path)
     try:
-        os.replace(_STORE_PATH, backup_path)
-        return backup_path
-    except OSError:
-        return f"{_STORE_PATH}（备份失败：{backup_path} 无法写入）"
+        # Reserve the name without overwriting another recovery copy.
+        while True:
+            try:
+                backup_path.touch(exist_ok=False)
+                break
+            except FileExistsError:
+                backup_path = Path(f"{default_path}-{uuid.uuid4().hex}")
+        try:
+            os.replace(_STORE_PATH, backup_path)
+        except OSError:
+            with suppress(OSError):
+                backup_path.unlink()
+            raise
+    except OSError as exc:
+        return f"备份失败（原文件：{_STORE_PATH}，备份目标：{backup_path}）：{exc}"
+    return f"已备份到 {backup_path}"
 
 
 def _load_store_json() -> tuple[dict[str, Any], Any]:
     current_mtime: Any = os.path.getmtime(_STORE_PATH)
     try:
-        with open(_STORE_PATH, encoding="utf-8") as fp:
-            raw = fp.read()
-    except OSError:
-        raise
-    try:
-        data = json.loads(raw)
+        with open(_STORE_PATH, encoding="utf-8-sig") as fp:
+            data = json.load(fp)
     except (json.JSONDecodeError, UnicodeDecodeError) as exc:
-        backup_path = _backup_corrupt_store()
-        raise RuntimeError(f"账号覆盖配置文件损坏，已备份到 {backup_path}，请修复后重启: {exc}") from exc
+        backup_status = _backup_corrupt_store()
+        raise RuntimeError(f"账号覆盖配置文件损坏，{backup_status}，请修复后重启: {exc}") from exc
     if not isinstance(data, dict):
-        backup_path = _backup_corrupt_store()
-        raise RuntimeError(f"账号覆盖配置文件格式异常（顶层不是对象），已备份到 {backup_path}")
+        backup_status = _backup_corrupt_store()
+        raise RuntimeError(f"账号覆盖配置文件格式异常（顶层不是对象），{backup_status}")
     return data, current_mtime
 
 

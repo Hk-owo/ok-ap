@@ -1112,6 +1112,19 @@
       ],
       "area": 4554,
       "iscrowd": 0
+    },
+    {
+      "id": 102,
+      "image_id": 66,
+      "category_id": 68,
+      "bbox": [
+        288,
+        252,
+        53,
+        41
+      ],
+      "area": 2173,
+      "iscrowd": 0
     }
   ],
   "categories": [
@@ -1412,6 +1425,11 @@
     {
       "id": 67,
       "name": "home_order_sell",
+      "supercategory": ""
+    },
+    {
+      "id": 68,
+      "name": "mail_all_icon",
       "supercategory": ""
     }
   ]

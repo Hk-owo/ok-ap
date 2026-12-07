@@ -21,6 +21,7 @@ class TestBuiltinWikiPortraits(unittest.TestCase):
         for template in templates:
             self.assertEqual(template.uuid, "")
             self.assertIsNotNone(template.image)
+            assert template.image is not None
             self.assertEqual(template.image.shape, (PORTRAIT_SIZE, PORTRAIT_SIZE, 3))
 
     def test_team_manager_auto_identifies_from_builtin_and_saves_local_uuid(self):
@@ -64,6 +65,7 @@ class TestBuiltinWikiPortraits(unittest.TestCase):
                     np.frombuffer((Path("user_data/char") / f"{uuid}.png").read_bytes(), np.uint8),
                     cv2.IMREAD_COLOR,
                 )
+                assert img is not None
                 matched = manager._match(img, (), capture=False, extra_names=())
                 self.assertGreater(len(builtin), 0)
                 self.assertEqual(matched.char_name, expected, f"uuid={uuid} matched {matched.char_name} ({matched.similarity})")
