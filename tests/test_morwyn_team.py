@@ -7,6 +7,7 @@ from src.char.mitty import Mitty
 from src.char.morwyn import Morwyn
 from src.combat.combat import NotInCombatException
 from src.combat.default_scheduler import DefaultScheduler
+from src.combat.flash_defense import CombatFlashDefense, FlashDefenseSettings
 from src.combat.team_manager import TeamSlot
 from tests.test_combat_framework import make_combat, make_rotation_combat
 
@@ -50,6 +51,37 @@ class TestMorwynTeam(unittest.TestCase):
 
         self.assertEqual(task.sent_keys, ["q", "e", "e", "2"])
         self.assertEqual(task.click.call_count, 11)
+
+    def test_flash_after_e_does_not_restart_morwyn_before_follow_up_attacks(self):
+        combat = make_rotation_combat(Morwyn)
+        self.assertTrue(combat.in_combat())
+        task = combat.task
+        defense = CombatFlashDefense(combat, FlashDefenseSettings(enabled=True))
+        monitor = combat.flash_monitor = defense._make_monitor()
+        original_send = task.send_key
+        actions = []
+
+        def send_key(key, *args, **kwargs):
+            original_send(key, *args, **kwargs)
+            actions.append(key)
+            if key == "e" and task.sent_keys.count("e") == 1:
+                self.assertTrue(defense._execute_flash_defense("red", monitor=monitor))
+                actions.append("flash")
+
+        def ready(frame, key):
+            return key == "e" or (key == "q" and key not in task.sent_keys)
+
+        with (patch.object(task, "click", side_effect=lambda **_: actions.append("attack")),
+              patch.object(task, "send_key", side_effect=send_key),
+              patch.object(defense, "_is_game_foreground", return_value=True),
+              patch.object(defense, "_send_flash_key", return_value=True),
+              patch("src.char.base_char.skill_ready", side_effect=ready)):
+            DefaultScheduler(combat).step()
+
+        self.assertEqual(actions, [
+            "q", "attack", "attack", "e", "flash", "attack", "attack", "e", "attack", "attack",
+            "attack", "attack", "attack", "attack", "attack", "2",
+        ])
 
     def test_morwyn_stops_on_external_switch_or_combat_end(self):
         for end_battle in (False, True):

@@ -1,4 +1,5 @@
 from src.char.base_char import BaseChar, SwitchPriority
+from src.combat.combat_events import InterruptKind
 
 
 class Morwyn(BaseChar):
@@ -21,23 +22,30 @@ class Morwyn(BaseChar):
         else:
             self._perform_sustain_rotation()
 
+    def _perform_e_follow_up(self, count: int) -> bool:
+        # 闪光防御仍可发键，避免 E 已发出时重开行动而丢失配套普攻。
+        self.check_combat()
+        with self.combat.uninterruptible(InterruptKind.PREEMPT):
+            if not self.cast_skill_once("e", settle=self.POST_SKILL_DELAY).sent:
+                return True
+            return self.normal_attack(count)
+
     def _perform_burst_rotation(self) -> None:
         """有大招爆发轴：Q -> A*3 -> E -> A*3 -> R(重置1层E) -> E -> A*3。"""
         if not self.normal_attack(3):
             return
-        if self.cast_skill_once("e", settle=self.POST_SKILL_DELAY).sent and not self.normal_attack(3):
+        if not self._perform_e_follow_up(3):
             return
         if self.cast_skill("r"):
             if not self.wait_action(self.POST_BURST_DELAY):
                 return
-            if self.cast_skill_once("e", settle=self.POST_SKILL_DELAY).sent:
-                self.normal_attack(3)
+            self._perform_e_follow_up(3)
 
     def _perform_sustain_rotation(self) -> None:
         """无大招续航轴：Q -> A*2 -> (E -> A*2)*2 -> A*5。"""
         if not self.normal_attack(2):
             return
         for _ in range(2):
-            if self.cast_skill_once("e", settle=self.POST_SKILL_DELAY).sent and not self.normal_attack(2):
+            if not self._perform_e_follow_up(2):
                 return
         self.normal_attack(5)

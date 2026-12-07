@@ -22,6 +22,7 @@ from src.combat.meta import META
 from src.combat.team_manager import TeamSlot
 from src.core.base_game_task import BaseGameTask
 from src.image.combat_hud import BossState
+from src.interaction.game_interaction import GameInteraction
 
 
 class EventTestTask(BaseGameTask):
@@ -60,10 +61,6 @@ class EventTestTask(BaseGameTask):
         self.sent_keys.append(key)
         if key in ("1", "2", "3"):
             self.hud = (True, int(key) - 1, self.hud[2])
-
-    def click(self, *, key: str, down_time: float, after_sleep: float) -> bool:
-        return self.executor.interaction.click(key=key, down_time=down_time)
-
 
 def make_combat(meta=None, slots=None, task=None):
     task = EventTestTask() if task is None else task
@@ -108,6 +105,48 @@ class TestCombatEventInterfaces(unittest.TestCase):
                       patch.object(scheduler, "choose_switch_target", return_value=None) as choose_switch):
                     scheduler.step()
                     choose_switch.assert_called_once_with(current)
+
+    def test_flash_after_final_checkpoint_preserves_switch_selection(self):
+        combat = make_combat()
+        self.assertTrue(combat.in_combat())
+        scheduler = DefaultScheduler(combat)
+        current = combat.get_current_char()
+        defense = CombatFlashDefense(combat, FlashDefenseSettings(enabled=True))
+        monitor = combat.flash_monitor = defense._make_monitor()
+
+        def perform_action():
+            combat.check_combat()
+            self.assertTrue(worker.submit(defense._execute_flash_defense, "yellow", monitor=monitor).result())
+
+        with (ThreadPoolExecutor(max_workers=1) as worker,
+              patch.object(defense, "_is_game_foreground", return_value=True),
+              patch.object(current, "do_perform", side_effect=perform_action),
+              patch.object(scheduler, "choose_switch_target", return_value=None) as choose_switch):
+            scheduler.step()
+
+        self.assertGreater(current.last_perform_end, 0)
+        choose_switch.assert_called_once_with(current)
+
+    def test_middle_click_activation_failure_does_not_send_or_preempt(self):
+        task = EventTestTask()
+        hwnd_window = SimpleNamespace(hwnd=42, top_hwnd=None, visible_monitors=[])
+        task.executor.interaction = GameInteraction(Mock(), hwnd_window)
+        combat = make_combat(task=task)
+        self.assertTrue(combat.in_combat())
+        defense = CombatFlashDefense(combat, FlashDefenseSettings(enabled=True, parry_key="mouse_middle"))
+
+        with (combat.preempt_perform_on_flash() as preempted,
+              patch("src.combat.flash_defense.win32gui.GetForegroundWindow", return_value=42),
+              patch("src.interaction.game_interaction.active_and_send_mouse_delta", return_value=False) as activate,
+              patch("src.interaction.game_interaction.ctypes.windll.user32.mouse_event") as mouse_event,
+              patch.object(combat, "on_flash_defense_sent", wraps=combat.on_flash_defense_sent) as notify):
+            self.assertFalse(defense._execute_flash_defense("yellow"))
+            self.assertFalse(preempted.is_set())
+
+        activate.assert_called_once_with(42, only_activate=True)
+        mouse_event.assert_not_called()
+        notify.assert_not_called()
+        self.assertEqual(combat.state.events.drain(), [])
 
     def test_failed_or_protected_flash_input_does_not_preempt(self):
         combat = make_combat()

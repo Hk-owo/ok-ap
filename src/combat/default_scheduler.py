@@ -46,11 +46,9 @@ class DefaultScheduler(BaseScheduler):
             current.perform()
         else:
             try:
-                with combat.preempt_perform_on_flash() as preempted:
+                with combat.preempt_perform_on_flash():
                     current.perform()
             except FlashDefensePreempted:
-                return
-            if preempted.is_set():
                 return
         if not combat.state.active or combat.get_current_char() is not current:
             return

@@ -117,7 +117,7 @@ class CombatFlashDefense:
                 return False
             source_index = self.combat.state.current_index
             if key in MOUSE_BUTTONS:
-                sent = self.task.click(key=MOUSE_BUTTONS[key], down_time=0.08, after_sleep=0) is not False
+                sent = self.task.executor.interaction.click(key=MOUSE_BUTTONS[key], down_time=0.08) is not False
             else:
                 sent = self._send_flash_key(key)
             if not sent:

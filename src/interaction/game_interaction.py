@@ -100,8 +100,7 @@ class GameInteraction(PostMessageInteraction):
     @_serialized_input
     def click(self, x=-1, y=-1, move_back=False, name=None, down_time=0.001, move=True, key="left"):
         if key == "middle":
-            self._click_middle(x, y, down_time)
-            return
+            return self._click_middle(x, y, down_time)
 
         self.try_activate()
 
@@ -137,7 +136,7 @@ class GameInteraction(PostMessageInteraction):
         self._restore_cursor()
         self._mouse_button_down = False
 
-    def _click_middle(self, x=-1, y=-1, down_time=0.001):
+    def _click_middle(self, x=-1, y=-1, down_time=0.001) -> bool:
         """真实鼠标事件点击中键。
 
         PostMessage 的鼠标消息在游戏窗口未真实激活时可能被游戏丢弃，
@@ -145,7 +144,7 @@ class GameInteraction(PostMessageInteraction):
         """
         hwnd = self.hwnd_window.hwnd
         if not active_and_send_mouse_delta(hwnd, only_activate=True):
-            return
+            return False
         if x < 0:
             x = round(self.capture.width * 0.5)
             y = round(self.capture.height * 0.5)
@@ -155,6 +154,7 @@ class GameInteraction(PostMessageInteraction):
         ctypes.windll.user32.mouse_event(MOUSEEVENTF_MIDDLEDOWN, 0, 0, 0, 0)
         time.sleep(max(down_time, 0.02))
         ctypes.windll.user32.mouse_event(MOUSEEVENTF_MIDDLEUP, 0, 0, 0, 0)
+        return True
 
     def send(self, msg, wparam, lparam):
         win32gui.SendMessage(self.hwnd, msg, wparam, lparam)
