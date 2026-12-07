@@ -1,6 +1,5 @@
 import unittest
 from pathlib import Path
-from typing import Any, cast
 from unittest.mock import Mock
 
 import cv2
@@ -24,7 +23,8 @@ def _imread(path: Path) -> np.ndarray:
 class TestHomeHarvest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.templates = FeatureSet(debug=False, coco_json=cast(Any, None), **config["template_matching"])
+        # ty: ignore[invalid-argument-type]  ok-script 3.0.14 FeatureSet.__init__ 漏标 str | None
+        cls.templates = FeatureSet(debug=False, coco_json=None, **config["template_matching"])
         cls.popup = _imread(SCREENSHOTS / "screenshot_20261127_225433.png")
         cls.harvest = _imread(SCREENSHOTS / "screenshot_20260920_180007.png")
         cls.home = _imread(SCREENSHOTS / "screenshot_20261127_220754.png")

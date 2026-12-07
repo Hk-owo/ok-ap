@@ -7,7 +7,7 @@ from collections import deque
 from dataclasses import replace
 from itertools import accumulate, groupby, pairwise
 from threading import Event, Lock, Thread, Timer
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import numpy as np
 import win32api
@@ -26,12 +26,13 @@ from src.route.store import POINT_RADIUS, RoutePose
 
 if TYPE_CHECKING:
     from src.core.base_game_task import BaseGameTask
+    from src.route.task import RecordingControl
 
     class _RouteNavigationBase(BaseGameTask):
-        _control: Any
+        _control: RecordingControl | None
 
-        def _inspect_frame(self, frame: Any) -> None: ...
-        def has_target_lock(self, frame: Any) -> bool: ...
+        def _inspect_frame(self, frame: np.ndarray | None) -> None: ...
+        def has_target_lock(self, frame: np.ndarray | None) -> bool: ...
 else:
     _RouteNavigationBase = object
 

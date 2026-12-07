@@ -3,7 +3,6 @@
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, cast
 from unittest import mock
 
 import cv2
@@ -30,7 +29,8 @@ class TestToolGatheringTask(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.world = _imread(WORLD_SAMPLE)
-        cls.templates = FeatureSet(debug=False, coco_json=cast(Any, None), **config["template_matching"])
+        # ty: ignore[invalid-argument-type]  ok-script 3.0.14 FeatureSet.__init__ 漏标 str | None
+        cls.templates = FeatureSet(debug=False, coco_json=None, **config["template_matching"])
         cls.double_ore = _imread(GATHERING_FIXTURES / "two_dust_ore.png")
         cls.tree = _imread(GATHERING_FIXTURES / "red_fruit.png")
 

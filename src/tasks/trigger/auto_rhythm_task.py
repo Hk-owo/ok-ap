@@ -4,7 +4,7 @@ import logging
 import threading
 import time
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -15,9 +15,9 @@ if TYPE_CHECKING:
 
     class _MinigameBase(BaseGameTask):
         _key_lock: threading.RLock
-        _stalled_frame: Any
+        _stalled_frame: tuple[int | None, np.ndarray] | None
 
-        def _can_input(self, hwnd: Any) -> bool: ...
+        def _can_input(self, hwnd: int | None) -> bool: ...
 else:
     _MinigameBase = object
 
@@ -378,7 +378,7 @@ class RhythmGameplayMixin(_MinigameBase):
         watcher = threading.Thread(target=self._watch_input, args=(done, hwnd), daemon=True)
         last_band = None
         changed_at = captured
-        input_lead = max(0.0, min(0.15, float(self.config.get("输入延迟 (ms)", 50)) / 1000))
+        input_lead = max(0.0, min(0.15, self.config_float("输入延迟 (ms)", 50) / 1000))
         logger.info("Rhythm session started frame=%s input_lead_ms=%.1f", frame.shape, input_lead * 1000)
         watcher.start()
         try:

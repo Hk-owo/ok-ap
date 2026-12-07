@@ -1,7 +1,12 @@
+from collections.abc import Callable
 from functools import wraps
-from typing import Any, cast
+from typing import Protocol, cast
 
 _PATCH_INSTALLED = False
+
+
+class _PatchableTaskDetail(Protocol):
+    refresh: Callable[..., None]
 
 
 def install_task_config_lock_patch():
@@ -34,5 +39,5 @@ def install_task_config_lock_patch():
             self.form.setEnabled(not locked)
         self.reset_button.setEnabled(not locked)
 
-    cast(Any, TaskDetail).refresh = refresh
+    cast(_PatchableTaskDetail, TaskDetail).refresh = refresh
     _PATCH_INSTALLED = True

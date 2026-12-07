@@ -1,7 +1,8 @@
 """Extend the native config editor factory for grouped choices, route queues and collapsible text."""
 
+from collections.abc import Callable
 from functools import wraps
-from typing import Any, cast
+from typing import Protocol, cast
 
 from ok import og
 from ok.ui.qt.kit.buttons import Button
@@ -45,6 +46,10 @@ class GroupedDropDownEditor(ConfigEditor):
         self.button.setText(_app_tr(self.labels.get(value, value)))
 
 
+class _PatchableConfigForm(Protocol):
+    config_editor: Callable[..., object]
+
+
 def install_cascade_dropdown_patch():
     global _PATCH_INSTALLED
     if _PATCH_INSTALLED:
@@ -63,5 +68,5 @@ def install_cascade_dropdown_patch():
             return CollapsibleTextEditor(config_desc, config, key)
         return original(config_type, config_desc, config, key, value, task)
 
-    cast(Any, config_form).config_editor = config_editor
+    cast(_PatchableConfigForm, config_form).config_editor = config_editor
     _PATCH_INSTALLED = True

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 
+import cv2
 from ok import Box, WaitFailedException
 
 from src.core.account_override_mixin import AccountOverrideMixin
@@ -19,6 +20,8 @@ from src.image.button_detector import ButtonThresholds
 from src.image.frame_processes import isolate_by_hsv_ranges, make_hsv_isolator
 from src.image.hsv_config import HSVRange
 from src.image.stability import hamming_distance, perceptual_hash
+
+MAIL_WHITE = make_hsv_isolator(HSVRange.WHITE, invert=False)
 
 # 红色感叹号 HSV 范围（提取感叹号红色底色部分，跨 0° 两端）
 EXCLAMATION_RED_HSV = (
@@ -101,21 +104,36 @@ class ClaimDailyTask(BaseGameTask):
                 return AccountOverrideMixin._coerce_override_value(base, overrides.get(key))
         return self.config.get(key, declared_default)
 
+    def _is_empty_mailbox(self, frame) -> bool:
+        # 空列表中间有灰色信封和提示，底部整行是浅色空白。仅按钮缺失也可能是加载中。
+        if not self.find_one(FeatureList.mail_all_icon, frame=frame, mask_function=MAIL_WHITE):
+            return False
+        hint = self.box_of_screen(0.25, 0.45, 0.38, 0.52).crop_frame(frame)
+        footer = self.box_of_screen(0.21, 0.74, 0.42, 0.78).crop_frame(frame)
+        hint_ink_ratio = (cv2.cvtColor(hint, cv2.COLOR_BGR2GRAY) < 170).mean()
+        footer_light_ratio = (cv2.cvtColor(footer, cv2.COLOR_BGR2GRAY) > 190).mean()
+        return bool(0.01 < hint_ink_ratio < 0.3 and footer_light_ratio > 0.98)
+
     def claim_mail(self):
-        self.ui_ensure(page_mail)
+        if not self.ui_ensure(page_mail):
+            return
 
         end_flag = False
-        for _ in self.loop(time_out=5, raise_if_time_out=False):
-            if self.find_one(FeatureList.mail_claimed_popup):
+        for frame in self.loop(time_out=5, raise_if_time_out=False):
+            if frame is None:
+                continue
+            if self.find_one(FeatureList.mail_claimed_popup, frame=frame):
                 end_flag = True
                 continue
-            if box := self.find_one(FeatureList.mail_button_claim_all, mask_function=make_hsv_isolator(HSVRange.WHITE, invert=False)):
+            if box := self.find_one(FeatureList.mail_button_claim_all, frame=frame, mask_function=MAIL_WHITE):
                 if end_flag:
                     break
                 self.click(box)
                 self.sleep(1)
                 continue
-            if box := self.find_one(FeatureList.confirm_button_3):
+            if self._is_empty_mailbox(frame):
+                return
+            if box := self.find_one(FeatureList.confirm_button_3, frame=frame):
                 end_flag = True
                 self.click(box)
                 self.sleep(0.1)
@@ -130,16 +148,21 @@ class ClaimDailyTask(BaseGameTask):
 
         if self._sub_task_cfg("删除已读邮件"):
             end_flag = False
-            for _ in self.loop():
-                if self.find_one(FeatureList.mail_button_claim_all, mask_function=make_hsv_isolator(HSVRange.WHITE, invert=False)):
+            for frame in self.loop():
+                if frame is None:
+                    continue
+                if self.find_one(FeatureList.mail_button_claim_all, frame=frame, mask_function=MAIL_WHITE):
                     if end_flag:
                         break
                     self.click(self.box_of_screen(0.2401, 0.7546, 0.2484, 0.7750))
                     self.sleep(0.1)
                     continue
+                if self._is_empty_mailbox(frame):
+                    return
                 if box := self.find_one(
                     FeatureList.confirm_button_3,
                     box=self.box_of_screen(0.55, 0.58, 0.65, 0.66),
+                    frame=frame,
                 ):
                     end_flag = True
                     self.click(box)

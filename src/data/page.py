@@ -2,12 +2,32 @@ from __future__ import annotations
 
 import collections
 import traceback
-from typing import Any, ClassVar
+from collections.abc import Callable, Sequence
+from typing import TYPE_CHECKING, ClassVar, TypedDict
 
 from src.core.detector.template_detector import TemplateDetector
 from src.data.feature_list import FeatureList
 from src.image.frame_processes import make_hsv_isolator
 from src.image.hsv_config import HSVRange
+
+if TYPE_CHECKING:
+    import numpy as np
+    from ok import Box
+
+    from src.core.base_mixin._typing import TaskMixinBase
+    from src.core.detector import Hit
+
+
+class PageCheckKwargs(TypedDict, total=False):
+    mask_function: Callable[[np.ndarray], np.ndarray]
+    threshold: float
+    horizontal_variance: float
+    vertical_variance: float
+    box: Box
+
+
+type PageCheckFeature = FeatureList | str | Sequence[FeatureList | str]
+type PageAction = Callable[[TaskMixinBase], object] | Box | Hit | str | int | float | list[Box]
 
 
 class PageNotFoundError(Exception):
@@ -84,9 +104,9 @@ class Page:
                     dest_page.links[page] = back_button
 
     @classmethod
-    def dump_graph(cls) -> dict[str, dict[str, Any]]:
+    def dump_graph(cls) -> dict[str, dict[str, PageAction]]:
         """导出当前拓扑图结构的字典形式，便于调试与校验。"""
-        graph: dict[str, dict[str, Any]] = {}
+        graph: dict[str, dict[str, PageAction]] = {}
         for name, page in cls.all_pages.items():
             graph[name] = {dst.name: btn for dst, btn in page.links.items()}
         return graph
@@ -140,12 +160,18 @@ class Page:
             if page.check_feature is not None:
                 yield page.check_feature
 
-    def __init__(self, check_feature: Any = None, check_kwargs = None, name: str | None = None, relative_box: tuple[float, float, float, float] | None = None):
+    def __init__(
+        self,
+        check_feature: PageCheckFeature | None = None,
+        check_kwargs: PageCheckKwargs | None = None,
+        name: str | None = None,
+        relative_box: tuple[float, float, float, float] | None = None,
+    ):
         self.check_feature = check_feature
-        self.check_kwargs = check_kwargs or {}
+        self.check_kwargs: PageCheckKwargs = check_kwargs if check_kwargs is not None else {}
         self.relative_box = relative_box
-        self.links: dict[Page, Any] = {}
-        self._pending_links: list[tuple[Any, Page | str, Any | None]] = []
+        self.links: dict[Page, PageAction] = {}
+        self._pending_links: list[tuple[PageAction, Page | str, PageAction | None]] = []
         self.parent: Page | None = None
 
         if name is not None:
@@ -190,9 +216,9 @@ class Page:
 
     def link(
         self,
-        button: Any,
+        button: PageAction,
         destination: Page | str,
-        back_button: Any = None,
+        back_button: PageAction | None = None,
     ) -> Page:
         """记录从当前页面前往 destination 的导航动作，支持链式调用。
 
@@ -272,8 +298,11 @@ page_commission_daily_equipment.link(_click_box(0.4932, 0.9361, 0.5146, 0.9602),
 page_commission_daily_material.link(_click_box(0.6885, 0.9389, 0.7089, 0.9593), page_commission_daily_equipment)
 page_commission_daily_boss.link(_click_box(0.6885, 0.9389, 0.7089, 0.9593), page_commission_daily_equipment)
 
-# mail
-page_mail = Page(FeatureList.mail_button_claim_all, check_kwargs={'mask_function': make_hsv_isolator(HSVRange.WHITE, invert=False)})
+# 空邮箱会隐藏底部按钮。保留按钮匹配，兼容左栏「全部邮件」未选中的情况。
+page_mail = Page(
+    [FeatureList.mail_all_icon, FeatureList.mail_button_claim_all],
+    check_kwargs={"mask_function": make_hsv_isolator(HSVRange.WHITE, invert=False)},
+)
 page_menu.link(_click_box(0.1401, 0.0972, 0.1563, 0.1194), page_mail, back_button=_send_key('esc'))
 
 # shop

@@ -49,7 +49,8 @@ class RunRouteTask(BaseRouteTask):
         # A launch from the editor is a single run and leaves the saved queue intact.
         single = self.single_route_key
         self.single_route_key = None
-        queue = (single,) if single else tuple(self.config.get(self.route_config_key, ()))
+        raw_queue = self.config.get(self.route_config_key, ())
+        queue = (single,) if single else (tuple(raw_queue) if isinstance(raw_queue, (list, tuple)) else ())
         repeat = not single and self.config.get(self.repeat_config_key, False)
         if not queue:
             raise RouteNavigationError(self.tr("请先在路线管理中录制路线，再选择路线。"))

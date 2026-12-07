@@ -1,26 +1,23 @@
 import unittest
-from typing import Any, cast
+from typing import TYPE_CHECKING, assert_type
 
+import numpy as np
 from ok import WaitFailedException
 
 from src.core.base_game_task import BaseGameTask
 
+if TYPE_CHECKING:
+    from src.core.base_mixin._typing import TaskMixinBase
 
-class DummyLoopTask:
+    def check_mixin_loop(task: TaskMixinBase) -> None:
+        assert_type(next(task.loop()), np.ndarray | None)
+        assert_type(next(task.loop(yield_frame=True)), np.ndarray | None)
+        assert_type(next(task.loop(yield_frame=False)), None)
+        assert_type(next(task.loop(1, False)), None)
+
+
+class DummyLoopTask(BaseGameTask):
     """用于测试 BaseGameTask.loop 生成器的轻量任务 stub。"""
-
-    def loop(
-        self,
-        time_out: float = 0,
-        yield_frame: bool = True,
-        raise_if_time_out: bool | Exception | type[Exception] = True,
-    ):
-        return BaseGameTask.loop(
-            cast(Any, self),
-            time_out=time_out,
-            yield_frame=yield_frame,
-            raise_if_time_out=raise_if_time_out,
-        )
 
     def __init__(self):
         self.now = 0.0
@@ -65,6 +62,13 @@ class TestLoop(unittest.TestCase):
             if len(yielded) == 2:
                 break
         self.assertEqual(yielded, [None, None])
+
+    def test_capture_timeout_yields_none_and_next_iteration_can_recover(self):
+        frame = np.zeros((1, 1, 3), dtype=np.uint8)
+        self.task.frames = [None, frame]
+        frames = self.task.loop()
+        self.assertIsNone(assert_type(next(frames), np.ndarray | None))
+        self.assertIs(next(frames), frame)
 
     def test_loop_early_break(self):
         count = 0

@@ -7,7 +7,7 @@
 import unittest
 from unittest.mock import MagicMock
 
-from src.tasks.trigger.star_link_assist_task import StarLinkAssistTask, E_TOGGLE_KEY
+from src.tasks.trigger.star_link_assist_task import E_TOGGLE_KEY, StarLinkAssistTask
 
 
 class StarLinkFallbackTest(unittest.TestCase):

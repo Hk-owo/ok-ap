@@ -1,7 +1,7 @@
 import re
+from collections.abc import Mapping
 from enum import Enum
 from pathlib import Path
-from typing import Any
 
 import json5
 
@@ -57,33 +57,41 @@ def _normalize_locale(locale: str | Enum | None) -> str:
     return "zh_CN"
 
 
-def _parse_lang_value(v: Any) -> Any:
+type LangValue = str | re.Pattern[str] | list[object] | LangNode | None
+
+
+def _parse_lang_value(v: object) -> object:
     """统一解析语言节点（核心逻辑抽取）"""
     if not isinstance(v, dict):
         return v
 
-    if v.get("string") is not None:
-        return v.get("string")
-    if v.get("pattern") is not None:
+    string_val = v.get("string")
+    if string_val is not None:
+        return string_val
+    pattern_val = v.get("pattern")
+    if pattern_val is not None:
+        if not isinstance(pattern_val, str):
+            return None
         try:
-            return re.compile(v.get("pattern"))
+            return re.compile(pattern_val)
         except Exception:
             return None
-    if v.get("terms") is not None:
-        return v.get("terms")
+    terms_val = v.get("terms")
+    if terms_val is not None:
+        return terms_val
 
     return LangNode(v)
 
 
 class LangNode:
-    def __init__(self, data: dict | None):
-        self._data = data or {}
+    def __init__(self, data: Mapping[str, object] | None):
+        self._data: dict[str, object] = dict(data) if data else {}
 
-    def __getattr__(self, item: str):
+    def __getattr__(self, item: str) -> object:
         v = self._data.get(item)
         return _parse_lang_value(v)
 
-    def as_matcher(self):
+    def as_matcher(self) -> LangValue:
         """转为 matcher"""
         return build_matcher(self)
 
@@ -93,7 +101,7 @@ class LangNode:
             return f"<LangNode {self._data}>"
         if isinstance(m, str):
             return m
-        if hasattr(m, 'pattern'):
+        if isinstance(m, re.Pattern):
             return m.pattern
         return str(m)
 
@@ -102,27 +110,34 @@ class LangNode:
 
     @property
     def string(self) -> str | None:
-        return self._data.get("string")
+        val = self._data.get("string")
+        return val if isinstance(val, str) else None
 
     @property
     def pattern(self) -> str | None:
-        return self._data.get("pattern")
+        val = self._data.get("pattern")
+        return val if isinstance(val, str) else None
 
     @property
-    def terms(self) -> list | None:
-        return self._data.get("terms")
+    def terms(self) -> list[object] | None:
+        val = self._data.get("terms")
+        return val if isinstance(val, list) else None
 
 
 class LangModule:
-    def __init__(self, data: dict, translations: dict | None = None):
-        self._data = data or {}
-        self._translations = translations or {}
+    def __init__(
+        self,
+        data: Mapping[str, object],
+        translations: Mapping[str, Mapping[str, object]] | None = None,
+    ):
+        self._data: dict[str, object] = dict(data) if data else {}
+        self._translations: dict[str, Mapping[str, object]] = dict(translations) if translations else {}
 
-    def __getattr__(self, item: str):
+    def __getattr__(self, item: str) -> object:
         v = self._data.get(item)
         return _parse_lang_value(v)
 
-    def get(self, item: str, fallback=None):
+    def get(self, item: str, fallback: object = None) -> object:
         """安全读取"""
         v = self._data.get(item)
         if isinstance(v, dict):
@@ -132,10 +147,10 @@ class LangModule:
             return fallback
         return v
 
-    def matchers_for_all_locales(self, item: str) -> list[str | re.Pattern]:
+    def matchers_for_all_locales(self, item: str) -> list[str | re.Pattern[str]]:
         """游戏和脚本语言可以不同，跨区服识别时取同一条目的所有已收录文本。"""
         translations = self._translations.get(item, {})
-        matches = []
+        matches: list[str | re.Pattern[str]] = []
         for locale in SUPPORTED_LOCALES:
             value = build_matcher(translations.get(locale))
             if isinstance(value, (str, re.Pattern)) and value and value not in matches:
@@ -192,7 +207,7 @@ class LangAccessor(_LangAccessorTyped):
         return LangModule(result, raw_data)
 
 
-def build_matcher(node: Any):
+def build_matcher(node: object) -> LangValue:
     """构建 matcher，保持与原始一致"""
     if node is None:
         return None
@@ -211,15 +226,18 @@ def build_matcher(node: Any):
         return node  # 返回 LangNode 本身作为 fallback
 
     if isinstance(node, dict):
-        if node.get("pattern"):
+        pattern = node.get("pattern")
+        if isinstance(pattern, str) and pattern:
             try:
-                return re.compile(node.get("pattern"))
+                return re.compile(pattern)
             except Exception:
                 return None
-        if node.get("string"):
-            return node.get("string")
-        if node.get("terms"):
-            return node.get("terms")
+        string = node.get("string")
+        if isinstance(string, str) and string:
+            return string
+        terms = node.get("terms")
+        if isinstance(terms, list) and terms:
+            return terms
 
     if isinstance(node, str):
         return node
@@ -227,7 +245,7 @@ def build_matcher(node: Any):
     return None
 
 
-def _locale_from_obj(obj: Any) -> str | None:
+def _locale_from_obj(obj: object) -> str | None:
     """从执行器/对象中提取 locale 字符串，提取失败时返回 None。"""
     executor = getattr(obj, "executor", None)
     locale_obj = (
@@ -247,7 +265,7 @@ def _locale_from_obj(obj: Any) -> str | None:
     return str(locale_obj)
 
 
-def get_lang_accessor(obj_or_locale: Any = None) -> LangAccessor:
+def get_lang_accessor(obj_or_locale: object = None) -> LangAccessor:
     locale = None
     if isinstance(obj_or_locale, str):
         locale = obj_or_locale
@@ -260,7 +278,7 @@ def get_lang_accessor(obj_or_locale: Any = None) -> LangAccessor:
     return LangAccessor(locale)
 
 
-def _resolve_module_value(data: dict, item: str, fallback):
+def _resolve_module_value(data: Mapping[str, object], item: str, fallback: object) -> object:
     """从语言模块数据中解析单个键值，dict 节点走 build_matcher 转换。"""
     value = data.get(item)
     if value is None:
@@ -271,7 +289,12 @@ def _resolve_module_value(data: dict, item: str, fallback):
     return value
 
 
-def get_lang_module_value(lang_accessor: Any, module_name: str, item: str, fallback=None):
+def get_lang_module_value(
+    lang_accessor: object,
+    module_name: str,
+    item: str,
+    fallback: object = None,
+) -> object:
     """Read a localized value from self.lang.<module_name> with fallback.
 
     The returned value keeps the existing semantics of LangModule/LangNode:

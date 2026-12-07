@@ -1,6 +1,5 @@
 import unittest
 from pathlib import Path
-from typing import Any, cast
 
 import cv2
 import numpy as np
@@ -51,7 +50,10 @@ class TestLoadingScreen(unittest.TestCase):
         self.assertFalse(loading_screen_visible(frame))
 
     def test_task_can_check_current_or_supplied_frame(self):
-        task = UIMixin()
-        cast(Any, task).frame = self.loading_frame()
+        class _Task(UIMixin):
+            frame: np.ndarray
+
+        task = _Task()
+        task.frame = self.loading_frame()
         self.assertTrue(task.is_loading_screen())
         self.assertFalse(task.is_loading_screen(np.zeros_like(task.frame)))

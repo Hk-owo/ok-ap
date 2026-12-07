@@ -1,9 +1,10 @@
 """Save box metadata alongside the original screenshot produced by ok-script."""
 
 import json
+from collections.abc import Callable
 from functools import wraps
 from pathlib import Path
-from typing import Any, cast
+from typing import Protocol, cast
 
 from ok import Logger
 from ok.core.screenshot import Screenshot
@@ -12,6 +13,10 @@ from src.patches.screenshot_sidecar import build_sidecar, serialize_boxes, sidec
 
 _PATCH_INSTALLED = False
 logger = Logger.get_logger(__name__)
+
+
+class _PatchableScreenshot(Protocol):
+    generate_screen_shot: Callable[..., object]
 
 
 def install_screenshot_sidecar_patch():
@@ -39,5 +44,5 @@ def install_screenshot_sidecar_patch():
                 logger.warning(f"write box sidecar failed: {sidecar} ({exc})")
         return filename
 
-    cast(Any, Screenshot).generate_screen_shot = generate
+    cast(_PatchableScreenshot, Screenshot).generate_screen_shot = generate
     _PATCH_INSTALLED = True

@@ -909,7 +909,8 @@ class TestJengaPrediction(unittest.TestCase):
         assert accepted is not None and player.handoff_direction is not None
         self.assertLess(accepted["now"] + accepted["delay"], 4.0)
         self.assertLessEqual(accepted["landing_error"], accepted["landing_margin"])
-        amplitude = np.hypot(*accepted["coefficients"][2][1:])
+        tower_sin, tower_cos = accepted["coefficients"][2][1:3]
+        amplitude = np.hypot(tower_sin, tower_cos)
         self.assertLess(accepted["target_velocity"] * player.handoff_direction, 0.55 * math.pi / 2 * amplitude)
 
     def test_low_sway_waits_for_the_nearby_inward_contact(self):

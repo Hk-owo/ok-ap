@@ -1,9 +1,10 @@
 import threading
 import time
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager, suppress
-from typing import Any
+from typing import Literal, TypedDict, overload
 
+import numpy as np
 from ok import BaseTask, CannotFindException, TaskDisabledException, TriggerTask, WaitFailedException
 
 from src.config import config as app_config
@@ -34,6 +35,23 @@ SKIP_STORY_BUTTON = ButtonThresholds.for_button(
     min_backdrop_ratio=0.70,
 )
 
+type TaskConfigValue = bool | int | float | str | list[str] | None
+
+
+class ConfigTypeSpec(TypedDict, total=False):
+    type: str
+    options: Sequence[str]
+    sub_configs: Mapping[str | bool, list[str]]
+    option_groups: Mapping[str, Sequence[str]]
+    option_labels: Mapping[str, str]
+    options_provider: Callable[[], Mapping[str, str]]
+    repeat_key: str
+    collapsible: bool
+    min: int | float
+    max: int | float
+    step: int | float
+
+
 def _round_ratio(value):
     try:
         return round(float(value), 3)
@@ -49,8 +67,25 @@ class BaseGameTask(RuntimeMixin, UIMixin, MapMixin, FrameworkOverrideMixin, Base
     """
 
     previous_trigger_config: str | None = None
-    config: dict[str, Any]
-    config_type: dict[str, Any]
+    config: dict[str, TaskConfigValue]
+    default_config: dict[str, TaskConfigValue]
+    config_type: dict[str, ConfigTypeSpec]
+
+    def config_int(self, key: str, default: int = 0) -> int:
+        value = self.config.get(key) if self.config is not None else self.default_config.get(key)
+        if isinstance(value, (int, float, str)):
+            return int(value)
+        return default
+
+    def config_float(self, key: str, default: float = 0.0) -> float:
+        value = self.config.get(key) if self.config is not None else self.default_config.get(key)
+        if isinstance(value, (int, float, str)):
+            return float(value)
+        return default
+
+    def config_str(self, key: str, default: str = "") -> str:
+        value = self.config.get(key) if self.config is not None else self.default_config.get(key)
+        return value if isinstance(value, str) else default
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -512,12 +547,37 @@ class BaseGameTask(RuntimeMixin, UIMixin, MapMixin, FrameworkOverrideMixin, Base
         if raise_if_not_found:
             raise CannotFindException('Cannot find with scroll.')
 
+    @overload
+    def loop(
+        self,
+        time_out: float = 10.0,
+        *,
+        yield_frame: Literal[False],
+        raise_if_time_out: bool | Exception | type[Exception] = True,
+    ) -> Generator[None, None, None]: ...
+
+    @overload
+    def loop(
+        self,
+        time_out: float,
+        yield_frame: Literal[False],
+        raise_if_time_out: bool | Exception | type[Exception] = True,
+    ) -> Generator[None, None, None]: ...
+
+    @overload
     def loop(
         self,
         time_out: float = 10.0,
         yield_frame: bool = True,
         raise_if_time_out: bool | Exception | type[Exception] = True,
-    ):
+    ) -> Generator[np.ndarray | None, None, None]: ...
+
+    def loop(
+        self,
+        time_out: float = 10.0,
+        yield_frame: bool = True,
+        raise_if_time_out: bool | Exception | type[Exception] = True,
+    ) -> Generator[np.ndarray | None, None, None]:
         """在超时时间内循环，每次迭代获取新帧并检查超时。
 
         基于 self.active_time() 计算活跃时长（自动排除任务暂停时间）。
@@ -533,7 +593,7 @@ class BaseGameTask(RuntimeMixin, UIMixin, MapMixin, FrameworkOverrideMixin, Base
                 - Exception 子类：raise 该异常类('Loop time out.')。
 
         Yields:
-            Frame | None: yield_frame 为 True 时返回图像帧，为 False 时返回 None。
+            Frame | None: 取帧超时或 yield_frame 为 False 时产出 None，否则产出图像帧。
 
         Raises:
             TimeoutError: 当 raise_if_time_out 为 True 且循环超时未中断时抛出。

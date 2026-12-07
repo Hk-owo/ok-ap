@@ -43,9 +43,9 @@ class TestUINavigateTask(BaseGameTask):
         }
 
     def run(self):
-        destination = self.config.get("目标界面", "page_home")
-        time_out = float(self.config.get("超时时间(秒)", 30.0))
-        interval = float(self.config.get("防抖等待(秒)", 1.0))
+        destination = self.config_str("目标界面", "page_home")
+        time_out = self.config_float("超时时间(秒)", 30.0)
+        interval = self.config_float("防抖等待(秒)", 1.0)
 
         self.log_info(f"开始导航前往目标界面: {destination}", notify=True)
         try:
