@@ -12,7 +12,6 @@ class CombatPolicy:
     allow_preempt: bool = True
     collect_boss: bool = True
     collect_element_marks: bool = True
-    collect_buff_icons: bool = True
     collect_skill_cooldowns: bool = True
     collect_events: bool = True
     track_timers: bool = True

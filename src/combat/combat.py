@@ -454,8 +454,7 @@ class Combat:
         if self._defer_optional_hud:
             self.state.hud_visible = True
             return
-        sample_time = None if self.state.policy.track_timers else self.task.active_time()
-        self.state.read_hud(frame, sample_time=sample_time)
+        self.state.read_hud(frame)
 
     def update_state(self, frame: np.ndarray | None = None) -> BaseChar | None:
         """从同一帧更新槽位、元素印记、首领状态，并推进逻辑时钟与定时器。"""

@@ -94,31 +94,26 @@ def make_rotation_combat(char_cls):
 
 
 class TestCombatState(unittest.TestCase):
-    def test_boss_events_and_buff_samples_are_available_without_a_scheduler(self):
+    def test_boss_events_are_available_without_a_scheduler(self):
         combat = make_combat()
         normal = BossState(present=True)
         broken = BossState(present=True, broken=True)
-        with (patch("src.combat.combat_state.read_boss_state", side_effect=[normal, broken, broken, normal, broken]),
-              patch("src.combat.combat_state.read_buff_bar") as read_buffs):
+        with patch("src.combat.combat_state.read_boss_state", side_effect=[normal, broken, broken, normal, broken]):
             self.assertTrue(combat.in_combat())
             self.assertIsNone(combat.scheduler)
-            self.assertIs(combat.state.buff_icons, read_buffs.return_value)
 
             combat.update_state()
             event, = combat.state.events.drain()
             self.assertEqual((event.name, event.source_index), ("boss.broken", None))
-            read_buffs.assert_called_once_with(combat.task.frame, 3)
 
             combat.task.hud = (False, -1, 0)
             combat.update_state()
-            self.assertIsNone(combat.state.buff_icons)
             combat.task.hud = (True, 0, 3)
             combat.update_state()
             self.assertEqual(combat.state.events.drain(), [])
 
             combat.task.now += 1.1
             combat.update_state()
-            self.assertEqual(read_buffs.call_count, 2)
             combat.update_state()
             self.assertEqual([event.name for event in combat.state.events.drain()], ["boss.broken"])
 

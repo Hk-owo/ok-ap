@@ -21,7 +21,6 @@ class CombatPolicyTest(unittest.TestCase):
                 allow_preempt=False,
                 collect_boss=False,
                 collect_element_marks=False,
-                collect_buff_icons=False,
                 collect_skill_cooldowns=False,
                 collect_events=False,
                 track_timers=False,
@@ -43,12 +42,11 @@ class CombatPolicyTest(unittest.TestCase):
             patch("src.combat.combat.has_kibo_target_lock") as lock,
             patch("src.combat.combat_state.read_boss_state") as boss,
             patch("src.combat.combat_state.read_element_marks") as marks,
-            patch("src.combat.combat_state.read_buff_bar") as buffs,
             patch.object(combat.state.clock, "advance") as advance,
         ):
             self.assertTrue(combat.combat_once())
         runs.assert_called_once_with(True, 0.0, [], False)
-        for method in (defense, lock, boss, marks, buffs, advance):
+        for method in (defense, lock, boss, marks, advance):
             method.assert_not_called()
         self.assertTrue(combat.state.policy.collect_events)
         self.assertEqual(combat.task.sent_keys, [])
