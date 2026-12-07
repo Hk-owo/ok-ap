@@ -663,6 +663,7 @@ class Combat:
             raise PreemptBlockedError(f"Cannot switch out while {current.name} blocks SWITCH")
         last_send = -1.0
         recorded = None
+        switched = False
         remaining = self.switch_char_time_out
         visible_since = self.task.active_time()
         # 演出时无法切人，给界面恢复留出有上限的额外时间。
@@ -680,9 +681,8 @@ class Combat:
                     self.check_combat()
                     continue
                 if observed is target:
-                    if post_action is not None:
-                        post_action(target)
-                    return target
+                    switched = True
+                    break
                 self.check_combat()
                 if observed is None:
                     continue
@@ -701,6 +701,10 @@ class Combat:
             self._switching_chars -= 1
             if self._switching_chars == 0 and self.state.hud_visible and self.state.policy.track_timers:
                 self.state.clock.advance(frozen=False)
+        if switched:
+            if post_action is not None:
+                post_action(target)
+            return target
         self.raise_not_in_combat(f"failed switch chars {current} -> {target}", error_type=SwitchTimeoutException)
 
     def wait_combat(self, time_out: float = 10.0, raise_if_not_found: bool = True) -> bool:

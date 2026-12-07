@@ -1188,10 +1188,21 @@ class TestCombatScheduling(unittest.TestCase):
         first, target = combat.chars
         target.wait_switch = Mock(side_effect=[True, False])
         combat.team_manager.team_state = Mock(side_effect=[
-            (True, 0, 2), (True, 0, 2), (False, -1, 0), (True, 1, 2),
+            (True, 0, 2), (True, 0, 2), (False, -1, 0), (True, 1, 2), (True, 1, 2),
         ])
         observed = []
-        switched = combat.switch_to(target, lambda char: observed.append((char, first.state.current_index)))
+        clock = combat.state.clock
+        before_switch = clock.now
+
+        def after_switch(char):
+            observed.append((char, first.state.current_index))
+            self.assertEqual(combat._switching_chars, 0)
+            self.assertEqual(clock.now, before_switch)
+            combat.task.sleep(0.5)
+            combat.update_state(combat.task.next_frame())
+            self.assertAlmostEqual(clock.now - before_switch, 0.55)
+
+        switched = combat.switch_to(target, after_switch)
         self.assertIs(switched, target)
         self.assertEqual(observed, [(target, 1)])
         self.assertEqual(combat.task.sent_keys, ["2"])
