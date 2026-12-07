@@ -2,7 +2,6 @@
 
 import unittest
 from pathlib import Path
-from typing import Any, cast
 from unittest import mock
 
 import cv2
@@ -145,7 +144,8 @@ class TestSkipDialogTaskSkipStoryIntegration(unittest.TestCase):
 class TestSkipConfirmation(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.features = FeatureSet(debug=False, coco_json=cast(Any, None), **config["template_matching"])
+        # ty: ignore[invalid-argument-type]  ok-script 3.0.14 FeatureSet.__init__ 漏标 str | None
+        cls.features = FeatureSet(debug=False, coco_json=None, **config["template_matching"])
         unchecked = cv2.imread(str(REPO_ROOT / "ok_templates/screenshot_20261126_123546.png"))
         checked = cv2.imread(str(REPO_ROOT / "ok_templates/screenshot_20261126_123650.png"))
         assert unchecked is not None and checked is not None

@@ -2,6 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from types import MappingProxyType
 from unittest import mock
 
 from src.tasks.account import account_scope_store as store
@@ -70,6 +71,28 @@ class TestAccountScopeStore(unittest.TestCase):
         self.assertTrue(Path(self._store_path).exists())
         data = json.loads(Path(self._store_path).read_text(encoding="utf-8"))
         self.assertIn("account_registry", data)
+
+    def test_save_read_only_mappings_preserves_registry_and_overrides(self):
+        store.sync_account_list_text("user1")
+        key = store.resolve_account_id("user1")
+        store.set_account_task_overrides(key, "TestTask", {"items": ["first", "second"]})
+        expected = store.load_overrides(force=True)
+        task = MappingProxyType(expected["accounts"][key]["TestTask"])
+        data = MappingProxyType({
+            "account_list_text": expected["account_list_text"],
+            "account_registry": MappingProxyType({key: MappingProxyType(expected["account_registry"][key])}),
+            "accounts": MappingProxyType({key: MappingProxyType({"TestTask": task})}),
+        })
+
+        self.assertEqual(store.save_overrides(data), expected)
+        self.assertEqual(store.load_overrides(force=True), expected)
+
+    def test_invalid_save_leaves_existing_store_intact(self):
+        store.sync_account_list_text("user1")
+        path = Path(self._store_path)
+        original = path.read_bytes()
+        self.assertRaises(TypeError, store.save_overrides, [])
+        self.assertEqual(path.read_bytes(), original)
 
     def test_corrupt_file_backup(self):
         Path(self._store_path).write_text("NOT JSON {{{", encoding="utf-8")

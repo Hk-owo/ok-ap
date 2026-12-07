@@ -1,6 +1,5 @@
 import unittest
 from pathlib import Path
-from typing import Any, cast
 from unittest.mock import Mock, call
 
 import cv2
@@ -23,7 +22,8 @@ def read_image(path: Path) -> np.ndarray:
 class TestClaimMail(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.templates = FeatureSet(debug=False, coco_json=cast(Any, None), **config["template_matching"])
+        # ty: ignore[invalid-argument-type]  ok-script 3.0.14 FeatureSet.__init__ 漏标 str | None
+        cls.templates = FeatureSet(debug=False, coco_json=None, **config["template_matching"])
         # Issue #148 的 1920x1080 截图只保留左侧邮件列表，按原位置回放。
         cls.empty = np.zeros((1080, 1920, 3), np.uint8)
         cls.empty[224:864, 256:832] = read_image(ROOT / "tests/fixtures/mail/empty_list.jpg")

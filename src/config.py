@@ -1,6 +1,9 @@
 import os
-from typing import Any
+from collections.abc import Callable
+from typing import NotRequired, TypedDict
 
+import numpy as np
+from ok import ConfigOption
 from ok.feature.Box import Box
 
 from src.interaction.game_interaction import GameInteraction
@@ -8,7 +11,88 @@ from src.interaction.game_interaction import GameInteraction
 version = "dev"
 
 
-def blur_area(width, height):
+class GuiConfig(TypedDict):
+    type: str
+
+
+class WindowSizeConfig(TypedDict):
+    width: int
+    height: int
+    min_width: int
+    min_height: int
+
+
+class OcrParamsConfig(TypedDict):
+    use_openvino: bool
+    use_npu: bool
+
+
+class OcrBackendConfig(TypedDict):
+    lib: str
+    params: OcrParamsConfig
+
+
+class ItemMapConfig(TypedDict):
+    summary_json: str
+    item_names_json: str
+
+
+class WindowsConfig(TypedDict):
+    exe: list[str]
+    launch_arguments: str
+    start_method: str
+    hwnd_class: str
+    interaction: list[type[GameInteraction]]
+    capture_method: list[str]
+    check_hdr: bool
+    force_no_hdr: bool
+    require_bg: bool
+
+
+class SupportedResolutionConfig(TypedDict):
+    ratio: str
+    min_size: tuple[int, int]
+
+
+class TemplateMatchingConfig(TypedDict):
+    template_folder: str
+    default_horizontal_variance: float
+    default_vertical_variance: float
+    default_threshold: float
+
+
+class AppConfig(TypedDict):
+    custom_tasks: bool
+    plugin: bool
+    debug: bool
+    gui: GuiConfig
+    window_size: WindowSizeConfig
+    config_folder: str
+    blur_area: Callable[[int, int], list[Box]]
+    screenshot_processor: Callable[[np.ndarray], np.ndarray]
+    gui_icon: str
+    wait_until_before_delay: int | float
+    wait_until_check_delay: int | float
+    wait_until_settle_time: int | float
+    ocr: dict[str, OcrBackendConfig]
+    item_map: ItemMapConfig
+    windows: WindowsConfig
+    start_timeout: int
+    supported_resolution: SupportedResolutionConfig
+    screenshots_folder: str
+    gui_title: str
+    template_matching: TemplateMatchingConfig
+    version: str
+    my_app: list[str]
+    onetime_tasks: list[list[str]]
+    custom_tabs: list[list[str]]
+    trigger_tasks: list[list[str]]
+    global_configs: NotRequired[list[ConfigOption]]
+    check_updates_on_startup: NotRequired[bool]
+    yolo: NotRequired[dict[str, object]]
+
+
+def blur_area(width: int, height: int) -> list[Box]:
     """Return the bottom-anchored UID region used for both overlay and screenshots."""
     x1, y1, x2, y2 = 0.0849, 0.9750, 0.1553, 0.9972
     w, h = int((x2 - x1) * width), int((y2 - y1) * height)
@@ -17,7 +101,7 @@ def blur_area(width, height):
     return [Box(int(x1 * width), height - h, w, h)]
 
 
-def make_bottom_left_black(frame):  # 可选. 某些游戏截图时遮挡UID使用
+def make_bottom_left_black(frame: np.ndarray) -> np.ndarray:  # 可选. 某些游戏截图时遮挡UID使用
     """
     将图像左下角的一部分像素修改为黑色。
 
@@ -38,7 +122,7 @@ def make_bottom_left_black(frame):  # 可选. 某些游戏截图时遮挡UID使�
         return frame
 
 
-config: dict[str, Any] = {
+config: AppConfig = {
     "custom_tasks": True,
     "plugin": True,
     "debug": False,  # Optional, default: False

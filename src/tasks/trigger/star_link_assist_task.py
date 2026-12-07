@@ -337,19 +337,19 @@ class StarLinkAssistTask(BaseGameTask, TriggerTask):
             return
 
         self._streak += 1
-        if self._streak < max(1, int(self.config.get("_连续命中帧数", 1))):
+        if self._streak < max(1, self.config_int("_连续命中帧数", 1)):
             return
 
         now = self.active_time()
-        cooldown = max(0.0, float(self.config.get("_点击冷却(秒)", 0.35)))
+        cooldown = max(0.0, self.config_float("_点击冷却(秒)", 0.35))
         if self._last_click_at is not None and now - self._last_click_at < cooldown:
             return
 
         self._last_click_at = now
         self.click(
             detection.box,
-            down_time=max(0.0, float(self.config.get("_按下时长(秒)", 0.01))),
-            after_sleep=max(0.0, float(self.config.get("_点击后等待(秒)", 0.0))),
+            down_time=max(0.0, self.config_float("_按下时长(秒)", 0.01)),
+            after_sleep=max(0.0, self.config_float("_点击后等待(秒)", 0.0)),
         )
         if self.config.get("记录点击日志", True):
             label = GLOW_COLOR_LABELS.get(detection.color, detection.color)
@@ -375,7 +375,7 @@ class StarLinkAssistTask(BaseGameTask, TriggerTask):
         if not colors:
             colors = ALL_GLOW_COLORS
         scale = self.resolution_scale()
-        min_area = max(20, round(float(self.config.get("_最小面积", 60)) * self._area_scale()))
+        min_area = max(20, round(self.config_float("_最小面积", 60) * self._area_scale()))
         require_arc = bool(self.config.get("要求环形", True))
         # 半径 / 跨度同样随分辨率线性缩放：4K 下的光圈本身就比 1080p 大一圈。
         overrides = {

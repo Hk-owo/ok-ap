@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import copy
 from collections import OrderedDict
-from typing import Any
+from collections.abc import Mapping
 
-from ok import ConfigOption, Icon
+from ok import BaseTask, ConfigOption, Icon
 from ok.ui.qt.kit.buttons import Button
 from ok.ui.qt.kit.cards import SettingRow
 from ok.ui.qt.kit.inputs import ComboBox
@@ -13,7 +13,9 @@ from ok.ui.qt.settings.config_section import ConfigSection
 from ok.ui.qt.widget.CustomTab import CustomTab
 from PySide6.QtWidgets import QHBoxLayout, QTextEdit, QVBoxLayout, QWidget
 
+from src.core.base_game_task import TaskConfigValue
 from src.tasks.account.account_scope_store import (
+    AccountOverridesStore,
     load_overrides,
     parse_account_list_text,
     sync_account_list_text,
@@ -23,17 +25,17 @@ from src.tasks.account.account_scope_store import (
 _EDITOR_CARD_CACHE_MAX = 16
 
 
-class InMemoryConfig(dict):
+class InMemoryConfig(dict[str, TaskConfigValue]):
     """A lightweight config object used by ConfigSection for account overrides."""
 
-    def __init__(self, initial: dict[str, Any], defaults: dict[str, Any]):
+    def __init__(self, initial: Mapping[str, TaskConfigValue], defaults: Mapping[str, TaskConfigValue]):
         super().__init__(initial)
-        self.default = defaults
+        self.default = dict(defaults)
 
-    def get_default(self, key):
+    def get_default(self, key: str) -> TaskConfigValue:
         return self.default.get(key)
 
-    def has_user_config(self):
+    def has_user_config(self) -> bool:
         return any(not str(key).startswith("_") for key in self.keys())
 
 
@@ -45,8 +47,12 @@ class AccountConfigTab(CustomTab):
         self._loaded_once = False
         self._building = False
 
-        self.overrides_data: dict[str, Any] = {"accounts": {}}
-        self.task_map: dict[str, Any] = {}
+        self.overrides_data: AccountOverridesStore = {
+            "account_list_text": "",
+            "account_registry": {},
+            "accounts": {},
+        }
+        self.task_map: dict[str, BaseTask] = {}
         self.current_virtual_config: InMemoryConfig | None = None
         self.current_task = None
         self.current_account_key = ""
@@ -359,9 +365,9 @@ class AccountConfigTab(CustomTab):
         blacklist = self.ALWAYS_HIDDEN_CONFIG_KEYS | self._config_key_set(task, "account_config_blacklist")
         whitelist = self._config_key_set(task, "account_config_whitelist")
 
-        defaults = {}
-        initial = {}
-        editable_keys = []
+        defaults: dict[str, TaskConfigValue] = {}
+        initial: dict[str, TaskConfigValue] = {}
+        editable_keys: list[str] = []
         for key, default_value in (task.default_config or {}).items():
             if key in blacklist or str(key).startswith("_"):
                 continue

@@ -10,11 +10,16 @@
     python scripts/restore_empty_po_entries.py --ref <commit>   # 指定历史版本
 """
 
+from __future__ import annotations
+
 import argparse
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from polib import POFile
 
 try:
     import polib
@@ -26,7 +31,7 @@ I18N_DIR = ROOT / "i18n"
 LOCALES = ("zh_CN", "zh_TW", "en_US", "ja_JP", "ko_KR", "es_ES")
 
 
-def load_history(loc: str, ref: str) -> Any:
+def load_history(loc: str, ref: str) -> POFile | None:
     """从 git 读取历史 ok.po 内容并解析。"""
     if polib is None:
         return None

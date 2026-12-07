@@ -167,7 +167,7 @@ def main() -> int:
     init_text = INIT_FILE.read_text(encoding="utf-8")
     changed = False
     if "from ._lang_typed import _LangAccessorTyped" not in init_text:
-        marker = "from typing import Any\n"
+        marker = "import json5\n"
         if marker in init_text:
             init_text = init_text.replace(
                 marker,

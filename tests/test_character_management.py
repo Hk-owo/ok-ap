@@ -6,7 +6,6 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from textwrap import dedent
 from types import SimpleNamespace
-from typing import Any, cast
 from unittest.mock import Mock, patch
 from uuid import UUID
 
@@ -321,8 +320,8 @@ class TestCharacterManagement(unittest.TestCase):
             tab.resize(700, 460)
             tab.show()
             self.addCleanup(tab.close)
-            device_manager: Any = SimpleNamespace(capture_method=None, hwnd_window=None)
-            cast(Any, tab).executor = SimpleNamespace(device_manager=device_manager)
+            device_manager = SimpleNamespace(capture_method=None, hwnd_window=None)
+            self.enterContext(patch.object(tab, "executor", SimpleNamespace(device_manager=device_manager)))
             tab.capture_button.click()
             self.assertTrue(tab.message.isVisible())
             capture = Mock()

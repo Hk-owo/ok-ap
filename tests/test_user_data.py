@@ -3,8 +3,6 @@ import unittest
 from contextlib import chdir
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from types import SimpleNamespace
-from typing import Any, cast
 from unittest.mock import Mock, patch
 
 import numpy as np
@@ -43,8 +41,13 @@ class TestUserData(unittest.TestCase):
         accounts.sync_account_list_text("demo")
         key, = templates.add([(np.zeros((56, 56, 3), dtype=np.uint8), "Starborn")])
         runner = Mock(final_summary={"status": "完成"})
-        task = SimpleNamespace(name="DailyTask", config={}, daily_runner=runner, log_info=Mock())
-        self.assertTrue(DailyTask.run_daily_finally(cast(Any, task)))
+        task = object.__new__(DailyTask)
+        task.name = "DailyTask"
+        task.config = {}
+        task.daily_runner = runner
+        task.log_info = Mock()
+        task.tr = Mock(side_effect=str)
+        self.assertTrue(task.run_daily_finally())
 
         data = Path("user_data")
         self.assertEqual({p.name for p in data.iterdir()}, {"char", "configs", "reports"})

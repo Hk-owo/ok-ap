@@ -86,7 +86,7 @@ class AccountMixin(AccountOverrideMixin, BaseGameTask):
 
     def get_account_list(self):
         """解析配置里的账号列表，返回 ``[{"account_id": ..., "username": ...}, ...]``。"""
-        account_str = self.config.get("账号列表", "")
+        account_str = self.config_str("账号列表", "")
         account_list = []
         if not account_str:
             return account_list

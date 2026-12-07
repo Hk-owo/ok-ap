@@ -13,10 +13,11 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from contextlib import nullcontext
 from enum import Enum
 from functools import wraps
-from typing import Any, cast
+from typing import Protocol, cast
 
 import win32gui
 from ok import Logger, og
@@ -175,6 +176,17 @@ def _require_upstream_contract(StartController) -> None:
         )
 
 
+class _PatchableStartController(Protocol):
+    LOGIN_PAGE_POLL_INTERVAL: float
+    LOGIN_PAGE_REFRESH_INTERVAL: float
+    LOGIN_PAGE_ERROR_LOG_INTERVAL: float
+    LOGIN_PAGE_CAPTURE_BUSY_WAIT: float
+    _wait_until_login_page: Callable[..., bool]
+    _wait_until_device_ready: Callable[..., bool]
+    check_device_error: Callable[..., object]
+    start_device: Callable[..., object]
+
+
 def install_start_login_page_patch():
     global _PATCH_INSTALLED
     if _PATCH_INSTALLED:
@@ -220,7 +232,7 @@ def install_start_login_page_patch():
         except ManualCaptureError:
             return self.tr("Capture failed, please check game window")
 
-    target = cast(Any, StartController)
+    target = cast(_PatchableStartController, StartController)
     target.LOGIN_PAGE_POLL_INTERVAL = LOGIN_PAGE_POLL_INTERVAL
     target.LOGIN_PAGE_REFRESH_INTERVAL = LOGIN_PAGE_REFRESH_INTERVAL
     target.LOGIN_PAGE_ERROR_LOG_INTERVAL = LOGIN_PAGE_ERROR_LOG_INTERVAL

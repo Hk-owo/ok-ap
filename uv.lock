@@ -611,6 +611,7 @@ dependencies = [
     { name = "playwright" },
     { name = "pyautogui" },
     { name = "pynput" },
+    { name = "typing-extensions" },
 ]
 
 [package.dev-dependencies]
@@ -639,6 +640,7 @@ requires-dist = [
     { name = "playwright", specifier = "==1.57.0" },
     { name = "pyautogui", specifier = "==0.9.54" },
     { name = "pynput", specifier = "==1.8.2" },
+    { name = "typing-extensions", specifier = ">=4.16,<5" },
 ]
 
 [package.metadata.requires-dev]

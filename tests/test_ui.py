@@ -1,9 +1,10 @@
 import time
 import unittest
-from typing import Any, cast
+from typing import cast
 from unittest.mock import MagicMock, patch
 
 from ok import WaitFailedException
+from ok.task.TaskExecutor import TaskExecutor
 
 from src.core.base_game_task import BaseGameTask
 from src.core.base_mixin.ui_mixin import UIMixin
@@ -14,13 +15,17 @@ class MockTask(UIMixin):
     """Mock task for testing UI mixin."""
 
     def __init__(self):
-        cast(Any, self).executor = MagicMock()
-        self.executor.exit_event = MagicMock()
-        self.executor.exit_event.is_set.return_value = False
+        self.exit_event = MagicMock()
+        self.exit_event.is_set.return_value = False
+        self._executor = cast(TaskExecutor, MagicMock(exit_event=self.exit_event))
         self.disabled = False
         self.once_sleep_time = 0.0
         self.clicks = []
         self.current_features = set()
+
+    @property
+    def executor(self) -> TaskExecutor:
+        return self._executor
 
     def active_time(self):
         """模拟 BaseGameTask 的暂停感知时钟（ui_goto 超时预算使用）。"""
@@ -352,7 +357,7 @@ class TestUIMixin(unittest.TestCase):
         Page.build()
 
         self.task.current_features = {"feat_start"}
-        self.task.executor.exit_event.is_set.return_value = True
+        self.task.exit_event.is_set.return_value = True
 
         result = self.task.ui_goto("dest", time_out=5.0)
         self.assertFalse(result)

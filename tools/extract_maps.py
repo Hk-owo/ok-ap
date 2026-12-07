@@ -25,9 +25,10 @@ import struct
 import sys
 import time
 import warnings
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, cast
+from typing import NotRequired, Protocol, TypedDict, cast
 
 import numpy as np
 from cryptography.hazmat.primitives import padding as crypto_padding
@@ -534,15 +535,86 @@ def _read_lrgb_string_list(buf: bytes, start: int, length: int) -> list[str]:
     return out
 
 
+type LrgbCellValue = int | float | bool | str
+type LrgbRow = dict[str, LrgbCellValue]
+
+
+class StringPool(Protocol):
+    def get(self, index: int, /) -> str: ...
+
+
+class TeleportEntry(TypedDict):
+    id: int
+    name: str
+    category: str
+    mark_type: int
+    mark_type_name: str
+    worldmap_id: int
+    pos_id: int
+    pixel: list[float]
+    pixel_int: list[int]
+    world_pos: list[float]
+    icon: str
+    target_scene_id: NotRequired[int]
+    spawn_pixel: NotRequired[list[float]]
+    spawn_pixel_int: NotRequired[list[int]]
+    spawn_world_pos: NotRequired[list[float]]
+
+
+class MapSummary(TypedDict):
+    folder: str
+    area_id: int
+    scene_id: int
+    name: str
+    art_scene: str
+    width: int
+    height: int
+    reference_bytes: int
+    teleport_count: int
+
+
+class _UnityTextureObject(Protocol):
+    @property
+    def image(self) -> Image.Image: ...
+
+
+class _UnityObjectType(Protocol):
+    @property
+    def name(self) -> str: ...
+
+
+class _UnityEnvObject(Protocol):
+    @property
+    def type(self) -> _UnityObjectType: ...
+    def read(self) -> _UnityTextureObject: ...
+
+
+class _UnityEnvironment(Protocol):
+    @property
+    def objects(self) -> Sequence[_UnityEnvObject]: ...
+
+
+class _UnityPyModule(Protocol):
+    def load(self, *args: bytes) -> _UnityEnvironment: ...
+
+
+class _UnityPyConfig(Protocol):
+    FALLBACK_UNITY_VERSION: str
+
+
+class _UnityAsmModule(Protocol):
+    UNITY3D_SIGNATURE: bytes
+
+
 @dataclass(slots=True)
 class ParsedTable:
     names: list[str]
     types: list[str]
     comments: list[str]
-    rows: list[dict[str, Any]]
+    rows: list[LrgbRow]
 
 
-def parse_lrgb_table(raw: bytes, vsp: VStringPool) -> ParsedTable:
+def parse_lrgb_table(raw: bytes, vsp: StringPool) -> ParsedTable:
     """Parse one ``LRGB1001`` binary config table."""
     if raw[:8] != LRGB_MAGIC:
         raise ValueError(f"无效的 LRGB 表头: {raw[:8]!r}")
@@ -566,13 +638,14 @@ def parse_lrgb_table(raw: bytes, vsp: VStringPool) -> ParsedTable:
 
     # Pre-resolve column decoders for speed
     col_specs = list(zip(names, types, strict=True))
-    rows: list[dict[str, Any]] = []
+    rows: list[LrgbRow] = []
     for ri in range(actual_rows):
         rp = ri * row_width
-        row: dict[str, Any] = {}
+        row: LrgbRow = {}
         for nm, t in col_specs:
+            val: LrgbCellValue
             if t in ("int", "int32"):
-                val: Any = struct.unpack_from("<i", rows_raw, rp)[0]
+                val = struct.unpack_from("<i", rows_raw, rp)[0]
                 rp += 4
             elif t in ("uint", "uint32"):
                 val = struct.unpack_from("<I", rows_raw, rp)[0]
@@ -690,7 +763,7 @@ class TableArchive:
         self,
         table: ParsedTable,
         lang_map: dict[int, dict[int, str]],
-        row: dict[str, Any],
+        row: LrgbRow,
         field_name: str,
         id_field: str = "id",
     ) -> str:
@@ -721,18 +794,18 @@ def parse_pipe_ints(value: str) -> list[int]:
 # ---------------------------------------------------------------------------
 
 
-def _configure_unitypy() -> Any:
+def _configure_unitypy() -> _UnityPyModule:
     import UnityPy
     import UnityPy.config
     import UnityPy.helpers.ArchiveStorageManager as asm
 
-    cast(Any, UnityPy.config).FALLBACK_UNITY_VERSION = UNITY_FALLBACK_VERSION
-    cast(Any, asm).UNITY3D_SIGNATURE = UNITYCN_SIGNATURE
+    cast(_UnityPyConfig, UnityPy.config).FALLBACK_UNITY_VERSION = UNITY_FALLBACK_VERSION
+    cast(_UnityAsmModule, asm).UNITY3D_SIGNATURE = UNITYCN_SIGNATURE
     UnityPy.set_assetbundle_decrypt_key(UNITYCN_DECRYPT_KEY)
-    return UnityPy
+    return cast(_UnityPyModule, UnityPy)
 
 
-def decode_texture2d(unitypy: Any, bundle_bytes: bytes, label: str) -> Image.Image:
+def decode_texture2d(unitypy: _UnityPyModule, bundle_bytes: bytes, label: str) -> Image.Image:
     """Decode the Texture2D inside a decrypted UnityCN AssetBundle."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -759,7 +832,7 @@ def reference_size(width: int, height: int) -> tuple[int, int]:
 
 
 def extract_map_reference(
-    unitypy: Any,
+    unitypy: _UnityPyModule,
     data_dir: Path,
     default_mf: YooManifest,
     minimap_assets: dict[str, PackageAsset],
@@ -803,12 +876,12 @@ def extract_map_reference(
 
 def _extract_home_roadsigns(
     scene_id: int,
-    wm_rows: list[dict[str, Any]],
-    borth_by_id: dict[int, tuple[dict[str, Any], str]],
+    wm_rows: list[LrgbRow],
+    borth_by_id: dict[int, tuple[LrgbRow, str]],
     proj: MapProjection,
-) -> list[dict[str, Any]]:
+) -> list[TeleportEntry]:
     """Extract fast-travel roadsign teleports inside Home scenes (e.g. scene 701)."""
-    roadsigns: list[tuple[dict[str, Any], set[int]]] = []
+    roadsigns: list[tuple[LrgbRow, set[int]]] = []
     all_target_ids: set[int] = set()
     for row in wm_rows:
         opts = [x.strip() for x in str(row.get("interactOptions", "")).split("|") if x.strip()]
@@ -828,7 +901,7 @@ def _extract_home_roadsigns(
     if not roadsigns:
         return []
 
-    results: list[dict[str, Any]] = []
+    results: list[TeleportEntry] = []
     for wm_row, targets in roadsigns:
         pos_vals = parse_pipe_floats(str(wm_row.get("position", "")))
         if len(pos_vals) < 3:
@@ -892,7 +965,7 @@ def extract_scene_teleports(
     proj: MapProjection,
     *,
     include_hidden: bool = False,
-) -> list[dict[str, Any]]:
+) -> list[TeleportEntry]:
     """Extract all teleport waypoints and their pixel coordinates for *scene_id*."""
     filter_tbl = archive.get_table("world_filter")
     filter_lmap = archive.get_lang_map("world_filter", lang)
@@ -902,7 +975,7 @@ def extract_scene_teleports(
 
     borth_tbl = archive.get_table("world_borthpos")
     borth_lmap = archive.get_lang_map("world_borthpos", lang)
-    borth_by_id: dict[int, tuple[dict[str, Any], str]] = {
+    borth_by_id: dict[int, tuple[LrgbRow, str]] = {
         int(r["id"]): (r, archive.get_localized_field(borth_tbl, borth_lmap, r, "name")) for r in borth_tbl.rows
     }
 
@@ -913,7 +986,7 @@ def extract_scene_teleports(
     mark_tbl = archive.get_table("world_filter_mark")
     mark_lmap = archive.get_lang_map("world_filter_mark", lang)
 
-    teleports: list[dict[str, Any]] = []
+    teleports: list[TeleportEntry] = []
     for row in mark_tbl.rows:
         if int(row["worldId"]) != scene_id:
             continue
@@ -942,7 +1015,7 @@ def extract_scene_teleports(
         px, py = proj.world_to_pixel(wx, wz)
 
         category = CATEGORY_BY_MARK_TYPE.get(mark_type, f"type_{mark_type}")
-        entry: dict[str, Any] = {
+        entry: TeleportEntry = {
             "id": int(row["id"]),
             "name": archive.get_localized_field(mark_tbl, mark_lmap, row, "name"),
             "category": category,
@@ -995,7 +1068,7 @@ class AreaCandidate:
     area_map: str
     cell_info: str
     projection: MapProjection
-    teleports: list[dict[str, Any]]
+    teleports: list[TeleportEntry]
 
 
 def collect_target_areas(
@@ -1104,7 +1177,7 @@ def collect_target_areas(
 
 
 def render_verification_overlay(
-    image: Image.Image, original_size: tuple[int, int], teleports: list[dict[str, Any]], out_path: Path
+    image: Image.Image, original_size: tuple[int, int], teleports: list[TeleportEntry], out_path: Path
 ) -> None:
     """Save a downsampled visual QA image with plotted teleport crosshairs."""
     preview = image.convert("RGB")
@@ -1156,7 +1229,7 @@ def extract_maps(
     include_hidden: bool = False,
     area_ids: set[int] | None = None,
     verify_overlay_dir: Path | None = None,
-) -> list[dict[str, Any]]:
+) -> list[MapSummary]:
     """Extract compact grayscale references and native teleport coordinates from *data_dir* into *output_dir*."""
     t0 = time.perf_counter()
     unitypy = _configure_unitypy()
@@ -1206,7 +1279,7 @@ def extract_maps(
         raise RuntimeError("未找到符合条件的地图区域")
 
     output_dir.mkdir(parents=True, exist_ok=True)
-    summaries: list[dict[str, Any]] = []
+    summaries: list[MapSummary] = []
 
     print(f"数据源: {data_dir} (lang={chosen_lang}, default_package v{def_mf.package_version})")
     print(f"目标目录: {output_dir}")

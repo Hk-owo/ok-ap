@@ -1,4 +1,5 @@
 import time
+from collections.abc import Mapping
 from contextlib import contextmanager
 
 import numpy as np
@@ -86,18 +87,26 @@ def matches_window_sample(previous: tuple[int | None, np.ndarray] | None, hwnd: 
     return previous is not None and previous[0] == hwnd and np.array_equal(previous[1], pixels)
 
 
-def find_game_hwnd(window_config: dict, timeout: float = 10.0, interval: float = 0.2,
+def find_game_hwnd(window_config: Mapping[str, object], timeout: float = 10.0, interval: float = 0.2,
                    *, preferred_hwnd: int | None = None) -> int:
     """Find the visible top-level game window matching the configured features."""
     exe_config = window_config.get("exe", ())
     if isinstance(exe_config, str):
-        exe_config = (exe_config,)
-    exe_names = {str(name).casefold() for name in exe_config if name}
+        exe_items: tuple[object, ...] = (exe_config,)
+    elif isinstance(exe_config, (list, tuple, set)):
+        exe_items = tuple(exe_config)
+    else:
+        exe_items = ()
+    exe_names = {str(name).casefold() for name in exe_items if name}
 
     class_config = window_config.get("hwnd_class", ())
     if isinstance(class_config, str):
-        class_config = (class_config,)
-    class_names = {str(name) for name in class_config if name}
+        class_items: tuple[object, ...] = (class_config,)
+    elif isinstance(class_config, (list, tuple, set)):
+        class_items = tuple(class_config)
+    else:
+        class_items = ()
+    class_names = {str(name) for name in class_items if name}
 
     if not exe_names and not class_names:
         return 0
