@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from types import MappingProxyType, SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -16,6 +17,7 @@ from src.combat import (
     PreemptBlockedError,
     TeamManager,
 )
+from src.combat.flash_defense import CombatFlashDefense, FlashDefenseSettings
 from src.combat.meta import META
 from src.combat.team_manager import TeamSlot
 from src.core.base_game_task import BaseGameTask
@@ -76,6 +78,53 @@ def make_combat(meta=None, slots=None, task=None):
 
 
 class TestCombatEventInterfaces(unittest.TestCase):
+    def test_default_scheduler_restarts_interrupted_turn_after_successful_flash_input(self):
+        for color in ("red", "yellow"):
+            with self.subTest(color=color):
+                combat = make_combat()
+                self.assertTrue(combat.in_combat())
+                scheduler = DefaultScheduler(combat)
+                current = combat.get_current_char()
+                defense = CombatFlashDefense(combat, FlashDefenseSettings(enabled=True))
+                monitor = defense._make_monitor()
+                combat.flash_monitor = monitor
+                continued = Mock()
+
+                def perform():
+                    self.assertTrue(worker.submit(defense._execute_flash_defense, color, monitor=monitor).result())
+                    combat.check_combat()
+                    continued()
+
+                with (ThreadPoolExecutor(max_workers=1) as worker,
+                      patch.object(defense, "_is_game_foreground", return_value=True),
+                      patch.object(defense, "_send_flash_key", return_value=True),
+                      patch.object(current, "perform", side_effect=perform),
+                      patch.object(scheduler, "choose_switch_target") as choose_switch):
+                    scheduler.step()
+                    continued.assert_not_called()
+                    choose_switch.assert_not_called()
+
+                with (patch.object(current, "perform", side_effect=combat.check_combat),
+                      patch.object(scheduler, "choose_switch_target", return_value=None) as choose_switch):
+                    scheduler.step()
+                    choose_switch.assert_called_once_with(current)
+
+    def test_failed_or_protected_flash_input_does_not_preempt(self):
+        combat = make_combat()
+        self.assertTrue(combat.in_combat())
+        defense = CombatFlashDefense(combat, FlashDefenseSettings(enabled=True))
+
+        with patch.object(defense, "_is_game_foreground", return_value=True):
+            with combat.preempt_perform_on_flash() as preempted:
+                with patch.object(combat.task, "click", return_value=False):
+                    self.assertFalse(defense._execute_flash_defense("yellow"))
+                self.assertFalse(preempted.is_set())
+
+            with (combat.preempt_perform_on_flash() as preempted,
+                  combat.uninterruptible(InterruptKind.PREEMPT)):
+                self.assertTrue(defense._execute_flash_defense("yellow"))
+                self.assertFalse(preempted.is_set())
+
     def test_uninterruptible_defaults_to_all_and_supports_selective_unblocking(self):
         combat = make_combat()
         self.assertTrue(combat.in_combat())

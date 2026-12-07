@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable, Generator, Iterator, Sequence
 from contextlib import ExitStack, contextmanager
 from math import inf
-from threading import Lock, RLock
+from threading import Event, Lock, RLock, get_ident
 from typing import TYPE_CHECKING, Any, NoReturn, overload
 
 from ok import BaseScene, TaskDisabledException, WaitFailedException
@@ -13,6 +13,7 @@ from src.char.base_char import BaseChar
 from src.combat.base_scheduler import BaseScheduler
 from src.combat.combat_events import (
     CombatEvent,
+    FlashDefensePreempted,
     InterruptKind,
     PreemptBlockedError,
     PreemptRequest,
@@ -98,6 +99,7 @@ class Combat:
         self._defer_optional_hud = False
         self._last_break_press = -inf
         self.flash_monitor: FlashDefenseMonitor | None = None
+        self._flash_preempt: tuple[int, Event] | None = None
         self._dispatch_lock = Lock()
         self._input_lock = RLock()
         self._interrupt_lock = RLock()
@@ -539,6 +541,26 @@ class Combat:
         monitor.send_signal(signal)
         return True
 
+    @contextmanager
+    def preempt_perform_on_flash(self) -> Generator[Event, None, None]:
+        """仅在本次角色行动内接收来自闪光监控线程的抢占。"""
+        preempted = Event()
+        with self.input_lock:
+            self._flash_preempt = (get_ident(), preempted)
+        try:
+            yield preempted
+        finally:
+            with self.input_lock:
+                self._flash_preempt = None
+
+    def on_flash_defense_sent(self) -> None:
+        """在发键成功后通知角色行动，由调度线程在检查点让出。"""
+        with self.input_lock:
+            pending = self._flash_preempt
+            if (pending is not None and self.state.policy.allow_preempt
+                    and not self.is_interrupt_blocked(InterruptKind.PREEMPT)):
+                pending[1].set()
+
     def try_break_shield(self) -> bool:
         if not self.state.hud_visible:
             return False
@@ -621,6 +643,10 @@ class Combat:
     def check_combat(self) -> None:
         if self.state.active and not self.state.skip_combat_check and not self.in_combat():
             self.raise_not_in_combat(self.state.end_reason)
+        pending = self._flash_preempt
+        if (pending is not None and pending[1].is_set() and pending[0] == get_ident()
+                and not self.is_interrupt_blocked(InterruptKind.PREEMPT)):
+            raise FlashDefensePreempted
 
     def raise_not_in_combat(
         self, message: str, *, error_type: type[NotInCombatException] = NotInCombatException,

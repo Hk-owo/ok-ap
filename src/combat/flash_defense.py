@@ -122,6 +122,7 @@ class CombatFlashDefense:
                 sent = self._send_flash_key(key)
             if not sent:
                 return False
+            self.combat.on_flash_defense_sent()
             try:
                 self.combat.state.events.emit(
                     CombatEvent(
