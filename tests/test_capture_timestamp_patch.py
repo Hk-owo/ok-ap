@@ -2,13 +2,17 @@ import threading
 import unittest
 from contextlib import ExitStack
 from types import SimpleNamespace
-from typing import Any
 from unittest.mock import patch
 
 import numpy as np
 from ok.device.capture_methods.windows_graphics import WindowsGraphicsCaptureMethod
 
 from src.patches import capture_timestamp_patch
+
+
+class _FakeWgcMethod(WindowsGraphicsCaptureMethod):
+    source: SimpleNamespace | None
+    frame_timestamp: float | None
 
 
 class TestCaptureTimestampPatch(unittest.TestCase):
@@ -36,7 +40,7 @@ class TestCaptureTimestampPatch(unittest.TestCase):
             patch.object(WindowsGraphicsCaptureMethod, "get_frame", WindowsGraphicsCaptureMethod.get_frame)
         )
         self.patches.enter_context(patch.object(WindowsGraphicsCaptureMethod, "frame_timestamp", None, create=True))
-        self.method: Any = WindowsGraphicsCaptureMethod.__new__(WindowsGraphicsCaptureMethod)
+        self.method = _FakeWgcMethod.__new__(_FakeWgcMethod)
         self.method.get_frame_lock = threading.RLock()
         self.method.exit_event = threading.Event()
         self.method.source = SimpleNamespace(SystemRelativeTime=1234567890, pixels=self.pixels)

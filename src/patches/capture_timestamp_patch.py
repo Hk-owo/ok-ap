@@ -4,11 +4,19 @@ ok-script 3.0.13 在 convert_dx_frame 后只保留像素。SystemRelativeTime �
 100ns 单位的 QPC 时间，与 time.perf_counter 使用同一时间轴。升级框架时复核。
 """
 
+from collections.abc import Callable
 from functools import wraps
 from threading import local
-from typing import Any, cast
+from typing import Protocol, cast
 
 _INSTALLED = False
+
+
+class _PatchableWgcMethod(Protocol):
+    convert_dx_frame: Callable[..., object]
+    _do_get_frame: Callable[..., object]
+    get_frame: Callable[..., object]
+    frame_timestamp: property
 
 
 def install_capture_timestamp_patch():
@@ -52,7 +60,7 @@ def install_capture_timestamp_patch():
     def frame_timestamp(self):
         return getattr(getattr(self, "_capture_timestamps", None), "value", None)
 
-    target = cast(Any, WindowsGraphicsCaptureMethod)
+    target = cast(_PatchableWgcMethod, WindowsGraphicsCaptureMethod)
     target.convert_dx_frame = convert_with_timestamp
     target._do_get_frame = capture_with_timestamp
     target.get_frame = get_frame_with_timestamp

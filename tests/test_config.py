@@ -21,6 +21,7 @@ class TestConfig(unittest.TestCase):
         from ok.core.ui_config import resolve_ui_config
 
         self.assertEqual(resolve_ui_config(config)["type"], "qt")
+        self.assertIs(config["plugin"], True)
 
     def test_uid_overlay_registers_optional_framework_setting(self):
         from ok.util.GlobalConfig import create_basic_options

@@ -1,8 +1,9 @@
 """ok-script 3.0.14 的手动截图入口。保留框架的保存格式、截图处理器和完成通知。"""
 
+from collections.abc import Callable
 from functools import partial
 from pathlib import Path
-from typing import Any, cast
+from typing import Protocol, cast
 
 import cv2
 from ok import og
@@ -99,9 +100,22 @@ def _connection_ocr():
         alert_error(str(exc))
 
 
+class _PatchableDiagnostics(Protocol):
+    capture: Callable[..., object]
+    _ocr_log: Callable[[], None]
+
+
+class _PatchableTemplateTab(Protocol):
+    save_template_screenshot: Callable[[], str]
+
+
+class _PatchableDiagnosisPage(Protocol):
+    run_ocr: Callable[..., None]
+
+
 def install_manual_screenshot_patch():
     # 这些函数在按钮、快捷键的工作线程或 OCR 作业中调用。自动截图走独立的框架路径。
-    cast(Any, diagnostics).capture = _capture_diagnostic
-    cast(Any, TemplateTab).save_template_screenshot = _capture_template
-    cast(Any, diagnostics)._ocr_log = _connection_ocr
-    cast(Any, DiagnosisPage).run_ocr = _diagnosis_ocr
+    cast(_PatchableDiagnostics, diagnostics).capture = _capture_diagnostic
+    cast(_PatchableTemplateTab, TemplateTab).save_template_screenshot = _capture_template
+    cast(_PatchableDiagnostics, diagnostics)._ocr_log = _connection_ocr
+    cast(_PatchableDiagnosisPage, DiagnosisPage).run_ocr = _diagnosis_ocr

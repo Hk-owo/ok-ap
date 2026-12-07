@@ -14,6 +14,7 @@ dependencies = [
     "pyautogui==0.9.54",
     "pynput==1.8.2",
     "playwright==1.57.0",
+    "typing-extensions>=4.16,<5",
 ]
 
 [dependency-groups]
@@ -25,6 +26,7 @@ dev = [
     "PyYAML>=6.0,<7",
     "ruff>=0.16,<1",
     "ty>=1.2.0",
+    "pre-commit>=4,<5",
     "types-pywin32>=312.0.0.20261202",
     "UnityPy>=1.25,<2",
 ]
@@ -34,6 +36,10 @@ package = false
 override-dependencies = [
     "pywin32==311; sys_platform == 'win32'",
 ] # Only Windows can install pywin32
+
+[tool.ty.environment]
+# 应用运行在 Windows。Ubuntu CI 也需要按 Windows 解析 ctypes 和 ok-script 的 Win32 类型。
+python-platform = "win32"
 
 [tool.ruff]
 line-length = 120

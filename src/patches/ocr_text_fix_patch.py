@@ -337,14 +337,17 @@ def _apply_confusion_to_match(match, char_confusion: dict[str, tuple[str, ...]])
 def reload_ocr_text_fix(fix_dir: Path | None = None) -> dict[str, tuple[str, ...]]:
     """重新加载 assets/ocr_fix/ 下的所有配置并更新全局混淆表。"""
     global _GLOBAL_CHAR_CONFUSION
-    from typing import Any, cast
+    from typing import Protocol, cast
 
     from ok.task.TaskExecutor import TaskExecutor
+
+    class _PatchableTaskExecutor(Protocol):
+        ocr_char_confusion: dict[str, tuple[str, ...]]
 
     fix_map = _load_fix_map(fix_dir)
     _GLOBAL_CHAR_CONFUSION = _build_char_confusion(fix_map)
     # Custom tasks can still read or override executor.ocr_char_confusion.
-    cast(Any, TaskExecutor).ocr_char_confusion = _GLOBAL_CHAR_CONFUSION
+    cast(_PatchableTaskExecutor, TaskExecutor).ocr_char_confusion = _GLOBAL_CHAR_CONFUSION
     return _GLOBAL_CHAR_CONFUSION
 
 

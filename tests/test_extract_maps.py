@@ -5,7 +5,6 @@ import struct
 import tempfile
 import unittest
 from pathlib import Path
-from typing import Any, cast
 
 import numpy as np
 from cryptography.hazmat.primitives import padding as crypto_padding
@@ -123,18 +122,22 @@ class TestExtractMapsAlgorithms(unittest.TestCase):
         raw_table = header + comments_blob + types_blob + names_blob + struct.pack("<II", row_width, 0) + rows_raw
 
         vsp = _StubVStringPool({1: "新芽山谷"})
-        parsed = em.parse_lrgb_table(raw_table, cast(Any, vsp))
+        parsed = em.parse_lrgb_table(raw_table, vsp)
         self.assertEqual(parsed.names, names)
         self.assertEqual(parsed.types, types)
         self.assertEqual(parsed.comments, ["", "名称", long_cmt_2, long_cmt_4, "标志"])
         self.assertEqual(len(parsed.rows), 2)
         self.assertEqual(parsed.rows[0]["id"], 100)
         self.assertEqual(parsed.rows[0]["name"], "新芽山谷")
-        self.assertAlmostEqual(parsed.rows[0]["ratio"], 1.5, places=6)
+        ratio0 = parsed.rows[0]["ratio"]
+        assert isinstance(ratio0, float)
+        self.assertAlmostEqual(ratio0, 1.5, places=6)
         self.assertEqual(parsed.rows[0]["big_id"], 1 << 40)
         self.assertTrue(parsed.rows[0]["enabled"])
         self.assertEqual(parsed.rows[1]["name"], "")
-        self.assertAlmostEqual(parsed.rows[1]["ratio"], -2.25, places=6)
+        ratio1 = parsed.rows[1]["ratio"]
+        assert isinstance(ratio1, float)
+        self.assertAlmostEqual(ratio1, -2.25, places=6)
         self.assertFalse(parsed.rows[1]["enabled"])
 
     def test_map_projection_orientations_and_roundtrip(self) -> None:

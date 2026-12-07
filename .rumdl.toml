@@ -1,0 +1,5 @@
+# GitHub 首页用 HTML 居中显示 160px 图标、标题和徽章。
+# 标题是 <h1>，源码运行入口也保留了自定义锚点。仅根目录的两个 README 使用此布局。
+[per-file-ignores]
+"./README.md" = ["MD033", "MD041"]
+"./README_en.md" = ["MD033", "MD041"]

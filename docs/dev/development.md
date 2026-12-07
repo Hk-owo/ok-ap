@@ -4,7 +4,8 @@
 
 本项目基于 [ok-script](https://github.com/ok-oldking/ok-script)。应用配置集中在 `src/config.py`，任务与 Tab 均在此注册。
 
-Python 模块文件统一用 `snake_case.py`，`tests/` 中的测试文件用 `test_*.py`；类名保持 `PascalCase`。
+Python 模块文件统一用 `snake_case.py`，`tests/` 中的测试文件用 `test_*.py`；
+类名保持 `PascalCase`。
 
 **框架版本锁定 `ok-script==3.0.14`**（`pyproject.toml` + `uv.lock` 为唯一来源）。
 
@@ -55,13 +56,16 @@ Python 模块文件统一用 `snake_case.py`，`tests/` 中的测试文件用 `t
 
 ## 页面导航与加载
 
-脚本拉起游戏后会先校验首帧和分辨率，再等待 `page_login`。使用 `ForegroundBitBlt` 时，
+脚本拉起游戏后会先校验首帧和分辨率，再等待 `page_login`。
+使用 `ForegroundBitBlt` 时，
 启动流程在每次取帧前确认游戏在前台，失焦时恢复游戏窗口。取帧期间失焦会丢弃该帧并重试。
 WGC 等支持后台截图的方式可以在窗口被遮挡时识别登录页。窗口最小化时，启动流程会先恢复窗口。
 
-任务可用 `self.is_loading_screen()` 判断当前画面是否正在加载。在 `self.loop()` 中调用 `self.is_loading_screen(frame)` 可复用本次取帧。
+任务可用 `self.is_loading_screen()` 判断当前画面是否正在加载。
+在 `self.loop()` 中调用 `self.is_loading_screen(frame)` 可复用本次取帧。
 识别依据是底部徽标两侧分段装饰线的轮廓。切换页面时，每次识别到加载画面都会清零未知页面计时，并等待下一帧。
-加载结束后，连续未识别页面的时间超过 `page_not_found_tolerance` 才会触发 `PageNotFoundError`。加载耗时仍计入导航总时限 `time_out`。
+加载结束后，连续未识别页面的时间超过 `page_not_found_tolerance` 才会触发
+`PageNotFoundError`。加载耗时仍计入导航总时限 `time_out`。
 
 ## 地图定位与传送
 
@@ -77,8 +81,10 @@ view = self.open_region_map(101000)          # 保持弗利斯城邦的区域地
 
 定位会从主界面按 M 打开玩家所在区域，配准可见地形，读取金色箭头，连续两帧一致后回到主界面。
 区域边缘可能限制平移，因此箭头可以偏离屏幕中心。地图标题、任务标记、详情卡和部分迷雾盖住地形时，配准使用其余可见地标。
-箭头或地标证据不足时，任务会先平移、再放大重测。连续两帧仍无法确认位置和朝向时抛出 `MapLocalizationError`。
-已取得区域地图帧的调用方可以直接用 `src.image.map_location.locate_player(frame)` 读取单帧结果。证据不足时返回 `None`。
+箭头或地标证据不足时，任务会先平移、再放大重测。
+连续两帧仍无法确认位置和朝向时抛出 `MapLocalizationError`。
+已取得区域地图帧的调用方可以直接用 `src.image.map_location.locate_player(frame)`
+读取单帧结果。证据不足时返回 `None`。
 
 | 字段 | 坐标约定 |
 |------|------|
@@ -92,32 +98,54 @@ view = self.open_region_map(101000)          # 保持弗利斯城邦的区域地
 `src.data.game_map.map_catalog()[area_id].waypoints` 枚举。进入家园经主界面 H 和确认框，家园内的四个目的地通过实体路牌交互。
 普通跨图传送经 M、右下角世界地图、区域入口、目标详情卡与传送按钮。脚本会在加载后重新测量玩家位置，核对目标场景和出生点。
 
-调试版任务列表中的「传送测试」提供按地图分组的「目标传送点」菜单。选定点位后运行，任务日志会显示实际到达的地图、X/Z 和朝向。
+调试版任务列表中的「传送测试」提供按地图分组的「目标传送点」菜单。
+选定点位后运行，任务日志会显示实际到达的地图、X/Z 和朝向。
 
 可以分别捕获 `MapLockedError`（游戏明确提示区域未解锁）、`WaypointLockedError`（目标已核实，详情提示未解锁或只提供追踪）、
-`MapLocalizationError`（可见地形或箭头不足）。三者均继承 `MapUnavailableError`。入口缺失、按钮被遮挡、无法靠近路牌或落点核对失败时也会抛出 `MapUnavailableError`。
+`MapLocalizationError`（可见地形或箭头不足）。三者均继承 `MapUnavailableError`。
+入口缺失、按钮被遮挡、无法靠近路牌或落点核对失败时也会抛出
+`MapUnavailableError`。
 
-在仓库根目录运行 `uv run --locked python tools/extract_maps.py` 可重新生成地图资源。`--server jp` 选择日服，
-`--area-ids 200000` 可只更新指定区域。提取器按瓦片转换亮度并缩小到最长边 1536 像素，传送点和投影继续使用原图的 8192 或 2048 像素坐标。
-`--verify-overlay tmp/map-preview` 可生成开发用坐标核对图。中、日文区域和点位名称的 OCR 对照保存在 `assets/lang/map_names.json`。
+在仓库根目录运行 `uv run --locked python tools/extract_maps.py`
+可重新生成地图资源。`--server jp` 选择日服，
+`--area-ids 200000` 可只更新指定区域。提取器按瓦片转换亮度并缩小到最长边 1536
+像素，传送点和投影继续使用原图的 8192 或 2048 像素坐标。
+`--verify-overlay tmp/map-preview` 可生成开发用坐标核对图。
+中、日文区域和点位名称的 OCR 对照保存在 `assets/lang/map_names.json`。
 
 ## 用户数据与实机配队
 
 ### 路线导航与类型扩展
 
-所有路线共用一次性任务 `RunRouteTask`。在「路线管理」中选中路线，点击「打开路线目录」，即可找到 **`user_data/route/<路线目录>/meta.py`**。每条路线独立配置，两个同为 `shiny` 的目录可以使用完全不同的调度器。
+所有路线共用一次性任务 `RunRouteTask`。在「路线管理」中选中路线，
+点击「打开路线目录」，即可找到 **`user_data/route/<路线目录>/meta.py`**。
+每条路线独立配置，两个同为 `shiny` 的目录可以使用完全不同的调度器。
 
 任务启动时固定「路线队列」和「循环运行」设置。队列按目录名保存顺序，允许重复。每项开始时重新加载路线，创建独立调度器，执行一次。默认在队尾结束，开启循环后才回到第一项。停止、发现闪光或无法恢复的异常会中止整个队列。从路线管理启动时只运行当前选择一次，保留已保存的任务配置。
 
-`RunRouteTask.json` 中原有的「路线」字符串在加载前转换为「路线队列」列表，空选择转换为空列表。循环默认关闭。队列属于本机任务配置，分享路线时无需修改 V3 文件。
+`RunRouteTask.json` 中原有的「路线」字符串在加载前转换为「路线队列」列表，
+空选择转换为空列表。循环默认关闭。队列属于本机任务配置，
+分享路线时无需修改 V3 文件。
 
-「保存方案」将当前设置写入 `user_data/configs/route_plans.json`。每个方案名对应一个对象，`queue` 按顺序保存路线目录名，`repeat` 保存循环开关。「读取方案」将两项写回任务配置并刷新界面。重置任务或删除路线后，已保存的方案仍可读取，缺失的目录在原位置显示为「不可用」。
+「保存方案」将当前设置写入 `user_data/configs/route_plans.json`。
+每个方案名对应一个对象，`queue` 按顺序保存路线目录名，`repeat` 保存循环开关。
+「读取方案」将两项写回任务配置并刷新界面。重置任务或删除路线后，
+已保存的方案仍可读取，缺失的目录在原位置显示为「不可用」。
 
-新建时从内置模板选择类型，目前只有「刷闪」。`RouteStore` 在新建或 V3 路线缺少 `meta.py` 时复制 `src/route/default_meta.py`，保留已有文件。要恢复默认配置，可先将本路线的文件改名备份，再重新打开路线管理。若使用额外的包或资源，请把依赖一起放入路线目录。
+新建时从内置模板选择类型，目前只有「刷闪」。
+`RouteStore` 在新建或 V3 路线缺少 `meta.py` 时复制 `src/route/default_meta.py`，
+保留已有文件。要恢复默认配置，可先将本路线的文件改名备份，再重新打开路线管理。
+若使用额外的包或资源，请把依赖一起放入路线目录。
 
-**只运行可信代码。** 列表通过语法树读取写在 `META` 中的类型和名称。要在界面中切换多种类型，请直接写出各项的字符串 ID 和名称，保存后切回路线管理即可刷新选项。每次录制、回放或运行都会重新读取该路线的 `meta.py`，在独立的 Python 包中创建调度器。可在文件中直接定义类，也可把类放在同目录的 `my_scheduler.py`，用 `from .my_scheduler import MyScheduler` 导入。复制整条路线即可带走这些文件。
+**只运行可信代码。** 列表通过语法树读取写在 `META` 中的类型和名称。
+要在界面中切换多种类型，请直接写出各项的字符串 ID 和名称，
+保存后切回路线管理即可刷新选项。每次录制、
+回放或运行都会重新读取该路线的 `meta.py`，在独立的 Python 包中创建调度器。
+可在文件中直接定义类，也可把类放在同目录的 `my_scheduler.py`，
+用 `from .my_scheduler import MyScheduler` 导入。复制整条路线即可带走这些文件。
 
-只需要一种行为时，可以直接指定调度器。下面的完整 `meta.py` 会按顺序走一遍后结束，无需改动 `route.json`。
+只需要一种行为时，可以直接指定调度器。
+下面的完整 `meta.py` 会按顺序走一遍后结束，无需改动 `route.json`。
 
 ```python
 from src.route import DefaultScheduler
@@ -125,7 +153,10 @@ from src.route import DefaultScheduler
 META = {"name": "单次导航", "scheduler": DefaultScheduler}
 ```
 
-**替换整个流程。** 在用户配置中继承 `BaseScheduler`，实现 `run()`。调度器负责一次执行中的传送、路段顺序和异常重试，完成后应返回，让任务推进队列。已有自定义 `run()` 若自行循环，需要移除该循环。下面的例子只走到第一个途径点，停留两秒后结束。
+**替换整个流程。** 在用户配置中继承 `BaseScheduler`，实现 `run()`。
+调度器负责一次执行中的传送、路段顺序和异常重试，完成后应返回，让任务推进队列。
+已有自定义 `run()` 若自行循环，需要移除该循环。
+下面的例子只走到第一个途径点，停留两秒后结束。
 
 ```python
 from src.route import BaseScheduler
@@ -141,7 +172,8 @@ class FirstPointScheduler(BaseScheduler):
 META = {"name": "仅第一点", "scheduler": FirstPointScheduler}
 ```
 
-**在同一条路线中切换类型。** 也可把上例最后一行换成下面的映射。此时按 `route.json` 的 `type` 选择调度器。
+**在同一条路线中切换类型。** 也可把上例最后一行换成下面的映射。
+此时按 `route.json` 的 `type` 选择调度器。
 
 ```python
 from src.route.shiny_scheduler import ShinyScheduler
@@ -152,10 +184,17 @@ META = {
 }
 ```
 
-- 路线管理可切换这条路线的类型，选择只更新 `route.json`，保留录制和途径点参数。自定义名称可直接显示，随项目发布的名称需补齐 gettext 翻译。
-- 要临时试跑，在任务代码中调用 `self.run_route(route, scheduler=FirstPointScheduler)`，只影响这一次。调度器也可以是接收 `(task, route)` 并返回新实例的工厂。
+- 路线管理可切换这条路线的类型，选择只更新 `route.json`，保留录制和途径点参数。
+  自定义名称可直接显示，随项目发布的名称需补齐 gettext 翻译。
+- 要临时试跑，在任务代码中调用
+  `self.run_route(route, scheduler=FirstPointScheduler)`，只影响这一次。
+  调度器也可以是接收 `(task, route)` 并返回新实例的工厂。
 
-`self.task` 提供取帧、输入、暂停感知的 `loop` 等接口。`self.route` 提供起点、途径点、参数和原始路段。整条运行前会校验并缓存各段。`go_to_point(i)` 从该段起点沿录制轨迹到达终点，索引从 0 开始。动作导致角色偏离时，可用 `go_to_point(i, rejoin=True)` 尝试接回该段。跳段时由调度器负责先到达合适的出发位置。
+`self.task` 提供取帧、输入、暂停感知的 `loop` 等接口。
+`self.route` 提供起点、途径点、参数和原始路段。整条运行前会校验并缓存各段。
+`go_to_point(i)` 从该段起点沿录制轨迹到达终点，索引从 0 开始。
+动作导致角色偏离时，可用 `go_to_point(i, rejoin=True)` 尝试接回该段。
+跳段时由调度器负责先到达合适的出发位置。
 
 **复用顺序导航。** 继承 `DefaultScheduler` 可保留按顺序移动的流程，只改到点动作。例如按每个点设置的秒数停留。
 
@@ -173,39 +212,93 @@ class WaitScheduler(DefaultScheduler):
 META = {"name": "到点等待", "scheduler": WaitScheduler}
 ```
 
-`begin_lap(lap)` 默认传送到起点。为兼容已有 `meta.py`，它和 `on_point(index, lap)` 都保留 `lap` 参数，值固定为 1。调度器不再调用旧的 `should_repeat`。到点后返回 `NEXT` 继续，`REJOIN` 在下一段重新定位，`STOP` 提前结束当前路线并交给队列处理下一项。
+`begin_lap(lap)` 默认传送到起点。为兼容已有 `meta.py`，
+它和 `on_point(index, lap)` 都保留 `lap` 参数，值固定为 1。
+调度器不再调用旧的 `should_repeat`。到点后返回 `NEXT` 继续，
+`REJOIN` 在下一段重新定位，`STOP` 提前结束当前路线并交给队列处理下一项。
 
-只有允许重做前面途径点动作的类型才应开启 `retry_blocked = True`，受阻后会从当前路线的起点重试。用 `RouteStore.create(..., type_id=..., options=...)` 保存路线参数，用 `save_segment(..., options=...)` 保存终点参数。两者都是 JSON 对象，重录默认保留原参数。
+只有允许重做前面途径点动作的类型才应开启 `retry_blocked = True`，
+受阻后会从当前路线的起点重试。
+用 `RouteStore.create(..., type_id=..., options=...)` 保存路线参数，
+用 `save_segment(..., options=...)` 保存终点参数。
+两者都是 JSON 对象，重录默认保留原参数。
 
-**取帧与输入。** 每次运行、新建、录制或预览都会创建独立调度器。新建时尚无路线，构造函数收到的 `route` 为 `None`。只有整条运行调用 `run()`。所有操作都可通过 `on_frame(frame)` 检查画面，设置 `inspection_interval` 可在睡眠期间继续检查。`before_input()` 在任务点击和按键前执行。`has_target_lock(frame)` 用于步行偏航时的锁定判断。抛出 `RoutePause(提示, frame)` 可暂停并通知玩家。退出时任务清理调度器、取消控制和覆盖层状态。
+**取帧与输入。** 每次运行、新建、录制或预览都会创建独立调度器。新建时尚无路线，
+构造函数收到的 `route` 为 `None`。只有整条运行调用 `run()`。所有操作都可通过
+`on_frame(frame)` 检查画面，设置 `inspection_interval` 可在睡眠期间继续检查。
+`before_input()` 在任务点击和按键前执行。`has_target_lock(frame)`
+用于步行偏航时的锁定判断。抛出 `RoutePause(提示, frame)` 可暂停并通知玩家。
+退出时任务清理调度器、取消控制和覆盖层状态。
 
 #### 录制与回放
 
-`src/route/task.py` 负责路线编辑和整条执行。新建时从小地图确认起始传送点，必要时用区域地图定位。编辑器在执行器线程上录制和回放，通过事件传递取消与保存请求。录制从上一点直接开始，首段从起始传送点开始。开始和保存都用 `capture_manual_frame` 获取新帧。保存时的玩家坐标决定终点，录制与回放均无需选择奇波或点击地图追踪。
+`src/route/task.py` 负责路线编辑和整条执行。新建时从小地图确认起始传送点，
+必要时用区域地图定位。编辑器在执行器线程上录制和回放，
+通过事件传递取消与保存请求。录制从上一点直接开始，首段从起始传送点开始。
+开始和保存都用 `capture_manual_frame` 获取新帧。
+保存时的玩家坐标决定终点，录制与回放均无需选择奇波或点击地图追踪。
 
-`src/image/route_navigation.py` 使用区域底图配准小地图，读取世界 X/Z 和朝向。`src/route/navigation.py` 根据实际速度选择录制折线上的前方目标，用小地图反馈修正转向，用录制的升降动作和场景地标校正飞行。失焦、取消或长时间收不到新帧时松开移动键。单段回放和整条运行都以轨迹末点核对到达位置。
+`src/image/route_navigation.py` 使用区域底图配准小地图，读取世界 X/Z 和朝向。
+`src/route/navigation.py` 根据实际速度选择录制折线上的前方目标，
+用小地图反馈修正转向，用录制的升降动作和场景地标校正飞行。失焦、
+取消或长时间收不到新帧时松开移动键。单段回放和整条运行都以轨迹末点核对到达位置。
 
-原地升降时，小地图坐标几乎不变。录制会保留升降键的按下、持续时间和松开位置。回放按顺序合并同方向的连续输入，在升降期间核对小地图位置，并用实机连续画面的地标变化检查长时间升降。已有的五项 V3 记录没有计时，回放会按采样数估算悬停升降时间。地图只提供水平坐标，因此无法直接测量绝对高度。
+原地升降时，小地图坐标几乎不变。录制会保留升降键的按下、持续时间和松开位置。
+回放按顺序合并同方向的连续输入，在升降期间核对小地图位置，
+并用实机连续画面的地标变化检查长时间升降。已有的五项 V3 记录没有计时，
+回放会按采样数估算悬停升降时间。地图只提供水平坐标，因此无法直接测量绝对高度。
 
 #### 固定路线刷闪
 
-沿路移动时，小地图定位中断超过 3 秒通常会报错。若此时识别到登场演出的跳过按钮，脚本会保持移动键松开，最多等 60 秒，重新定位后继续原路段。脚本不会点击跳过。首次遭遇出现的教学页仍需玩家关闭。
+沿路移动时，小地图定位中断超过 3 秒通常会报错。若此时识别到登场演出的跳过按钮，
+脚本会保持移动键松开，最多等 60 秒，重新定位后继续原路段。脚本不会点击跳过。
+首次遭遇出现的教学页仍需玩家关闭。
 
-首领进入战斗时可能隐藏「骑乘」提示。回放切换到步行或到点准备索敌时，若读不到骑乘提示，脚本会在同一帧核对战斗画面和步行普攻的鼠标图标。两者同时可见即可确认已下坐骑，无需再按 T。仍能读到飞行提示时，以飞行提示为准。
+首领进入战斗时可能隐藏「骑乘」提示。回放切换到步行或到点准备索敌时，
+若读不到骑乘提示，脚本会在同一帧核对战斗画面和步行普攻的鼠标图标。
+两者同时可见即可确认已下坐骑，无需再按 T。仍能读到飞行提示时，以飞行提示为准。
 
-`src/route/shiny_scheduler.py` 中的 `ShinyScheduler` 负责刷闪。到点后下坐骑，从当前视角开始，每转约 90° 按一次鼠标中键，原地扫一圈。索敌或战后起飞时若主界面角色按钮在亮色背景上漏识别，任务会在同一帧核对队伍槽位、小地图玩家箭头和步行时的骑乘提示，再执行索敌或起飞。中立奇波身上出现带红晕的白色星标时，立即调用 `combat.combat_once()`。本任务的 `ShinyRouteCombat` 将锁定星标也视为入战信号，角色动作和切人仍由原战斗调度器负责。每秒检查一次首领血条。连续两次读到红条比此前确认的最短宽度少至少 3 个逻辑像素时，重新计算脱困等待时间。若连续两次读数都比此前最低值高出半条以上，按新一条血重新记录基准，后续确认掉血才重置计时。单帧技能遮挡不会重置计时。入战后或最近一次确认掉血后满 45 秒且仍能看到锁定星标时，任务会重新取帧确认，再向侧后方拉开并朝目标跳进，换角度接战。左右两侧各试一次后仍持续锁定，会报告本点未能清空。换位期间照常检查闪光。
+`src/route/shiny_scheduler.py` 中的 `ShinyScheduler` 负责刷闪。
+到点后下坐骑，从当前视角开始，每转约 90° 按一次鼠标中键，原地扫一圈。
+索敌或战后起飞时若主界面角色按钮在亮色背景上漏识别，
+任务会在同一帧核对队伍槽位、小地图玩家箭头和步行时的骑乘提示，再执行索敌或起飞。
+中立奇波身上出现带红晕的白色星标时，立即调用 `combat.combat_once()`。
+本任务的 `ShinyRouteCombat` 将锁定星标也视为入战信号，
+角色动作和切人仍由原战斗调度器负责。每秒检查一次首领血条。
+连续两次读到红条比此前确认的最短宽度少至少 3 个逻辑像素时，
+重新计算脱困等待时间。若连续两次读数都比此前最低值高出半条以上，
+按新一条血重新记录基准，后续确认掉血才重置计时。单帧技能遮挡不会重置计时。
+入战后或最近一次确认掉血后满 45 秒且仍能看到锁定星标时，
+任务会重新取帧确认，再向侧后方拉开并朝目标跳进，换角度接战。
+左右两侧各试一次后仍持续锁定，会报告本点未能清空。换位期间照常检查闪光。
 
-脱战后继续剩余方向，第四个方向检查完就前往下一点。若战斗结束时仍在播放全屏技能演出，任务会在原地继续检查闪光，最多等 6 秒。大世界界面恢复后才转镜头、索敌或离开途径点。步行途中若锁定镜头使角色持续偏离路线，回放会松开移动键，在新帧上再次确认锁定星标后按一次中键解锁，转回路线继续前进。追敌偏离起点后，若下一段起飞前的步行坐标均在起飞点 4 米内且没有跳跃，角色从当前位置起飞，再接回录制航线。当前位置距录制起飞点超过 14 米时，坐骑会先后退抬升，再原地升高，以越过追敌时落下的岩台。飞行中若朝向正确、短暂抬升仍被岩壁挡住，回放会短暂后退抬高，再单独抬高后继续向前。每条受阻的边只做一次这个动作。小地图仍能定位、但连续 6 秒未能沿轨迹前进时，导航会报告受阻。
+脱战后继续剩余方向，第四个方向检查完就前往下一点。
+若战斗结束时仍在播放全屏技能演出，任务会在原地继续检查闪光，最多等 6 秒。
+大世界界面恢复后才转镜头、索敌或离开途径点。
+步行途中若锁定镜头使角色持续偏离路线，回放会松开移动键，
+在新帧上再次确认锁定星标后按一次中键解锁，转回路线继续前进。追敌偏离起点后，
+若下一段起飞前的步行坐标均在起飞点 4 米内且没有跳跃，角色从当前位置起飞，
+再接回录制航线。当前位置距录制起飞点超过 14 米时，坐骑会先后退抬升，
+再原地升高，以越过追敌时落下的岩台。飞行中若朝向正确、短暂抬升仍被岩壁挡住，
+回放会短暂后退抬高，再单独抬高后继续向前。每条受阻的边只做一次这个动作。
+小地图仍能定位、但连续 6 秒未能沿轨迹前进时，导航会报告受阻。
 
 刷闪从起始传送点出发，清完最后一点就返回。传送、导航或途径点动作遇到可恢复的异常时，调度器会记录原因、重置战斗状态，再次传送到起点，从第一段重跑当前路线。同一段连续失败也会重试。重跑要求游戏仍在前台且任务可继续执行。发现闪光时，任务会暂停并通知玩家。手动停止、执行器退出或游戏提示地图或传送点未解锁时，任务结束。
 
-闪光标记的蓝色左耳高于紫色右耳。`src/image/kibo_hunt.py` 按图标比例核对双耳、身体、底座和星芒。蓝色任务路标也带距离，同行奇波的翅膀叠在草地上时也可能出现类似的金色边缘。检查距离或金圈前，先确认标记中央有成片的蓝紫色。实机误报样本见 `tests/fixtures/kibo/` 下的 `quest_marker.png`、`companion_wing.png` 和 `rainbow_grass.png`。
+闪光标记的蓝色左耳高于紫色右耳。
+`src/image/kibo_hunt.py` 按图标比例核对双耳、身体、底座和星芒。
+蓝色任务路标也带距离，同行奇波的翅膀叠在草地上时也可能出现类似的金色边缘。
+检查距离或金圈前，先确认标记中央有成片的蓝紫色。
+实机误报样本见 `tests/fixtures/kibo/` 下的 `quest_marker.png`、
+`companion_wing.png` 和 `rainbow_grass.png`。
 
 实机在距目标 101 米处出现过金圈与徽章底座连成一片的情况，见 `tests/fixtures/kibo/shiny_gold_ring.png`。当时任务凭徽章和距离文字暂停。现在遇到这种画面，若徽章形状、底座上方的色带和金圈外缘都吻合，也能直接暂停。边缘证据不足时仍会核对距离文字。暂停后由玩家接手捕捉。
 
 #### 路线存储格式 V3
 
-`src/route/store.py` 只读写 V3。每条路线占用 `user_data/route/` 下的一个目录，目录名是任务保存的选择。程序只使用该目录的 `meta.py`，不扫描旧目录，也不自动转换文件。
+`src/route/store.py` 只读写 V3。
+每条路线占用 `user_data/route/` 下的一个目录，目录名是任务保存的选择。
+程序只使用该目录的 `meta.py`，不扫描旧目录，也不自动转换文件。
 
 | 文件或行 | 固定格式 |
 |---|---|
@@ -213,21 +306,26 @@ META = {"name": "到点等待", "scheduler": WaitScheduler}
 | `0001.jsonl` 起连续编号的路段首行 | 对象，字段为实测起点 `start`、实测终点 `end` 和终点参数 `options` |
 | 路段后续各行 | 至少两条记录。前五项为 `[[x, z], flying, jump, scene, lift]`。骑乘和跳跃为布尔值，飞行参照为 Base64 字符串，飞行时必填，升降方向为整数 -1、0 或 1。飞行升降样本可追加第六项 `lift_seconds`，表示从本帧到下一次采样的按键持续秒数 |
 
-所有坐标均为世界坐标 `[x, z]`。两处 `options` 都必须是对象，无参数时写 `{}`。自定义字段放入相应的 `options`。切换类型只更新 `type`。
+所有坐标均为世界坐标 `[x, z]`。两处 `options` 都必须是对象，无参数时写 `{}`。
+自定义字段放入相应的 `options`。切换类型只更新 `type`。
 
 列表只读路段首行，录完第一段后以该段的 `start` 显示实际起点。回放时核对首尾记录与段头坐标、相邻路段的衔接距离。整条运行在移动前校验所有路段。重录时核对前后段衔接，完整写入后原子替换单段文件。
 
 ### 角色模板与账号数据
 
-只有本项目功能自行读写的持久化用户数据放入 `./user_data/`。角色头像和绑定在 `char/`，路线方案在 `configs/route_plans.json`，账号覆盖在
+只有本项目功能自行读写的持久化用户数据放入 `./user_data/`。
+角色头像和绑定在 `char/`，路线方案在 `configs/route_plans.json`，账号覆盖在
 `configs/account_scoped_overrides.json`，日常任务生成的汇总在 `reports/`。首次访问账号覆盖时，如果新文件尚未建立，
 存储层会迁入原先的 `./configs/account_scoped_overrides.json`。两个文件都存在时优先使用新文件，旧文件保留在原位。
 
-ok-script 维护安装根目录的 `configs/`（任务参数和界面设置）、`logs/`、`screenshots/`、`ok_tasks/` 和 `ok_import/`。
+ok-script 维护安装根目录的 `configs/`（任务参数和界面设置）、`logs/`、
+`screenshots/`、`ok_tasks/` 和 `ok_import/`。
 任务参数的键迁移跟随框架的 `Config.config_folder`。可再生成的主题图标使用 `cache/icons/`。
 
-首次访问默认头像库时，如果 `user_data/char/` 尚未建立，会将旧目录 `user_data/chara/` 整体改名。
-两个目录并存时优先使用 `user_data/char/`。其中的 `<uuid>.png` 保存头像，`bindings.json` 的每项绑定使用如下格式。
+首次访问默认头像库时，如果 `user_data/char/` 尚未建立，
+会将旧目录 `user_data/chara/` 整体改名。
+两个目录并存时优先使用 `user_data/char/`。其中的 `<uuid>.png` 保存头像，
+`bindings.json` 的每项绑定使用如下格式。
 
 ```json
 {
@@ -236,18 +334,25 @@ ok-script 维护安装根目录的 `configs/`（任务参数和界面设置）�
 }
 ```
 
-新截图里未识别的角色和用户选择的「默认」都绑定到 `BaseChar`。旧索引中的 `null`、`unknown` 和旧基类名
+新截图里未识别的角色和用户选择的「默认」都绑定到 `BaseChar`。
+旧索引中的 `null`、`unknown` 和旧基类名
 都按基类读取，下一次保存索引时统一写为 `BaseChar`。
 同一角色可以对应多个外观，也可以在任一槽位出现。
-新增角色时，在 `src/char/` 下的角色模块中定义公开、可实例化的 `BaseChar` 子类，例如 `starborn.py` 中的 `Starborn`。
-`CharFactory` 启动时发现这些类。角色管理的下拉框、新绑定和战斗实例化共用这份名单，类名作为跨语言的稳定标识写入 JSON。
+新增角色时，在 `src/char/` 下的角色模块中定义公开、可实例化的 `BaseChar` 子类，
+例如 `starborn.py` 中的 `Starborn`。
+`CharFactory` 启动时发现这些类。角色管理的下拉框、
+新绑定和战斗实例化共用这份名单，类名作为跨语言的稳定标识写入 JSON。
 在角色类上声明中文 `display_name` 属性并补齐六种语言的 gettext 翻译。
-如果旧模板绑定的角色缺少内置专属类，「全部模板」仍显示原绑定，默认战斗使用 `BaseChar`。用户可以直接在模板所在行编辑并保存新的绑定，当前队伍中使用同一 UUID 的槽位会同步更新。
+如果旧模板绑定的角色缺少内置专属类，「全部模板」仍显示原绑定，
+默认战斗使用 `BaseChar`。用户可以直接在模板所在行编辑并保存新的绑定，
+当前队伍中使用同一 UUID 的槽位会同步更新。
 角色名可对照[国服角色公告](https://azurpromilia.manjuu.com/home/news/detail/912772234182004736)和[日服角色介绍](https://azurpromilia.jp/character)。
 
 角色管理页和 `Combat.load_chars()` 共用 `TeamManager`。它从同一帧按游戏客户区比例裁剪三个槽位，
-用 OpenCV 逐槽比较本机模板。只有用户点击截图才会录入新模板。专属角色模板的识别阈值为 0.82，基类模板的复用阈值为 0.98。
-截图相似度达到 0.98 时复用已有头像文件，其他新外观单独分配 UUID。基类槽位统一显示「默认」，角色识别置信度为 0。
+用 OpenCV 逐槽比较本机模板。只有用户点击截图才会录入新模板。
+专属角色模板的识别阈值为 0.82，基类模板的复用阈值为 0.98。
+截图相似度达到 0.98 时复用已有头像文件，其他新外观单独分配 UUID。
+基类槽位统一显示「默认」，角色识别置信度为 0。
 每个 `Combat` 独立持有队员实例。游戏内切换队伍后，下一次加载重新读取三个槽位和当前绑定。
 
 用户点击截图或使用截图快捷键时，在实际执行采集的线程调用 `capture_manual_frame(device_manager)`。
@@ -258,41 +363,60 @@ ok-script 维护安装根目录的 `configs/`（任务参数和界面设置）�
 
 在触发任务里启用「自动战斗」后，手动进入战斗即可接管。实机可从 F4 的「日常委托」选择「结晶萃取」或「首领挑战」，进入单人挑战，再走到调查点。
 
-自动战斗、委托每日和刷闪通过 `Combat(self)` 或对应子类使用「战斗方案」选中的方案。检测到入战且队伍 HUD 就绪时读取所选方案，本场调度和收尾共用同一份实现。需要固定方案的调用方可直接传入字典 `Combat(self, META)`。
+自动战斗、委托每日和刷闪通过 `Combat(self)`
+或对应子类使用「战斗方案」选中的方案。
+检测到入战且队伍 HUD 就绪时读取所选方案，本场调度和收尾共用同一份实现。
+需要固定方案的调用方可直接传入字典 `Combat(self, META)`。
 内置判据识别委托倒计时或敌方血条，入战还需确认队伍 HUD。小怪血条需同时有浅红上沿和深红下沿。首领血条可通过顶部固定外框或金红色填充识别，残血时即使扣血闪光盖住红条也能维持战斗。刷闪还会检查锁定星标的红晕和白色尖角，避免涂山小玉的飞花、发饰和挥扇特效在清怪后反复刷新战斗状态。
-战斗信号消失后，队伍槽位完整可见时等待 0.8 秒确认脱战。星决技演出遮住全部或部分槽位时，从最后一次战斗信号起最多等 6 秒。队伍恢复后重新计满 0.8 秒，期间再次看到战斗信号就继续本场战斗。切人时，无法确认出战槽位的时间最多可额外等待 6 秒。
+战斗信号消失后，队伍槽位完整可见时等待 0.8 秒确认脱战。
+星决技演出遮住全部或部分槽位时，从最后一次战斗信号起最多等 6 秒。
+队伍恢复后重新计满 0.8 秒，期间再次看到战斗信号就继续本场战斗。
+切人时，无法确认出战槽位的时间最多可额外等待 6 秒。
 宿主可以实现 `detect_in_combat()`，或通过构造函数传入同名回调来覆盖内置判据。
-调用 `combat.combat_once()` 执行一场战斗，传入 `wait_combat_time` 可先等待入战。入战确认并完成实机配队校验后，`Combat` 调用 `META["scheduler"](combat)` 创建本场调度器，再调用它的 `run()`。
-调度和角色收尾期间，`combat.scheduler` 可读取本场实例。退出后该属性恢复为 `None`。同一个 `Combat` 下一次成功入战时会创建新的调度器。
+调用 `combat.combat_once()` 执行一场战斗，传入 `wait_combat_time` 可先等待入战。
+入战确认并完成实机配队校验后，`Combat` 调用 `META["scheduler"](combat)`
+创建本场调度器，再调用它的 `run()`。
+调度和角色收尾期间，`combat.scheduler` 可读取本场实例。
+退出后该属性恢复为 `None`。同一个 `Combat` 下一次成功入战时会创建新的调度器。
 大世界任务可在下坐骑接近一组敌人后调用一次 `combat.acquire_target()`。它按鼠标中键索敌，返回转向后的新帧。刷闪调度器会先在该帧复核闪光标记，再根据红色锁定星标决定是否交给战斗调度器。
 取帧、暂停感知计时和键鼠输入使用传入的任务。战斗期间，框架的睡眠检查也能中断正在执行的动作。
 
-`combat_once()` 的布尔返回值表示是否入战。每次调用结束后，`combat.last_result` 保存不可变的 `CombatResult`，
-包含 `entered`、`outcome`、`reason` 和入战后的活跃秒数 `duration`。调用前初始值为 `None`。
+`combat_once()` 的布尔返回值表示是否入战。
+每次调用结束后，`combat.last_result` 保存不可变的 `CombatResult`，
+包含 `entered`、`outcome`、`reason` 和入战后的活跃秒数 `duration`。
+调用前初始值为 `None`。
 `CombatOutcome` 可区分未入战（`NOT_ENTERED`）、检测到脱战（`ENDED`）、调度器提前返回（`SCHEDULER_RETURNED`）、
 切换超时（`SWITCH_TIMEOUT`）、阵亡（`CHAR_DEAD`）、停用（`TASK_DISABLED`）和异常中断（`INTERRUPTED`）。
 发生异常时也会记录结果，原来的异常照常传给宿主。委托是否通关以游戏的目标或结算画面为准。
 
-`combat.state` 是本队唯一的战斗状态，每个队员的 `char.state` 都指向它。`current_index` 标记出战槽位，
+`combat.state` 是本队唯一的战斗状态，每个队员的 `char.state` 都指向它。
+`current_index` 标记出战槽位，
 `slots[i]` 记录该槽位最近的切出、切入、`perform()` 开始和完整行动结束时间，动画冻结记录由全队共用。
 `combat.frames()` 在每个调度帧同步队伍 HUD 并检查脱战。需要在动作中途读取最新出战角色时，可用新帧调用
 `combat.update_state(frame)`。一次确认会用同一时刻更新切出和切入双方，HUD 短暂消失时保留上次确认的槽位。
 `combat.switch_to(target)` 负责按键、等待和确认，返回时全队已能读到切换结果。
 
 `combat.state.element_marks` 按元素保存数量。火、水、冰、风、木、地、雷、光、暗依次对应
-`fire`、`water`、`ice`、`wind`、`wood`、`earth`、`lightning`、`light`、`dark`。九个键始终存在，缺少的元素为 0。
+`fire`、`water`、`ice`、`wind`、`wood`、`earth`、`lightning`、`light`、`dark`。
+九个键始终存在，缺少的元素为 0。
 血条上方每颗小球计一层，带罗马数字 V 的大球计五层。入战时直接读取，后续按元素用连续两次读数确认变化。
 角色演出遮住队伍 HUD 时保留上次确认的印记，脱战时清零。
 
-首领架势条显示 FURY 时 `combat.state.boss.fury` 为真，显示 BREAK 时 `combat.state.boss.broken` 为真。
-首领血条可见，并出现带 F 键帽的金色破盾图标时，`combat.state.boss.can_break_shield` 为真。进入击破状态或队伍 HUD 消失时关闭破盾提示。
-`DefaultScheduler.run()` 在看到提示的当前帧优先按 F，连招、切人等待和战斗睡眠检查均可触发。提示持续时每隔至少 0.35 秒重试，消失后继续原动作。
+首领架势条显示 FURY 时 `combat.state.boss.fury` 为真，
+显示 BREAK 时 `combat.state.boss.broken` 为真。
+首领血条可见，并出现带 F 键帽的金色破盾图标时，
+`combat.state.boss.can_break_shield` 为真。
+进入击破状态或队伍 HUD 消失时关闭破盾提示。
+`DefaultScheduler.run()` 在看到提示的当前帧优先按 F，
+连招、切人等待和战斗睡眠检查均可触发。
+提示持续时每隔至少 0.35 秒重试，消失后继续原动作。
 
 `DefaultScheduler.step()` 调用出战角色的 `perform()`，动作返回后选择下一位。
 它排除优先级为 `SwitchPriority.NO` 的队员，在最高优先级中优先选择切人冷却已结束、最久未上场的角色。
 
 `combat.allies_acted_since(char, since, predicate=None)` 查询其他队友是否全部在指定时间之后完成过行动，
-可用 `predicate=lambda ally: not ally.defer_opening` 只等待先手队友。没有符合条件的队友时返回 `True`。
+可用 `predicate=lambda ally: not ally.defer_opening` 只等待先手队友。
+没有符合条件的队友时返回 `True`。
 末音和小玉以自己的 `last_perform_end` 作为每轮的起点，米蒂使用先手队友过滤。
 
 角色动作均在当前出战者的可操作帧执行。自定义角色可以直接使用以下接口。
@@ -320,21 +444,40 @@ ok-script 维护安装根目录的 `configs/`（任务参数和界面设置）�
 | `DefaultScheduler` | `step()` | 由默认循环优先处理破盾，再逐帧执行自定义技能、按键或切人 |
 | `DefaultScheduler` | `try_break_shield()` | 自定义破盾响应，返回 `True` 时本帧跳过常规动作 |
 
-旧脚本中直接配置或实例化 `BaseScheduler` 的位置改用 `DefaultScheduler`。依赖默认循环的子类也改为继承 `DefaultScheduler`，包括通过 `super().run()` 调用默认循环的写法。
-迁移已有打法时，把战前直接赋给 `combat.scheduler` 的实例改为在 `META["scheduler"]` 中配置类或工厂。移除调度方法原有的 `combat` 形参，方法内通过 `self.combat` 访问当前战斗。
+旧脚本中直接配置或实例化 `BaseScheduler` 的位置改用 `DefaultScheduler`。
+依赖默认循环的子类也改为继承 `DefaultScheduler`，
+包括通过 `super().run()` 调用默认循环的写法。
+迁移已有打法时，把战前直接赋给 `combat.scheduler` 的实例改为在
+`META["scheduler"]` 中配置类或工厂。移除调度方法原有的 `combat` 形参，
+方法内通过 `self.combat` 访问当前战斗。
 
 ### 自定义战斗元数据
 
-默认方案直接使用 `src/combat/meta.py` 的 `META`。自定义方案使用 `user_data/combat/<目录名>/meta.py`。「战斗方案」把所选目录名写入 `user_data/combat/selected.json`，空字符串表示内置方案。列表静态读取名称，查看所选方案及入战时会执行其 Python 代码，只使用可信方案。
+默认方案直接使用 `src/combat/meta.py` 的 `META`。
+自定义方案使用 `user_data/combat/<目录名>/meta.py`。「战斗方案」把所选目录名写入
+`user_data/combat/selected.json`，空字符串表示内置方案。
+列表静态读取名称，查看所选方案及入战时会执行其 Python 代码，只使用可信方案。
 
 在 `meta.py` 中声明 `META` 字典。
 
 - `name` 填写下拉框显示的方案名。建议直接写字符串，列表无法静态读取名称时使用目录名。同名方案会附上目录名。
-- `scheduler` 填写可实例化的 `BaseScheduler` 子类（内置值为 `DefaultScheduler`），或接收一个 `combat` 参数并为它返回全新调度器的工厂，例如 `lambda combat: ComboScheduler(combat, skill="e")`。自定义构造函数调用 `super().__init__(combat)` 后，可以通过 `self.combat` 读取已就绪的队伍，在实例中保存本场角色引用和连招进度。
-- `chars` 包含三项。具名项可以是内置角色类或该角色的自定义子类。直接继承 `BaseChar` 的独立实现按类名匹配已有头像绑定。每个 `None` 接受任意队员，使用识别出的内置类，未知头像使用 `BaseChar`。一人或两人队伍包含所有具名队员时也可使用这份元数据。
+- `scheduler` 填写可实例化的 `BaseScheduler` 子类（内置值为
+  `DefaultScheduler`），或接收一个 `combat` 参数并为它返回全新调度器的工厂，
+  例如 `lambda combat: ComboScheduler(combat, skill="e")`。
+  自定义构造函数调用 `super().__init__(combat)` 后，
+  可以通过 `self.combat` 读取已就绪的队伍，在实例中保存本场角色引用和连招进度。
+- `chars` 包含三项。具名项可以是内置角色类或该角色的自定义子类。
+  直接继承 `BaseChar` 的独立实现按类名匹配已有头像绑定。
+  每个 `None` 接受任意队员，使用识别出的内置类，未知头像使用 `BaseChar`。
+  一人或两人队伍包含所有具名队员时也可使用这份元数据。
 
-同一稳定角色只能声明一次，包括为同一角色编写的不同子类。加载队伍时，如果三名队员均为「默认」、缺少必需队员、重复识别同一角色或两个槽位命中同一未命名头像模板，程序会在调度开始前抛出 `CombatTeamError` 并停止任务。
-调度器用 `combat.require_char(角色类或稳定名)` 取得队员，再用 `combat.switch_to(队员)` 切换。角色的 `index` 始终对应实机 HUD 槽位，队伍换序后仍可复用同一份调度。
+同一稳定角色只能声明一次，包括为同一角色编写的不同子类。
+加载队伍时，如果三名队员均为「默认」、缺少必需队员、
+重复识别同一角色或两个槽位命中同一未命名头像模板，
+程序会在调度开始前抛出 `CombatTeamError` 并停止任务。
+调度器用 `combat.require_char(角色类或稳定名)` 取得队员，
+再用 `combat.switch_to(队员)` 切换。角色的 `index` 始终对应实机 HUD 槽位，
+队伍换序后仍可复用同一份调度。
 
 例如，在自定义战斗包的 `rotation.py` 中实现动作与调度器。
 
@@ -376,13 +519,16 @@ META = {
 
 ## 小游戏触发任务
 
-祖赞卡之梯、音游和宝箱开锁共用一个触发任务 `AutoMinigameTask`。该任务的 `run()` 读取一帧游戏画面，只检查设置中已开启的玩法。
+祖赞卡之梯、音游和宝箱开锁共用一个触发任务 `AutoMinigameTask`。
+该任务的 `run()` 读取一帧游戏画面，只检查设置中已开启的玩法。
 识别到对应界面后，任务在本次调用中持续处理后续帧。玩法结束或前台窗口改变时，把执行权交还给框架。
 
 ## 花瓣音游：自动演奏
 
-在「触发任务 → 自动小游戏」的设置里开启「音游」，并启用「自动小游戏」。脚本运行时，在游戏前台按 F 进入花瓣音游，
-任务识别到演奏界面后自动演奏，结束后释放按键。打开「音游」开关后可调整「输入延迟 (ms)」。
+在「触发任务 → 自动小游戏」的设置里开启「音游」，并启用「自动小游戏」。
+脚本运行时，在游戏前台按 F 进入花瓣音游，
+任务识别到演奏界面后自动演奏，结束后释放按键。
+打开「音游」开关后可调整「输入延迟 (ms)」。
 蓝色用 A、红色用 D、紫色同时按 A/D；长条持续按住至尾部经过判定点。
 游戏需要保持前台，程序和游戏的权限等级应一致。
 
@@ -398,7 +544,8 @@ META = {
 - `src/tasks/trigger/auto_rhythm_task.py`：在清晰区域建立轨迹，多帧直线拟合滚动速度，预测被
   命中特效遮挡的音符。速度拟合至少需要三个观测、80 ms 的时间跨度；未完成拟合时，
   关联范围随帧间隔扩大，适应低帧率。使用 `perf_counter` 和画面生成时间补偿截图、
-  识别延迟；按下和长条松开使用 UI 配置「输入延迟 (ms)」，默认提前 50 ms，范围 0..150 ms。
+  识别延迟；按下和长条松开使用 UI 配置「输入延迟 (ms)」，
+  默认提前 50 ms，范围 0..150 ms。
   所有音符共享本帧位移与滚动速度，遮挡轨迹也跟随共同位移。定时回调没有新观测时保持速度，
   清理旧轨迹不能改变已经安排的截止时刻。下一次截图可能跨过按键时刻时，
   按实际截图加识别耗时先服务定时输入。
@@ -411,7 +558,8 @@ META = {
   避免相邻 A/D 单键被游戏合成为紫色双键；重触发时保留至少 15 ms 抬起态。
   长度和短/长分类通过多帧确认，单帧背景粘连或身体缺失不能改写已确认的长按。
   演奏期间通过 `self.loop` 独占任务循环，定时等待可由停止事件打断。
-- `src/patches/capture_timestamp_patch.py`：为 WGC 保留 `SystemRelativeTime`，100 ns 单位转为
+- `src/patches/capture_timestamp_patch.py`：
+  为 WGC 保留 `SystemRelativeTime`，100 ns 单位转为
   与 `perf_counter` 一致的 QPC 秒数。时间戳在取帧锁内与返回画面配对，按调用线程保存，
   避免截图预览覆盖任务正在使用的观测时间；取帧失败时清除旧时间戳。
   补丁针对锁定的 ok-script 3.0.13，升级时复核截图生命周期；
@@ -438,7 +586,8 @@ Good / Normal / Miss / Wrong 全部为 0，总完成度 99.86%；另用 WGC 实�
 2026-09-28 的较早候选已完成 88.3 秒、20/20、零 Miss 的实机投放；随后仍发现
 其他轮次的 Miss 和超时，不能将这一轮作为当前实现稳定通过的证明。
 当前候选及不同分辨率、截图方式的整轮验收记录见上述文档。
-日服 1920×1080 森林关卡经 ok MCP 实测，重试后从 0/12 连续运行约 49 秒，完成 12/12 并获得三星，9 次 Perfect、3 次 Good。
+日服 1920×1080 森林关卡经 ok MCP 实测，重试后从 0/12 连续运行约 49 秒，
+完成 12/12 并获得三星，9 次 Perfect、3 次 Good。
 
 在「触发任务 → 自动小游戏」的设置里开启「祖赞卡之梯」，并启用「自动小游戏」。脚本运行时，在游戏前台进入玩法，任务会自动对齐并放置图腾。
 界面消失、暂停、失焦、窗口重建、截图中断或分辨率改变时结束当前跟踪会话。
@@ -514,7 +663,8 @@ Good / Normal / Miss / Wrong 全部为 0，总完成度 99.86%；另用 WGC 实�
   清除未完成的释放锁定。连续识别缺失超过一个鸟轨道周期时清理跟踪约束重新定位，
   不因旧塔顶造型或高度约束一直等待。取帧异常时结束本次任务；无单轮超时或失败锁定。
   已排定的按键在暂停恢复、停用再启用或截图/交互对象更换后取消，避免旧预测继续投放。
-  成功放置后，新一块需有消失重现、足够横移或双帧成功判定的证据，且释放后至少等待 0.8 秒，
+  成功放置后，新一块需有消失重现、足够横移或双帧成功判定的证据，
+  且释放后至少等待 0.8 秒，
   避免重复按键。判定轮询已消耗消失画面时，不再要求新块远离旧释放坐标。
   Miss / 判定缺失后的重新接管仍需至少两秒的新轨迹，不能立即再次放置。
 - 游戏提示可按 **F** 或鼠标左键，任务使用默认交互键 **F**。
@@ -532,7 +682,8 @@ Good / Normal / Miss / Wrong 全部为 0，总完成度 99.86%；另用 WGC 实�
   窗口与截图重建、停用再启用、高层旧缓存清理和中途接管。
 
 下述实机记录来自小游戏合并前的版本。当时通过 Python 调用独立任务 `AutoJengaTask.run()`，
-使用框架前台 BitBlt 截图和 `GameInteraction` 按键，并记录逐帧时间戳、释放记录和录像。当前入口为 `AutoMinigameTask.run()`。
+使用框架前台 BitBlt 截图和 `GameInteraction` 按键，
+并记录逐帧时间戳、释放记录和录像。当前入口为 `AutoMinigameTask.run()`。
 静态回归包含昼夜光照、动画星星和摇摆塔顶；时序回归包含低帧率、短暂遮挡、
 双向运动与释放后的横移。界面消失只表示暂停投放，不单独作为挑战成功证据。
 
@@ -549,7 +700,8 @@ Good / Normal / Miss / Wrong 全部为 0，总完成度 99.86%；另用 WGC 实�
 
 ### 检测器 `src/image/treasure_band_detector.py`
 
-流程：`Box → ROI → HSV inRange(S≤80, V≥190) → 3x3 开运算 → 连通域 → 形状过滤 → 按 Y 排序`
+流程：
+`Box → ROI → HSV inRange(S≤80, V≥190) → 3x3 开运算 → 连通域 → 形状过滤 → 按 Y 排序`
 
 默认判据（1920×1080 实测）：`area≥300`、`w≤30`、`h≥30`、`h/w≥2.0`、不贴 ROI 左右边缘。
 
@@ -561,7 +713,8 @@ roi = self.box_of_screen(0.6797, 0.2324, 0.7021, 0.7778)
 
 bands = detector.find(frame, roi)                 # 命中，按 Y 升序
 results = detector.analyze(frame, roi)            # 全部连通域，含被过滤项与原因
-detector.y_ranges(bands)                          # [(286, 391), (552, 605), (672, 725)]
+# 返回示例：[(286, 391), (552, 605), (672, 725)]
+detector.y_ranges(bands)
 TreasureBandDetector.hit_by_center_y(bands, 580)  # 钥匙 center_y 落在哪条带
 ```
 
@@ -666,7 +819,8 @@ self.find_button(box, thresholds=SKIP_BUTTON)
 - 所有阈值集中在 `ButtonThresholds`，用 `with_(...)` 生成改过的副本，不修改默认值。
 - 传入的 Box 要**贴合按钮**；Box 远大于按钮时文本带相对过薄，会被形状判定拒绝。
 
-**以视觉状态等待**用 `wait_button(box, time_out=5, ...)`，不要用固定延时。若还需要「等到 → 点击 → 验证结果」的完整流程，见下一节的 `wait_action_result`。
+**以视觉状态等待**用 `wait_button(box, time_out=5, ...)`，不要用固定延时。
+若还需要「等到 → 点击 → 验证结果」的完整流程，见下一节的 `wait_action_result`。
 
 ## Action 生命周期：等条件 → 动作 → 验证
 
@@ -716,49 +870,60 @@ hit = self.wait_expectation(TemplateDetector(FeatureList.main_ui), time_out=2.0)
 
 ## 循环与重试规范（`self.loop`）
 
-在任务或 Mixin 中进行**带超时的轮询、重试或多帧检测**时，**严禁裸写** `while self.active_time() - start < time_out:`、`while time.monotonic() < deadline:` 并手动 `self.next_frame()`，**必须统一使用 `self.loop`**（定义于 `BaseGameTask`）：
+在任务或 Mixin 中进行**带超时的轮询、重试或多帧检测**时，
+**严禁裸写** `while self.active_time() - start < time_out:`、
+`while time.monotonic() < deadline:` 并手动 `self.next_frame()`，
+**必须统一使用 `self.loop`**（定义于 `BaseGameTask`）：
 
 ### 为什么使用 `self.loop`
 
 1. **暂停感知（Pause-aware）**：内部基于 `self.active_time()` 计算活跃耗时，任务被用户暂停期间计时自动冻结，避免无谓超时。
-2. **自动取帧驱动**：`yield_frame=True`（默认）时每次迭代自动调用并产出下一帧（`self.next_frame()`），循环体内无需手动写 `self.next_frame()`。若不需要帧（或动作内部自行取帧），传 `yield_frame=False`（产出 `None`）。
+2. **自动取帧驱动**：`yield_frame=True`（默认）时每次迭代自动调用并产出下一帧
+   （`self.next_frame()`），循环体内无需手动写 `self.next_frame()`。
+   若不需要帧（或动作内部自行取帧），传 `yield_frame=False`（产出 `None`）。
 3. **超时行为可控**：
-   - `raise_if_time_out=True`（默认）：循环超时未提前 `break`/`return` 时抛出 `TimeoutError('Loop time out.')`。
-   - `raise_if_time_out=False`：超时后正常退出循环，可在循环后执行兜底逻辑或抛出业务异常（如 `WaitFailedException`）。
-   - `raise_if_time_out=ExceptionInstance` 或 `ExceptionClass`：超时直接抛出指定的自定义异常。
+    - `raise_if_time_out=True`（默认）：循环超时未提前 `break`/`return` 时抛出
+      `TimeoutError('Loop time out.')`。
+    - `raise_if_time_out=False`：超时后正常退出循环，
+      可在循环后执行兜底逻辑或抛出业务异常（如 `WaitFailedException`）。
+    - `raise_if_time_out=ExceptionInstance` 或 `ExceptionClass`：超时直接抛出指定的自定义异常。
 
 ### 标准用法模式
 
 - **模式 A（最常用）：默认取帧，找到目标即 break，超时自动抛 TimeoutError**
-  ```python
-  for frame in self.loop(time_out=10):
-      if target := self.find_one(FeatureList.some_btn, frame=frame):
-          self.click(target)
-          break
-  ```
+
+    ```python
+    for frame in self.loop(time_out=10):
+        if target := self.find_one(FeatureList.some_btn, frame=frame):
+            self.click(target)
+            break
+    ```
 
 - **模式 B：超时后执行特定兜底或抛业务异常（WaitFailedException）**
-  ```python
-  for frame in self.loop(time_out=10, raise_if_time_out=False):
-      if self._check_success(frame):
-          return
-  raise WaitFailedException("操作超时")
-  ```
+
+    ```python
+    for frame in self.loop(time_out=10, raise_if_time_out=False):
+        if self._check_success(frame):
+            return
+    raise WaitFailedException("操作超时")
+    ```
 
 - **模式 C：不需要自动取帧的时间控制循环**
-  ```python
-  for _ in self.loop(time_out=10, yield_frame=False, raise_if_time_out=False):
-      if self.try_step():
-          return
-  ```
+
+    ```python
+    for _ in self.loop(time_out=10, yield_frame=False, raise_if_time_out=False):
+        if self.try_step():
+            return
+    ```
 
 - **模式 D：直接指定超时抛出的异常类型或实例**
-  ```python
-  for frame in self.loop(time_out=5, raise_if_time_out=WaitFailedException("未找到确认按钮")):
-      if confirm := self.find_confirm(frame=frame):
-          self.click(confirm)
-          break
-  ```
+
+    ```python
+    for frame in self.loop(time_out=5, raise_if_time_out=WaitFailedException("未找到确认按钮")):
+        if confirm := self.find_confirm(frame=frame):
+            self.click(confirm)
+            break
+    ```
 
 ## 辅助星结：可射击光圈检测与辅助任务
 
@@ -768,10 +933,11 @@ hit = self.wait_expectation(TemplateDetector(FeatureList.main_ui), time_out=2.0)
 ### 检测器 `src/image/glow_target_detector.py`
 
 关键是**这道光圈是同一圆上的一段弧，不是闭合圆环**，所以不能靠「有没有内孔」判断。
-1920×1080 三张样本实测：圆心 ≈ 屏幕中心 `(963, 541)`、半径 ≈ 52px、圆拟合残差 < 1.5px、
-弧宽 3~6px —— 三张是同一个圆。
+1920×1080 三张样本实测：圆心 ≈ 屏幕中心 `(963, 541)`、
+半径 ≈ 52px、圆拟合残差 < 1.5px、弧宽 3~6px —— 三张是同一个圆。
 
-流程：`Box → ROI → HSV inRange(S≥110, V≥190) → 3x3 闭运算 → 连通域 → 最小二乘圆拟合 → 判据过滤`
+流程：Box → ROI → `HSV inRange(S≥110, V≥190)` → 3x3 闭运算
+→ 连通域 → 最小二乘圆拟合 → 判据过滤。
 
 判据（默认，`GlowThresholds`）：
 
@@ -796,7 +962,8 @@ box = detector.find(frame, roi)                    # 命中的帧坐标 Box，�
 两个容易踩的点：
 
 - **厚度判据不能省。** 实心圆盘的**外轮廓本身就是一个完美圆**，只比残差会把圆盘判成环；
-  加上「内切厚度 ≤ 0.35×半径」才能区分（真实弧带 3px / 半径 52px ≈ 0.06，圆盘 ≈ 1.0）。
+  加上「内切厚度 ≤ 0.35×半径」才能区分（真实弧带 3px / 半径 52px
+  ≈ 0.06，圆盘 ≈ 1.0）。
 - **厚度必须在连通域像素上算，不能用轮廓填充。** 闭合光环一填充就变成实心盘，
   厚度立刻从「半环宽」跳到「半径」，把真目标误杀。
 
@@ -856,7 +1023,8 @@ star_link_icon 存在? ──否──> 返回（不在星结界面，不干预�
 `getattr(task, 'visible', True)` 过滤，所以纯调试任务在 `__init__` 里写：
 
 ```python
-self.visible = self.debug      # self.debug -> executor.debug，main_debug.py 下为 True
+# self.debug 来自 executor.debug，运行 main_debug.py 时为 True
+self.visible = self.debug
 ```
 
 正式业务任务**不要**设 `visible`，任何模式下都应可见。当前按此约定归类的调试任务是
@@ -880,38 +1048,53 @@ class MyTask(BaseGameTask):
 
 本项目有**两条互不混用**的翻译链路：
 
-- **UI 文案**：代码用 `self.tr("中文")`，msgid 写入 `i18n/*/LC_MESSAGES/ok.po`，
-  再编译 `.mo`：
+**UI 文案**：代码用 `self.tr("中文")`，msgid 写入 `i18n/*/LC_MESSAGES/ok.po`，
+再编译 `.mo`：
 
-  ```bash
-  python tools/task_i18n_helper.py compile --i18n i18n   # 编译全部 .mo
-  python tools/task_i18n_helper.py check --i18n i18n     # 查重复 msgid（有则退出码 1）
-  python scripts/validate_all.py                         # 编译 + 查空 msgstr
-  ```
+```bash
+python tools/task_i18n_helper.py compile --i18n i18n  # 编译全部 .mo
+python tools/task_i18n_helper.py check --i18n i18n    # 重复时退出码为 1
+python scripts/validate_all.py                      # 编译并检查空 msgstr
+```
 
-  新增文案时，先用 `scan` 把该进 `.po` 的字符串列出来，避免漏翻：
+新增文案时，先用 `scan` 把该进 `.po` 的字符串列出来，避免漏翻：
 
-  ```bash
-  python tools/task_i18n_helper.py scan --task src/tasks/onetime/daily_task.py
-  ```
+```bash
+python tools/task_i18n_helper.py scan --task src/tasks/onetime/daily_task.py
+```
 
-- **OCR 匹配文本**：放进 `assets/lang/<模块>.json`，每 key 下 6 种语言节点，
-  代码用 `self.lang.<模块>.<key>` 读取。
+**OCR 匹配文本**：放进 `assets/lang/<模块>.json`，每 key 下 6 种语言节点，
+代码用 `self.lang.<模块>.<key>` 读取。
 
 其它相关工具：
 
 ```bash
-python tools/gen_lang_stubs.py          # 重新生成 src/data/lang/_lang_typed.py 类型桩
-python scripts/lang_fill_missing.py     # 补全 assets/lang/*.json 缺失语言（--dry-run 可预览）
-python tools/repair_po_locales.py --apply   # 修复 .po 中语言写错的条目
+# 重新生成 src/data/lang/_lang_typed.py 类型桩
+python tools/gen_lang_stubs.py
+
+# 补全 assets/lang/*.json 缺失语言（--dry-run 可预览）
+python scripts/lang_fill_missing.py
+
+# 修复 .po 中语言写错的条目
+python tools/repair_po_locales.py --apply
 ```
 
 ### 每日委托名称的来源
 
-委托配置和账号覆盖保存国服关名。选关时，列表与详情标题都匹配该关已核实的各服名称，因此脚本界面和游戏可以使用不同语言。OCR 数据在 `assets/lang/commission.json`，下拉菜单的本地化名称在 gettext 目录中。待核实的语言节点留空。
+委托配置和账号覆盖保存国服关名。选关时，
+列表与详情标题都匹配该关已核实的各服名称，因此脚本界面和游戏可以使用不同语言。
+OCR 数据在 `assets/lang/commission.json`，下拉菜单的本地化名称在 gettext
+目录中。待核实的语言节点留空。
 
-- 日服 20 项均来自日服客户端版本 `3273853` 的 `dungeon_material` 表。多个难度共用一个关名，中日对应也经双语原文核对。[日服客户端原文镜像](https://github.com/KiboTL/text/blob/e2f4a7b7e076693e7c54ddc0cec5a2b29aaac31e/official/table/dungeon_material.jsonl) · [中日对照语料](https://github.com/Airbone2107/AzurPromiliaVietnameseTranslation/blob/42d7e7792dcca08037278ceaeddc1cae3f776dc4/cn_jp_vi_corpus.json)
-- 日服「千錘百錬」在小字号截图中会被 OCR 读成「千鍾百錬」。仅该关的匹配规则接受这个字形，菜单显示客户端原文。[Game8 日服选关截图](https://img.game8.jp/13279998/6dcb93730b4c3103ded4366ade9ba055.webp/original)
+- 日服 20 项均来自日服客户端版本 `3273853` 的 `dungeon_material` 表。
+  多个难度共用一个关名，中日对应也经双语原文核对。
+  参见[日服客户端原文镜像][jp-client]和[中日对照语料][parallel-text]。
+- 日服「千錘百錬」在小字号截图中会被 OCR 读成「千鍾百錬」。
+  仅该关的匹配规则接受这个字形，菜单显示客户端原文。
+  [Game8 日服选关截图](https://img.game8.jp/13279998/6dcb93730b4c3103ded4366ade9ba055.webp/original)
+
+[jp-client]: https://github.com/KiboTL/text/blob/e2f4a7b7e076693e7c54ddc0cec5a2b29aaac31e/official/table/dungeon_material.jsonl
+[parallel-text]: https://github.com/Airbone2107/AzurPromiliaVietnameseTranslation/blob/42d7e7792dcca08037278ceaeddc1cae3f776dc4/cn_jp_vi_corpus.json
 
 ## 测试
 
@@ -938,23 +1121,40 @@ uv run python main_debug.py    # Debug（更多日志、overlay、热重载）
 
 ## 发布
 
-- 发版流程：`.github/workflows/release.yml`，支持手动触发 `workflow_dispatch`（提供主版本/次版本/补丁版本递增选项，自动给主分支 HEAD 打 tag），也支持直接推送 tag（`v*`）。
-  单个工作流全自动完成版本计算、打 tag、测试、同步更新仓库、用 pyappify 打包并发布 Release。
-- 更新仓库同步仍在 Windows 上运行：checkout 前为工作区及其父目录启用 NTFS 大小写敏感。checkout 后通过 `GITHUB_ENV` 为后续 Git 子进程强制 `core.ignorecase=false`，并设置 `core.hooksPath`。目标仓库 clone 完成时，`scripts/release/hooks/post-checkout` 会根据源工作区白名单文件的实际大小写，移除目标 Git 索引中已不存在的路径。这样即使目标目录未继承大小写敏感属性，`git add .` 仍能正确提交 `Key.py → key.py`，并清理旧仓库中的重复大小写条目。`tests/test_release_workflow.py` 用临时 Git 仓库和不区分大小写的目标目录验证这两种情况及推送结果。
-- 启动器图标统一使用 `icons/icon.png`：`pyappify.yml` 的 `icon` 用于启动器界面；发布工作流在调用 PyAppify Action 前，自动生成包含 16 / 24 / 32 / 48 / 64 / 128 / 256 像素尺寸的 `icons/icon.ico`，供 Windows 启动器 EXE 和安装包使用。更换图标时只需更新 PNG。
+- 发版流程：`.github/workflows/release.yml`，
+  支持手动触发 `workflow_dispatch`（提供主版本/次版本/补丁版本递增选项，
+  自动给主分支 HEAD 打 tag），也支持直接推送 tag（`v*`）。
+  单个工作流全自动完成版本计算、打 tag、测试、同步更新仓库、
+  用 pyappify 打包并发布 Release。
+
+- 更新仓库同步仍在 Windows 上运行：checkout 前为工作区及其父目录启用
+  NTFS 大小写敏感。checkout 后通过 `GITHUB_ENV` 为后续 Git 子进程强制
+  `core.ignorecase=false`，并设置 `core.hooksPath`。目标仓库 clone 完成时，
+  `scripts/release/hooks/post-checkout` 会根据源工作区白名单文件的实际大小写，
+  移除目标 Git 索引中已不存在的路径。这样即使目标目录未继承大小写敏感属性，
+  `git add .` 仍能正确提交 `Key.py → key.py`，并清理旧仓库中的重复大小写条目。
+  `tests/test_release_workflow.py` 用临时 Git
+  仓库和不区分大小写的目标目录验证这两种情况及推送结果。
+
+- 启动器图标统一使用 `icons/icon.png`：`pyappify.yml` 的 `icon` 用于启动器界面；
+  发布工作流在调用 PyAppify Action 前，
+  自动生成包含 16 / 24 / 32 / 48 / 64 / 128 / 256 像素尺寸的 `icons/icon.ico`，
+  供 Windows 启动器 EXE 和安装包使用。更换图标时只需更新 PNG。
+
 - 发版串行执行，使用 `queue: max` 保留最多 100 个等待任务，后来的 tag 不会替换已有的排队任务。
-- 手动发版会在 tag 注释中记录 `Release-Run`（当前工作流 run 的 URL）。完整重跑时复用该 tag 和原提交，不再次递增版本或切换到最新主分支；重建时覆盖同名构建产物。
+
+- 手动发版会在 tag 注释中记录 `Release-Run`（当前工作流 run 的 URL）。
+  完整重跑时复用该 tag 和原提交，不再次递增版本或切换到最新主分支；
+  重建时覆盖同名构建产物。
+
 - **`requirements.txt` 是 `pyproject.toml` + `uv.lock` 的派生产物，不要手改**。
-  依赖变更后重新生成：
+  依赖变更后运行以下命令重新生成。CI 会用同一脚本的 `--check` 选项核对结果。
 
-  ```bash
-  uv export --no-hashes --no-dev --output-file requirements.txt
-  ```
-
-  （CI 用 `pip install -r requirements.txt` 装依赖，不一致会导致打包失败。）
+    ```bash
+    uv run --locked python scripts/release/gen_release_requirements.py
+    ```
 
 ## 目录约定
 
 - 新增任务类必须注册进 `src/config.py`，否则 UI 中不可见。
 - 任务/配置相关文档与代码同步更新。
-

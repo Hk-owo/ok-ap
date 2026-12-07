@@ -1,11 +1,9 @@
 from __future__ import annotations
 
-from typing import Any
-
 from ok import Logger, WaitFailedException
 
 from src.core.base_mixin._typing import TaskMixinBase
-from src.data.page import Page, PageNotFoundError
+from src.data.page import Page, PageAction, PageNotFoundError
 from src.image.loading_screen import loading_screen_visible
 
 logger = Logger.get_logger(__name__)
@@ -123,7 +121,7 @@ class UIMixin(TaskMixinBase):
         finally:
             Page.clear_connection()
 
-    def _ui_execute_action(self, button: Any) -> None:
+    def _ui_execute_action(self, button: PageAction | None) -> None:
         """执行页面切换动作（以 task 为参数的回调或点击目标）。"""
         if callable(button):
             button(self)

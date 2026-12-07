@@ -28,7 +28,7 @@ def meta_fields(path: Path) -> dict:
     for statement in tree.body:
         if isinstance(statement, ast.Assign):
             targets = statement.targets
-        elif isinstance(statement, ast.AnnAssign):
+        elif isinstance(statement, ast.AnnAssign) and statement.value is not None:
             targets = [statement.target]
         else:
             continue

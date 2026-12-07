@@ -2,7 +2,6 @@ import gettext
 import logging
 import unittest
 from pathlib import Path
-from typing import Any, cast
 from unittest.mock import Mock, patch
 
 import cv2
@@ -46,7 +45,8 @@ def _imread(path: Path) -> np.ndarray:
 class TestCommissionButtons(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.templates = FeatureSet(debug=False, coco_json=cast(Any, None), **config["template_matching"])
+        # ty: ignore[invalid-argument-type]  ok-script 3.0.14 FeatureSet.__init__ 漏标 str | None
+        cls.templates = FeatureSet(debug=False, coco_json=None, **config["template_matching"])
         cls.auto_off = _imread(SCREENSHOTS / "screenshot_20260924_233956.png")
         cls.battle = _imread(SCREENSHOTS / "screenshot_20260924_235313.png")
         cls.listing = _imread(SCREENSHOTS / "screenshot_20260923_223434.png")
@@ -120,7 +120,7 @@ class TestCommissionCombat(unittest.TestCase):
         task.ui_ensure = Mock()
         task.sleep = Mock()
         task.ui_page_appear = lambda page: task.frame == "board"
-        cast(Any, task).find_button = lambda box, *, frame, thresholds: "return" if frame == "result" else None
+        task.find_button = Mock(side_effect=lambda box, *, frame, thresholds: "return" if frame == "result" else None)
         states = {
             "entry": initially_on, "before": initially_on, "investigate": False,
             "wave1": False, "gap": False, "wave2": False, "chest": False,
@@ -135,13 +135,13 @@ class TestCommissionCombat(unittest.TestCase):
                 yield frame
             self.fail("The commission did not return to the board")
 
-        cast(Any, task).loop = advance
+        task.loop = Mock(side_effect=advance)
         task._game_auto_combat_enabled = lambda frame: states.get(frame)
         labels = {"investigate": "前往调查 0/1", "gap": "击败敌人波次 1/2", "chest": "宝箱を開けて、クエスト報酬を受け取る"}
-        cast(Any, task).ocr = lambda box, frame: [Box(0, 0, 1, 1, name=labels.get(frame, ""))]
+        task.ocr = Mock(side_effect=lambda box, frame: [Box(0, 0, 1, 1, name=labels.get(frame, ""))])
         events = []
-        cast(Any, task).send_key = lambda key, **kwargs: events.append((task.frame, key))
-        cast(Any, task).click = lambda button: events.append((task.frame, button))
+        task.send_key = Mock(side_effect=lambda key, **kwargs: events.append((task.frame, key)))
+        task.click = Mock(side_effect=lambda button: events.append((task.frame, button)))
 
         def combat_once(*, raise_if_not_found):
             self.assertIs(states.get(task.frame), False)

@@ -210,10 +210,12 @@ class AutoCombatTask(BaseGameTask, TriggerTask):
         config = self.config or self.default_config
         fill = config.get(fill_key)
         red = config.get(red_key)
+        fill_val = float(fill) if isinstance(fill, (int, float, str)) else float(_EVIDENCE_DEFAULTS[fill_key])
+        red_val = float(red) if isinstance(red, (int, float, str)) else float(_EVIDENCE_DEFAULTS[red_key])
         return battle_visible(
             self.frame,
-            bar_threshold=max(0.0, min(1.0, (fill if fill is not None else _EVIDENCE_DEFAULTS[fill_key]) / 100)),
-            red_threshold=max(0.1, (red if red is not None else _EVIDENCE_DEFAULTS[red_key]) / 100),
+            bar_threshold=max(0.0, min(1.0, fill_val / 100)),
+            red_threshold=max(0.1, red_val / 100),
             detect_timer=bool(config.get(DETECT_TIMER, True)),
         )
 
@@ -295,7 +297,7 @@ class AutoCombatTask(BaseGameTask, TriggerTask):
         parry_key = options.get(FLASH_PARRY_KEY)
         return FlashDefenseSettings(
             enabled=bool(options.get(FLASH_DEFENSE, False)),
-            sample_hz=int(sample_hz if sample_hz is not None else DEFAULT_FLASH_SAMPLE_HZ),
+            sample_hz=int(sample_hz) if isinstance(sample_hz, (int, float, str)) else DEFAULT_FLASH_SAMPLE_HZ,
             dodge_key=dodge_key if isinstance(dodge_key, str) else FLASH_KEY_DEFAULTS[FLASH_DODGE_KEY],
             parry_key=parry_key if isinstance(parry_key, str) else FLASH_KEY_DEFAULTS[FLASH_PARRY_KEY],
         )

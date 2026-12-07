@@ -7,8 +7,7 @@ from itertools import permutations
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from textwrap import dedent
-from types import SimpleNamespace
-from typing import Any, cast
+from types import MappingProxyType, SimpleNamespace
 from unittest.mock import Mock, call, patch
 
 from ok import TaskDisabledException, TriggerTask, WaitFailedException
@@ -53,7 +52,7 @@ class GameTask(BaseGameTask):
         self.hud = (True, 0, 3)
         self.battle_visible = True
         self.sent_keys = []
-        self.events: list[Any] = []
+        self.events: list[tuple[str, str]] = []
 
     def active_time(self):
         return self.now
@@ -124,7 +123,7 @@ class TestCombatState(unittest.TestCase):
 
     def test_burst_recovery_waits_for_enemy_hud_after_the_full_party_returns(self):
         task = GameTask()
-        cast(Any, task).detect_in_combat = None
+        self.enterContext(patch.object(task, "detect_in_combat", None))
         combat = make_combat(task)
         with patch("src.combat.combat.battle_visible", side_effect=lambda frame: task.battle_visible):
             self.assertTrue(combat.in_combat())
@@ -156,7 +155,7 @@ class TestCombatState(unittest.TestCase):
 
     def test_flickering_party_without_any_enemy_signal_still_times_out(self):
         task = GameTask()
-        cast(Any, task).detect_in_combat = None
+        self.enterContext(patch.object(task, "detect_in_combat", None))
         combat = make_combat(task)
         with patch("src.combat.combat.battle_visible", side_effect=lambda frame: task.battle_visible):
             self.assertTrue(combat.in_combat())
@@ -769,7 +768,8 @@ class TestCharFactory(unittest.TestCase):
         for name, cls in (("", Starborn), ((), Starborn), ("OtherName", Starborn),
                           ("Starborn", BaseChar), ("BaseChar", BaseChar)):
             with self.subTest(name=name, cls=cls), self.assertRaises(ValueError):
-                factory.register(cast(Any, name), cls)
+                # ty: ignore[invalid-argument-type]  刻意传入非法非字符串名测试 ValueError
+                factory.register(name, cls)
 
     def test_display_msgid_reads_own_class_display_name(self):
         factory = CharFactory()
@@ -913,9 +913,10 @@ class TestMetadataDictionary(unittest.TestCase):
     def test_explicit_metadata_validates_its_declarations(self):
         task = GameTask()
         self.assertEqual(META, {"name": "默认战斗方案", "scheduler": DefaultScheduler, "chars": (None, None, None)})
-        for invalid in ((), DefaultScheduler):
+        for invalid in ((), DefaultScheduler, MappingProxyType(META)):
             with self.subTest(meta=invalid), self.assertRaisesRegex(TypeError, "dictionary"):
-                Combat(task, meta=cast(Any, invalid))
+                # ty: ignore[invalid-argument-type]  刻意传入非法非字典 meta 测试 TypeError
+                Combat(task, meta=invalid)
         for key in ("scheduler", "chars"):
             incomplete = META.copy()
             del incomplete[key]
@@ -949,6 +950,31 @@ class TestMetadataDictionary(unittest.TestCase):
                 Combat(task, {"scheduler": scheduler_factory, "chars": (*pair, None)})
         scheduler_factory.assert_not_called()
         task.detect_in_combat.assert_not_called()
+
+    def test_scheduler_receives_shallow_copy_with_custom_metadata(self):
+        options = {"skill": "e"}
+
+        def factory(combat: Combat):
+            self.assertIs(combat.meta["options"], options)
+            return DefaultScheduler(combat)
+
+        entries = [None, None, None]
+        meta: registry.CombatMeta = {"scheduler": factory, "chars": entries, "options": options}
+        combat = Combat(GameTask(), meta)
+        self.assertIs(meta["chars"], entries)
+        del meta["options"]
+        self.assertIsInstance(combat._create_scheduler(), DefaultScheduler)
+        self.assertIs(Combat(GameTask(), combat.meta).meta["options"], options)
+
+    def test_chars_accepts_indexed_sequences_without_iter(self):
+        class Slots:
+            def __getitem__(self, index: int):
+                return (Starborn, None, None)[index]
+
+        meta: registry.CombatMeta = {"scheduler": DefaultScheduler, "chars": Slots()}
+        combat = Combat(GameTask(), meta)
+        self.assertEqual(combat.meta["chars"], (Starborn, None, None))
+        self.assertEqual(combat.char_overrides, {"Starborn": Starborn})
 
     def test_same_meta_creates_independent_schedulers_and_wildcards_use_builtin_classes(self):
         runs = []

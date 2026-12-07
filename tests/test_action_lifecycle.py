@@ -9,13 +9,11 @@
 """
 
 import unittest
-from typing import Any, cast
 
 from ok import Box
 
 from src.core.base_game_task import BaseGameTask
 from src.core.base_mixin.framework_override_mixin import FrameworkOverrideMixin
-from src.core.base_mixin.runtime_mixin import RuntimeMixin
 from src.core.detector import (
     SOURCE_BUTTON,
     SOURCE_OCR,
@@ -33,11 +31,11 @@ from src.core.detector import (
 )
 
 
-class FakeTask(RuntimeMixin):
+class FakeTask(BaseGameTask):
     """假任务：记录调用参数，返回预设结果。
 
-    继承 RuntimeMixin 以复用真实的 ``_resolve_detector`` / ``wait_expectation`` /
-    ``wait_action_result`` 实现——只替换框架交互（截图 / 识别 / 计时）。
+    继承 BaseGameTask 以复用真实的 ``_resolve_detector`` / ``wait_expectation`` /
+    ``wait_action_result`` / ``loop`` / ``detect_with_scroll`` 实现——只替换框架交互（截图 / 识别 / 计时）。
     """
 
     def __init__(self):
@@ -54,15 +52,6 @@ class FakeTask(RuntimeMixin):
         self.find_button_result = None
 
     # ── 框架交互 stub ──
-
-    def loop(self, time_out: float = 10.0, yield_frame: bool = True, raise_if_time_out: Any = True):
-        return BaseGameTask.loop(cast(Any, self), time_out, yield_frame, raise_if_time_out)
-
-    def detect_with_scroll(self, *args, **kwargs):
-        return BaseGameTask.detect_with_scroll(cast(Any, self), *args, **kwargs)
-
-    def _detect_with_scroll(self, *args, **kwargs):
-        return BaseGameTask._detect_with_scroll(cast(Any, self), *args, **kwargs)
 
     def scroll(self, x, y, count):
         self.calls.append(("scroll", (x, y, count)))
@@ -782,7 +771,7 @@ class TestWaitActionResult(unittest.TestCase):
     def test_zero_arg_action_raising_type_error_not_wrapped(self):
         """0 参数动作内部抛出 TypeError 时，不应被转为 'takes 0 positional arguments but 1 was given'。"""
         def bad_action():
-            return cast(Any, 1) + "a"
+            return 1 + "a"  # ty: ignore[unsupported-operator]  刻意触发 TypeError 验证不被误包装
 
         with self.assertRaises(TypeError) as ctx:
             self.task.wait_action_result(action=bad_action)

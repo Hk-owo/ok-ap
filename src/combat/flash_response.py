@@ -5,7 +5,6 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
 from threading import Event, RLock, Thread
-from typing import Any
 
 
 class FlashResponse:
@@ -15,7 +14,7 @@ class FlashResponse:
         self._lock = RLock()
         self.interval = 1 / hz
         self.window = max(0.2, self.interval * 1.5)
-        self._frame: Any = None
+        self._frame: object = None
         self._sampled_at = -float("inf")
         self._color: str | None = None
         self._seen_at = -float("inf")
@@ -40,7 +39,12 @@ class FlashResponse:
             self._seen_at = -float("inf")
             self._confirmed = False
 
-    def observe(self, frame: Any, now: float, detect: Callable[[Any], str | None]) -> str | None:
+    def observe[FrameT](
+        self,
+        frame: FrameT | None,
+        now: float,
+        detect: Callable[[FrameT], str | None],
+    ) -> str | None:
         with self._lock:
             if frame is None or frame is self._frame or now - self._sampled_at < self.interval:
                 return None
@@ -84,16 +88,16 @@ class FlashSignal:
     reason: str = ""
 
 
-class FlashDefenseMonitor:
+class FlashDefenseMonitor[FrameT]:
     """Dedicated background monitor for high-frequency dodge/parry detection and signal handling."""
 
     def __init__(
         self,
         response: FlashResponse,
         *,
-        get_frame: Callable[[], Any],
+        get_frame: Callable[[], FrameT | None],
         get_time: Callable[[], float],
-        detect: Callable[[Any], str | None],
+        detect: Callable[[FrameT], str | None],
         on_flash: Callable[[str], bool],
         can_run: Callable[[], bool] | None = None,
         on_error: Callable[[Exception], None] | None = None,

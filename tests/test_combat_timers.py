@@ -76,6 +76,7 @@ class TestCombatTimers(unittest.TestCase):
         timers.set("bond", 10.0)
         v0 = timers.version("bond")
         self.assertEqual(v0, 0)
+        assert v0 is not None
 
         # 版本匹配成功，版本号递增
         self.assertTrue(timers.cas_set("bond", v0, 12.0))
@@ -150,6 +151,7 @@ class TestCombatTimers(unittest.TestCase):
         # 1. cancel 后重建同 key，旧版本号不得匹配
         timers.set("bond", 10.0)
         v_cancel = timers.version("bond")
+        assert v_cancel is not None
         timers.cancel("bond")
         timers.set("bond", 10.0)
         self.assertNotEqual(timers.version("bond"), v_cancel)
@@ -157,6 +159,7 @@ class TestCombatTimers(unittest.TestCase):
 
         # 2. tick 到期删除后重建同 key，旧版本号不得匹配
         v_expire = timers.version("bond")
+        assert v_expire is not None
         raw.now = 11.0
         clock.advance()
         timers.tick()
@@ -166,6 +169,7 @@ class TestCombatTimers(unittest.TestCase):
 
         # 3. clear 后重建同 key，旧版本号不得匹配
         v_clear = timers.version("bond")
+        assert v_clear is not None
         timers.clear()
         timers.set("bond", 10.0)
         self.assertNotEqual(timers.version("bond"), v_clear)

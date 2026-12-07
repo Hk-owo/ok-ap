@@ -67,8 +67,8 @@ class TestTreasureBandTask(BaseGameTask):
     # ── 主流程 ──────────────────────────────────────────────
 
     def run(self):
-        duration = max(0.0, float(self.config.get("_运行时长(秒)", 20)))
-        interval = max(0.05, float(self.config.get("_检测间隔(秒)", 0.2)))
+        duration = max(0.0, self.config_float("_运行时长(秒)", 20))
+        interval = max(0.05, self.config_float("_检测间隔(秒)", 0.2))
         show_rejected = bool(self.config.get("显示被过滤候选", True))
 
         if not self._ensure_overlay():
@@ -156,14 +156,14 @@ class TestTreasureBandTask(BaseGameTask):
         """从任务配置组装阈值，方便不重启调参。"""
         lower = list(DEFAULT_BAND_THRESHOLDS.lower)
         upper = list(DEFAULT_BAND_THRESHOLDS.upper)
-        lower[2] = int(self.config.get("V 下限", lower[2]))
-        upper[1] = int(self.config.get("S 上限", upper[1]))
+        lower[2] = self.config_int("V 下限", lower[2])
+        upper[1] = self.config_int("S 上限", upper[1])
         return DEFAULT_BAND_THRESHOLDS.with_(
             lower=tuple(lower),
             upper=tuple(upper),
-            min_height=int(self.config.get("最小高度", DEFAULT_BAND_THRESHOLDS.min_height)),
-            max_width=int(self.config.get("最大宽度", DEFAULT_BAND_THRESHOLDS.max_width)),
-            min_aspect=float(self.config.get("最小长宽比", DEFAULT_BAND_THRESHOLDS.min_aspect)),
+            min_height=self.config_int("最小高度", DEFAULT_BAND_THRESHOLDS.min_height),
+            max_width=self.config_int("最大宽度", DEFAULT_BAND_THRESHOLDS.max_width),
+            min_aspect=self.config_float("最小长宽比", DEFAULT_BAND_THRESHOLDS.min_aspect),
         )
 
     def _ensure_overlay(self) -> bool:

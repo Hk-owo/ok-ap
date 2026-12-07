@@ -46,7 +46,7 @@ def _has_thin_arm(mask, x, y):
 def _has_cross(mask, brightness, *, allow_clipped=False, center_bounds=None):
     horizontal = cv2.morphologyEx(cv2.morphologyEx(mask, cv2.MORPH_CLOSE, _H_CLOSE), cv2.MORPH_OPEN, _H_LONG)
     vertical = cv2.morphologyEx(cv2.morphologyEx(mask, cv2.MORPH_CLOSE, _V_CLOSE), cv2.MORPH_OPEN, _V_LONG)
-    intersections = cv2.dilate(horizontal, _JOIN) & cv2.dilate(vertical, _JOIN)
+    intersections = cv2.bitwise_and(cv2.dilate(horizontal, _JOIN), cv2.dilate(vertical, _JOIN))
     _, _, _, centers = cv2.connectedComponentsWithStats(intersections)
     for cx, cy in centers[1:]:
         x, y = round(cx), round(cy)

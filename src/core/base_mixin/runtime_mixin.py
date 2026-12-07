@@ -865,7 +865,7 @@ class RuntimeMixin(TaskMixinBase):
             interval: 按键间隔。
 
         Returns:
-            Any: send_key 的返回值。
+            bool: send_key 的返回值。
         """
         return self.send_key(key, interval=interval, down_time=down_time, after_sleep=after_sleep)
 
@@ -880,7 +880,7 @@ class RuntimeMixin(TaskMixinBase):
             interval: 按键间隔。
 
         Returns:
-            Any: send_key 的返回值。
+            bool: send_key 的返回值。
         """
         return self.send_key(key, interval=interval, down_time=down_time, after_sleep=after_sleep)
 
@@ -956,7 +956,7 @@ class RuntimeMixin(TaskMixinBase):
             deadzone: 误差死区。
 
         Returns:
-            Any: move_to_target_once_impl 的返回值。
+            tuple[int, int] | None: move_to_target_once_impl 的返回值。
         """
         scaled_max_step = self.scale_distance(max_step)
         scaled_min_step = min(scaled_max_step, self.scale_distance(min_step))
@@ -1388,7 +1388,7 @@ class RuntimeMixin(TaskMixinBase):
             alt: 是否使用 alt+click。
 
         Returns:
-            Any: 命中时返回 OCR 结果，否则返回 None。
+            list[Box] | None: 命中时返回 OCR 结果，否则返回 None。
         """
         result = self.wait_ocr(
             x,

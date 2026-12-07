@@ -4,7 +4,6 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
 from types import SimpleNamespace
-from typing import Any, cast
 from unittest.mock import Mock, patch
 
 from ok import og
@@ -285,12 +284,19 @@ class TestFrameworkIntegration(unittest.TestCase):
             manager = object.__new__(DeviceManager)
             manager.windows_capture_config = dict(config["windows"])
             manager.device_dict = {}
-            cast(Any, manager).config = {
-                "preferred": "pc_920818",
-                "pc_full_path": r"D:\AzurPromilia\AzurPromilia_Game\AzurPromilia.exe",
-                "selected_exe": ["AzurPromilia.exe"],
-                "selected_hwnd": 920818,
-            }
+            self.enterContext(
+                patch.object(
+                    manager,
+                    "config",
+                    {
+                        "preferred": "pc_920818",
+                        "pc_full_path": r"D:\AzurPromilia\AzurPromilia_Game\AzurPromilia.exe",
+                        "selected_exe": ["AzurPromilia.exe"],
+                        "selected_hwnd": 920818,
+                    },
+                    create=True,
+                )
+            )
 
             imei = manager.update_pc_device()
             self.assertEqual(imei, f"pc_{jp_hwnd}")

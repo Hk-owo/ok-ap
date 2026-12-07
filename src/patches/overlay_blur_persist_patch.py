@@ -1,7 +1,8 @@
 """Persist UID patches on the consumer only; keep ok's foreground visibility gate."""
 
+from collections.abc import Callable
 from functools import wraps
-from typing import Any, cast
+from typing import Protocol, cast
 
 import numpy as np
 from ok import og
@@ -13,6 +14,13 @@ _PATCH_INSTALLED = False
 
 def _processor():
     return getattr(getattr(og, "executor", None), "blur_overlay_processor", None)
+
+
+class _PatchableOverlay(Protocol):
+    update_overlay: Callable[..., object]
+    update_blur_patches: Callable[..., object]
+    clear_blur_patches: Callable[..., object]
+    _poll_input: Callable[..., object]
 
 
 def install_overlay_blur_persist_patch():
@@ -87,7 +95,7 @@ def install_overlay_blur_persist_patch():
                         proc.last_patches = None
         return poll(self)
 
-    target = cast(Any, cls)
+    target = cast(_PatchableOverlay, cls)
     target.update_overlay = update_overlay
     target.update_blur_patches = update_blur_patches
     target.clear_blur_patches = clear_blur_patches
