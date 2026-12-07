@@ -4,7 +4,7 @@ from collections.abc import Callable, Generator, Iterator, Sequence
 from contextlib import ExitStack, contextmanager
 from math import inf
 from threading import Lock, RLock
-from typing import TYPE_CHECKING, Any, NoReturn, overload
+from typing import TYPE_CHECKING, NoReturn, overload
 
 from ok import BaseScene, TaskDisabledException, WaitFailedException
 
@@ -22,7 +22,7 @@ from src.combat.combat_policy import CombatPolicy
 from src.combat.combat_state import CombatOutcome, CombatResult, CombatState, SlotState
 from src.combat.flash_defense import CombatFlashDefense, FlashDefenseSettings
 from src.combat.meta import META
-from src.combat.registry import load_plan, selected_plan, validate_meta
+from src.combat.registry import CombatMetaInput, load_plan, selected_plan, validate_meta
 from src.combat.team_manager import TeamManager, TeamSlot
 from src.combat.team_manager import team_manager as default_team_manager
 from src.image.combat_hud import battle_visible, read_boss_state, skill_e_cooldown_crop, skill_ready
@@ -70,10 +70,10 @@ class Combat:
     HUD_HIDE_TIMEOUT = 6.0
     COMBAT_EXIT_DELAY = 1.5
 
-    def __init__(
+    def __init__[ValueT](
         self,
         task: BaseGameTask,
-        meta: dict[str, Any] | None = None,
+        meta: CombatMetaInput[ValueT] | None = None,
         *,
         team_manager: TeamManager | None = None,
         detect_in_combat: Callable[[], bool] | None = None,
@@ -88,7 +88,8 @@ class Combat:
         self.team_manager = team_manager if team_manager is not None else default_team_manager
         self._use_selected_plan = meta is None
         self._plan_modules = ExitStack()
-        self.meta, self.char_overrides = validate_meta(META if meta is None else meta, self.team_manager.factory)
+        factory = self.team_manager.factory
+        self.meta, self.char_overrides = validate_meta(META, factory) if meta is None else validate_meta(meta, factory)
         self._scheduler: BaseScheduler | None = None
         self.frame_action: Callable[[], bool] | None = None
         self._interrupt_action = interrupt_action
@@ -97,7 +98,7 @@ class Combat:
         self._auto_lock_by_default = auto_lock_by_default
         self._defer_optional_hud = False
         self._last_break_press = -inf
-        self.flash_monitor: FlashDefenseMonitor | None = None
+        self.flash_monitor: FlashDefenseMonitor[np.ndarray] | None = None
         self._dispatch_lock = Lock()
         self._input_lock = RLock()
         self._interrupt_lock = RLock()
@@ -165,7 +166,7 @@ class Combat:
             with self.input_lock, self._interrupt_lock:
                 del self._interrupt_masks[key]
 
-    def emit(self, name: str, *, source: BaseChar | None = None, **payload: Any) -> CombatEvent:
+    def emit(self, name: str, *, source: BaseChar | None = None, **payload: object) -> CombatEvent:
         """登记全局事件或指定队员的事件。"""
         if source is not None:
             self.slot_state(source)
@@ -714,8 +715,8 @@ class Combat:
             raise WaitFailedException("wait_combat timed out")
         return False
 
-    def frames(self) -> Iterator[np.ndarray]:
-        """每次调度前提供新帧及更新后的队伍状态，直到本场战斗结束。"""
+    def frames(self) -> Iterator[np.ndarray | None]:
+        """每次调度前更新队伍状态并产出本次取帧结果，取帧超时时可能为 None。"""
         if not self.state.active:
             return
         for frame in self.task.loop(time_out=inf):

@@ -1,7 +1,6 @@
 import logging
 import unittest
 from pathlib import Path
-from typing import Any, cast
 from unittest.mock import Mock
 
 import cv2
@@ -139,7 +138,7 @@ class OrderInterfaceTests(unittest.TestCase):
             ({"提交普通订单": True}, [normal, intermediate, advanced]),
         ):
             with self.subTest(settings=settings):
-                self.task.config = settings
+                self.task.config = dict(settings)
                 self.task._scan_board = Mock(side_effect=[board, [card for card in board if card not in expected]])
                 self.task._submit = Mock(return_value=True)
                 self.task.run()
@@ -348,7 +347,7 @@ class OrderInterfaceTests(unittest.TestCase):
                         raise OrderReadError("Unavailable source")
                     return (("copper", 3),)
 
-                cast(Any, self.task)._inspect_workshop_recipe = read_recipe
+                self.task._inspect_workshop_recipe = Mock(side_effect=read_recipe)
                 self.task._board = Mock()
                 self.task._back_to_parent = Mock()
                 self.task.log_warning = Mock()

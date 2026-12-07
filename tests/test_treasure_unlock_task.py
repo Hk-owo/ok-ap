@@ -5,8 +5,7 @@
 """
 
 import unittest
-from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, Mock
 
 import cv2
 import numpy as np
@@ -77,21 +76,23 @@ class TaskHarness:
         task.config = {**task.default_config, "宝箱开锁": True, "画调试框": False, **config_overrides}
         task.can_input_in_foreground = lambda hwnd: hwnd == 42
 
-        task_any: Any = task
-        task_any.log_info = lambda message, notify=False: self.logs.append(str(message))
-        task_any.log_warning = lambda message, notify=False: self.logs.append(str(message))
+        task.log_info = Mock(side_effect=lambda message, notify=False: self.logs.append(str(message)))
+        task.log_warning = Mock(side_effect=lambda message, notify=False: self.logs.append(str(message)))
         task.active_time = lambda: self.now
-        task_any.sleep = lambda t: self._advance(t)
+        task.sleep = Mock(side_effect=lambda t: self._advance(t))
         task.next_frame = lambda: game.frame()
-        task_any.find_one = self._find_one
-        task_any.click = lambda box, **kw: game.click(box)
+        task.find_one = Mock(side_effect=self._find_one)
+        task.click = Mock(side_effect=lambda box, **kw: game.click(box))
         task.draw_boxes = lambda *a, **kw: None
-        task_any.box_of_screen = lambda x, y, to_x, to_y, name=None, **kw: Box(
-            round(x * FRAME_WIDTH), round(y * FRAME_HEIGHT),
-            round((to_x - x) * FRAME_WIDTH), round((to_y - y) * FRAME_HEIGHT), name=name)
+        task.box_of_screen = Mock(
+            side_effect=lambda x, y, to_x, to_y, name=None, **kw: Box(
+                round(x * FRAME_WIDTH), round(y * FRAME_HEIGHT),
+                round((to_x - x) * FRAME_WIDTH), round((to_y - y) * FRAME_HEIGHT), name=name,
+            )
+        )
         task.scale_distance = lambda value, minimum=1: max(minimum, int(value))
         task.resolution_scale = lambda: 1.0
-        task_any.wait_until = self._wait_until
+        task.wait_until = Mock(side_effect=self._wait_until)
 
         self.task = task
 
@@ -133,7 +134,7 @@ class TaskHarness:
     def calibrate(self):
         """把状态推进到 UNLOCKING（喂够稳定帧）。"""
         self.step()
-        self.step(int(self.task.config["_校准稳定帧数"]))
+        self.step(self.task.config_int("_校准稳定帧数"))
         return self.task._state
 
 
@@ -154,7 +155,7 @@ class TestCalibration(unittest.TestCase):
         self.assertEqual(self.h.task._state, AutoMinigameTask.WAIT_TREASURE)
 
     def test_calibration_needs_enough_stable_frames(self):
-        need = int(self.h.task.config["_校准稳定帧数"])
+        need = self.h.task.config_int("_校准稳定帧数")
         self.h.step()  # 进入校准
         for i in range(need - 1):
             self.h.step()
@@ -261,7 +262,7 @@ class TestDisappearConfirmation(unittest.TestCase):
         """连续点击失败到上限后移到队尾，避免死磕一条带。"""
         self.game.remove_on_click = False
         self.game.key_center_y = 580
-        limit = int(self.h.task.config["_点击重试上限"])
+        limit = self.h.task.config_int("_点击重试上限")
         self.h.step(limit)
         order = [b.y for b in self.h.task._active_bands]
         self.assertEqual(order[-1], 552, "失败到上限的条带应排到队尾")
@@ -298,7 +299,7 @@ class TestCompletionCheck(unittest.TestCase):
     def test_finishes_only_after_stable_empty(self):
         self._drain()
         self.game.has_treasure = False
-        need = float(self.h.task.config["_完成确认时长(秒)"])
+        need = self.h.task.config_float("_完成确认时长(秒)")
         for _ in range(200):
             self.h.step()
             if self.h.task._state == AutoMinigameTask.FINISHED:

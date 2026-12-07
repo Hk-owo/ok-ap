@@ -1,0 +1,98 @@
+name: PR Lint
+
+# 只检查 PR 改动引入的新问题，不扫全仓库。
+# 仓库现有 47 处 ANN401 违规、223 处 Markdown 违规、约 14 条 ty 诊断，
+# 全量拦会挡住所有 PR；这里只对本次改动的文件生效。
+on:
+  pull_request:
+    branches:
+      - main
+      - dev
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          # 需要 base 分支的提交才能算 diff
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Install uv and locked dev dependencies
+        run: |
+          pip install uv==0.11.32
+          uv sync --locked
+
+      - name: Collect changed files
+        id: changed
+        run: |
+          base="${{ github.event.pull_request.base.sha }}"
+          head="${{ github.event.pull_request.head.sha }}"
+          # 三点比较：只看 merge-base 到 head 的改动。base.sha 是 base 分支当前
+          # 提交，不是分叉点，两点 diff 会把 base 上别人的改动算进来。
+          # -z + NUL 分隔，避免路径含空格或中文时被拆坏
+          git diff --name-only --diff-filter=ACMR -z "$base...$head" -- '*.py' > /tmp/py.z
+          git diff --name-only --diff-filter=ACMR -z "$base...$head" -- '*.md' > /tmp/md.z
+          echo "py=$(tr -cd '\0' < /tmp/py.z | wc -c)" >> "$GITHUB_OUTPUT"
+          echo "md=$(tr -cd '\0' < /tmp/md.z | wc -c)" >> "$GITHUB_OUTPUT"
+          echo "Python 文件: $(tr -cd '\0' < /tmp/py.z | wc -c)，Markdown 文件: $(tr -cd '\0' < /tmp/md.z | wc -c)"
+
+      - name: ruff（仅改动的 Python 文件）
+        if: steps.changed.outputs.py != '0'
+        run: |
+          fail=0
+          while IFS= read -r -d '' file; do
+            [ -f "$file" ] || continue
+            uv run --locked --no-sync ruff check "$file" || fail=1
+          done < /tmp/py.z
+          if [ "$fail" -ne 0 ]; then
+            echo "::error::ruff 未通过。自动修复：uv run --locked --no-sync ruff check --fix <文件>"
+            exit 1
+          fi
+
+      - name: ANN401（仅改动的 Python 文件）
+        if: steps.changed.outputs.py != '0'
+        run: |
+          fail=0
+          while IFS= read -r -d '' file; do
+            [ -f "$file" ] || continue
+            uv run --locked --no-sync ruff check --select ANN401 "$file" || fail=1
+          done < /tmp/py.z
+          if [ "$fail" -ne 0 ]; then
+            echo "::error::ANN401 未通过：函数参数不允许标注 Any。写具体类型，或在该行加 # noqa: ANN401 并说明原因。"
+            exit 1
+          fi
+
+      - name: rumdl（仅改动的 Markdown 文件）
+        if: steps.changed.outputs.md != '0'
+        run: |
+          fail=0
+          while IFS= read -r -d '' file; do
+            [ -f "$file" ] || continue
+            uvx rumdl check "$file" || fail=1
+          done < /tmp/md.z
+          if [ "$fail" -ne 0 ]; then
+            echo "::error::rumdl 未通过。自动修复：uvx rumdl fmt <文件>"
+            exit 1
+          fi
+
+      - name: ty（仅改动的 Python 文件）
+        if: steps.changed.outputs.py != '0'
+        run: |
+          fail=0
+          while IFS= read -r -d '' file; do
+            [ -f "$file" ] || continue
+            uv run --locked --no-sync ty check "$file" || fail=1
+          done < /tmp/py.z
+          if [ "$fail" -ne 0 ]; then
+            echo "::error::ty 未通过。确属误报的行加 # ty: ignore 并说明原因。"
+            exit 1
+          fi

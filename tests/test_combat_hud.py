@@ -27,6 +27,7 @@ def hud_frames(name, count, x, y):
 class TestCombatHud(unittest.TestCase):
     def test_buff_bar_skips_slots_with_empty_crops(self):
         reading = read_buff_bar(np.zeros((90, 90, 3), np.uint8), team_size=3)
+        assert reading is not None
         self.assertEqual(reading.active, ())
         self.assertEqual(reading.team, ((), (), ()))
 

@@ -120,7 +120,7 @@ class AutoPickupTask(BaseGameTask, TriggerTask):
         icon_box = Box(x + 57 * scale, y - 22 * scale, 45 * scale, 44 * scale)
         name_box = Box(x + 104 * scale, y - 20 * scale, 285 * scale, 40 * scale)
         for option, feature in enabled:
-            allowed = self._match_collection(frame, icon_box, name_box, feature, self.config[f"{option}黑名单"])
+            allowed = self._match_collection(frame, icon_box, name_box, feature, self.config_str(f"{option}黑名单"))
             if allowed is not None:
                 return allowed
         return False

@@ -96,11 +96,24 @@ class TestMapLocation(unittest.TestCase):
 
 
 class TestMapDecisions(unittest.TestCase):
+    def test_capture_timeout_breaks_consecutive_position_observations(self):
+        task = Mock()
+        frame = np.zeros((36, 64, 3), np.uint8)
+        task.loop.return_value = [frame, None, frame, frame]
+        pose = SimpleNamespace(area_id=100000, x=2, z=3, heading_deg=359)
+        with (
+            patch("src.core.base_mixin.map_mixin.locate_map_view", return_value=True) as locate,
+            patch("src.core.base_mixin.map_mixin.locate_player", return_value=pose),
+        ):
+            self.assertIs(MapMixin._read_map_position(task), pose)
+        self.assertEqual(locate.call_count, 3)
+        self.assertTrue(all(call.args[0] is frame for call in locate.call_args_list))
+
     @patch("src.core.base_mixin.map_mixin.locate_map_view")
     def test_blocked_pan_changes_origin_before_zoom_and_resets_after_motion(self, locate):
         task = Mock()
         frame = SimpleNamespace(shape=(1080, 1920, 3))
-        task.loop.return_value = [frame] * 5
+        task.loop.return_value = [None] + [frame] * 5
         area = map_catalog()[100000]
         point = area.waypoint(1000004)
         px, py = point.pixel

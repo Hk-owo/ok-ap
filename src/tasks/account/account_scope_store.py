@@ -1,25 +1,60 @@
+from __future__ import annotations
+
 import copy
 import json
 import os
 import threading
 import uuid
-from collections.abc import Callable
-from typing import Any
+from collections.abc import Callable, Mapping
+from contextlib import suppress
+from pathlib import Path
+from typing import TYPE_CHECKING, TypedDict
 
 from ok.util.file import ensure_dir_for_file, get_relative_path
 
 from src.core.user_data import ACCOUNT_OVERRIDES_FILE
 
+if TYPE_CHECKING:
+    from src.core.base_game_task import TaskConfigValue
+
+
+class AccountRegistryEntry(TypedDict):
+    username: str
+    aliases: list[str]
+
+
+type TaskOverrideMap = dict[str, TaskConfigValue]
+type AccountTaskOverrides = dict[str, TaskOverrideMap]
+
+
+class AccountOverridesStore(TypedDict):
+    account_list_text: str
+    account_registry: dict[str, AccountRegistryEntry]
+    accounts: dict[str, AccountTaskOverrides]
+
+
+class AccountSyncSummary(TypedDict):
+    total_valid: int
+    invalid_count: int
+    reused_count: int
+    created_count: int
+
+
+class _Unset:
+    pass
+
+
+_UNSET = _Unset()
 _STORE_PATH = get_relative_path(ACCOUNT_OVERRIDES_FILE)
 _LEGACY_STORE_PATH = get_relative_path("configs", ACCOUNT_OVERRIDES_FILE.name)
 _LOCK = threading.Lock()
-_CACHE_MTIME = object()
-_EMPTY_STORE: dict[str, Any] = {
+_CACHE_MTIME: float | _Unset | None = _UNSET
+_EMPTY_STORE: AccountOverridesStore = {
     "account_list_text": "",
     "account_registry": {},
     "accounts": {},
 }
-_CACHE_DATA: dict[str, Any] = copy.deepcopy(_EMPTY_STORE)
+_CACHE_DATA: AccountOverridesStore = copy.deepcopy(_EMPTY_STORE)
 
 
 def get_store_path() -> str:
@@ -38,38 +73,47 @@ def _migrate_legacy_overrides() -> None:
             raise
 
 
-def _new_store() -> dict[str, Any]:
+def _new_store() -> AccountOverridesStore:
     return copy.deepcopy(_EMPTY_STORE)
 
 
 def _backup_corrupt_store() -> str:
-    backup_path = f"{_STORE_PATH}.corrupt"
+    default_path = f"{_STORE_PATH}.corrupt"
+    backup_path = Path(default_path)
     try:
-        os.replace(_STORE_PATH, backup_path)
-        return backup_path
-    except OSError:
-        return f"{_STORE_PATH}（备份失败：{backup_path} 无法写入）"
+        # Reserve the name without overwriting another recovery copy.
+        while True:
+            try:
+                backup_path.touch(exist_ok=False)
+                break
+            except FileExistsError:
+                backup_path = Path(f"{default_path}-{uuid.uuid4().hex}")
+        try:
+            os.replace(_STORE_PATH, backup_path)
+        except OSError:
+            with suppress(OSError):
+                backup_path.unlink()
+            raise
+    except OSError as exc:
+        return f"备份失败（原文件：{_STORE_PATH}，备份目标：{backup_path}）：{exc}"
+    return f"已备份到 {backup_path}"
 
 
-def _load_store_json() -> tuple[dict[str, Any], Any]:
-    current_mtime: Any = os.path.getmtime(_STORE_PATH)
+def _load_store_json() -> tuple[dict[str, object], float]:
+    current_mtime = os.path.getmtime(_STORE_PATH)
     try:
-        with open(_STORE_PATH, encoding="utf-8") as fp:
-            raw = fp.read()
-    except OSError:
-        raise
-    try:
-        data = json.loads(raw)
+        with open(_STORE_PATH, encoding="utf-8-sig") as fp:
+            data = json.load(fp)
     except (json.JSONDecodeError, UnicodeDecodeError) as exc:
-        backup_path = _backup_corrupt_store()
-        raise RuntimeError(f"账号覆盖配置文件损坏，已备份到 {backup_path}，请修复后重启: {exc}") from exc
+        backup_status = _backup_corrupt_store()
+        raise RuntimeError(f"账号覆盖配置文件损坏，{backup_status}，请修复后重启: {exc}") from exc
     if not isinstance(data, dict):
-        backup_path = _backup_corrupt_store()
-        raise RuntimeError(f"账号覆盖配置文件格式异常（顶层不是对象），已备份到 {backup_path}")
+        backup_status = _backup_corrupt_store()
+        raise RuntimeError(f"账号覆盖配置文件格式异常（顶层不是对象），{backup_status}")
     return data, current_mtime
 
 
-def _atomic_write_json(data: dict[str, Any]) -> Any:
+def _atomic_write_json(data: AccountOverridesStore) -> float:
     ensure_dir_for_file(_STORE_PATH)
     tmp_path = f"{_STORE_PATH}.tmp"
     with open(tmp_path, "w", encoding="utf-8") as fp:
@@ -80,7 +124,7 @@ def _atomic_write_json(data: dict[str, Any]) -> Any:
     return os.path.getmtime(_STORE_PATH)
 
 
-def _clean_text(value: Any) -> str:
+def _clean_text(value: object) -> str:
     if value is None:
         return ""
     if isinstance(value, str):
@@ -88,11 +132,11 @@ def _clean_text(value: Any) -> str:
     return str(value)
 
 
-def _clean_username(value: Any) -> str:
+def _clean_username(value: object) -> str:
     return _clean_text(value).strip()
 
 
-def _parse_account_list_text_internal(account_list_text: Any) -> tuple[list[dict[str, str]], list[str]]:
+def _parse_account_list_text_internal(account_list_text: object) -> tuple[list[dict[str, str]], list[str]]:
     entries: list[dict[str, str]] = []
     invalid_lines: list[str] = []
 
@@ -114,16 +158,16 @@ def _parse_account_list_text_internal(account_list_text: Any) -> tuple[list[dict
     return entries, invalid_lines
 
 
-def parse_account_list_text(account_list_text: Any) -> list[dict[str, str]]:
+def parse_account_list_text(account_list_text: object) -> list[dict[str, str]]:
     entries, _ = _parse_account_list_text_internal(account_list_text)
     return entries
 
 
-def _normalize_registry(raw_registry: Any) -> dict[str, dict[str, Any]]:
-    if not isinstance(raw_registry, dict):
+def _normalize_registry(raw_registry: object) -> dict[str, AccountRegistryEntry]:
+    if not isinstance(raw_registry, Mapping):
         return {}
 
-    normalized: dict[str, dict[str, Any]] = {}
+    normalized: dict[str, AccountRegistryEntry] = {}
     for raw_account_id, raw_meta in raw_registry.items():
         if not isinstance(raw_account_id, str):
             continue
@@ -134,7 +178,7 @@ def _normalize_registry(raw_registry: Any) -> dict[str, dict[str, Any]]:
         username = ""
         aliases: list[str] = []
 
-        if isinstance(raw_meta, dict):
+        if isinstance(raw_meta, Mapping):
             username = _clean_username(raw_meta.get("username", ""))
             raw_aliases = raw_meta.get("aliases", [])
             if isinstance(raw_aliases, list):
@@ -160,24 +204,24 @@ def _normalize_registry(raw_registry: Any) -> dict[str, dict[str, Any]]:
     return normalized
 
 
-def _normalize_accounts_map(raw_accounts: Any) -> dict[str, dict[str, dict[str, Any]]]:
-    if not isinstance(raw_accounts, dict):
+def _normalize_accounts_map(raw_accounts: object) -> dict[str, AccountTaskOverrides]:
+    if not isinstance(raw_accounts, Mapping):
         return {}
 
-    normalized_accounts: dict[str, dict[str, dict[str, Any]]] = {}
+    normalized_accounts: dict[str, AccountTaskOverrides] = {}
     for raw_account_key, raw_task_map in raw_accounts.items():
         if not isinstance(raw_account_key, str):
             continue
         account_key = raw_account_key.strip()
-        if not account_key or not isinstance(raw_task_map, dict):
+        if not account_key or not isinstance(raw_task_map, Mapping):
             continue
 
-        normalized_task_map: dict[str, dict[str, Any]] = {}
+        normalized_task_map: AccountTaskOverrides = {}
         for raw_task_name, raw_override_map in raw_task_map.items():
             if not isinstance(raw_task_name, str):
                 continue
             task_name = raw_task_name.strip()
-            if not task_name or not isinstance(raw_override_map, dict):
+            if not task_name or not isinstance(raw_override_map, Mapping):
                 continue
             normalized_task_map[task_name] = dict(raw_override_map)
 
@@ -188,7 +232,7 @@ def _normalize_accounts_map(raw_accounts: Any) -> dict[str, dict[str, dict[str, 
 
 
 def _find_account_id_by_username(
-    registry: dict[str, dict[str, Any]],
+    registry: Mapping[str, AccountRegistryEntry],
     username: str,
     include_aliases: bool = False,
 ) -> str:
@@ -215,7 +259,7 @@ def _find_account_id_by_username(
     return ""
 
 
-def _generate_account_id(registry: dict[str, dict[str, Any]]) -> str:
+def _generate_account_id(registry: Mapping[str, AccountRegistryEntry]) -> str:
     while True:
         account_id = f"acc_{uuid.uuid4().hex[:12]}"
         if account_id not in registry:
@@ -223,7 +267,7 @@ def _generate_account_id(registry: dict[str, dict[str, Any]]) -> str:
 
 
 def _ensure_registry_entry(
-    registry: dict[str, dict[str, Any]],
+    registry: dict[str, AccountRegistryEntry],
     username: str,
     account_id: str | None = None,
 ) -> str:
@@ -248,7 +292,7 @@ def _ensure_registry_entry(
     return account_id
 
 
-def _merge_task_maps(target: dict[str, dict[str, Any]], source: dict[str, dict[str, Any]]) -> None:
+def _merge_task_maps(target: AccountTaskOverrides, source: AccountTaskOverrides) -> None:
     for task_name, override_map in source.items():
         if task_name not in target:
             target[task_name] = dict(override_map)
@@ -256,15 +300,15 @@ def _merge_task_maps(target: dict[str, dict[str, Any]], source: dict[str, dict[s
         target[task_name].update(dict(override_map))
 
 
-def _normalize(data: Any) -> dict[str, Any]:
-    if not isinstance(data, dict):
-        return _new_store()
+def _normalize(data: object) -> AccountOverridesStore:
+    if not isinstance(data, Mapping):
+        raise TypeError("Account overrides must be a mapping")
 
     account_list_text = _clean_text(data.get("account_list_text", ""))
     registry = _normalize_registry(data.get("account_registry"))
     raw_accounts = _normalize_accounts_map(data.get("accounts"))
 
-    normalized_accounts: dict[str, dict[str, dict[str, Any]]] = {}
+    normalized_accounts: dict[str, AccountTaskOverrides] = {}
     for raw_account_key, task_map in raw_accounts.items():
         account_id = ""
         if raw_account_key in registry:
@@ -289,12 +333,15 @@ def _normalize(data: Any) -> dict[str, Any]:
     }
 
 
-def _sync_account_list_text_on_data(data: dict[str, Any], text: str) -> tuple[dict[str, Any], dict[str, Any]]:
+def _sync_account_list_text_on_data(
+    data: AccountOverridesStore | Mapping[str, object],
+    text: str,
+) -> tuple[AccountOverridesStore, AccountSyncSummary]:
     normalized = _normalize(data)
     new_entries, invalid_lines = _parse_account_list_text_internal(text)
 
-    registry = normalized.setdefault("account_registry", {})
-    accounts = normalized.setdefault("accounts", {})
+    registry = normalized["account_registry"]
+    accounts = normalized["accounts"]
 
     reused_count = 0
     created_count = 0
@@ -321,7 +368,7 @@ def _sync_account_list_text_on_data(data: dict[str, Any], text: str) -> tuple[di
     cleaned_lines = [entry.get("username", "") for entry in new_entries if entry.get("username", "")]
     normalized["account_list_text"] = "\n".join(cleaned_lines)
 
-    summary = {
+    summary: AccountSyncSummary = {
         "total_valid": len(new_entries),
         "invalid_count": len(invalid_lines),
         "reused_count": reused_count,
@@ -330,14 +377,14 @@ def _sync_account_list_text_on_data(data: dict[str, Any], text: str) -> tuple[di
     return normalized, summary
 
 
-def load_overrides(force: bool = False) -> dict[str, Any]:
+def load_overrides(force: bool = False) -> AccountOverridesStore:
     global _CACHE_MTIME
     global _CACHE_DATA
 
     with _LOCK:
         _migrate_legacy_overrides()
         if os.path.exists(_STORE_PATH):
-            current_mtime: Any = os.path.getmtime(_STORE_PATH)
+            current_mtime: float | None = os.path.getmtime(_STORE_PATH)
         else:
             current_mtime = None
 
@@ -345,17 +392,17 @@ def load_overrides(force: bool = False) -> dict[str, Any]:
             return copy.deepcopy(_CACHE_DATA)
 
         if current_mtime is None:
-            data = _new_store()
+            normalized = _new_store()
         else:
-            data, current_mtime = _load_store_json()
+            raw_data, current_mtime = _load_store_json()
+            normalized = _normalize(raw_data)
 
-        normalized = _normalize(data)
         _CACHE_DATA = normalized
         _CACHE_MTIME = current_mtime
         return copy.deepcopy(normalized)
 
 
-def save_overrides(data: dict[str, Any]) -> dict[str, Any]:
+def save_overrides(data: AccountOverridesStore | Mapping[str, object]) -> AccountOverridesStore:
     global _CACHE_MTIME
     global _CACHE_DATA
 
@@ -369,15 +416,15 @@ def save_overrides(data: dict[str, Any]) -> dict[str, Any]:
     return copy.deepcopy(normalized)
 
 
-def update_overrides(updater: Callable[[dict[str, Any]], dict[str, Any]]) -> dict[str, Any]:
+def update_overrides(updater: Callable[[AccountOverridesStore], AccountOverridesStore]) -> AccountOverridesStore:
     global _CACHE_MTIME
     global _CACHE_DATA
 
     with _LOCK:
         _migrate_legacy_overrides()
         if os.path.exists(_STORE_PATH):
-            current, current_mtime = _load_store_json()
-            current = _normalize(current)
+            raw_current, current_mtime = _load_store_json()
+            current = _normalize(raw_current)
         else:
             current_mtime = None
             current = _new_store()
@@ -391,10 +438,15 @@ def update_overrides(updater: Callable[[dict[str, Any]], dict[str, Any]]) -> dic
         return copy.deepcopy(updated)
 
 
-def sync_account_list_text(text: str) -> dict[str, Any]:
-    summary: dict[str, Any] = {}
+def sync_account_list_text(text: str) -> AccountSyncSummary:
+    summary: AccountSyncSummary = {
+        "total_valid": 0,
+        "invalid_count": 0,
+        "reused_count": 0,
+        "created_count": 0,
+    }
 
-    def apply(data):
+    def apply(data: AccountOverridesStore) -> AccountOverridesStore:
         updated, sync_summary = _sync_account_list_text_on_data(
             data,
             text if isinstance(text, str) else str(text),
@@ -413,12 +465,12 @@ def resolve_account_id(username: str, create_if_missing: bool = False) -> str:
 
     if not create_if_missing:
         data = load_overrides()
-        return _find_account_id_by_username(data.setdefault("account_registry", {}), account_name)
+        return _find_account_id_by_username(data["account_registry"], account_name)
 
     result = {"account_id": ""}
 
-    def apply(data):
-        registry = data.setdefault("account_registry", {})
+    def apply(data: AccountOverridesStore) -> AccountOverridesStore:
+        registry = data["account_registry"]
         result["account_id"] = _find_account_id_by_username(registry, account_name) or _ensure_registry_entry(
             registry, account_name
         )
@@ -428,7 +480,7 @@ def resolve_account_id(username: str, create_if_missing: bool = False) -> str:
     return result["account_id"]
 
 
-def get_account_task_overrides(account: str, task_name: str, account_name: str = "") -> dict[str, Any]:
+def get_account_task_overrides(account: str, task_name: str, account_name: str = "") -> TaskOverrideMap:
     if not task_name:
         return {}
 
@@ -438,8 +490,8 @@ def get_account_task_overrides(account: str, task_name: str, account_name: str =
         return {}
 
     data = load_overrides()
-    accounts = data.get("accounts") or {}
-    registry = data.get("account_registry") or {}
+    accounts = data["accounts"]
+    registry = data["account_registry"]
 
     resolved_key = ""
     if account_key in registry or account_key in accounts:
@@ -459,12 +511,12 @@ def get_account_task_overrides(account: str, task_name: str, account_name: str =
     return {}
 
 
-def _resolve_account_id_for_write(data: dict[str, Any], account: str) -> str:
+def _resolve_account_id_for_write(data: AccountOverridesStore, account: str) -> str:
     account_key = _clean_username(account)
     if not account_key:
         return ""
 
-    registry = data.setdefault("account_registry", {})
+    registry = data["account_registry"]
     if account_key in registry:
         return account_key
 
@@ -475,15 +527,15 @@ def _resolve_account_id_for_write(data: dict[str, Any], account: str) -> str:
     return _ensure_registry_entry(registry, account_key)
 
 
-def set_account_task_overrides(account: str, task_name: str, values: dict[str, Any]) -> None:
+def set_account_task_overrides(account: str, task_name: str, values: Mapping[str, TaskConfigValue]) -> None:
     if not account or not task_name:
         return
 
-    def apply(data):
+    def apply(data: AccountOverridesStore) -> AccountOverridesStore:
         account_id = _resolve_account_id_for_write(data, account)
         if not account_id:
             return data
-        accounts = data.setdefault("accounts", {})
+        accounts = data["accounts"]
         task_map = accounts.setdefault(account_id, {})
         if values:
             task_map[task_name] = dict(values)

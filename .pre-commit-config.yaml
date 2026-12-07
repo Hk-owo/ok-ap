@@ -1,0 +1,46 @@
+# pre-commit 配置：git commit 前对暂存文件跑的检查。
+#
+# 启用（每个克隆一次）：
+#     uv sync
+#     uv run pre-commit install
+#
+# 想让所有新克隆的仓库自动带 hook（只配一次，之后每台机器新 clone 都自动生效）：
+#     git config --global init.templateDir ~/.git-template
+#     uv run pre-commit init-templatedir ~/.git-template
+#
+# 跳过本次：git commit --no-verify，或 SKIP=ruff git commit -m "..."
+#
+# 只对本次暂存的文件生效，不扫全仓库 —— 仓库现有 47 处 ANN401 违规、
+# 223 处 Markdown 违规、约 14 条 ty 诊断，全量拦会挡住所有提交。
+
+repos:
+  # ruff：与 CI 的 pr-test.yml 一致
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.6
+    hooks:
+      - id: ruff
+        args: [--fix]
+      # 函数参数不允许标注 Any。写具体类型，或在该行加 # noqa: ANN401 并说明原因。
+      - id: ruff
+        alias: ruff-ann401
+        name: ruff (ANN401 禁 Any)
+        args: [--select, ANN401]
+
+  # ty：阻断（pr-test.yml 里是 continue-on-error，仅提示）。
+  # ty 没有「禁止 Any」的规则，Any 在 ty 里是合法类型，禁 Any 靠上面的 ANN401。
+  - repo: local
+    hooks:
+      - id: ty
+        name: ty
+        entry: uv run --locked --no-sync ty check
+        language: system
+        types: [python]
+        pass_filenames: true
+
+      # rumdl：Markdown 检查（标题层级、空行、列表缩进等）。
+      - id: rumdl
+        name: rumdl
+        entry: uvx rumdl check
+        language: system
+        types: [markdown]
+        pass_filenames: true

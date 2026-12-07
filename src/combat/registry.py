@@ -1,12 +1,18 @@
 """Local combat plans. Only the selected plan is imported."""
 
+from __future__ import annotations
+
 import json
 import os
+from collections.abc import Callable, Iterable
 from contextlib import nullcontext
 from inspect import isabstract, signature
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from types import MappingProxyType
+from typing import TYPE_CHECKING, NotRequired, Protocol, cast
+
+from typing_extensions import TypedDict
 
 from src.char import BASE_CHAR_NAME, normalize_binding_name
 from src.char.base_char import BaseChar
@@ -17,26 +23,57 @@ from src.core.local_meta import local_meta, meta_fields, meta_label
 from src.core.user_data import COMBAT_DIR
 from src.image.team_portraits import SLOT_COUNT
 
+if TYPE_CHECKING:
+    from src.combat.combat import Combat
 
-def validate_meta(meta: dict, factory: CharFactory):
+
+class _IndexedChars(Protocol):
+    def __getitem__(self, index: int, /) -> type[BaseChar] | None: ...
+
+
+class CombatMeta(TypedDict, extra_items=object):
+    name: NotRequired[str]
+    scheduler: Callable[[Combat], BaseScheduler]
+    chars: Iterable[type[BaseChar] | None] | _IndexedChars
+    matches_team: NotRequired[Callable[[tuple[str, ...]], bool]]
+
+
+class ValidatedCombatMeta(TypedDict, extra_items=object):
+    name: NotRequired[str]
+    scheduler: Callable[[Combat], BaseScheduler]
+    chars: tuple[type[BaseChar] | None, ...]
+    matches_team: NotRequired[Callable[[tuple[str, ...]], bool]]
+
+
+type CombatMetaInput[ValueT] = CombatMeta | ValidatedCombatMeta | dict[str, ValueT]
+
+
+def validate_meta[ValueT](
+    meta: CombatMetaInput[ValueT],
+    factory: CharFactory,
+) -> tuple[ValidatedCombatMeta, MappingProxyType[str, type[BaseChar]]]:
     """Resolve exactly the same character identities for the settings page and the fight."""
     if not isinstance(meta, dict):
         raise TypeError("Combat metadata must be a dictionary")
     if missing := {"scheduler", "chars"} - meta.keys():
         raise ValueError(f"Missing combat metadata keys: {', '.join(sorted(missing))}")
-    if "name" in meta and (not isinstance(meta["name"], str) or not meta["name"].strip()):
+    raw_name = meta.get("name")
+    if "name" in meta and (not isinstance(raw_name, str) or not raw_name.strip()):
         raise ValueError("Combat plan name must be a non-empty string")
-    if "matches_team" in meta and not callable(meta["matches_team"]):
+    raw_matches_team = meta.get("matches_team")
+    if "matches_team" in meta and not callable(raw_matches_team):
         raise TypeError("Combat plan matches_team must be callable")
-    meta = meta.copy()
+    # Keep plan-specific settings available to the scheduler without mutating the source META.
+    validated: dict[str, object] = dict(meta)
     try:
-        meta["chars"] = tuple(meta["chars"])
+        # tuple also accepts sequences that only implement integer __getitem__.
+        chars_tuple = tuple(cast(Iterable[object], validated["chars"]))
     except TypeError as exc:
         raise TypeError("Combat metadata 'chars' must be an iterable of character entries") from exc
-    if len(meta["chars"]) != SLOT_COUNT:
+    if len(chars_tuple) != SLOT_COUNT:
         raise ValueError(f"Combat metadata requires exactly {SLOT_COUNT} character entries")
-    overrides = {}
-    for char in meta["chars"]:
+    overrides: dict[str, type[BaseChar]] = {}
+    for char in chars_tuple:
         if char is None:
             continue
         if not isinstance(char, type) or not issubclass(char, BaseChar) or isabstract(char):
@@ -47,11 +84,12 @@ def validate_meta(meta: dict, factory: CharFactory):
         if name in overrides:
             raise ValueError(f"Duplicate character in combat metadata: {name}")
         overrides[name] = char
-    _validate_scheduler(meta["scheduler"])
-    return meta, MappingProxyType(overrides)
+    _validate_scheduler(validated["scheduler"])
+    validated["chars"] = chars_tuple
+    return cast(ValidatedCombatMeta, validated), MappingProxyType(overrides)
 
 
-def _validate_scheduler(factory):
+def _validate_scheduler(factory: object) -> None:
     if not callable(factory):
         raise TypeError("scheduler must be a BaseScheduler class or factory")
     if isinstance(factory, type) and (not issubclass(factory, BaseScheduler) or isabstract(factory)):

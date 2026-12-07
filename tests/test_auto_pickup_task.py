@@ -5,7 +5,6 @@ from __future__ import annotations
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, cast
 from unittest import mock
 
 import cv2
@@ -241,7 +240,8 @@ class TestAutoPickupRealScreenshots(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.feature_set = FeatureSet(debug=False, coco_json=cast(Any, None), **app_config["template_matching"])
+        # ty: ignore[invalid-argument-type]  ok-script 3.0.14 FeatureSet.__init__ 漏标 str | None
+        cls.feature_set = FeatureSet(debug=False, coco_json=None, **app_config["template_matching"])
 
     @unittest.skipUnless(SINGLE_COLLECT_SCREENSHOT.exists(), "本地缺少单目标拾取截图样本")
     def test_collect_stops_and_does_not_restart_when_f_moves_to_another_row(self):

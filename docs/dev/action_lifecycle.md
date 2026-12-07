@@ -1,43 +1,45 @@
 # Action 生命周期（完整参考）
 
-> 本文是 `wait_action_result` / `wait_expectation` 与识别层 `src/core/detector/` 的**完整使用参考**。
+> 本文是 `wait_action_result` / `wait_expectation` 与识别层
+> `src/core/detector/` 的**完整使用参考**。
 > `development.md` 中的「Action 生命周期」一节是本文摘要，细节以本文为准。
 
 ## 目录
 
-- [1. 它解决什么问题](#1-它解决什么问题)
-- [2. 分层模型](#2-分层模型)
-- [3. 快速上手](#3-快速上手)
-- [4. 识别层：统一判据](#4-识别层统一判据)
-  - [4.1 `Hit`：统一命中表示](#41-hit统一命中表示)
-  - [4.2 五个适配器（含全部参数）](#42-五个适配器含全部参数)
-  - [4.3 三个组合器](#43-三个组合器)
-  - [4.4 判据的 `attach` 与宿主绑定](#44-判据的-attach-与宿主绑定)
-- [5. 编排层：`wait_action_result`](#5-编排层wait_action_result)
-  - [5.1 三阶段流程](#51-三阶段流程)
-  - [5.2 完整参数表](#52-完整参数表)
-  - [5.3 动作回调签名](#53-动作回调签名)
-- [6. `wait_expectation`](#6-wait_expectation)
-- [7. 典型用法配方](#7-典型用法配方)
-  - [7.1 等到就点（最简）](#71-等到就点最简)
-  - [7.2 点完等结果出现（A ≠ C）](#72-点完等结果出现a--c)
-  - [7.3 点完等元素消失](#73-点完等元素消失)
-  - [7.4 用 OCR 文本](#74-用-ocr-文本)
-  - [7.5 B 成立期间重复操作](#75-b-成立期间重复操作)
-  - [7.6 多区域 / 多识别源回退](#76-多区域--多识别源回退)
-  - [7.7 条件与预期用不同识别源](#77-条件与预期用不同识别源)
-- [8. 契约与陷阱](#8-契约与陷阱)
-  - [`expect=None` 表示「动作成功即返回」](#expectnone-表示动作成功即返回)
-  - [`settle_time` 的语义是「每次判定都要连续成立」](#settle_time-的语义是每次判定都要连续成立)
-  - [计时用 `active_time()`](#计时用-active_time)
-  - [条件命中与动作之间会重取一帧](#条件命中与动作之间会重取一帧)
-  - [`draw=True` 的调试框](#drawtrue-的调试框)
-  - [返回 `False` 的含义](#返回-false-的含义)
-  - [判据必须接受外部 `frame`](#判据必须接受外部-frame)
-- [9. 什么时候不该用它](#9-什么时候不该用它)
-- [10. 真实落地样例](#10-真实落地样例)
-  - [`TreasureUnlockGameplayMixin._click_band`（`src/tasks/trigger/treasure_unlock_task.py`）](#treasureunlockgameplaymixin_click_bandsrctaskstriggertreasure_unlock_taskpy)
-- [相关文档](#相关文档)
+1. [它解决什么问题](#1-它解决什么问题)
+2. [分层模型](#2-分层模型)
+3. [快速上手](#3-快速上手)
+4. [识别层：统一判据](#4-识别层统一判据)
+    - [4.1 `Hit`：统一命中表示](#41-hit统一命中表示)
+    - [4.2 五个适配器（含全部参数）](#42-五个适配器含全部参数)
+    - [4.3 三个组合器](#43-三个组合器)
+    - [4.4 判据的 `attach` 与宿主绑定](#44-判据的-attach-与宿主绑定)
+5. [编排层：`wait_action_result`](#5-编排层wait_action_result)
+    - [5.1 三阶段流程](#51-三阶段流程)
+    - [5.2 完整参数表](#52-完整参数表)
+    - [5.3 动作回调签名](#53-动作回调签名)
+6. [`wait_expectation`](#6-wait_expectation)
+7. [典型用法配方](#7-典型用法配方)
+    - [7.1 等到就点（最简）](#71-等到就点最简)
+    - [7.2 点完等结果出现（A ≠ C）](#72-点完等结果出现a--c)
+    - [7.3 点完等元素消失](#73-点完等元素消失)
+    - [7.4 用 OCR 文本](#74-用-ocr-文本)
+    - [7.5 B 成立期间重复操作](#75-b-成立期间重复操作)
+    - [7.6 多区域 / 多识别源回退](#76-多区域--多识别源回退)
+    - [7.7 条件与预期用不同识别源](#77-条件与预期用不同识别源)
+8. [契约与陷阱](#8-契约与陷阱)
+    - [`expect=None` 表示「动作成功即返回」](#expectnone-表示动作成功即返回)
+    - [`settle_time` 的语义是「每次判定都要连续成立」](#settle_time-的语义是每次判定都要连续成立)
+    - [计时用 `active_time()`](#计时用-active_time)
+    - [条件命中与动作之间会重取一帧](#条件命中与动作之间会重取一帧)
+    - [`draw=True` 的调试框](#drawtrue-的调试框)
+    - [返回 `False` 的含义](#返回-false-的含义)
+    - [判据必须接受外部 `frame`](#判据必须接受外部-frame)
+9. [什么时候不该用它](#9-什么时候不该用它)
+10. [真实落地样例](#10-真实落地样例)
+    - [`TreasureUnlockGameplayMixin._click_band`（`src/tasks/trigger/treasure_unlock_task.py`）](#treasureunlockgameplaymixin_click_bandsrctaskstriggertreasure_unlock_taskpy)
+
+[相关文档](#相关文档)
 
 ---
 
@@ -144,7 +146,8 @@ class Hit:
 | `raw` | 原始结果：OCR 是 `list[Box]`，模板/按钮是 `Box`。**需要识别器特有字段时从这里取**，避免归一化时丢信息 |
 | `metrics` | 预留的指标字典 |
 
-`Hit.__bool__` 恒为 `True` —— 未命中时 `detect()` 返回的是 `None`，不是空 Hit。所以 `if hit:` 是可靠的。
+`Hit.__bool__` 恒为 `True` —— 未命中时 `detect()` 返回的是 `None`，不是空 Hit。
+所以 `if hit:` 是可靠的。
 
 ```python
 hit = TemplateDetector(FeatureList.main_ui).detect(frame)
@@ -398,7 +401,7 @@ self.wait_action_result(
 
 ```python
 wait_action_result(
-    action,                     # 必填。action(hit: Hit) -> bool | None 或 action() -> bool | None
+    action,                     # 必填。接收 Hit 或无参，返回 bool | None
     condition=None,             # 前置条件判据 A，默认 None（不等条件直接执行）
     expect=None,                # 预期结果判据 C。None = 动作成功即返回
     time_out=5.0,               # 等 condition 的总超时；也约束持续阶段
@@ -418,7 +421,9 @@ wait_action_result(
 ```
 
 **返回值**：
-- 命中 `expect` 时返回其 `Hit` 对象（包含 `box`、`confidence`、`text`、`raw` 等，且 `bool(hit) == True`）；
+
+- 命中 `expect` 时返回其 `Hit` 对象（包含 `box`、`confidence`、`text`、
+  `raw` 等，且 `bool(hit) == True`）；
 - `expect=None` 且动作成功执行时返回 `True`；
 - 条件未命中、超时或验证失败时返回 `None`。
 
@@ -434,7 +439,8 @@ wait_action_result(
 
 ### 5.3 动作回调签名
 
-`action` 与 `repeat_action` 兼容 0 参数与 1 参数签名（接收当前命中对象，若 `condition=None` 则 `hit` 为 `None`）：
+`action` 与 `repeat_action` 兼容 0 参数与 1 参数签名（接收当前命中对象，
+若 `condition=None` 则 `hit` 为 `None`）：
 
 ```python
 action(hit: Hit | None) -> bool | None  # 或 action() -> bool | None
@@ -626,7 +632,8 @@ target = fresh if fresh is not None else hit
 ### 返回 `False` 的含义
 
 阶段三也走完仍未成功。调用方据此决定重试、跳过或记录失败，
-**不要在里面再写一层 `while True`**——重试逻辑已经由 `max_attempts` / `time_out` 表达了。
+**不要在里面再写一层 `while True`**——重试逻辑已经由
+`max_attempts` / `time_out` 表达了。
 
 ### 判据必须接受外部 `frame`
 
@@ -648,7 +655,6 @@ target = fresh if fresh is not None else hit
 ⚠️ **等待只应发生在「即将点击的那一次」**。给「查找」类函数加 `settle_time` 会让每帧都变慢。
 
 ---
-
 
 ## 10. 真实落地样例
 

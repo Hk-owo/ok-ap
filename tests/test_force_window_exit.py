@@ -18,9 +18,9 @@ class ForceWindowExitTest(unittest.TestCase):
             scene=None,
         )
         combat = Combat.__new__(Combat)
-        combat.task = task
+        combat.task = task  # ty: ignore[invalid-assignment]  测试替身，不走真实 Task
         combat.state = CombatState(active=True)
-        combat.chars = [object()] * 3
+        combat.chars = [object()] * 3  # ty: ignore[invalid-assignment]  只需要长度
         combat._detector = None
         combat._battle_evidence = lambda: False
         combat._keep_evidence = lambda: False
@@ -28,6 +28,7 @@ class ForceWindowExitTest(unittest.TestCase):
         combat._force_combat_until = -1.0
         combat._exit_check_since = 0.0
         combat.poll_force_request = None
+        # ty: ignore[invalid-assignment]  只需要 team_state
         combat.team_manager = SimpleNamespace(team_state=lambda frame: (True, 0, 3))
         self.combat = combat
 
@@ -50,6 +51,7 @@ class ForceWindowExitTest(unittest.TestCase):
 
     def test_hud_hidden_uses_long_grace(self):
         """队伍隐藏时用 6 秒宽限。"""
+        # ty: ignore[invalid-assignment]  只需要 team_state
         self.combat.team_manager = SimpleNamespace(team_state=lambda frame: (False, -1, 0))
         self.combat._force_combat_until = -1.0
         self.now = 2.0

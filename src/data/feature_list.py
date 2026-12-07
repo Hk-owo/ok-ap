@@ -48,6 +48,7 @@ class FeatureList(str, Enum):
     interact_mining = 'interact_mining'
     login_in = 'login_in'
     login_out = 'login_out'
+    mail_all_icon = 'mail_all_icon'
     mail_button_claim_all = 'mail_button_claim_all'
     mail_claimed_popup = 'mail_claimed_popup'
     menu_backpack = 'menu_backpack'

@@ -7,40 +7,92 @@
 - Python：依赖通过 [uv](https://docs.astral.sh/uv/) 管理，`uv sync` 创建仓库本地 `.venv`，
   用 `uv run python ...` 执行。`pyproject.toml` + `uv.lock` 为唯一来源，
   `requirements.txt` 为发布流水线的派生产物（`uv run --locked python scripts/release/gen_release_requirements.py`），**勿手改**。
-- **锁定的框架版本是 `ok-script==3.0.14`**（`pyproject.toml` / `uv.lock` / `requirements.txt` / `.venv` 四处一致）。
-  需要离线查阅框架源码时，可解压 wheel 到本地（`python -m pip download ok-script==3.0.14 --no-deps`，
+- **锁定的框架版本是 `ok-script==3.0.14`**
+  （`pyproject.toml` / `uv.lock` / `requirements.txt` / `.venv` 四处一致）。
+  需要离线查阅框架源码时，可解压 wheel 到本地
+  （`python -m pip download ok-script==3.0.14 --no-deps`，
   wheel 是 `py3-none-any`，解压即全部源码）。
-- 测试：`run_tests.ps1`（经 `uv run`）或 `uv run python -m unittest discover -s tests`。
-  ⚠️ **不要用 `python -m ok.test.RunTests`**：它在跑完测试后会在 `ok.quit()` 处崩掉，退出码非 0。
+- 测试：`run_tests.ps1`（经 `uv run`）或
+  `uv run python -m unittest discover -s tests`。
+  ⚠️ **不要用 `python -m ok.test.RunTests`**：它在跑完测试后会在
+  `ok.quit()` 处崩掉，退出码非 0。
 - 日志：`logs/ok-script.log`（配置历史、任务执行、OCR 均可在此排查）；历史日志位于同目录的
   `ok-script.YYYY-MM-DD.log` 文件中。
 
 ## 用户数据
 
 - 只有本项目功能自行持久化的用户数据放在安装目录的 `./user_data/`，路径常量在 `src/core/user_data.py`。
-  账号覆盖保存在 `user_data/configs/account_scoped_overrides.json`，用户生成的日常汇总保存在 `user_data/reports/`。
-- 角色模板使用 `user_data/char/<uuid>.png`，同目录 `bindings.json` 将 UUID 映射到稳定 Char 名。
-  各语言的角色显示名走 gettext。实机三槽位由 `TeamManager` 直接匹配用户头像，不经过 `FeatureList`。
-- 路线只支持 V3，保存在 `user_data/route/<路线目录>/`。每条路线独立保存 `route.json`、`meta.py` 和连续编号的分段录制。字段见[路线存储格式](docs/dev/development.md#路线存储格式-v3)。不扫描旧目录、不继承共享配置或旧任务选择、不混读旧路段。新建或有效 V3 路线缺少配置时从 `src/route/default_meta.py` 初始化，禁止覆盖已有用户文件。整目录复制即可迁移。
-- 通用存储、导航和调度器在 `src/route/`，所有类型共用一次性任务 `RunRouteTask`（运行路线）。浏览列表只静态读取类型名称，录制、回放和运行时重新加载所选路线的 `meta.py`，按 `META` 创建独立调度器。仅使用可信代码，测试使用临时路线。继承 `BaseScheduler` 可接管整个流程，继承 `DefaultScheduler` 可复用顺序导航。玩家从上一点直接录制，保存时的实际 X/Z 是本段终点。录制与回放无需地图追踪或奇波头像。
-- 角色管理只列出 `src/char/` 中定义的专属 `BaseChar` 子类以及「默认」。类名是跨语言的稳定标识，例如 `Starborn`。
-  未识别的头像和手动选择的「默认」都绑定到 `BaseChar`，战斗时使用基类实例，角色识别置信度为 0。
+  账号覆盖保存在 `user_data/configs/account_scoped_overrides.json`，
+  用户生成的日常汇总保存在 `user_data/reports/`。
+- 角色模板使用 `user_data/char/<uuid>.png`，同目录 `bindings.json` 将
+  UUID 映射到稳定 Char 名。
+  各语言的角色显示名走 gettext。实机三槽位由 `TeamManager` 直接匹配用户头像，
+  不经过 `FeatureList`。
+- 路线只支持 V3，保存在 `user_data/route/<路线目录>/`。
+  每条路线独立保存 `route.json`、`meta.py` 和连续编号的分段录制。
+  字段见[路线存储格式](docs/dev/development.md#路线存储格式-v3)。
+  不扫描旧目录、不继承共享配置或旧任务选择、不混读旧路段。
+  新建或有效 V3 路线缺少配置时从 `src/route/default_meta.py` 初始化，
+  禁止覆盖已有用户文件。整目录复制即可迁移。
+- 通用存储、导航和调度器在 `src/route/`，所有类型共用一次性任务 `RunRouteTask`
+  （运行路线）。浏览列表只静态读取类型名称，录制、回放和运行时重新加载所选路线的
+  `meta.py`，按 `META` 创建独立调度器。仅使用可信代码，测试使用临时路线。
+  继承 `BaseScheduler` 可接管整个流程，继承 `DefaultScheduler` 可复用顺序导航。
+  玩家从上一点直接录制，保存时的实际 X/Z 是本段终点。
+  录制与回放无需地图追踪或奇波头像。
+- 角色管理只列出 `src/char/` 中定义的专属 `BaseChar` 子类以及「默认」。
+  类名是跨语言的稳定标识，例如 `Starborn`。
+  未识别的头像和手动选择的「默认」都绑定到 `BaseChar`，战斗时使用基类实例，
+  角色识别置信度为 0。
 - ok-script 自带的数据使用框架原有路径。任务参数和界面设置由框架写入根目录的 `configs/`，日志、诊断截图、脚本和插件分别使用
-  `logs/`、`screenshots/`、`ok_tasks/` 和 `ok_import/`。可再生成的图标缓存使用 `cache/icons/`。项目用户数据排除在 Git 和发布包之外。
+  `logs/`、`screenshots/`、`ok_tasks/` 和 `ok_import/`。
+  可再生成的图标缓存使用 `cache/icons/`。项目用户数据排除在 Git 和发布包之外。
 
 ## 手动截图
 
 - 所有由用户点击或快捷键发起的游戏截图都必须先将当前连接的游戏窗口置于前台。窗口最小化时先恢复，确认前台窗口属于当前游戏后才请求新帧。
-- 角色管理、路线管理的手动取帧、模板标注、连接面板、诊断截图、手动 OCR 截图和截图测试任务统一调用 `src/core/game_window.py` 的 `capture_manual_frame(device_manager)`。取帧返回时再次核对窗口和焦点。置前失败或焦点已切走时，取消本次截图并提示用户，禁止保存或绑定旧帧。
+- 角色管理、路线管理的手动取帧、模板标注、连接面板、
+  诊断截图、手动 OCR 截图和截图测试任务统一调用
+  `src/core/game_window.py` 的 `capture_manual_frame(device_manager)`。
+  取帧返回时再次核对窗口和焦点。置前失败或焦点已切走时，取消本次截图并提示用户，
+  禁止保存或绑定旧帧。
 - 后台识别、任务异常留图和已保存图片的查看继续使用各自的画面，这些操作不应抢占前台焦点。
 
 ## 内置模板制作流程
 
-1. **截取完整游戏画面。** 等目标出现在游戏中，用调试版「开发 → 模板 → 截图」取帧。此入口通过 `capture_manual_frame(device_manager)` 将游戏置前并复核焦点。保留原始分辨率、框外场景和工具自带的隐私遮挡。`ok_templates/` 只存此入口截取的完整 PNG 和编辑器必需的 `coco_annotations.json`。禁止导入录屏抽帧、桌面或剪贴板截图、局部裁片、补边图和拼接图。诊断截图存于 `screenshots/`，局部回归样本存于 `tests/fixtures/`。
-2. **在整图上标注。** 在内置模板页或 VS Code 的 ok-script-toolkit「标注管理」中打开原图，框选需要匹配的区域并保存。源 COCO 记录图名、原图尺寸、类别和像素框 `[x, y, w, h]`。一张图可标多个目标，每个模板名只保留一条标注，供插件唯一反查。名称使用可作 Python 枚举成员的 `snake_case`，避开关键字和大小写冲突。以 `box_` 开头的名称保留给纯位置框，导出时会生成白图。
-3. **整库拆分导出。** 内置模板页选择「保存 → 拆分（推荐）→ assets（独立应用）」。VS Code 选择发布 Template 资源、格式「拆分模板（推荐）」、目标 `assets`。命令行使用锁定框架的 `ok.feature.FeatureSet.generate_templates`。三个入口都从源 COCO 生成 `assets/templates/<模板名>_<原图宽>x<原图高>_<左>_<上>.png`。裁图宽高取自标注框，非整数坐标按 Python `round` 分别取整两端。导出目录只放生成的模板 PNG。改框、换图或删除标注后重新导出，由工具清理过期文件。禁止手裁、改写导出文件名或发布旧 COCO 合图。
-4. **同步运行路径与枚举。** `src/config.py` 的 `template_matching.template_folder` 使用插件可静态解析的 `assets/templates`。仓库根的 `ok-script-toolkit.json` 声明源目录 `ok_templates`、枚举文件 `src/data/feature_list.py` 和类名 `FeatureList`。新增、删除或改名时重新生成枚举并更新调用处。插件可直接写入该路径。内置导出器按文件名生成类名，须先输出 `FeatureList.py`，成功后移至 `src/data/feature_list.py`。
-5. **验证并提交。** 在插件模板面板核对拆分预览能定位回整图上的原框。运行 `uv run --locked python -m unittest discover -s tests -p test_template_sources.py`，逐项核对源图尺寸、标签、文件名、像素及框架在原图上的匹配位置。再运行受影响任务的回归测试。源图、源 COCO、拆分 PNG 的增删、枚举及调用处的相关改动一并提交。
+1. **截取完整游戏画面。** 等目标出现在游戏中，
+   用调试版「开发 → 模板 → 截图」取帧。
+   此入口通过 `capture_manual_frame(device_manager)` 将游戏置前并复核焦点。
+   保留原始分辨率、框外场景和工具自带的隐私遮挡。`ok_templates/`
+   只存此入口截取的完整 PNG 和编辑器必需的 `coco_annotations.json`。
+   禁止导入录屏抽帧、桌面或剪贴板截图、局部裁片、补边图和拼接图。
+   诊断截图存于 `screenshots/`，局部回归样本存于 `tests/fixtures/`。
+2. **在整图上标注。** 在内置模板页或 VS Code 的 ok-script-toolkit「标注管理」中
+   打开原图，框选需要匹配的区域并保存。
+   源 COCO 记录图名、原图尺寸、类别和像素框 `[x, y, w, h]`。
+   一张图可标多个目标，每个模板名只保留一条标注，供插件唯一反查。
+   名称使用可作 Python 枚举成员的 `snake_case`，避开关键字和大小写冲突。
+   以 `box_` 开头的名称保留给纯位置框，导出时会生成白图。
+3. **整库拆分导出。**
+   内置模板页选择「保存 → 拆分（推荐）→ assets（独立应用）」。VS Code 选择发布
+   Template 资源、格式「拆分模板（推荐）」、目标 `assets`。命令行使用锁定框架的
+   `ok.feature.FeatureSet.generate_templates`。三个入口都从源 COCO
+   生成 `assets/templates/<模板名>_<原图宽>x<原图高>_<左>_<上>.png`。
+   裁图宽高取自标注框，非整数坐标按 Python `round` 分别取整两端。
+   导出目录只放生成的模板 PNG。改框、换图或删除标注后重新导出，
+   由工具清理过期文件。禁止手裁、改写导出文件名或发布旧 COCO 合图。
+4. **同步运行路径与枚举。**
+   `src/config.py` 的 `template_matching.template_folder` 使用插件可静态解析的
+   `assets/templates`。仓库根的 `ok-script-toolkit.json` 声明源目录
+   `ok_templates`、枚举文件 `src/data/feature_list.py` 和类名 `FeatureList`。
+   新增、删除或改名时重新生成枚举并更新调用处。插件可直接写入该路径。
+   内置导出器按文件名生成类名，须先输出 `FeatureList.py`，
+   成功后移至 `src/data/feature_list.py`。
+5. **验证并提交。** 在插件模板面板核对拆分预览能定位回整图上的原框。运行
+   `uv run --locked python -m unittest discover -s tests -p test_template_sources.py`，
+   逐项核对源图尺寸、标签、文件名、像素及框架在原图上的匹配位置。
+   再运行受影响任务的回归测试。源图、源 COCO、拆分 PNG 的增删、
+   枚举及调用处的相关改动一并提交。
 
 可复制的导出命令见[开发快速入门的「模板匹配」](docs/dev/quickstart.md#5-模板匹配)。
 
@@ -54,50 +106,77 @@
 - 新增任务后必须在 `src/config.py` 的 `onetime_tasks` / `trigger_tasks` 中注册。
 - **改动本仓库代码前**：先看[开发指南中的目录职责表](docs/dev/development.md#目录职责)，确认这段逻辑该放哪一层哪个目录；
   不要顺手重构、不要为凑数量拆文件。若本机有 `.claude/skills/azurpromilia-project-architecture`，
-  它以更细的粒度记录了目录职责、分层判断与已有能力清单（记得同步更新，见 `AGENTS.md` 顶部说明）。
+  它以更细的粒度记录了目录职责、分层判断与已有能力清单（记得同步更新，
+  见 `AGENTS.md` 顶部说明）。
 
 ## 配置键名修改（重要）
 
 `configs/` 中由框架管理的任务 JSON 是用户运行数据，修改 `default_config` 中的配置键名时必须遵守以下顺序，否则会丢失用户配置：
 
-1. **先加迁移表，再改键名**：在同一个任务类中先添加 `config_key_migrations = {旧键: 新键}`，再修改 `default_config` / 键名常量 / 键生成函数。二者必须在同一提交中完成，禁止分步部署。
-2. **迁移表生效前禁止运行程序**：改完键名后不要直接启动应用验证；先用 `migrate_config_file_keys(<任务名>, migrations)`（见 `src/core/config_migration.py`）跑迁移测试，确认旧值已复制到新键。
-3. **同步 i18n**：键名变化后必须同步全部 `i18n/*/LC_MESSAGES/ok.po` 的 msgid（msgid 必须与代码键名一致），
-   再编译 `.mo` 并查重：
+1. **先加迁移表，再改键名**：
+   在同一个任务类中先添加 `config_key_migrations = {旧键: 新键}`，
+   再修改 `default_config` / 键名常量 / 键生成函数。
+   二者必须在同一提交中完成，禁止分步部署。
+
+2. **迁移表生效前禁止运行程序**：改完键名后不要直接启动应用验证；
+   先用 `migrate_config_file_keys(<任务名>, migrations)`（见
+   `src/core/config_migration.py`）跑迁移测试，确认旧值已复制到新键。
+
+3. **同步 i18n**：键名变化后必须同步全部 `i18n/*/LC_MESSAGES/ok.po` 的 msgid
+   （msgid 必须与代码键名一致），再编译 `.mo` 并查重：
 
    ```bash
-   python tools/task_i18n_helper.py compile --i18n i18n   # 编译全部 .mo
-   python tools/task_i18n_helper.py check --i18n i18n     # 查重复 msgid（有则退出码 1）
-   python scripts/validate_all.py                         # 更严格：编译 + 查空 msgstr
+   python tools/task_i18n_helper.py compile --i18n i18n  # 编译全部 .mo
+   python tools/task_i18n_helper.py check --i18n i18n    # 重复时退出码为 1
+   python scripts/validate_all.py                      # 编译并严查空 msgstr
    ```
 
 4. **同步文档**：搜索 `docs/` 中出现的旧键名并更新。
-5. **配置丢失可恢复**：`logs/ok-script.log` 中每行 `Config:init self.config = {...}` 保存了完整历史配置（DEBUG 级别），可从最后一次出现旧键名的记录恢复用户值。
+
+5. **配置丢失可恢复**：`logs/ok-script.log` 中每行
+   `Config:init self.config = {...}` 保存了完整历史配置（DEBUG 级别），
+   可从最后一次出现旧键名的记录恢复用户值。
 
 ## lang JSON key 命名约定（重要）
 
 `assets/lang/` 下的语言 JSON 中：
 
 - **新增 key 用语义化命名**，不要沿用旧的 `k_<md5前8位>` hash 风格。
-- 每个 key 下为 6 种语言节点（`zh_CN`/`zh_TW`/`en_US`/`ja_JP`/`ko_KR`/`es_ES`），格式 `{"string": "..."}` 或 `{"pattern": "..."}`。
+- 每个 key 下为 6 种语言节点
+  （`zh_CN`/`zh_TW`/`en_US`/`ja_JP`/`ko_KR`/`es_ES`），
+  格式 `{"string": "..."}` 或 `{"pattern": "..."}`。
 - 代码通过 `self.lang.<模块名>.<语义化key>` 读取，自动按当前 UI 语言选择（见 `src/data/lang/`）。
-- **lang JSON 只放 OCR 匹配文本**。UI 说明（如 `instructions` 富文本）**不用 lang JSON**，改用 `self.tr("中文msgid")` 走 ok 的 gettext i18n：msgid 写入 `i18n/*/LC_MESSAGES/ok.po`（msgid 必须与代码字符串逐字一致，含全角标点/`{占位符}`），再用 `python tools/task_i18n_helper.py compile --i18n i18n` 编译 `ok.mo` 生效。
-  加新文案时先用 `python tools/task_i18n_helper.py scan --task <任务文件>` 把该进 `.po` 的字符串列出来，避免漏翻。
-- **最小原则**：emoji、`└─`/`├─`、HTML 标签/颜色等无需翻译的内容一律留在代码里拼，只把需翻译的纯文本放进 i18n 数据。
+- **lang JSON 只放 OCR 匹配文本**。UI 说明（如 `instructions` 富文本）
+  **不用 lang JSON**，改用 `self.tr("中文msgid")` 走 ok 的 gettext i18n：
+  msgid 写入 `i18n/*/LC_MESSAGES/ok.po`（msgid 必须与代码字符串逐字一致，
+  含全角标点/`{占位符}`），再用
+  `python tools/task_i18n_helper.py compile --i18n i18n` 编译 `ok.mo` 生效。
+  加新文案时先用 `python tools/task_i18n_helper.py scan --task <任务文件>`
+  把该进 `.po` 的字符串列出来，避免漏翻。
+- **最小原则**：emoji、`└─`/`├─`、HTML
+  标签/颜色等无需翻译的内容一律留在代码里拼，只把需翻译的纯文本放进 i18n 数据。
 
 ## 循环与重试规范（`self.loop`）
 
-在任务或 Mixin 中进行**带超时的轮询、重试或多帧检测**时，**严禁裸写** `while self.active_time() - start < time_out:`、`while time.monotonic() < deadline:` 并手动 `self.next_frame()`，**必须统一使用 `self.loop`**（定义于 `BaseGameTask`）：
+在任务或 Mixin 中进行**带超时的轮询、重试或多帧检测**时，
+**严禁裸写** `while self.active_time() - start < time_out:`、
+`while time.monotonic() < deadline:` 并手动 `self.next_frame()`，
+**必须统一使用 `self.loop`**（定义于 `BaseGameTask`）：
 
 - **特性保障**：
   1. **暂停感知（Pause-aware）**：基于 `self.active_time()` 计算活跃耗时，任务被用户暂停期间计时自动冻结，避免无谓超时。
-  2. **自动取帧驱动**：`yield_frame=True`（默认）时每次迭代自动调用并产出下一帧（`self.next_frame()`），循环体内无需手动取帧。若不需要帧（或动作内部自行取帧），传 `yield_frame=False`（产出 `None`）。
+  2. **自动取帧驱动**：`yield_frame=True`（默认）时每次迭代自动调用并产出下一帧
+     （`self.next_frame()`），循环体内无需手动取帧。
+     若不需要帧（或动作内部自行取帧），传 `yield_frame=False`（产出 `None`）。
   3. **超时行为可控**：
-     - `raise_if_time_out=True`（默认）：循环超时未提前 `break`/`return` 时抛出 `TimeoutError('Loop time out.')`。
-     - `raise_if_time_out=False`：超时后正常退出循环，可在循环后执行兜底逻辑或抛出业务异常（如 `WaitFailedException`）。
+     - `raise_if_time_out=True`（默认）：循环超时未提前 `break`/`return` 时抛出
+       `TimeoutError('Loop time out.')`。
+     - `raise_if_time_out=False`：超时后正常退出循环，
+       可在循环后执行兜底逻辑或抛出业务异常（如 `WaitFailedException`）。
      - `raise_if_time_out=ExceptionInstance` 或 `ExceptionClass`：超时直接抛出指定的自定义异常。
 
 - **标准用法模式**：
+
   ```python
   # 模式 A（最常用）：默认取帧，找到目标即 break，超时自动抛 TimeoutError
   for frame in self.loop(time_out=10):
@@ -116,4 +195,3 @@
       if self.try_step():
           return
   ```
-

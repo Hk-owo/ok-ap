@@ -5,10 +5,10 @@ import time
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from threading import Event
-from typing import Any, cast
+from typing import Protocol, cast
 
 from ok import TaskDisabledException, og
-from ok.core.events import communicate
+from ok.core.events import EventSignal, communicate
 from ok.device.capture_methods.bitblt import ForegroundBitBltCaptureMethod
 
 from src.core.base_game_task import BaseGameTask
@@ -21,6 +21,10 @@ from src.route.navigation import RouteNavigationError, RouteNavigationMixin
 from src.route.registry import route_scheduler
 from src.route.store import POINT_RADIUS, Route, RouteStore, route_store
 from src.workshop.store import execution_path, managed
+
+
+class TaskEventBus(Protocol):
+    task: EventSignal
 
 
 @dataclass
@@ -212,7 +216,7 @@ class BaseRouteTask(RouteNavigationMixin, BaseGameTask):
         with self.watching(route.type_id, route, scheduler=scheduler) as instance:
             self.running_route_key = route.directory.name
             try:
-                cast(Any, communicate).task.emit(self)
+                cast(TaskEventBus, communicate).task.emit(self)
                 instance.execute()
             finally:
                 self.running_route_key = None
