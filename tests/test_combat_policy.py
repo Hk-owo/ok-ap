@@ -71,3 +71,10 @@ class CombatPolicyTest(unittest.TestCase):
         defense.return_value.running.assert_called_once_with(dodge=True, parry=False)
         lock.assert_called_once_with()
         self.assertEqual(combat.task.sent_keys, ["f"])
+
+    def test_ignores_deprecated_collect_buff_icons_kwarg(self):
+        policy = CombatPolicy(auto_lock=False, collect_buff_icons=False)
+        self.assertFalse(policy.auto_lock)
+        self.assertFalse(hasattr(policy, "collect_buff_icons"))
+        with self.assertRaises(TypeError):
+            CombatPolicy(unknown_policy_arg=True)
