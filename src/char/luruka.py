@@ -33,7 +33,12 @@ class Luruka(BaseChar):
         return marks.get("water", 0) > 0 or marks.get("ice", 0) > 0
 
     def _should_skip_heavy(self) -> bool:
-        return self._has_def_shred_active() and (not self.skill_ready("r") or self._has_burst_mark())
+        if not self._has_def_shred_active():
+            return False
+        r_ready = self.skill_ready("r")
+        if not self._has_def_shred_active():
+            return False
+        return not r_ready or self._has_burst_mark()
 
     def cast_heavy_debuff(
         self,
