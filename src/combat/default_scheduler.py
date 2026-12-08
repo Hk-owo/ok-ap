@@ -61,16 +61,19 @@ class DefaultScheduler(BaseScheduler):
     def choose_opener(self, current: BaseChar) -> BaseChar:
         """只在本场第一次行动前选首发；固定配队可直接返回 require_char() 的结果。"""
         if current.defer_opening:
-            target = self.choose_switch_target(current)
-            if target is not None and not target.defer_opening:
+            target = self._pick_switch_target(current, skip_deferred=True)
+            if target is not None:
                 return target
         return current
 
     def choose_switch_target(self, current: BaseChar) -> BaseChar | None:
         """优先级最高的一组中优先选冷却已结束、最久未上场的角色，平局按槽位。"""
+        return self._pick_switch_target(current, skip_deferred=False)
+
+    def _pick_switch_target(self, current: BaseChar, *, skip_deferred: bool) -> BaseChar | None:
         candidates = []
         for char in self.combat.chars:
-            if char is current:
+            if char is current or (skip_deferred and char.defer_opening):
                 continue
             priority = char.get_switch_priority(current_char=current)
             if priority > SwitchPriority.NO:

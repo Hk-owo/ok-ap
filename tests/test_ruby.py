@@ -4,6 +4,7 @@ from unittest.mock import Mock, patch
 from src.char.base_char import SkillCastResult, SwitchPriority
 from src.char.ruby import Ruby
 from src.combat.combat import Combat
+from src.combat.default_scheduler import DefaultScheduler
 from src.combat.team_manager import TeamSlot
 from src.image.combat_hud import BossState
 from tests.test_combat_framework import make_combat
@@ -134,3 +135,46 @@ class TestRuby(unittest.TestCase):
             patch.object(ruby, "skill_ready", return_value=True),
         ):
             self.assertTrue(ruby._fire_rounds(ruby.MAGAZINE_FIRE_TIME, stop_on_empty=True, prioritize_burst=True))
+
+    def test_choose_opener_skips_deferred_ruby_and_picks_support_when_boss_broken(self) -> None:
+        combat, ruby = _make_ruby_team("TushanXiaoyu", "Ruby", "Luruka")
+        xiaoyu, _, luruka = combat.chars
+        combat.state.boss = BossState(present=True, broken=True)
+        scheduler = DefaultScheduler(combat)
+        self.assertIs(scheduler.choose_opener(xiaoyu), luruka)
+        self.assertIs(scheduler.choose_switch_target(xiaoyu), ruby)
+
+    def test_early_zero_then_unreadable_ammo_falls_back_to_firing(self) -> None:
+        combat, ruby = _make_ruby_team("Ruby", "Mitty", "Luruka")
+        combat.switch_to(ruby)
+        started = combat.task.active_time()
+        clicks: list[float] = []
+        combat.task.click = Mock(side_effect=lambda **_kw: clicks.append(combat.task.active_time() - started))
+
+        def ammo_count(_frame: object) -> int | None:
+            elapsed = combat.task.active_time() - started
+            return 0 if elapsed < ruby.AMMO_READ_GRACE else None
+
+        with (
+            patch.object(ruby, "_ammo_count", side_effect=ammo_count),
+            patch.object(ruby, "wait_action", return_value=True),
+        ):
+            self.assertTrue(ruby._fire_rounds(1.5, stop_on_empty=True))
+        self.assertGreater(len(clicks), 0)
+        self.assertGreaterEqual(clicks[0], ruby.AMMO_READ_GRACE)
+
+    def test_manual_switch_during_ocr_aborts_click(self) -> None:
+        combat, ruby = _make_ruby_team("Ruby", "Mitty", "Luruka")
+        combat.switch_to(ruby)
+        combat.task.click = Mock()
+
+        def ammo_count(_frame: object) -> int:
+            combat.switch_to(combat.chars[1])
+            return 8
+
+        with (
+            patch.object(ruby, "action_frames", return_value=iter([combat.task.frame])),
+            patch.object(ruby, "_ammo_count", side_effect=ammo_count),
+        ):
+            self.assertFalse(ruby._fire_rounds(ruby.MAGAZINE_FIRE_TIME, stop_on_empty=True))
+        combat.task.click.assert_not_called()

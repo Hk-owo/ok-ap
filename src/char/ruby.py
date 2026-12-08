@@ -109,9 +109,11 @@ class Ruby(BaseChar):
             if prioritize_burst and self.state.boss.broken and self.skill_ready("r", frame=frame):
                 return True
             now = self.task.active_time()
+            sampled = False
             if stop_on_empty:
                 if now >= next_sample:
                     ammo = self._ammo_count(frame)
+                    sampled = True
                     next_sample = now + self.AMMO_SAMPLE_INTERVAL
                     if ammo == 0 and (previous_ammo or now - started >= self.AMMO_READ_GRACE):
                         return True
@@ -121,10 +123,12 @@ class Ruby(BaseChar):
                         previous_ammo = ammo
                 if now - last_decrease >= duration:
                     return True
-                if previous_ammo == 0:
+                if previous_ammo == 0 and now - started < self.AMMO_READ_GRACE:
                     continue
             if now < next_click:
                 continue
+            if sampled and not self.wait_action():
+                return False
             if self.task.click(down_time=self.ATTACK_DOWN_TIME) is False:
                 return False
             next_click = self.task.active_time() + self.FIRE_CLICK_INTERVAL
