@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from src.char.base_char import BaseChar
+from src.combat.combat_events import InterruptKind
 
 
 class Metsa(BaseChar):
@@ -27,7 +28,7 @@ class Metsa(BaseChar):
         """大招就绪时释放：全队回血、产 3 蓝球 + 3 绿球，并附加 24s 木/风属性增伤。"""
         if not self.skill_ready("r"):
             return True
-        with self.combat.uninterruptible():
+        with self.combat.uninterruptible(InterruptKind.SWITCH):
             if not self.cast_skill("r"):
                 return False
         self._set_timer(self.BURST_TIMER_KEY, self.BURST_DURATION)
@@ -44,7 +45,7 @@ class Metsa(BaseChar):
         """长按重击：大范围聚怪、将场上蓝/绿球拉到身边吃满被动增伤，并直接挂上减防。"""
         hold_time = self.HEAVY_DOWN_TIME if duration is None else duration
         wait = self.HEAVY_SETTLE_TIME if settle is None else settle
-        with self.combat.uninterruptible():
+        with self.combat.uninterruptible(InterruptKind.SWITCH):
             if not self.hold_attack(hold_time, settle=wait):
                 return False
         self._set_timer(self.PASSIVE_TIMER_KEY, self.PASSIVE_DURATION)
@@ -58,11 +59,11 @@ class Metsa(BaseChar):
         if not self._can_continue():
             return
         # 2. 释放小技能 E：产 4 蓝球 + 1 封印技
-        with self.combat.uninterruptible():
+        with self.combat.uninterruptible(InterruptKind.SWITCH):
             self.cast_skill("e")
         # 3. 奇波技 Q 就绪时补放
         if self._can_continue() and self.skill_ready("q"):
-            with self.combat.uninterruptible():
+            with self.combat.uninterruptible(InterruptKind.SWITCH):
                 self.cast_skill_once("q")
         if not self._can_continue():
             return
