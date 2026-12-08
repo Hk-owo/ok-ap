@@ -5,6 +5,7 @@ from src.char.base_char import SkillCastResult, SwitchPriority
 from src.char.cathbelle import Cathbelle
 from src.char.mitty import Mitty
 from src.char.starborn import Starborn
+from src.combat.combat_policy import CombatPolicy
 from src.combat.default_scheduler import DefaultScheduler
 from src.combat.flash_defense import CombatFlashDefense, FlashDefenseSettings
 from src.combat.team_manager import TeamSlot
@@ -100,7 +101,7 @@ class TestCathbelle(unittest.TestCase):
 
         self.assertEqual(actions, ["normal:2", "hold:0.85", "normal:4", "hold:0.9"])
 
-    def test_c1_e_chains_into_heavy3_then_n2_grants_poise_when_no_qte(self):
+    def test_c1_e_chains_into_heavy3_and_skips_extra_n2_heavy2_when_no_qte(self):
         combat = make_combat()
         combat.meta = {**combat.meta, "cathbelle_c1": True}
         combat.team_manager.observe.return_value = (TeamSlot(char_name="Cathbelle"), TeamSlot(), TeamSlot())
@@ -116,7 +117,33 @@ class TestCathbelle(unittest.TestCase):
         ):
             cath.perform()
 
-        self.assertEqual(actions, ["e", "hold:0.9", "normal:2", "hold:0.85", "normal:4", "hold:0.9"])
+        self.assertEqual(actions, ["e", "hold:0.9", "normal:4", "hold:0.9"])
+
+    def test_fallback_poise_expires_and_invalidates_across_combats_when_track_timers_disabled(self):
+        combat = make_rotation_combat(Cathbelle)
+        self.assertTrue(combat.in_combat())
+        combat.state.set_policy(CombatPolicy(track_timers=False))
+        cath = combat.require_char(Cathbelle)
+
+        cath._mark_poise()
+        self.assertTrue(cath._has_poise_active())
+
+        # clock.now 保持 0.0 时，task.active_time() 推进超过 POISE_DURATION 应正常过期
+        combat.task.now += Cathbelle.POISE_DURATION + 0.1
+        self.assertEqual(combat.state.clock.now, 0.0)
+        self.assertFalse(cath._has_poise_active())
+
+        # 切换到新战斗后，即便间隔短于 POISE_DURATION 且复用同一 Cathbelle 实例也应失效
+        cath._mark_poise()
+        self.assertTrue(cath._has_poise_active())
+        combat.combat_end()
+        self.assertFalse(cath._has_poise_active())
+
+        combat.task.now += 1.0
+        self.assertTrue(combat.in_combat())
+        combat.state.set_policy(CombatPolicy(track_timers=False))
+        self.assertIs(combat.require_char(Cathbelle), cath)
+        self.assertFalse(cath._has_poise_active())
 
     def test_yellow_flash_parry_triggers_heavy3_after_default_scheduler_restart(self):
         combat = make_rotation_combat(Cathbelle)

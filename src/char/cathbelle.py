@@ -6,6 +6,7 @@ from src.char.base_char import BaseChar, SwitchPriority
 
 if TYPE_CHECKING:
     from src.combat.combat import Combat
+    from src.combat.combat_state import SlotState
 
 
 class Cathbelle(BaseChar):
@@ -31,7 +32,9 @@ class Cathbelle(BaseChar):
     ) -> None:
         super().__init__(combat, index, char_name=char_name, confidence=confidence)
         self._last_qte_switch_time: float = -1.0
-        self._poise_until_fallback: float = -1.0
+        self._poise_fallback_started_at: float = -1.0
+        self._poise_fallback_combat_started_at: float = -1.0
+        self._poise_fallback_slot: SlotState | None = None
 
     def _is_c1(self) -> bool:
         return bool((getattr(self.combat, "meta", None) or {}).get("cathbelle_c1", False))
@@ -46,12 +49,23 @@ class Cathbelle(BaseChar):
     def _mark_poise(self) -> None:
         if self.state.policy.track_timers:
             self.state.timers.set(self._poise_timer_key(), self.POISE_DURATION)
-        self._poise_until_fallback = self.state.clock.now + self.POISE_DURATION
+            return
+        self._poise_fallback_started_at = self.task.active_time()
+        self._poise_fallback_combat_started_at = self.state.started_at
+        self._poise_fallback_slot = self.combat.slot_state(self)
 
     def _has_poise_active(self) -> bool:
         if self.state.policy.track_timers:
             return self.state.timers.is_active(self._poise_timer_key())
-        return self.state.clock.now < self._poise_until_fallback
+        if (
+            self._poise_fallback_started_at < 0
+            or not self.state.active
+            or self._poise_fallback_combat_started_at != self.state.started_at
+            or not (0 <= self.index < len(self.state.slots))
+            or self._poise_fallback_slot is not self.state.slots[self.index]
+        ):
+            return False
+        return self.time_elapsed_accounting_for_freeze(self._poise_fallback_started_at) < self.POISE_DURATION
 
     def _turn_elapsed(self) -> float:
         start = self.last_switch_in_time if self.last_switch_in_time >= 0 else self.last_perform
@@ -111,8 +125,8 @@ class Cathbelle(BaseChar):
         with self.combat.uninterruptible():
             if not self.cast_skill("e"):
                 return self._can_continue()
-        heavy_kind = 3 if self._is_c1() else 2
-        return self._perform_hold_heavy(heavy_kind)
+        duration = self.HEAVY3_HOLD_TIME if self._is_c1() else None
+        return self._perform_hold_heavy(2, duration=duration)
 
     def _perform_burst_heavy3(self) -> bool:
         if not self.skill_ready("r"):
