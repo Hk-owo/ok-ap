@@ -123,6 +123,16 @@ class TestCombatHud(unittest.TestCase):
                 for size in ((1280, 720), (1920, 1080), (2560, 1440)):
                     self.assertTrue(battle_visible(cv2.resize(frame, size)), size)
 
+    def test_enemy_bar_with_wood_badge_or_bright_background(self):
+        for name, x, y in (("wood_enemy_bar.webp", 637, 313), ("bright_enemy_badges.webp", 648, 400)):
+            frame, = hud_frames(name, 1, x, y)
+            for size in ((1280, 720), (1920, 1080), (2560, 1440)):
+                for red_threshold in (1.0, .70):
+                    with self.subTest(name=name, size=size, red_threshold=red_threshold):
+                        self.assertTrue(battle_visible(
+                            cv2.resize(frame, size), red_threshold=red_threshold, detect_timer=False,
+                        ))
+
     def test_enemy_bar_requires_a_nearby_element_badge_at_both_thresholds(self):
         frame, = hud_frames("enemy_bar.png", 1, 936, 440)
         badge = frame[462:488, 936:964].copy()

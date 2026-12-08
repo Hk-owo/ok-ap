@@ -8,10 +8,10 @@ import numpy as np
 from src.image.team_portraits import valid_frame
 
 BOSS_BAR_WIDTH = 610
-# HSV 色相区间及最低亮度。水徽在同色背景上可用更亮的圆底再分割一次。
+# HSV 色相区间及最低亮度。实机木徽也有黄绿色。暖色徽与水徽在同色背景上用更亮的圆底再分割一次。
 _ELEMENT_COLORS = (
-    (0, 8, 145), (8, 36, 145), (63, 86, 145), (82, 108, 145),
-    (106, 142, 145), (170, 179, 145), (91, 106, 215),
+    (0, 8, 145), (8, 36, 145), (38, 50, 145), (63, 86, 145), (82, 108, 145),
+    (106, 142, 145), (170, 179, 145), (8, 36, 205), (91, 106, 215),
 )
 
 
@@ -98,7 +98,8 @@ def _enemy_bar_end(region, right, top, bottom):
     track = region[max(0, top - 2):bottom + 4, right:track_end]
     neutral = track.min(axis=2).astype(np.int16)
     bright, dark = neutral[:-3], neutral[3:]
-    edge = (bright >= 112) & (bright - dark >= 48)
+    # 缩放会压低半透明空槽的亮暗差，仍要求接缝四列及后续同一行连续可见。
+    edge = (bright >= 112) & (bright - dark >= 32)
     if np.any(edge[:, :4].all(axis=1) & (edge[:, 4:].mean(axis=1) >= .80)):
         return track_end
     return right
