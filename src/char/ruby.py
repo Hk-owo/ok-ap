@@ -27,24 +27,8 @@ class Ruby(BaseChar):
             return SwitchPriority.HIGH
         return SwitchPriority.LOW
 
-    def _recognize_text(self, image: np.ndarray) -> tuple[str, float]:
-        ocr_factory = getattr(self.task.executor, "ocr_lib", None)
-        if not callable(ocr_factory):
-            return ("", 0.0)
-        try:
-            ocr = ocr_factory()
-            if ocr is None:
-                return ("", 0.0)
-            result = ocr.ocr(image, det=False, cls=False)
-            if not result or not result[0]:
-                return ("", 0.0)
-            text, confidence = result[0][0]
-            return (str(text), float(confidence))
-        except Exception:
-            return ("", 0.0)
-
     def _ammo_count(self, frame: np.ndarray) -> int | None:
-        return read_ruby_ammo(frame, self._recognize_text)
+        return read_ruby_ammo(frame)
 
     def _shoot_magazine(
         self,

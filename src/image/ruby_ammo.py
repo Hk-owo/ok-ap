@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from functools import lru_cache
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -10,19 +12,62 @@ import numpy as np
 from src.image.combat_hud import hud_crop
 from src.image.team_portraits import valid_frame
 
+RUBY_AMMO_MATCH_THRESHOLD = 0.70
+
+_TEMPLATE_DIR = Path(__file__).resolve().parents[2] / "assets" / "ruby_ammo"
 _WHITE_LOWER = np.array((0, 0, 211), dtype=np.uint8)
 _WHITE_UPPER = np.array((180, 44, 255), dtype=np.uint8)
 _AMMO_COUNTS = frozenset(map(str, range(1, 13)))
 
 
+@lru_cache(maxsize=1)
+def _load_templates() -> dict[int, tuple[tuple[int, np.ndarray], ...]]:
+    """加载 0~12 的灰度弹药数字模板，按位数分组缓存。"""
+    single: list[tuple[int, np.ndarray]] = []
+    double: list[tuple[int, np.ndarray]] = []
+    for value in range(13):
+        path = _TEMPLATE_DIR / f"{value}.png"
+        if not path.is_file():
+            continue
+        tmpl = cv2.imdecode(np.fromfile(str(path), dtype=np.uint8), cv2.IMREAD_GRAYSCALE)
+        if tmpl is None or tmpl.size == 0:
+            continue
+        (single if value < 10 else double).append((value, tmpl))
+    return {1: tuple(single), 2: tuple(double)}
+
+
+def _match_ammo_template(glyph_gray: np.ndarray, digit_count: int) -> int | None:
+    """用归一化灰度相关匹配弹药数字模板，返回最匹配的弹药数。"""
+    candidates = _load_templates().get(digit_count, ())
+    if not candidates or glyph_gray.size == 0:
+        return None
+    best_value: int | None = None
+    best_score = -1.0
+    for value, tmpl in candidates:
+        th, tw = tmpl.shape[:2]
+        resized = (
+            glyph_gray
+            if glyph_gray.shape[:2] == (th, tw)
+            else cv2.resize(glyph_gray, (tw, th), interpolation=cv2.INTER_AREA)
+        )
+        score = float(cv2.matchTemplate(resized, tmpl, cv2.TM_CCOEFF_NORMED)[0][0])
+        if score > best_score:
+            best_score = score
+            best_value = value
+    if best_score >= RUBY_AMMO_MATCH_THRESHOLD:
+        return best_value
+    return None
+
+
 def read_ruby_ammo(
     frame: np.ndarray | None,
-    recognize: Callable[[np.ndarray], tuple[str, float]],
+    recognize: Callable[[np.ndarray], tuple[str, float]] | None = None,
 ) -> int | None:
-    """读取角色身侧的 0 至 12 发弹药。HUD 遮挡或读数不清时返回 None。"""
+    """读取角色身侧的 0 至 12 发弹药。默认走灰度模板匹配；HUD 遮挡或读数不清时返回 None。"""
     if not valid_frame(frame):
         return None
     region = hud_crop(frame, 1010, 545, 1350, 890)
+    gray = cv2.cvtColor(region, cv2.COLOR_BGR2GRAY)
     white = cv2.inRange(cv2.cvtColor(region, cv2.COLOR_BGR2HSV), _WHITE_LOWER, _WHITE_UPPER)
     _, labels, stats, _ = cv2.connectedComponentsWithStats(white)
     candidates = []
@@ -49,29 +94,47 @@ def read_ruby_ammo(
         ]
         if len(digits) == 1:
             if x - 29 <= digits[0][1] <= x - 12:
-                candidates.append(digits)
+                candidates.append((x, digits))
             continue
         if len(digits) != 2:
             continue
         digits.sort(key=lambda digit: digit[1])
         (_, left_x, left_y, left_w, _), (_, right_x, right_y, _, _) = digits
         if (
-            left_w <= 15
+            left_w <= 19
             and abs(left_y - right_y) <= 4
             and 0 <= right_x - left_x - left_w <= 8
             and x - 25 <= right_x <= x - 2
         ):
-            candidates.append(digits)
+            candidates.append((x, digits))
 
     if len(candidates) != 1:
         return None
-    digits = candidates[0]
+    anchor_x, digits = candidates[0]
     left = min(dx for _, dx, _, _, _ in digits)
     top = min(dy for _, _, dy, _, _ in digits)
     right = max(dx + dw for _, dx, _, dw, _ in digits)
     bottom = max(dy + dh for _, _, dy, _, dh in digits)
+    extra = [
+        (index, dx, dy, dw, dh)
+        for index, (dx, dy, dw, dh, _) in enumerate(stats[1:], 1)
+        if left - 8 <= dx
+        and dx + dw <= right + 2
+        and top - 2 <= dy
+        and dy + dh <= bottom + 2
+        and dx + dw <= anchor_x - 1
+    ]
+    all_parts = digits + extra
+    left = min(dx for _, dx, _, _, _ in all_parts)
+    top = min(dy for _, _, dy, _, _ in all_parts)
+    right = max(dx + dw for _, dx, _, dw, _ in all_parts)
+    bottom = max(dy + dh for _, _, dy, _, dh in all_parts)
     glyphs = labels[top:bottom, left:right]
-    ink = np.isin(glyphs, [index for index, *_ in digits])
+    ink = np.isin(glyphs, [index for index, *_ in all_parts])
+    if recognize is None:
+        glyph_gray = np.where(ink, gray[top:bottom, left:right], 0).astype(np.uint8)
+        return _match_ammo_template(glyph_gray, len(digits))
+
     if len(digits) == 1:
         contours, hierarchy = cv2.findContours(ink.astype(np.uint8), cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
         if hierarchy is not None:
