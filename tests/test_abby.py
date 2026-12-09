@@ -312,3 +312,127 @@ class TestAbby(unittest.TestCase):
         abby3 = combat3.require_char(Abby)
         combat3.state.boss = BossState(present=True, broken=True)
         self.assertEqual(abby3.get_switch_priority(), SwitchPriority.LOW)
+
+    def test_solo_abby_continues_combos_across_subsequent_performs_after_max_field_duration(self):
+        combat = make_rotation_combat(Abby)
+        self.assertTrue(combat.in_combat())
+        abby = combat.require_char(Abby)
+
+        with (
+            patch.object(abby, "skill_ready", return_value=False),
+            patch.object(abby, "hold_attack", return_value=True),
+            patch.object(abby, "normal_attack", return_value=True),
+        ):
+            abby.perform()
+
+        combat.task.now += Abby.MAX_FIELD_DURATION + 2.0
+        actions = []
+        with (
+            patch.object(abby, "skill_ready", return_value=False),
+            patch.object(
+                abby,
+                "hold_attack",
+                side_effect=lambda dur, settle=0.0: actions.append(f"hold:{dur}") or True,
+            ),
+            patch.object(
+                abby,
+                "normal_attack",
+                side_effect=lambda count=1, **_: actions.append(f"normal:{count}") or True,
+            ),
+        ):
+            abby.perform()
+
+        self.assertEqual(actions, ["normal:3", "hold:1.35"])
+
+        # 若正常切入首轮内已超时，仍应跳过后续普攻连段
+        combat2 = make_combat()
+        combat2.task.hud = (True, 0, 3)
+        combat2.team_manager.observe = Mock(
+            return_value=(
+                TeamSlot(char_name="Starborn", similarity=1.0),
+                TeamSlot(char_name="Mitty", similarity=1.0),
+                TeamSlot(char_name="Abby", similarity=1.0),
+            )
+        )
+        self.assertTrue(combat2.in_combat())
+        abby2 = combat2.require_char(Abby)
+        combat2.task.now += 0.2
+        combat2.task.hud = (True, 2, 3)
+        combat2.update_state()
+        combat2.task.now += Abby.MAX_FIELD_DURATION + 0.5
+
+        actions2 = []
+        with (
+            patch.object(abby2, "skill_ready", return_value=False),
+            patch.object(
+                abby2,
+                "hold_attack",
+                side_effect=lambda dur, settle=0.0: actions2.append(f"hold:{dur}") or True,
+            ),
+            patch.object(
+                abby2,
+                "normal_attack",
+                side_effect=lambda count=1, **_: actions2.append(f"normal:{count}") or True,
+            ),
+        ):
+            abby2.perform()
+
+        self.assertEqual(actions2, [])
+
+    def test_default_scheduler_step_keeps_abby_on_field_when_boss_broken_without_other_carry(self):
+        combat = make_combat()
+        combat.task.hud = (True, 2, 3)
+        combat.team_manager.observe = Mock(
+            return_value=(
+                TeamSlot(char_name="Starborn", similarity=1.0),
+                TeamSlot(char_name="Mitty", similarity=1.0),
+                TeamSlot(char_name="Abby", similarity=1.0),
+            )
+        )
+        self.assertTrue(combat.in_combat())
+        abby = combat.require_char(Abby)
+        combat.slot_state(combat.chars[0]).last_perform_end = combat.task.now + 0.5
+        combat.slot_state(combat.chars[1]).last_perform_end = combat.task.now + 1.0
+        combat.state.boss = BossState(present=True, broken=True)
+
+        scheduler = DefaultScheduler(combat)
+        scheduler._opening = False
+        with (
+            patch.object(abby, "do_perform"),
+            patch.object(combat, "switch_to", wraps=combat.switch_to) as switch_mock,
+            patch.object(combat, "sleep"),
+        ):
+            scheduler.step()
+            switch_mock.assert_not_called()
+            self.assertIs(combat.get_current_char(), abby)
+
+            combat.state.boss = BossState(present=True, broken=False)
+            scheduler.step()
+            switch_mock.assert_called_once()
+            self.assertIsNot(switch_mock.call_args.args[0], abby)
+
+    def test_default_scheduler_step_switches_to_other_carry_when_boss_broken(self):
+        combat = make_combat()
+        combat.task.hud = (True, 1, 3)
+        combat.team_manager.observe = Mock(
+            return_value=(
+                TeamSlot(char_name="Mitty", similarity=1.0),
+                TeamSlot(char_name="Abby", similarity=1.0),
+                TeamSlot(char_name="Peipei", similarity=1.0),
+            )
+        )
+        self.assertTrue(combat.in_combat())
+        abby = combat.require_char(Abby)
+        peipei = combat.chars[2]
+        combat.slot_state(combat.chars[0]).last_perform_end = combat.task.now + 0.5
+        combat.state.boss = BossState(present=True, broken=True)
+
+        scheduler = DefaultScheduler(combat)
+        scheduler._opening = False
+        with (
+            patch.object(abby, "do_perform"),
+            patch.object(combat, "switch_to") as switch_mock,
+            patch.object(combat, "sleep"),
+        ):
+            scheduler.step()
+            switch_mock.assert_called_once_with(peipei)

@@ -82,8 +82,16 @@ class Abby(BaseChar):
             < self.DRAGON_BREATH_DURATION
         )
 
+    def _switch_in_elapsed(self) -> float:
+        if self.last_switch_in_time < 0:
+            return 0.0
+        return self.time_elapsed_accounting_for_freeze(self.last_switch_in_time)
+
     def _turn_elapsed(self) -> float:
-        start = self.last_switch_in_time if self.last_switch_in_time >= 0 else self.last_perform
+        if self.last_switch_in_time < 0 or self.last_perform_end >= self.last_switch_in_time:
+            start = self.last_perform
+        else:
+            start = self.last_switch_in_time
         if start < 0:
             return 0.0
         return self.time_elapsed_accounting_for_freeze(start)
@@ -97,7 +105,7 @@ class Abby(BaseChar):
             switch_in > self.state.started_at + 0.05
             and switch_in > self.last_perform_end
             and switch_in != self._last_qte_switch_time
-            and self._turn_elapsed() <= self.QTE_ENTRY_WINDOW
+            and self._switch_in_elapsed() <= self.QTE_ENTRY_WINDOW
         )
 
     def _consume_recent_parry_event(self) -> bool:
@@ -165,6 +173,17 @@ class Abby(BaseChar):
         if not self._can_continue():
             return False
         return self._perform_hold_heavy(heavy_kind)
+
+    def should_stay_on_field(self) -> bool:
+        """Boss 破防且无其他主输出、先手队友均已完成铺场时，行动后继续留场输出。"""
+        if not self.state.boss.broken:
+            return False
+        has_other_carry = any(ally is not self and ally.defer_opening for ally in self.combat.chars)
+        if has_other_carry:
+            return False
+        return all(
+            ally.last_perform_end >= 0 for ally in self.combat.chars if ally is not self and not ally.defer_opening
+        )
 
     def get_switch_priority(self, current_char: BaseChar | None = None) -> int:
         """先手队友完成铺场后切入破架势；Boss 破防后若无其他爆发/猛攻位则继续输出。"""
