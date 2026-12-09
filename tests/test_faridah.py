@@ -260,6 +260,28 @@ class TestFaridah(unittest.TestCase):
         combat3.state.boss = BossState(present=True, broken=True)
         self.assertEqual(faridah3.get_switch_priority(), SwitchPriority.LOW)
 
+    def test_parry_event_age_uses_active_time_when_track_timers_disabled(self):
+        combat = make_rotation_combat(Faridah)
+        self.assertTrue(combat.in_combat())
+        combat.state.set_policy(CombatPolicy(track_timers=False))
+        faridah = combat.require_char(Faridah)
+        defense = CombatFlashDefense(combat, FlashDefenseSettings(enabled=True))
+        monitor = combat.flash_monitor = defense._make_monitor()
+
+        with (
+            patch.object(defense, "_is_game_foreground", return_value=True),
+            patch.object(defense, "_send_flash_key", return_value=True),
+        ):
+            self.assertTrue(defense._execute_flash_defense("yellow", monitor=monitor))
+            combat.task.now += 0.5
+            self.assertEqual(combat.state.clock.now, 0.0)
+            self.assertTrue(faridah._consume_recent_parry_event())
+
+            self.assertTrue(defense._execute_flash_defense("yellow", monitor=monitor))
+            combat.task.now += 1.6
+            self.assertEqual(combat.state.clock.now, 0.0)
+            self.assertFalse(faridah._consume_recent_parry_event())
+
 
 if __name__ == "__main__":
     unittest.main()

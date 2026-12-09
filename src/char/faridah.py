@@ -112,13 +112,13 @@ class Faridah(BaseChar):
         events = self.state.events.drain()
         if not events:
             return False
-        now = self.state.clock.now
+        now = self.state.clock.now if self.state.policy.track_timers else self.task.active_time()
         parried = False
         for event in events:
             if (
                 event.name == "combat.flash_yellow"
                 and (event.source_index is None or event.source_index == self.index)
-                and now - event.timestamp <= 1.5
+                and 0.0 <= now - event.timestamp <= 1.5
             ):
                 parried = True
             elif event.name != "combat.flash_yellow":

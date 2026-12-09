@@ -127,11 +127,16 @@ class CombatFlashDefense:
                 return False
             self.combat.on_flash_defense_sent()
             try:
+                event_timestamp = (
+                    self.combat.state.clock.now
+                    if self.combat.state.policy.track_timers
+                    else self.combat.task.active_time()
+                )
                 self.combat.state.events.emit(
                     CombatEvent(
                         name=f"combat.flash_{color}",
                         source_index=source_index,
-                        timestamp=self.combat.state.clock.now,
+                        timestamp=event_timestamp,
                         payload={"color": color, "key": key},
                     )
                 )
