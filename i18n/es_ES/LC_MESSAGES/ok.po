@@ -1236,3 +1236,7 @@ msgstr "Esta tecla ya tiene una asignación. Modifica la fila correspondiente."
 msgid "请按不同的键。要恢复默认按键，请删除这一行。"
 msgstr ""
 "Pulsa otra tecla. Elimina esta fila para restaurar la tecla predeterminada."
+
+#: src/gui/combat_tab.py
+msgid "当前方案（已隐藏）：{name}"
+msgstr "Plan actual (oculto): {name}"

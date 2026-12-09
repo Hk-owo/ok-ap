@@ -310,6 +310,23 @@ class TestCharacterManagement(unittest.TestCase):
         self.assertFalse((directory / "default").exists())
         self.assertFalse(tab.warning.isVisible())
         self.assertFalse(tab.error.isVisible())
+        self.assertFalse(tab.hidden_plan.isVisible())
+        hidden = directory / "hidden_plan"
+        hidden.mkdir()
+        (hidden / "meta.py").write_text(dedent("""\
+            from src.combat import BaseScheduler
+            class HiddenRotation(BaseScheduler):
+                def run(self): pass
+            META = {"name": "隐藏方案", "hidden": True, "scheduler": HiddenRotation, "chars": (None, None, None)}
+        """), encoding="utf-8")
+        registry.select_plan(hidden.name)
+        tab.refresh()
+        self.assertEqual(tab.selector.findData(hidden.name), -1)
+        self.assertEqual(tab.selector.currentIndex(), -1)
+        self.assertTrue(tab.hidden_plan.isVisible())
+        self.assertIn("隐藏方案", tab.hidden_plan.text())
+        tab.selector.setCurrentIndex(tab.selector.findData(""))
+        self.assertFalse(tab.hidden_plan.isVisible())
 
     def test_tab_capture_edit_save_locale_restart_and_scrollable_delete(self):
         self.assertIn(["src.gui.character_tab", "CharacterTab"], config["custom_tabs"])

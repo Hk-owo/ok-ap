@@ -42,3 +42,8 @@ class TestMetaFields(unittest.TestCase):
         self.assertFalse(meta_hidden(self.read('META = {"name": "显示", "hidden": False}\n')))
         self.assertFalse(meta_hidden(self.read('META = {"name": "显示", "hidden": 1}\n')))
         self.assertFalse(meta_hidden(self.read('META = {"name": "显示"}\n')))
+
+    def test_dict_unpacking_follows_runtime_override_order(self):
+        self.assertFalse(meta_hidden(self.read('META = {"hidden": True, **{"hidden": False}}\n')))
+        self.assertTrue(meta_hidden(self.read('META = {**{"hidden": True}}\n')))
+        self.assertEqual(meta_label(self.read('META = {"name": "旧", **{"name": "新"}}\n'), "fallback"), "新")

@@ -1220,3 +1220,7 @@ msgstr "这个程序按键已有映射，请修改对应行。"
 #: src/gui/key_mapping_settings.py
 msgid "请按不同的键。要恢复默认按键，请删除这一行。"
 msgstr "请按不同的键。要恢复默认按键，请删除这一行。"
+
+#: src/gui/combat_tab.py
+msgid "当前方案（已隐藏）：{name}"
+msgstr "当前方案（已隐藏）：{name}"

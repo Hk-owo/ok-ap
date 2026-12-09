@@ -1232,3 +1232,7 @@ msgstr "This default key is already mapped. Edit its existing row."
 #: src/gui/key_mapping_settings.py
 msgid "请按不同的键。要恢复默认按键，请删除这一行。"
 msgstr "Press a different key. Delete this row to restore the default."
+
+#: src/gui/combat_tab.py
+msgid "当前方案（已隐藏）：{name}"
+msgstr "Current plan (hidden): {name}"

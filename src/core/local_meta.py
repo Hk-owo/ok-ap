@@ -11,8 +11,13 @@ from uuid import uuid4
 def literal_fields(node):
     if not isinstance(node, ast.Dict):
         return {}
-    return {key.value: value for key, value in zip(node.keys, node.values, strict=True)
-            if isinstance(key, ast.Constant) and isinstance(key.value, str)}
+    fields = {}
+    for key, value in zip(node.keys, node.values, strict=True):
+        if key is None:
+            fields.update(literal_fields(value))
+        elif isinstance(key, ast.Constant) and isinstance(key.value, str):
+            fields[key.value] = value
+    return fields
 
 
 def meta_label(fields, fallback):

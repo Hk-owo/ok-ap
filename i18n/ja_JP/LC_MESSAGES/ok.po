@@ -1317,3 +1317,7 @@ msgstr "この既定のキーは割り当て済みです。該当する行を編
 #: src/gui/key_mapping_settings.py
 msgid "请按不同的键。要恢复默认按键，请删除这一行。"
 msgstr "別のキーを押してください。既定のキーに戻すには、この行を削除してください。"
+
+#: src/gui/combat_tab.py
+msgid "当前方案（已隐藏）：{name}"
+msgstr "現在のプラン（非表示）：{name}"

@@ -47,6 +47,10 @@ class CombatTab(CustomTab):
                                  "secondary", word_wrap=True))
         settings.addWidget(Label(self.tr("查看所选方案和入战时会执行其 meta.py，请只选择可信方案。"),
                                  "secondary", word_wrap=True))
+        self.hidden_plan = Label(word_wrap=True)
+        self.hidden_plan.setTextFormat(Qt.TextFormat.PlainText)
+        self.hidden_plan.hide()
+        settings.addWidget(self.hidden_plan)
         self.addLayout(settings)
         self.error = Label(word_wrap=True)
         self.error.setTextFormat(Qt.TextFormat.PlainText)
@@ -92,6 +96,7 @@ class CombatTab(CustomTab):
     def refresh(self):
         self._clear_characters()
         self.error.hide()
+        self.hidden_plan.hide()
         self.active_key = None
         self.share.setEnabled(False)
         with QSignalBlocker(self.selector):
@@ -104,8 +109,9 @@ class CombatTab(CustomTab):
                     self.selector.addItem(f"{name} ({key})" if key and counts[name] > 1 else name, key)
                 self.active_key = registry.selected_plan()
                 self.share.setEnabled(bool(self.active_key))
-                self.selector.setCurrentIndex(self.selector.findData(self.active_key))
-                self._show_plan(self.active_key, save=False)
+                index = self.selector.findData(self.active_key)
+                self.selector.setCurrentIndex(index)
+                self._show_plan(self.active_key, save=False, show_hidden=bool(self.active_key) and index < 0)
             except Exception as exc:
                 self.selector.setCurrentIndex(self.selector.findData(self.active_key))
                 self._error(self.tr("加载战斗方案失败。{error}").format(error=exc))
@@ -121,13 +127,18 @@ class CombatTab(CustomTab):
                 self.selector.setCurrentIndex(self.selector.findData(self.active_key))
             self._error(self.tr("切换战斗方案失败。{error}").format(error=exc))
 
-    def _show_plan(self, key, *, save):
+    def _show_plan(self, key, *, save, show_hidden=False):
         with registry.load_plan(key) as meta:
             _, required = registry.validate_meta(meta, self.manager.factory)
+            plan_name = meta.get("name") or key
         if save:
             registry.select_plan(key)
             self.active_key = key
             self.share.setEnabled(bool(key))
+            self.hidden_plan.hide()
+        elif show_hidden:
+            self.hidden_plan.setText(self.tr("当前方案（已隐藏）：{name}").format(name=plan_name))
+            self.hidden_plan.show()
         self.error.hide()
         self._clear_characters()
         if not required:

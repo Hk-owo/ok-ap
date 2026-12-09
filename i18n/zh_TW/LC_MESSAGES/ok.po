@@ -1220,3 +1220,7 @@ msgstr "這個程式按鍵已有對應，請修改該列。"
 #: src/gui/key_mapping_settings.py
 msgid "请按不同的键。要恢复默认按键，请删除这一行。"
 msgstr "請按不同的鍵。若要還原預設按鍵，請刪除這一列。"
+
+#: src/gui/combat_tab.py
+msgid "当前方案（已隐藏）：{name}"
+msgstr "目前方案（已隱藏）：{name}"

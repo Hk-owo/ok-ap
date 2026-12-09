@@ -1221,3 +1221,7 @@ msgstr "이미 매핑된 기본 키입니다. 기존 행을 수정하세요."
 #: src/gui/key_mapping_settings.py
 msgid "请按不同的键。要恢复默认按键，请删除这一行。"
 msgstr "다른 키를 누르세요. 기본 키로 복원하려면 이 행을 삭제하세요."
+
+#: src/gui/combat_tab.py
+msgid "当前方案（已隐藏）：{name}"
+msgstr "현재 플랜(숨김): {name}"
