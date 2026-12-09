@@ -137,7 +137,7 @@ class Ruby(BaseChar):
     def _burst_fire_time(self) -> float | None:
         marks = self.state.element_marks
         mark_count = int(bool(marks["fire"])) + int(bool(marks["lightning"]))
-        if (mark_count or self.state.boss.broken) and self.cast_skill("r"):
+        if (mark_count or self.state.boss.broken) and self.cast_skill_once("r", settle=0.45).sent:
             return self.BURST_FIRE_TIME_PER_MARK * mark_count
         return None
 

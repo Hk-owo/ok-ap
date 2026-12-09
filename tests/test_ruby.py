@@ -37,13 +37,9 @@ class TestRuby(unittest.TestCase):
         combat.state.element_marks.update(fire=2, lightning=1)
         actions: list[str | float] = []
 
-        def cast_once(key: str) -> SkillCastResult:
+        def cast_once(key: str, *, settle: float = 0.35) -> SkillCastResult:
             actions.append(key)
             return SkillCastResult.CONFIRMED
-
-        def cast_burst(key: str) -> bool:
-            actions.append(key)
-            return True
 
         def fire(duration: float, **_kwargs: bool) -> bool:
             actions.append(duration)
@@ -54,7 +50,6 @@ class TestRuby(unittest.TestCase):
             patch.object(ruby, "action_frames", side_effect=lambda _t: iter([combat.task.frame])),
             patch.object(ruby, "_ammo_count", return_value=4),
             patch.object(ruby, "cast_skill_once", side_effect=cast_once),
-            patch.object(ruby, "cast_skill", side_effect=cast_burst),
             patch.object(ruby, "_fire_rounds", side_effect=fire),
         ):
             ruby.perform()
@@ -72,8 +67,11 @@ class TestRuby(unittest.TestCase):
             patch.object(ruby, "wait_action", return_value=True),
             patch.object(ruby, "action_frames", side_effect=lambda _t: iter([combat.task.frame])),
             patch.object(ruby, "_ammo_count", return_value=0),
-            patch.object(ruby, "cast_skill_once", side_effect=lambda k: actions.append(k) or SkillCastResult.CONFIRMED),
-            patch.object(ruby, "cast_skill", side_effect=lambda k: actions.append(k) or True),
+            patch.object(
+                ruby,
+                "cast_skill_once",
+                side_effect=lambda k, **_kw: actions.append(k) or SkillCastResult.CONFIRMED,
+            ),
             patch.object(ruby, "_fire_rounds", side_effect=lambda d, **_kw: actions.append(d) or True),
         ):
             ruby.perform()
