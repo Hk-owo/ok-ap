@@ -22,6 +22,11 @@ def meta_label(fields, fallback):
     return fallback
 
 
+def meta_hidden(fields) -> bool:
+    hidden = fields.get("hidden")
+    return isinstance(hidden, ast.Constant) and hidden.value is True
+
+
 def meta_fields(path: Path) -> dict:
     tree = ast.parse(path.read_bytes(), filename=str(path))
     entries = {}

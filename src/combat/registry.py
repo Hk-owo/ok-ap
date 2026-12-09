@@ -19,7 +19,7 @@ from src.char.base_char import BaseChar
 from src.combat.base_scheduler import BaseScheduler
 from src.combat.char_factory import CharFactory
 from src.combat.meta import META
-from src.core.local_meta import local_meta, meta_fields, meta_label
+from src.core.local_meta import local_meta, meta_fields, meta_hidden, meta_label
 from src.core.user_data import COMBAT_DIR
 from src.image.team_portraits import SLOT_COUNT
 
@@ -33,6 +33,7 @@ class _IndexedChars(Protocol):
 
 class CombatMeta(TypedDict, extra_items=object):
     name: NotRequired[str]
+    hidden: NotRequired[bool]
     scheduler: Callable[[Combat], BaseScheduler]
     chars: Iterable[type[BaseChar] | None] | _IndexedChars
     matches_team: NotRequired[Callable[[tuple[str, ...]], bool]]
@@ -40,6 +41,7 @@ class CombatMeta(TypedDict, extra_items=object):
 
 class ValidatedCombatMeta(TypedDict, extra_items=object):
     name: NotRequired[str]
+    hidden: NotRequired[bool]
     scheduler: Callable[[Combat], BaseScheduler]
     chars: tuple[type[BaseChar] | None, ...]
     matches_team: NotRequired[Callable[[tuple[str, ...]], bool]]
@@ -60,6 +62,9 @@ def validate_meta[ValueT](
     raw_name = meta.get("name")
     if "name" in meta and (not isinstance(raw_name, str) or not raw_name.strip()):
         raise ValueError("Combat plan name must be a non-empty string")
+    raw_hidden = meta.get("hidden")
+    if "hidden" in meta and not isinstance(raw_hidden, bool):
+        raise TypeError("Combat plan hidden must be a boolean")
     raw_matches_team = meta.get("matches_team")
     if "matches_team" in meta and not callable(raw_matches_team):
         raise TypeError("Combat plan matches_team must be callable")
@@ -120,7 +125,10 @@ def plan_labels() -> dict[str, str]:
     for path in sorted(COMBAT_DIR.glob("*/meta.py")):
         key = path.parent.name
         try:
-            result[key] = meta_label(meta_fields(_plan_path(key)), key)
+            fields = meta_fields(_plan_path(key))
+            if meta_hidden(fields):
+                continue
+            result[key] = meta_label(fields, key)
         except (OSError, SyntaxError, ValueError):
             # Keep a broken plan selectable so the page can show its error.
             result[key] = key

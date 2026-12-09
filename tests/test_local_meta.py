@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from src.core.local_meta import literal_fields, meta_fields, meta_label
+from src.core.local_meta import literal_fields, meta_fields, meta_hidden, meta_label
 
 
 class TestMetaFields(unittest.TestCase):
@@ -35,3 +35,10 @@ class TestMetaFields(unittest.TestCase):
     def test_explicit_none_assignment_is_not_a_bare_annotation(self):
         fields = self.read('META = {"name": "旧名称"}\nMETA: dict | None = None\n')
         self.assertEqual(meta_label(fields, "fallback"), "fallback")
+
+    def test_meta_hidden_checks_literal_true(self):
+        self.assertTrue(meta_hidden(self.read('META = {"name": "隐藏", "hidden": True}\n')))
+        self.assertTrue(meta_hidden(self.read('META = {"name": "隐藏"}\nMETA["hidden"] = True\n')))
+        self.assertFalse(meta_hidden(self.read('META = {"name": "显示", "hidden": False}\n')))
+        self.assertFalse(meta_hidden(self.read('META = {"name": "显示", "hidden": 1}\n')))
+        self.assertFalse(meta_hidden(self.read('META = {"name": "显示"}\n')))

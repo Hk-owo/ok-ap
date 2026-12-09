@@ -864,6 +864,23 @@ class TestMetadataDictionary(unittest.TestCase):
         assert combat.last_result is not None
         self.assertEqual(combat.last_result.outcome, CombatOutcome.INTERRUPTED)
 
+    def test_plan_labels_skips_hidden_plans(self):
+        directory = Path(self.enterContext(TemporaryDirectory())) / "combat"
+        self.enterContext(patch.object(registry, "COMBAT_DIR", directory))
+        for key, body in (
+            ("visible", 'META = {"name": "可见方案", "scheduler": object, "chars": (None, None, None)}\n'),
+            ("hidden_dict", 'META = {"name": "隐藏方案1", "hidden": True, "scheduler": object, "chars": (None, None, None)}\n'),
+            ("hidden_sub", 'META = {"name": "隐藏方案2", "scheduler": object, "chars": (None, None, None)}\nMETA["hidden"] = True\n'),
+        ):
+            folder = directory / key
+            folder.mkdir(parents=True)
+            (folder / "meta.py").write_text(body, encoding="utf-8")
+        self.assertEqual(registry.plan_labels(), {"": META["name"], "visible": "可见方案"})
+
+    def test_validate_meta_rejects_non_bool_hidden(self):
+        with self.assertRaisesRegex(TypeError, "boolean"):
+            registry.validate_meta(META | {"hidden": "yes"}, CharFactory())
+
     def test_selected_plan_with_mismatched_team_uses_default_scheduler(self):
         combat = make_combat(meta=None)
         observe = combat.team_manager.observe = Mock(return_value=(TeamSlot(char_name="TushanXiaoyu"), TeamSlot()))
