@@ -56,6 +56,10 @@ class ShinyScheduler(DefaultScheduler):
         super().__init__(task, route)
         self.combat = ShinyRouteCombat(task)
 
+    def run(self):
+        with self.combat.monitor_flash_defense():
+            super().run()
+
     def has_target_lock(self, frame):
         return has_kibo_target_lock(frame)
 

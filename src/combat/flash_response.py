@@ -72,6 +72,7 @@ class FlashSignalKind(StrEnum):
     SET_MODE = "set_mode"
     TRIGGER = "trigger"
     RESET = "reset"
+    RESET_SESSION = "reset_session"
     SET_HZ = "set_hz"
     STOP = "stop"
 
@@ -211,6 +212,12 @@ class FlashDefenseMonitor[FrameT]:
                     if signal.allow_yellow is not None:
                         self._allow_yellow = signal.allow_yellow
             elif signal.kind is FlashSignalKind.RESET:
+                self.response.reset()
+            elif signal.kind is FlashSignalKind.RESET_SESSION:
+                manual_triggers.clear()
+                with self._state_lock:
+                    self._paused = False
+                self.update_settings(allow_red=True, allow_yellow=True, hz=signal.hz)
                 self.response.reset()
             elif signal.kind is FlashSignalKind.SET_HZ and signal.hz is not None and signal.hz > 0:
                 self.response.set_hz(signal.hz)

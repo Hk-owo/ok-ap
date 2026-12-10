@@ -7,7 +7,8 @@ from typing import Protocol, cast
 from ok import og
 from ok.ui.qt.kit.buttons import Button
 from ok.ui.qt.tasks import config_form
-from ok.ui.qt.tasks.config_editors import ConfigEditor
+from ok.ui.qt.tasks.config_editors import ConfigEditor, SwitchEditor
+from PySide6.QtCore import QSignalBlocker, QTimer
 from PySide6.QtWidgets import QMenu
 
 from src.gui.collapsible_text_editor import CollapsibleTextEditor
@@ -50,6 +51,36 @@ class _PatchableConfigForm(Protocol):
     config_editor: Callable[..., object]
 
 
+class CombatFlashSwitchEditor(SwitchEditor):
+    """Show the effective switch without writing it over the saved preference."""
+
+    def __init__(self, description, config, key, task):
+        self.task = task
+        super().__init__(description, config, key)
+        self._refresh_timer = QTimer(self, interval=100)
+        self._refresh_timer.timeout.connect(self.update_value)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.update_value()
+        self._refresh_timer.start()
+
+    def hideEvent(self, event):
+        self._refresh_timer.stop()
+        super().hideEvent(event)
+
+    def update_value(self):
+        checked, editable = self.task.flash_switch_state(self.key)
+        with QSignalBlocker(self.switch_button):
+            self.switch_button.setChecked(checked)
+            self.switch_button.setEnabled(editable)
+
+    def on_toggled(self, checked):
+        if self.task.flash_switch_state(self.key)[1]:
+            super().on_toggled(checked)
+        self.update_value()
+
+
 def install_cascade_dropdown_patch():
     global _PATCH_INSTALLED
     if _PATCH_INSTALLED:
@@ -60,6 +91,8 @@ def install_cascade_dropdown_patch():
     @wraps(original)
     def config_editor(config_type, config_desc, config, key, value, task):
         spec = (config_type or {}).get(key)
+        if isinstance(spec, dict) and spec.get("type") == "combat_flash_switch" and hasattr(task, "flash_switch_state"):
+            return CombatFlashSwitchEditor(config_desc, config, key, task)
         if isinstance(spec, dict) and spec.get("type") in ("route_queue", "patrol_queue"):
             return RouteQueueEditor(
                 config_desc,
