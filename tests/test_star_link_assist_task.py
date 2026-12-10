@@ -252,7 +252,7 @@ class TestStarLinkAssistTask(unittest.TestCase):
     def test_star_link_poll_avoids_task_frame_and_reads_executor_frame(self):
         import threading
 
-        from src.tasks.trigger.star_link_assist_task import _StarLinkEInput
+        from src.tasks.trigger.star_link_assist_task import E_TOGGLE_MAX_AGE, E_VK, KEY_DOWN, _StarLinkEInput
 
         cached_frame = _make_frame()
         live_frame = _make_frame()
@@ -306,25 +306,48 @@ class TestStarLinkAssistTask(unittest.TestCase):
 
             set_star_link_visible(True)
             self.addCleanup(set_star_link_visible, False)
-            e_input._toggle_requested = True
+            e_input._toggle_requested_at = 10.0
             executor._frame = None
             executor.method.get_frame.return_value = None
             find_feature_mock.reset_mock()
             e_input._poll()
             find_feature_mock.assert_not_called()
             self.assertTrue(is_star_link_visible())
-            self.assertFalse(e_input._toggle_requested)
+            self.assertIsNone(e_input._toggle_requested_at)
 
-            # 4. Preserves valid E request when no frame is available so it can retry.
-            e_input._toggle_requested = True
+            # 4. Without a confirmed scene, an E press cannot be carried to the next frame.
+            key = SimpleNamespace(flags=0, vkCode=E_VK)
+            e_input._filter(KEY_DOWN[0], key)
+            self.assertIsNone(e_input._toggle_requested_at)
+
+            # 5. A confirmed scene may retry a short gap, but the request expires.
             with (
                 patch.object(fake_task, "toggle_key_enabled", return_value=True),
                 patch.object(e_input, "_can_toggle", return_value=True),
+                patch.object(e_input, "_toggle") as toggle,
+                patch("src.tasks.trigger.star_link_assist_task.monotonic", return_value=10.0) as now,
             ):
+                find_feature_mock.return_value = True
+                executor.method.get_frame.return_value = cached_frame
                 e_input._poll()
-            find_feature_mock.assert_not_called()
+                e_input._filter(KEY_DOWN[0], key)
+                executor.method.get_frame.return_value = None
+                e_input._poll()
+                self.assertEqual(e_input._toggle_requested_at, 10.0)
+                executor.method.get_frame.return_value = live_frame
+                now.return_value = 10.0 + E_TOGGLE_MAX_AGE / 2
+                e_input._poll()
+                toggle.assert_called_once_with()
+
+                e_input._filter(KEY_DOWN[0], key)
+                executor.method.get_frame.return_value = None
+                e_input._poll()
+                executor.method.get_frame.return_value = _make_frame()
+                now.return_value = 10.0 + E_TOGGLE_MAX_AGE * 2
+                e_input._poll()
+                toggle.assert_called_once_with()
+                self.assertIsNone(e_input._toggle_requested_at)
             self.assertTrue(is_star_link_visible())
-            self.assertTrue(e_input._toggle_requested)
 
 
 if __name__ == "__main__":

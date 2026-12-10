@@ -142,8 +142,8 @@ class _BaseFlashDefense:
             try:
                 time.sleep(0.08)
             finally:
-                interaction.send_key_up(key)
-            return True
+                released = interaction.send_key_up(key)
+            return released is not False
         return self.task.send_key(key, down_time=0.08, after_sleep=0) is not False
 
     def _send_flash_input(self, key: str) -> bool:
@@ -204,14 +204,6 @@ class CombatFlashDefense(_BaseFlashDefense):
         return self._is_executor_ready()
 
     def _execute_flash_defense(self, color: str, *, monitor: FlashDefenseMonitor | None = None) -> bool:
-        dodge, parry = self._live_allowed()
-        if (color == "red" and not dodge) or (color == "yellow" and not parry):
-            return False
-        try:
-            key = self._flash_key(color)
-        except HotkeyConfigException as error:
-            self.task.log_warning(str(error))
-            return False
         with self.combat.input_lock:
             if monitor is not None and (monitor.is_stopped or self.combat.flash_monitor is not monitor):
                 return False
@@ -219,6 +211,11 @@ class CombatFlashDefense(_BaseFlashDefense):
                 return False
             dodge, parry = self._live_allowed()
             if (color == "red" and not dodge) or (color == "yellow" and not parry):
+                return False
+            try:
+                key = self._flash_key(color)
+            except HotkeyConfigException as error:
+                self.task.log_warning(str(error))
                 return False
             source_index = self.combat.state.current_index
             if not self._send_flash_input(key):
@@ -304,7 +301,7 @@ class StandaloneFlashDefense(_BaseFlashDefense):
 
     def _capture_flash_frame(self, monitor: FlashDefenseMonitor | None = None):
         frame, captured = self._capture_raw_frame()
-        if captured and monitor is not None and (monitor.is_stopped or self.monitor is not monitor):
+        if not captured or (monitor is not None and (monitor.is_stopped or self.monitor is not monitor)):
             return None
         return frame
 

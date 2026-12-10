@@ -242,6 +242,18 @@ class TestGameChildSessionInteraction(unittest.TestCase):
         self.assertEqual(interaction._held_buttons, set())
         self.assertFalse(interaction.click(10, 20))
 
+    def test_failed_key_up_is_recovered_before_the_same_key_is_pressed_again(self):
+        interaction, client, _ = self._make_interaction(fail_commands={"key_up"})
+        self.assertTrue(interaction.send_key_down("e"))
+        self.assertFalse(interaction.send_key_up("e"))
+        self.assertFalse(interaction.send_key_down("e"))
+        self.assertEqual(interaction._pressed_keys["e"], ("e", 1))
+        client.fail_commands.clear()
+        self.assertTrue(interaction.send_key_down("e"))
+        self.assertEqual(client.calls[-2:], [("key_up", {"key": "e"}), ("key_down", {"key": "e"})])
+        self.assertTrue(interaction.send_key_up("e"))
+        self.assertFalse(interaction._pressed_keys)
+
     def test_move_relative_and_smooth_drag_ap_agent_and_fallback(self):
         interaction, client, _ = self._make_interaction(ap_agent=True)
         self.assertTrue(interaction.move_relative(100, -40, steps=4, delay=0.01))

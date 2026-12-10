@@ -3,7 +3,7 @@ from __future__ import annotations
 import threading
 import time
 import unittest
-from contextlib import ExitStack, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
 
@@ -193,6 +193,28 @@ class TestCombatInterruptActionAndAutoCombatFlash(unittest.TestCase):
             self.assertEqual(results, [False])
             task.send_key.assert_not_called()
             self.assertEqual(combat.state.events.drain(), [])
+
+    def test_flash_resolves_key_after_acquiring_input_lock(self):
+        task = self._make_task()
+        combat = task.combat
+        settings = Mock(return_value=FlashDefenseSettings(enabled=True))
+        combat._flash_settings = settings
+        combat.state.active = True
+        defense = CombatFlashDefense(combat, settings())
+        defense._follow_live_settings = True
+
+        @contextmanager
+        def change_key_on_acquire():
+            settings.return_value = FlashDefenseSettings(enabled=True, dodge_key="space")
+            yield
+
+        with (
+            patch.object(combat, "_input_lock", change_key_on_acquire()),
+            patch.object(combat, "on_flash_defense_sent"),
+            patch.object(defense, "_is_game_foreground", return_value=True),
+        ):
+            self.assertTrue(defense._execute_flash_defense("red"))
+        task.send_key.assert_called_once_with("space", down_time=0.08, after_sleep=0)
 
     def test_respond_to_flash_retries_when_input_send_fails_and_blocks_after_success(self):
         task = self._make_task()
@@ -476,7 +498,7 @@ class TestAsyncFlashDefenseMonitor(unittest.TestCase):
 class TestStandaloneAutoFlashDefenseTask(unittest.TestCase):
     def _make_executor(self):
         hwnd_window = SimpleNamespace(hwnd=1001, top_hwnd=1001)
-        return SimpleNamespace(
+        executor = SimpleNamespace(
             _frame=object(),
             frame=object(),
             scene=CombatScene(),
@@ -486,6 +508,9 @@ class TestStandaloneAutoFlashDefenseTask(unittest.TestCase):
             interaction=SimpleNamespace(hwnd_window=hwnd_window, click=Mock(return_value=True)),
             reset_scene=Mock(),
         )
+        executor.can_capture = Mock(return_value=True)
+        executor.method = SimpleNamespace(get_frame=Mock(side_effect=lambda **_: executor._frame))
+        return executor
 
     def test_standalone_task_detects_flashes_and_respects_sub_switches(self):
         executor = self._make_executor()
@@ -558,6 +583,38 @@ class TestStandaloneAutoFlashDefenseTask(unittest.TestCase):
             executor._frame = object()
             self.assertTrue(standalone_monitor.step_once())
             flash_task.send_key.assert_called_once_with("lshift", down_time=0.08, after_sleep=0)
+
+    def test_standalone_skips_cached_flash_when_capture_is_busy(self):
+        executor = self._make_executor()
+        executor.method.get_frame.side_effect = None
+        executor.method.get_frame.return_value = None
+        task = AutoFlashDefenseTask(executor, SimpleNamespace(tr=str))
+        task._enabled = True
+        task.send_key = Mock(return_value=True)
+        with (
+            patch.object(task._defense, "_is_game_foreground", return_value=True),
+            patch("src.combat.flash_defense.read_combat_flash", return_value="red") as detect,
+        ):
+            monitor = task._defense.make_monitor()
+            self.assertFalse(monitor.step_once())
+        detect.assert_not_called()
+        task.send_key.assert_not_called()
+
+    def test_standalone_reports_unsuccessful_key_release(self):
+        executor = self._make_executor()
+        executor.interaction.send_key_down = Mock(return_value=True)
+        executor.interaction.send_key_up = Mock(return_value=False)
+        task = AutoFlashDefenseTask(executor, SimpleNamespace(tr=str))
+        task._enabled = True
+        with (
+            patch.object(task._defense, "_is_game_foreground", return_value=True),
+            patch("src.combat.flash_defense.read_combat_flash", return_value="red"),
+            patch("src.combat.flash_defense.time.sleep"),
+        ):
+            monitor = task._defense.make_monitor()
+            self.assertFalse(monitor.step_once())
+        executor.interaction.send_key_down.assert_called_once_with("lshift")
+        executor.interaction.send_key_up.assert_called_once_with("lshift")
 
     def test_migrate_flash_defense_config_copies_legacy_autocombat_settings(self):
         import json
