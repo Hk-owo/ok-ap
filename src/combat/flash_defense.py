@@ -266,6 +266,7 @@ class StandaloneFlashDefense(_BaseFlashDefense):
         )
         super().__init__(task, self._settings_getter())
         self.monitor: FlashDefenseMonitor | None = None
+        self._settings_sync_lock = threading.Lock()
         self._last_mode: tuple[bool, bool] | None = None
         self._last_hz: int | None = None
 
@@ -273,16 +274,18 @@ class StandaloneFlashDefense(_BaseFlashDefense):
         self.settings = self._settings_getter()
         return self.settings
 
-    def _sync_monitor_settings(self, settings: FlashDefenseSettings) -> None:
-        monitor = self.monitor
-        if monitor is None:
-            return
-        mode = (settings.dodge_enabled, settings.parry_enabled)
-        hz = max(1, min(MAX_FLASH_SAMPLE_HZ, settings.sample_hz))
-        if mode != self._last_mode or hz != self._last_hz:
-            monitor.update_settings(allow_red=mode[0], allow_yellow=mode[1], hz=hz)
-            self._last_mode = mode
-            self._last_hz = hz
+    def _sync_monitor_settings(self) -> FlashDefenseSettings:
+        with self._settings_sync_lock:
+            settings = self.current_settings()
+            monitor = self.monitor
+            if monitor is not None:
+                mode = (settings.dodge_enabled, settings.parry_enabled)
+                hz = max(1, min(MAX_FLASH_SAMPLE_HZ, settings.sample_hz))
+                if mode != self._last_mode or hz != self._last_hz:
+                    monitor.update_settings(allow_red=mode[0], allow_yellow=mode[1], hz=hz)
+                    self._last_mode = mode
+                    self._last_hz = hz
+            return settings
 
     def _capture_flash_frame(self, monitor: FlashDefenseMonitor | None = None):
         frame, captured = self._capture_raw_frame()
@@ -293,8 +296,7 @@ class StandaloneFlashDefense(_BaseFlashDefense):
     def _can_run_flash_monitor(self) -> bool:
         if not getattr(self.task, "enabled", False):
             return False
-        settings = self.current_settings()
-        self._sync_monitor_settings(settings)
+        settings = self._sync_monitor_settings()
         if not settings.enabled or (not settings.dodge_enabled and not settings.parry_enabled):
             return False
         if is_combat_flash_defense_active():
@@ -332,8 +334,9 @@ class StandaloneFlashDefense(_BaseFlashDefense):
             can_run=self._can_run_flash_monitor,
             on_error=lambda error: self.task.log_warning(f"Flash defense monitor error: {error}"),
         )
-        monitor.set_mode(allow_red=settings.dodge_enabled, allow_yellow=settings.parry_enabled)
-        self.monitor = monitor
-        self._last_mode = (settings.dodge_enabled, settings.parry_enabled)
-        self._last_hz = sample_hz
+        with self._settings_sync_lock:
+            monitor.set_mode(allow_red=settings.dodge_enabled, allow_yellow=settings.parry_enabled)
+            self.monitor = monitor
+            self._last_mode = (settings.dodge_enabled, settings.parry_enabled)
+            self._last_hz = sample_hz
         return monitor

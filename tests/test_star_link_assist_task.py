@@ -301,7 +301,7 @@ class TestStarLinkAssistTask(unittest.TestCase):
             find_feature_mock.assert_called_once_with(feature_name=FeatureList.star_link_icon, frame=live_frame)
             self.assertIs(executor.current_task, sentinel_task)
 
-            # 3. Skips state update and E consumption when no frame is available.
+            # 3. Skips state update and clears invalid E request when no frame is available.
             from src.tasks.trigger.star_link_state import is_star_link_visible, set_star_link_visible
 
             set_star_link_visible(True)
@@ -311,6 +311,17 @@ class TestStarLinkAssistTask(unittest.TestCase):
             executor.method.get_frame.return_value = None
             find_feature_mock.reset_mock()
             e_input._poll()
+            find_feature_mock.assert_not_called()
+            self.assertTrue(is_star_link_visible())
+            self.assertFalse(e_input._toggle_requested)
+
+            # 4. Preserves valid E request when no frame is available so it can retry.
+            e_input._toggle_requested = True
+            with (
+                patch.object(fake_task, "toggle_key_enabled", return_value=True),
+                patch.object(e_input, "_can_toggle", return_value=True),
+            ):
+                e_input._poll()
             find_feature_mock.assert_not_called()
             self.assertTrue(is_star_link_visible())
             self.assertTrue(e_input._toggle_requested)

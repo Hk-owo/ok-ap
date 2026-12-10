@@ -106,8 +106,8 @@ class AutoFlashDefenseTask(BaseGameTask, TriggerTask):
                 return
 
             if self._monitor is not None and self._monitor.is_running:
-                self._defense._sync_monitor_settings(settings)
-                self._last_sample_hz = settings.sample_hz
+                synced = self._defense._sync_monitor_settings()
+                self._last_sample_hz = synced.sample_hz
                 return
 
             monitor = self._defense.make_monitor()
