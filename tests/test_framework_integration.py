@@ -417,3 +417,72 @@ class TestFrameworkIntegration(unittest.TestCase):
             app_main.main(debug=False)
             self.assertEqual(os.environ.get("OK_DISABLE_PYAPPIFY"), "1")
             fake_ok.start.assert_called_once_with()
+
+    def test_running_flash_defense_switches_stay_editable_unless_policy_overrides(self):
+        from src.combat.combat_policy import CombatPolicy
+        from src.combat.flash_defense import (
+            FLASH_DODGE_ENABLED,
+            FLASH_PARRY_ENABLED,
+            FLASH_SAMPLE_HZ,
+            suppress_standalone_flash_defense,
+        )
+        from src.tasks.trigger.auto_flash_defense_task import AutoFlashDefenseTask
+
+        app = QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
+        with (
+            TemporaryDirectory() as folder,
+            patch.object(Config, "config_folder", folder),
+            patch.object(config_form, "config_editor", config_form.config_editor),
+            patch.object(cascade_dropdown_patch, "_PATCH_INSTALLED", False),
+            patch.object(TaskDetail, "refresh", TaskDetail.refresh),
+            patch.object(task_config_lock_patch, "_PATCH_INSTALLED", False),
+        ):
+            cascade_dropdown_patch.install_cascade_dropdown_patch()
+            task_config_lock_patch.install_task_config_lock_patch()
+            task = AutoFlashDefenseTask(Mock(paused=False), SimpleNamespace(tr=str))
+            task.load_config()
+            task.config["_enabled"] = True
+            task.running = True
+
+            detail = TaskDetail()
+            detail.show_task(task, is_trigger=True)
+            detail.show()
+            app.processEvents()
+            assert detail.form is not None
+            rows = detail.form.config_widget_by_key
+            dodge_row = rows[FLASH_DODGE_ENABLED]
+            parry_row = rows[FLASH_PARRY_ENABLED]
+
+            # 无策略覆盖时，普通配置被外层锁禁用，实时开关仍可交互并写回用户配置。
+            self.assertFalse(rows[FLASH_SAMPLE_HZ].isEnabled())
+            self.assertTrue(dodge_row.isEnabled())
+            self.assertTrue(dodge_row.switch_button.isEnabled())
+            self.assertTrue(parry_row.switch_button.isEnabled())
+            dodge_row.switch_button.click()
+            app.processEvents()
+            self.assertFalse(task.config[FLASH_DODGE_ENABLED])
+
+            # 调度器覆盖期间，父行保持启用，switch_button 按策略禁用且不写回用户配置。
+            with suppress_standalone_flash_defense(CombatPolicy(auto_dodge=True, auto_parry=False)):
+                detail.refresh()
+                app.processEvents()
+                self.assertTrue(dodge_row.isEnabled())
+                self.assertFalse(dodge_row.switch_button.isEnabled())
+                self.assertTrue(dodge_row.switch_button.isChecked())
+                self.assertFalse(parry_row.switch_button.isEnabled())
+                self.assertFalse(parry_row.switch_button.isChecked())
+                dodge_row.on_toggled(False)
+                parry_row.on_toggled(True)
+                self.assertFalse(task.config[FLASH_DODGE_ENABLED])
+                self.assertTrue(task.config[FLASH_PARRY_ENABLED])
+
+            # 覆盖结束后，switch_button 恢复可用并回显用户原值。
+            detail.refresh()
+            app.processEvents()
+            self.assertTrue(dodge_row.switch_button.isEnabled())
+            self.assertFalse(dodge_row.switch_button.isChecked())
+            self.assertTrue(parry_row.switch_button.isEnabled())
+            self.assertTrue(parry_row.switch_button.isChecked())
+
+            detail.deleteLater()
+            app.processEvents()

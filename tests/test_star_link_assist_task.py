@@ -347,6 +347,38 @@ class TestStarLinkAssistTask(unittest.TestCase):
                 e_input._poll()
                 toggle.assert_called_once_with()
                 self.assertIsNone(e_input._toggle_requested_at)
+
+                # 6. Recovering can_toggle on a cached frame restores its original timestamp without extending expiry.
+                toggle.reset_mock()
+                reused_frame = _make_frame()
+                executor.method.get_frame.return_value = reused_frame
+                with patch.object(e_input, "_can_toggle", return_value=False):
+                    now.return_value = 20.0
+                    e_input._poll()
+                    self.assertIsNone(e_input._star_link_detected_at)
+                    self.assertEqual(e_input._scene_detected_at, 20.0)
+
+                now.return_value = 20.0 + E_TOGGLE_MAX_AGE / 2
+                e_input._poll()
+                self.assertEqual(e_input._star_link_detected_at, 20.0)
+                e_input._filter(KEY_DOWN[0], key)
+                e_input._poll()
+                toggle.assert_called_once_with()
+
+                toggle.reset_mock()
+                stale_frame = _make_frame()
+                executor.method.get_frame.return_value = stale_frame
+                with patch.object(e_input, "_can_toggle", return_value=False):
+                    now.return_value = 30.0
+                    e_input._poll()
+                    self.assertIsNone(e_input._star_link_detected_at)
+
+                now.return_value = 30.0 + E_TOGGLE_MAX_AGE * 2
+                e_input._poll()
+                self.assertIsNone(e_input._star_link_detected_at)
+                e_input._filter(KEY_DOWN[0], key)
+                e_input._poll()
+                toggle.assert_not_called()
             self.assertTrue(is_star_link_visible())
 
 

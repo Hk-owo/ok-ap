@@ -18,6 +18,7 @@ def install_task_config_lock_patch():
     from ok.ui.qt.tasks.tasks_page import TaskDetail
 
     from src.gui.collapsible_text_editor import CollapsibleTextEditor
+    from src.patches.cascade_dropdown_patch import CombatFlashSwitchEditor
 
     original_refresh = TaskDetail.refresh
 
@@ -32,6 +33,9 @@ def install_task_config_lock_patch():
             for row in self.form.config_widgets:
                 if isinstance(row, CollapsibleTextEditor):
                     row.text_edit.setReadOnly(locked)
+                elif isinstance(row, CombatFlashSwitchEditor):
+                    row.setEnabled(True)
+                    row.update_value()
                 else:
                     row.setEnabled(not locked)
         else:

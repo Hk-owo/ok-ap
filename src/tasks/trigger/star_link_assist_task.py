@@ -94,6 +94,7 @@ class _StarLinkEInput:
         self._lock = threading.Lock()
         self._toggle_requested_at: float | None = None
         self._star_link_detected_at: float | None = None
+        self._scene_detected_at: float | None = None
         self._scene_frame: object = None
         self._last_toggle_at = 0.0
         self._closed = False
@@ -155,11 +156,21 @@ class _StarLinkEInput:
             can_toggle = self.task.toggle_key_enabled() and self._can_toggle()
             now = monotonic()
             with self._lock:
-                if not (can_toggle and detected):
+                if frame is not self._scene_frame:
+                    self._scene_frame = frame
+                    self._scene_detected_at = now if detected else None
+                elif not detected:
+                    self._scene_detected_at = None
+
+                if (
+                    can_toggle
+                    and detected
+                    and self._scene_detected_at is not None
+                    and now - self._scene_detected_at <= E_TOGGLE_MAX_AGE
+                ):
+                    self._star_link_detected_at = self._scene_detected_at
+                else:
                     self._star_link_detected_at = None
-                elif frame is not self._scene_frame:
-                    self._star_link_detected_at = now
-                self._scene_frame = frame
                 requested_at, self._toggle_requested_at = self._toggle_requested_at, None
             if can_toggle and detected and requested_at is not None and now - requested_at <= E_TOGGLE_MAX_AGE:
                 self._toggle()
