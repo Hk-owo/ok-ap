@@ -90,9 +90,7 @@ class AutoFlashDefenseTask(BaseGameTask, TriggerTask):
         exit_event = getattr(getattr(self, "executor", None), "exit_event", None)
         exit_set = bool(exit_event is not None and exit_event.is_set())
         settings = self.flash_settings()
-        should_run = (
-            self.enabled and not self._destroyed and not exit_set and (settings.dodge_enabled or settings.parry_enabled)
-        )
+        should_run = self.enabled and not self._destroyed and not exit_set
         with self._lifecycle_lock:
             if not should_run:
                 if self._monitor is not None:
@@ -108,10 +106,8 @@ class AutoFlashDefenseTask(BaseGameTask, TriggerTask):
                 return
 
             if self._monitor is not None and self._monitor.is_running:
-                self._monitor.set_mode(allow_red=settings.dodge_enabled, allow_yellow=settings.parry_enabled)
-                if self._last_sample_hz != settings.sample_hz:
-                    self._monitor.set_hz(settings.sample_hz)
-                    self._last_sample_hz = settings.sample_hz
+                self._defense._sync_monitor_settings(settings)
+                self._last_sample_hz = settings.sample_hz
                 return
 
             monitor = self._defense.make_monitor()

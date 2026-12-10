@@ -301,6 +301,20 @@ class TestStarLinkAssistTask(unittest.TestCase):
             find_feature_mock.assert_called_once_with(feature_name=FeatureList.star_link_icon, frame=live_frame)
             self.assertIs(executor.current_task, sentinel_task)
 
+            # 3. Skips state update and E consumption when no frame is available.
+            from src.tasks.trigger.star_link_state import is_star_link_visible, set_star_link_visible
+
+            set_star_link_visible(True)
+            self.addCleanup(set_star_link_visible, False)
+            e_input._toggle_requested = True
+            executor._frame = None
+            executor.method.get_frame.return_value = None
+            find_feature_mock.reset_mock()
+            e_input._poll()
+            find_feature_mock.assert_not_called()
+            self.assertTrue(is_star_link_visible())
+            self.assertTrue(e_input._toggle_requested)
+
 
 if __name__ == "__main__":
     unittest.main()

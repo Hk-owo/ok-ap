@@ -138,9 +138,9 @@ class _StarLinkEInput:
                 method = getattr(executor, "method", None)
                 if callable(can_capture) and can_capture() and method is not None:
                     frame = method.get_frame(busy_wait=0)
-            detected = bool(
-                frame is not None and self.task.find_feature(feature_name=FeatureList.star_link_icon, frame=frame)
-            )
+            if frame is None:
+                return
+            detected = bool(self.task.find_feature(feature_name=FeatureList.star_link_icon, frame=frame))
             set_star_link_visible(detected)
             if not self.task.toggle_key_enabled() or not self._can_toggle():
                 with self._lock:

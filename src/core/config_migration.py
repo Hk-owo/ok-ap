@@ -305,7 +305,7 @@ def migrate_flash_defense_config() -> None:
 
     migrated = {}
     if isinstance(legacy.get(FLASH_DEFENSE), bool):
-        migrated["_enabled"] = legacy[FLASH_DEFENSE]
+        migrated["_enabled"] = bool(legacy[FLASH_DEFENSE] and legacy.get("_enabled", True))
     for key in (FLASH_SAMPLE_HZ, FLASH_DODGE_KEY, FLASH_PARRY_KEY):
         if key in legacy:
             migrated[key] = legacy[key]

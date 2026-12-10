@@ -516,13 +516,14 @@ class TestStandaloneAutoFlashDefenseTask(unittest.TestCase):
             self.assertFalse(monitor.step_once())
             executor.interaction.click.assert_not_called()
 
-            # Enable yellow parry -> next yellow flash triggers right click
+            # Enable yellow parry -> next yellow flash triggers right click without manual set_mode
             task.config[FLASH_PARRY_ENABLED] = True
-            monitor.set_mode(allow_red=True, allow_yellow=True)
+            task.config[FLASH_SAMPLE_HZ] = 90
             now[0] += 0.25
             executor._frame = object()
             self.assertTrue(monitor.step_once())
             executor.interaction.click.assert_called_once_with(key="right", down_time=0.08)
+            self.assertAlmostEqual(monitor.response.interval, 1 / 90)
 
     def test_standalone_task_yields_when_combat_flash_defense_is_active(self):
         executor = self._make_executor()
@@ -671,6 +672,7 @@ class TestStandaloneAutoFlashDefenseTask(unittest.TestCase):
         combat_task.combat.combat_end = Mock()
 
         with (
+            patch.object(FlashDefenseMonitor, "start", return_value=None),
             patch("src.combat.flash_defense.win32gui.GetForegroundWindow", return_value=1001),
             patch("src.combat.flash_defense.read_combat_flash", return_value="red"),
         ):
@@ -716,6 +718,7 @@ class TestStandaloneAutoFlashDefenseTask(unittest.TestCase):
         combat_task.combat.combat_end = Mock()
 
         with (
+            patch.object(FlashDefenseMonitor, "start", return_value=None),
             patch("src.combat.flash_defense.win32gui.GetForegroundWindow", return_value=1001),
             patch("src.combat.flash_defense.read_combat_flash", return_value="red"),
         ):
@@ -753,3 +756,30 @@ class TestStandaloneAutoFlashDefenseTask(unittest.TestCase):
         for bad_hz in ("invalid", ""):
             flash_task.config = {FLASH_SAMPLE_HZ: bad_hz}
             self.assertEqual(flash_task.flash_settings().sample_hz, DEFAULT_FLASH_SAMPLE_HZ)
+
+    def test_migrate_flash_defense_does_not_enable_when_autocombat_was_disabled(self):
+        import json
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        with TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            (tmp_dir / "AutoCombatTask.json").write_text(
+                json.dumps({"_enabled": False, FLASH_DEFENSE: True, FLASH_SAMPLE_HZ: 90}),
+                encoding="utf-8",
+            )
+            with patch(
+                "src.core.config_migration.get_relative_path", side_effect=lambda _folder, name: str(tmp_dir / name)
+            ):
+                migrate_flash_defense_config()
+            migrated = json.loads((tmp_dir / "AutoFlashDefenseTask.json").read_text(encoding="utf-8"))
+            self.assertEqual(migrated, {"_enabled": False, FLASH_SAMPLE_HZ: 90})
+
+    def test_trigger_tasks_registers_flash_defense_before_auto_combat(self):
+        from src.config import config
+
+        trigger_names = [class_name for _, class_name in config["trigger_tasks"]]
+        self.assertLess(
+            trigger_names.index("AutoFlashDefenseTask"),
+            trigger_names.index("AutoCombatTask"),
+        )
