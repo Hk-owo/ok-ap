@@ -249,6 +249,58 @@ class TestStarLinkAssistTask(unittest.TestCase):
             (ROI.x, ROI.y, ROI.width, ROI.height),
         )
 
+    def test_star_link_poll_avoids_task_frame_and_reads_executor_frame(self):
+        import threading
+
+        from src.tasks.trigger.star_link_assist_task import _StarLinkEInput
+
+        cached_frame = _make_frame()
+        live_frame = _make_frame()
+        sentinel_task = object()
+
+        class _FakeExitEvent(threading.Event):
+            def bind_stop(self, *args, **kwargs):
+                return None
+
+        executor = SimpleNamespace(
+            _frame=cached_frame,
+            current_task=sentinel_task,
+            exit_event=_FakeExitEvent(),
+            can_capture=Mock(return_value=True),
+            method=SimpleNamespace(get_frame=Mock(return_value=live_frame)),
+        )
+
+        class _FakeStarLinkTask(StarLinkAssistTask):
+            def __init__(self):
+                self._destroyed = False
+                self._executor = executor
+
+            @property
+            def frame(self):
+                raise AssertionError("poll must not access task.frame")
+
+        fake_task = _FakeStarLinkTask()
+        find_feature_mock = Mock(return_value=False)
+        e_input = _StarLinkEInput(fake_task)
+        with (
+            patch.object(e_input._handler, "post"),
+            patch.object(fake_task, "find_feature", find_feature_mock),
+            patch.object(fake_task, "toggle_key_enabled", return_value=False),
+        ):
+            # 1. Uses executor._frame when present without calling method.get_frame.
+            e_input._poll()
+            self.assertIs(executor.current_task, sentinel_task)
+            find_feature_mock.assert_called_once_with(feature_name=FeatureList.star_link_icon, frame=cached_frame)
+            executor.method.get_frame.assert_not_called()
+
+            # 2. Falls back to method.get_frame(busy_wait=0) when executor._frame is None.
+            executor._frame = None
+            find_feature_mock.reset_mock()
+            e_input._poll()
+            executor.method.get_frame.assert_called_once_with(busy_wait=0)
+            find_feature_mock.assert_called_once_with(feature_name=FeatureList.star_link_icon, frame=live_frame)
+            self.assertIs(executor.current_task, sentinel_task)
+
 
 if __name__ == "__main__":
     unittest.main()

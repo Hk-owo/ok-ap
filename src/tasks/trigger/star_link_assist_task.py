@@ -130,7 +130,14 @@ class _StarLinkEInput:
             return
         try:
             # 只要监听常驻就维护星结界面状态，供自动战斗的 E/R 做场景隔离。
-            frame = self.task.frame
+            # 后台线程禁止读 self.task.frame，否则会触发 check_enabled() 并抢清 executor.current_task。
+            executor = self.task.executor
+            frame = getattr(executor, "_frame", None)
+            if frame is None:
+                can_capture = getattr(executor, "can_capture", None)
+                method = getattr(executor, "method", None)
+                if callable(can_capture) and can_capture() and method is not None:
+                    frame = method.get_frame(busy_wait=0)
             detected = bool(
                 frame is not None and self.task.find_feature(feature_name=FeatureList.star_link_icon, frame=frame)
             )

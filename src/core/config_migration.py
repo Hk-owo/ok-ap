@@ -281,3 +281,43 @@ def legacy_bool_switch_to_list(*, ops_key: str, defaults: list):
         return list(ops) if isinstance(ops, list) else list(defaults)
 
     return transform
+
+
+def migrate_flash_defense_config() -> None:
+    """将原自动战斗任务中的闪避与弹反设置迁移到独立任务配置。"""
+    from src.combat.flash_defense import (
+        FLASH_DEFENSE,
+        FLASH_DODGE_KEY,
+        FLASH_PARRY_KEY,
+        FLASH_SAMPLE_HZ,
+    )
+
+    target = Path(get_relative_path(Config.config_folder, "AutoFlashDefenseTask.json"))
+    current = read_json_file(target)
+    if current is None:
+        current = {}
+    if not isinstance(current, dict) or "_enabled" in current:
+        return
+
+    legacy = read_json_file(target.with_name("AutoCombatTask.json"))
+    if not isinstance(legacy, dict):
+        return
+
+    migrated = {}
+    if isinstance(legacy.get(FLASH_DEFENSE), bool):
+        migrated["_enabled"] = legacy[FLASH_DEFENSE]
+    for key in (FLASH_SAMPLE_HZ, FLASH_DODGE_KEY, FLASH_PARRY_KEY):
+        if key in legacy:
+            migrated[key] = legacy[key]
+    if not migrated:
+        return
+
+    merged = migrated | current
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(dir=target.parent, prefix=".AutoFlashDefenseTask-", delete=False) as staged:
+        temp = Path(staged.name)
+    try:
+        write_json_file(temp, merged)
+        temp.replace(target)
+    finally:
+        temp.unlink(missing_ok=True)

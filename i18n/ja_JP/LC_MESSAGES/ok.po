@@ -1632,3 +1632,24 @@ msgstr "サブルート一覧"
 
 msgid "请先为每条子路线录制至少一个途径点。"
 msgstr "各サブルートに少なくとも1つの経由地を録画してください。"
+
+
+#: src/tasks/trigger/auto_flash_defense_task.py
+msgid "独立检测敌人红光/黄光招式提示并自动闪避或弹反，无需开启自动战斗。"
+msgstr "自動戦闘を有効にせず、敵の赤/黄の攻撃サインを単独で検知して回避またはパリィします。"
+
+#: src/tasks/trigger/auto_flash_defense_task.py
+msgid "启用红光闪避"
+msgstr "赤サイン回避を有効にする"
+
+#: src/tasks/trigger/auto_flash_defense_task.py
+msgid "启用黄光弹反"
+msgstr "黄サインパリィを有効にする"
+
+#: src/tasks/trigger/auto_flash_defense_task.py
+msgid "检测到红光招式提示时自动按下闪避键。"
+msgstr "赤の攻撃サインを検知すると自動で回避キーを押します。"
+
+#: src/tasks/trigger/auto_flash_defense_task.py
+msgid "检测到黄光招式提示时自动按下弹反键。"
+msgstr "黄の攻撃サインを検知すると自動でパリィキーを押します。"
