@@ -158,21 +158,6 @@ class FlashDefenseMonitor[FrameT]:
             raise ValueError("hz must be positive")
         self.send_signal(FlashSignal(FlashSignalKind.SET_HZ, hz=hz))
 
-    def update_settings(
-        self,
-        *,
-        allow_red: bool | None = None,
-        allow_yellow: bool | None = None,
-        hz: float | None = None,
-    ) -> None:
-        with self._state_lock:
-            if allow_red is not None:
-                self._allow_red = allow_red
-            if allow_yellow is not None:
-                self._allow_yellow = allow_yellow
-        if hz is not None and hz > 0:
-            self.response.set_hz(hz)
-
     def _has_pending_signals(self) -> bool:
         with self._signal_lock:
             return bool(self._signals)

@@ -93,6 +93,8 @@ class _SkillKeyListener:
 
 
 class AutoCombatTask(BaseGameTask, TriggerTask):
+    view_config_while_running = True
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.name = self.tr("自动战斗")

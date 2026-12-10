@@ -871,7 +871,7 @@ class Combat:
 
     def _run_scheduler(self, scheduler: BaseScheduler) -> None:
         policy = scheduler.policy
-        with suppress_standalone_flash_defense(policy):
+        with suppress_standalone_flash_defense():
             self.state.set_policy(policy)
             self._last_break_press = -inf
             if self.state.hud_visible:
@@ -885,11 +885,12 @@ class Combat:
                 scheduler.run()
                 return
             settings = self._flash_settings()
-            dodge = True if policy.auto_dodge is None else policy.auto_dodge
-            parry = True if policy.auto_parry is None else policy.auto_parry
-            defense = CombatFlashDefense(self, settings)
-            defense._follow_live_settings = True
-            with defense.running(dodge=dodge, parry=parry):
+            dodge = (settings.enabled and settings.dodge_enabled) if policy.auto_dodge is None else policy.auto_dodge
+            parry = (settings.enabled and settings.parry_enabled) if policy.auto_parry is None else policy.auto_parry
+            if dodge or parry:
+                with CombatFlashDefense(self, settings).running(dodge=dodge, parry=parry):
+                    scheduler.run()
+            else:
                 scheduler.run()
 
     def combat_end(self) -> None:

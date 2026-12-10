@@ -17,7 +17,6 @@ from src.combat.flash_defense import (
     MAX_FLASH_SAMPLE_HZ,
     FlashDefenseSettings,
     StandaloneFlashDefense,
-    get_active_flash_policy,
     register_flash_settings_provider,
 )
 from src.combat.flash_response import FlashDefenseMonitor, FlashSignal
@@ -46,8 +45,6 @@ class AutoFlashDefenseTask(BaseGameTask, TriggerTask):
                 **FLASH_KEY_DEFAULTS,
             }
         )
-        self.config_type[FLASH_DODGE_ENABLED] = {"type": "combat_flash_switch"}
-        self.config_type[FLASH_PARRY_ENABLED] = {"type": "combat_flash_switch"}
         self.config_type[FLASH_SAMPLE_HZ] = {"min": 1, "max": MAX_FLASH_SAMPLE_HZ, "step": 1}
         self.config_description.update(
             {
@@ -64,18 +61,11 @@ class AutoFlashDefenseTask(BaseGameTask, TriggerTask):
         self._lifecycle_lock = threading.Lock()
         self._defense = StandaloneFlashDefense(self, self.flash_settings)
         self._monitor: FlashDefenseMonitor | None = None
-        self._last_sample_hz: int | None = None
         self._destroyed = False
 
     def load_config(self):
         migrate_flash_defense_config()
         super().load_config()
-
-    def flash_switch_override(self, key: str) -> bool | None:
-        policy = get_active_flash_policy()
-        if policy is None:
-            return None
-        return policy.auto_dodge if key == FLASH_DODGE_ENABLED else policy.auto_parry
 
     def flash_settings(self) -> FlashDefenseSettings:
         options = self.config or self.default_config
@@ -109,14 +99,19 @@ class AutoFlashDefenseTask(BaseGameTask, TriggerTask):
                     finally:
                         self._monitor = None
                         self._defense.monitor = None
-                        self._last_sample_hz = None
                         logger.info("已停止独立闪避与弹反监控")
                 return
 
             if self._monitor is not None and self._monitor.is_running:
-                synced = self._defense._sync_monitor_settings()
-                self._last_sample_hz = synced.sample_hz
-                return
+                if self._defense.settings == settings:
+                    return
+                try:
+                    self._monitor.stop()
+                except Exception:
+                    logger.exception("停止独立闪避与弹反监控失败")
+                finally:
+                    self._monitor = None
+                    self._defense.monitor = None
 
             monitor = self._defense.make_monitor()
             try:
@@ -125,11 +120,9 @@ class AutoFlashDefenseTask(BaseGameTask, TriggerTask):
                 monitor.stop()
                 self._monitor = None
                 self._defense.monitor = None
-                self._last_sample_hz = None
                 logger.exception("启动独立闪避与弹反监控失败")
             else:
                 self._monitor = monitor
-                self._last_sample_hz = settings.sample_hz
                 logger.info(
                     f"已启动独立闪避与弹反监控 (dodge={settings.dodge_enabled}, "
                     f"parry={settings.parry_enabled}, hz={settings.sample_hz})"

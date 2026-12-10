@@ -7,8 +7,7 @@ from typing import Protocol, cast
 from ok import og
 from ok.ui.qt.kit.buttons import Button
 from ok.ui.qt.tasks import config_form
-from ok.ui.qt.tasks.config_editors import ConfigEditor, SwitchEditor
-from PySide6.QtCore import QSignalBlocker, QTimer
+from ok.ui.qt.tasks.config_editors import ConfigEditor
 from PySide6.QtWidgets import QMenu
 
 from src.gui.collapsible_text_editor import CollapsibleTextEditor
@@ -47,37 +46,6 @@ class GroupedDropDownEditor(ConfigEditor):
         self.button.setText(_app_tr(self.labels.get(value, value)))
 
 
-class CombatFlashSwitchEditor(SwitchEditor):
-    """Apply a temporary scheduler override without changing the saved switch."""
-
-    def __init__(self, description, config, key, override: Callable[[str], bool | None]):
-        self._override = override
-        super().__init__(description, config, key)
-        self._refresh = QTimer(self, interval=100)
-        self._refresh.timeout.connect(self.update_value)
-
-    def showEvent(self, event):
-        super().showEvent(event)
-        self.update_value()
-        self._refresh.start()
-
-    def hideEvent(self, event):
-        self._refresh.stop()
-        super().hideEvent(event)
-
-    def update_value(self):
-        override = self._override(self.key)
-        with QSignalBlocker(self.switch_button):
-            self.switch_button.setChecked(bool(self.config.get(self.key)) if override is None else override)
-            self.switch_button.setEnabled(override is None)
-
-    def on_toggled(self, checked):
-        if self._override(self.key) is None:
-            super().on_toggled(checked)
-        else:
-            self.update_value()
-
-
 class _PatchableConfigForm(Protocol):
     config_editor: Callable[..., object]
 
@@ -92,10 +60,6 @@ def install_cascade_dropdown_patch():
     @wraps(original)
     def config_editor(config_type, config_desc, config, key, value, task):
         spec = (config_type or {}).get(key)
-        if isinstance(spec, dict) and spec.get("type") == "combat_flash_switch":
-            override = getattr(task, "flash_switch_override", None)
-            if callable(override):
-                return CombatFlashSwitchEditor(config_desc, config, key, override)
         if isinstance(spec, dict) and spec.get("type") in ("route_queue", "patrol_queue"):
             return RouteQueueEditor(
                 config_desc,

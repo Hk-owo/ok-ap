@@ -18,7 +18,6 @@ from src.interaction.mouse import InputFocusError
 
 if TYPE_CHECKING:
     from src.combat.combat import Combat
-    from src.combat.combat_policy import CombatPolicy
 
 FLASH_SAMPLE_HZ = "闪光采样频率（Hz）"
 FLASH_DEFENSE = "自动闪避与弹反"
@@ -45,7 +44,7 @@ class FlashDefenseSettings:
 _provider_lock = threading.Lock()
 _standalone_handoff_lock = threading.Lock()
 _flash_settings_provider: Callable[[], FlashDefenseSettings] | None = None
-_active_combat_defenses: dict[object, CombatPolicy | None] = {}
+_active_combat_defenses = 0
 
 
 def register_flash_settings_provider(provider: Callable[[], FlashDefenseSettings] | None) -> None:
@@ -67,25 +66,20 @@ def get_flash_defense_settings() -> FlashDefenseSettings:
 def is_combat_flash_defense_active() -> bool:
     """当前是否有战斗内 Combat 调度器或 CombatFlashDefense 正在接管闪光防御。"""
     with _provider_lock:
-        return bool(_active_combat_defenses)
-
-
-def get_active_flash_policy() -> CombatPolicy | None:
-    with _provider_lock:
-        return next((policy for policy in reversed(_active_combat_defenses.values()) if policy is not None), None)
+        return _active_combat_defenses > 0
 
 
 @contextmanager
-def suppress_standalone_flash_defense(policy: CombatPolicy | None = None):
+def suppress_standalone_flash_defense():
     """在战斗调度器运行期间抑制独立后台闪避与弹反监控。"""
-    token = object()
+    global _active_combat_defenses
     with _standalone_handoff_lock, _provider_lock:
-        _active_combat_defenses[token] = policy
+        _active_combat_defenses += 1
     try:
         yield
     finally:
         with _provider_lock:
-            del _active_combat_defenses[token]
+            _active_combat_defenses = max(0, _active_combat_defenses - 1)
 
 
 class _BaseFlashDefense:
@@ -154,6 +148,26 @@ class _BaseFlashDefense:
         except InputFocusError:
             return False
 
+    def _build_monitor(
+        self,
+        sample_hz: int,
+        *,
+        get_frame: Callable[[FlashDefenseMonitor], object],
+        on_flash: Callable[[str, FlashDefenseMonitor], bool],
+        can_run: Callable[[], bool],
+    ) -> FlashDefenseMonitor:
+        clamped_hz = max(1, min(MAX_FLASH_SAMPLE_HZ, sample_hz))
+        monitor = FlashDefenseMonitor(
+            FlashResponse(clamped_hz),
+            get_frame=lambda: get_frame(monitor),
+            get_time=self.task.active_time,
+            detect=read_combat_flash,
+            on_flash=lambda color: on_flash(color, monitor),
+            can_run=can_run,
+            on_error=lambda error: self.task.log_warning(f"Flash defense monitor error: {error}"),
+        )
+        return monitor
+
 
 class CombatFlashDefense(_BaseFlashDefense):
     """用当前战斗宿主的截图和输入执行调度器选中的闪光防御。"""
@@ -161,20 +175,6 @@ class CombatFlashDefense(_BaseFlashDefense):
     def __init__(self, combat: Combat, settings: FlashDefenseSettings) -> None:
         super().__init__(combat.task, settings)
         self.combat = combat
-        self._follow_live_settings = False
-
-    def _live_allowed(self) -> tuple[bool, bool]:
-        if not self._follow_live_settings:
-            return True, True
-        self.settings = self.combat._flash_settings()
-        policy = self.combat.state.policy
-        dodge = (
-            (self.settings.enabled and self.settings.dodge_enabled) if policy.auto_dodge is None else policy.auto_dodge
-        )
-        parry = (
-            (self.settings.enabled and self.settings.parry_enabled) if policy.auto_parry is None else policy.auto_parry
-        )
-        return bool(dodge), bool(parry)
 
     def _capture_flash_frame(self, monitor: FlashDefenseMonitor | None = None):
         from src.combat.combat import CombatScene
@@ -193,9 +193,6 @@ class CombatFlashDefense(_BaseFlashDefense):
     def _can_run_flash_monitor(self) -> bool:
         if not self.combat.state.active:
             return False
-        dodge, parry = self._live_allowed()
-        if not dodge and not parry:
-            return False
         executor = self.task.executor
         if getattr(executor, "current_task", None) is self.task and not getattr(self.task, "enabled", True):
             return False
@@ -208,9 +205,6 @@ class CombatFlashDefense(_BaseFlashDefense):
             if monitor is not None and (monitor.is_stopped or self.combat.flash_monitor is not monitor):
                 return False
             if not self._can_run_flash_monitor():
-                return False
-            dodge, parry = self._live_allowed()
-            if (color == "red" and not dodge) or (color == "yellow" and not parry):
                 return False
             try:
                 key = self._flash_key(color)
@@ -241,17 +235,12 @@ class CombatFlashDefense(_BaseFlashDefense):
         return True
 
     def _make_monitor(self) -> FlashDefenseMonitor:
-        sample_hz = max(1, min(MAX_FLASH_SAMPLE_HZ, self.settings.sample_hz))
-        monitor = FlashDefenseMonitor(
-            FlashResponse(sample_hz),
-            get_frame=lambda: self._capture_flash_frame(monitor),
-            get_time=self.task.active_time,
-            detect=read_combat_flash,
-            on_flash=lambda color: self._execute_flash_defense(color, monitor=monitor),
+        return self._build_monitor(
+            self.settings.sample_hz,
+            get_frame=lambda monitor: self._capture_flash_frame(monitor),
+            on_flash=lambda color, monitor: self._execute_flash_defense(color, monitor=monitor),
             can_run=self._can_run_flash_monitor,
-            on_error=lambda error: self.task.log_warning(f"Flash defense monitor error: {error}"),
         )
-        return monitor
 
     @contextmanager
     def running(self, *, dodge: bool, parry: bool):
@@ -278,26 +267,19 @@ class StandaloneFlashDefense(_BaseFlashDefense):
         )
         super().__init__(task, self._settings_getter())
         self.monitor: FlashDefenseMonitor | None = None
-        self._settings_sync_lock = threading.Lock()
-        self._last_mode: tuple[bool, bool] | None = None
-        self._last_hz: int | None = None
+        self._fallback_input_lock = threading.RLock()
+
+    @property
+    def _input_lock(self):
+        interaction = getattr(getattr(self.task, "executor", None), "interaction", None)
+        lock = getattr(interaction, "input_lock", None)
+        if lock is not None and hasattr(lock, "__enter__") and hasattr(lock, "__exit__"):
+            return lock
+        return self._fallback_input_lock
 
     def current_settings(self) -> FlashDefenseSettings:
         self.settings = self._settings_getter()
         return self.settings
-
-    def _sync_monitor_settings(self) -> FlashDefenseSettings:
-        with self._settings_sync_lock:
-            settings = self.current_settings()
-            monitor = self.monitor
-            if monitor is not None:
-                mode = (settings.dodge_enabled, settings.parry_enabled)
-                hz = max(1, min(MAX_FLASH_SAMPLE_HZ, settings.sample_hz))
-                if mode != self._last_mode or hz != self._last_hz:
-                    monitor.update_settings(allow_red=mode[0], allow_yellow=mode[1], hz=hz)
-                    self._last_mode = mode
-                    self._last_hz = hz
-            return settings
 
     def _capture_flash_frame(self, monitor: FlashDefenseMonitor | None = None):
         frame, captured = self._capture_raw_frame()
@@ -308,7 +290,7 @@ class StandaloneFlashDefense(_BaseFlashDefense):
     def _can_run_flash_monitor(self) -> bool:
         if not getattr(self.task, "enabled", False):
             return False
-        settings = self._sync_monitor_settings()
+        settings = self.settings
         if not settings.enabled or (not settings.dodge_enabled and not settings.parry_enabled):
             return False
         if is_combat_flash_defense_active():
@@ -316,7 +298,7 @@ class StandaloneFlashDefense(_BaseFlashDefense):
         return self._is_executor_ready()
 
     def _execute_flash_defense(self, color: str, *, monitor: FlashDefenseMonitor | None = None) -> bool:
-        with _standalone_handoff_lock:
+        with self._input_lock, _standalone_handoff_lock:
             if monitor is not None and (monitor.is_stopped or self.monitor is not monitor):
                 return False
             if not self._can_run_flash_monitor():
@@ -336,19 +318,12 @@ class StandaloneFlashDefense(_BaseFlashDefense):
 
     def make_monitor(self) -> FlashDefenseMonitor:
         settings = self.current_settings()
-        sample_hz = max(1, min(MAX_FLASH_SAMPLE_HZ, settings.sample_hz))
-        monitor = FlashDefenseMonitor(
-            FlashResponse(sample_hz),
-            get_frame=lambda: self._capture_flash_frame(monitor),
-            get_time=self.task.active_time,
-            detect=read_combat_flash,
-            on_flash=lambda color: self._execute_flash_defense(color, monitor=monitor),
+        monitor = self._build_monitor(
+            settings.sample_hz,
+            get_frame=lambda m: self._capture_flash_frame(m),
+            on_flash=lambda color, m: self._execute_flash_defense(color, monitor=m),
             can_run=self._can_run_flash_monitor,
-            on_error=lambda error: self.task.log_warning(f"Flash defense monitor error: {error}"),
         )
-        with self._settings_sync_lock:
-            monitor.update_settings(allow_red=settings.dodge_enabled, allow_yellow=settings.parry_enabled)
-            self.monitor = monitor
-            self._last_mode = (settings.dodge_enabled, settings.parry_enabled)
-            self._last_hz = sample_hz
+        monitor.set_mode(allow_red=settings.dodge_enabled, allow_yellow=settings.parry_enabled)
+        self.monitor = monitor
         return monitor
