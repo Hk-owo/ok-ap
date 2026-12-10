@@ -1,12 +1,9 @@
 from __future__ import annotations
 
-import json
 import threading
 import time
 import unittest
 from contextlib import ExitStack, nullcontext
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
 
@@ -16,14 +13,17 @@ from src.combat.flash_defense import (
     FLASH_DODGE_ENABLED,
     FLASH_DODGE_KEY,
     FLASH_PARRY_ENABLED,
+    FLASH_PARRY_KEY,
     FLASH_SAMPLE_HZ,
     CombatFlashDefense,
     FlashDefenseSettings,
+    register_flash_settings_provider,
 )
 from src.combat.flash_response import FlashDefenseMonitor, FlashResponse, FlashSignal, FlashSignalKind
 from src.combat.team_manager import TeamSlot
 from src.core.config_migration import migrate_flash_defense_config
 from src.tasks.trigger.auto_combat_task import AutoCombatTask
+from src.tasks.trigger.auto_flash_defense_task import AutoFlashDefenseTask
 
 
 class TestFlashResponseUnit(unittest.TestCase):
@@ -124,8 +124,7 @@ class TestCombatInterruptActionAndAutoCombatFlash(unittest.TestCase):
         manager.observe = Mock(return_value=(TeamSlot(char_name="Starborn"), TeamSlot(), TeamSlot()))
         combat = Combat(task, team_manager=manager, interrupt_action=fake_interrupt)
         combat.detect_in_combat = lambda: True
-        with patch("src.combat.combat.selected_plan", return_value=""):
-            self.assertTrue(combat.in_combat())
+        self.assertTrue(combat.in_combat())
 
         with combat.uninterruptible():
             self.assertFalse(combat.handle_frame_action())
@@ -169,7 +168,7 @@ class TestCombatInterruptActionAndAutoCombatFlash(unittest.TestCase):
     def test_flash_send_rechecks_mask_when_character_enters_protected_action(self):
         task = self._make_task()
         combat = task.combat
-        defense = CombatFlashDefense(combat, task.flash_settings())
+        defense = CombatFlashDefense(combat, task._flash_settings())
         combat.state.active = True
         combat.state.reset_team(1)
         combat.state.set_current(0, task.active_time())
@@ -304,8 +303,9 @@ class TestAsyncFlashDefenseMonitor(unittest.TestCase):
             reset_scene=Mock(),
         )
         task = AutoCombatTask(executor, SimpleNamespace(tr=str))
-        task._enabled = True
-        task.config = {FLASH_DODGE_ENABLED: True, FLASH_PARRY_ENABLED: True, FLASH_SAMPLE_HZ: 120}
+        flash_settings = FlashDefenseSettings(enabled=True, sample_hz=120)
+        register_flash_settings_provider(lambda: flash_settings)
+        self.addCleanup(register_flash_settings_provider, None)
         task.send_key = Mock(return_value=True)
         task.click = Mock(return_value=True)
         task.active_time = time.monotonic
@@ -344,11 +344,6 @@ class TestAsyncFlashDefenseMonitor(unittest.TestCase):
             patch("src.combat.flash_defense.win32gui.GetForegroundWindow", return_value=1001),
             patch("src.combat.flash_defense.read_combat_flash", side_effect=lambda _f: next(colors)),
         ):
-            task.combat.start_flash_monitor()
-            self.addCleanup(task.combat.stop_flash_monitor)
-            monitor = task.combat.flash_monitor
-            assert monitor is not None
-            self.addCleanup(release_perform.set)
             runner = threading.Thread(target=task.run, daemon=True)
             runner.start()
             self.assertTrue(perform_started.wait(timeout=1.0))
@@ -379,9 +374,7 @@ class TestAsyncFlashDefenseMonitor(unittest.TestCase):
             release_perform.set()
             runner.join(timeout=2.0)
             self.assertFalse(runner.is_alive())
-            self.assertIs(task.combat.flash_monitor, monitor)
-            self.assertTrue(monitor.is_running)
-            self.assertFalse(monitor.step_once())
+            self.assertIsNone(task.combat.flash_monitor)
 
     def test_disallowed_color_and_pre_send_exception_reset_confirmation(self):
         response = FlashResponse(60)
@@ -425,7 +418,7 @@ class TestAsyncFlashDefenseMonitor(unittest.TestCase):
         task = AutoCombatTask(executor, SimpleNamespace(tr=str))
         task.send_key = Mock(return_value=True)
         task.click = Mock(return_value=True)
-        defense = CombatFlashDefense(task.combat, task.flash_settings())
+        defense = CombatFlashDefense(task.combat, task._flash_settings())
         scene.checked.add(task.combat)
         task.executor.can_capture = Mock(return_value=False)
         task.next_frame = Mock(side_effect=AssertionError("must not call next_frame"))
@@ -472,7 +465,7 @@ class TestAsyncFlashDefenseMonitor(unittest.TestCase):
         )
         task = AutoCombatTask(executor, SimpleNamespace(tr=str))
         task.combat.state.active = True
-        defense = CombatFlashDefense(task.combat, task.flash_settings())
+        defense = CombatFlashDefense(task.combat, task._flash_settings())
         with patch("src.combat.flash_defense.win32gui.GetForegroundWindow", return_value=1001):
             self.assertFalse(defense._execute_flash_defense("red"))
         interaction.send_key_down.assert_called_once_with("lshift")
@@ -480,96 +473,333 @@ class TestAsyncFlashDefenseMonitor(unittest.TestCase):
         self.assertEqual(task.combat.state.events.drain(), [])
 
 
-class TestCombatFlashSwitches(unittest.TestCase):
-    def setUp(self):
-        window = SimpleNamespace(hwnd=1001)
-        self.executor = SimpleNamespace(
+class TestStandaloneAutoFlashDefenseTask(unittest.TestCase):
+    def _make_executor(self):
+        hwnd_window = SimpleNamespace(hwnd=1001, top_hwnd=1001)
+        return SimpleNamespace(
             _frame=object(),
-            scene=None,
+            frame=object(),
+            scene=CombatScene(),
+            debug=False,
             paused=False,
             exit_event=threading.Event(),
-            interaction=SimpleNamespace(hwnd_window=window, click=Mock(return_value=True)),
-            remove_onetime_task=Mock(),
-            _wake_executor=Mock(),
+            interaction=SimpleNamespace(hwnd_window=hwnd_window, click=Mock(return_value=True)),
+            reset_scene=Mock(),
         )
-        self.task = AutoCombatTask(self.executor, SimpleNamespace(tr=str))
-        self.task._sync_listener = Mock()
-        self.task._enabled = True
-        self.task.config = {FLASH_DODGE_ENABLED: True, FLASH_PARRY_ENABLED: False}
-        self.send_key = Mock(return_value=True)
-        self.task.send_key = self.send_key
-        self.combat = self.task.combat
-        self.combat.state.active = True
-        self.defense = CombatFlashDefense(self.combat, self.task.flash_settings(), managed=True)
-        self.monitor = self.combat.flash_monitor = self.defense._make_monitor()
-        foreground = patch.object(self.defense, "_is_game_foreground", return_value=True)
-        foreground.start()
-        self.addCleanup(foreground.stop)
 
-    def test_switches_follow_policy_and_close_with_task_without_stopping_monitor(self):
-        self.assertEqual(self.task.flash_switch_state(FLASH_DODGE_ENABLED), (True, True))
-        self.assertEqual(self.task.flash_switch_state(FLASH_PARRY_ENABLED), (False, True))
-        self.combat.state.set_policy(CombatPolicy(auto_dodge=False, auto_parry=True))
-        self.combat._flash_session = object()
-        self.assertEqual(self.task.flash_switch_state(FLASH_DODGE_ENABLED), (False, False))
-        self.assertEqual(self.task.flash_switch_state(FLASH_PARRY_ENABLED), (True, False))
-        self.assertTrue(self.defense._begin_sample())
-        self.assertFalse(self.defense._execute_flash_defense("red", monitor=self.monitor))
-        self.assertTrue(self.defense._execute_flash_defense("yellow", monitor=self.monitor))
-        self.task.disable()
-        self.assertEqual(self.task.flash_switch_state(FLASH_DODGE_ENABLED), (False, False))
-        self.assertEqual(self.task.flash_switch_state(FLASH_PARRY_ENABLED), (False, False))
-        self.assertFalse(self.defense._execute_flash_defense("yellow", monitor=self.monitor))
-        self.executor.interaction.click.assert_called_once_with(key="right", down_time=0.08)
-        self.assertIs(self.combat.flash_monitor, self.monitor)
-        self.assertFalse(self.monitor.is_stopped)
-        self.assertEqual(self.task.config, {FLASH_DODGE_ENABLED: True, FLASH_PARRY_ENABLED: False, "_enabled": False})
+    def test_standalone_task_detects_flashes_and_respects_sub_switches(self):
+        executor = self._make_executor()
+        task = AutoFlashDefenseTask(executor, SimpleNamespace(tr=str))
+        now = [10.0]
+        task.active_time = lambda: now[0]
+        task.send_key = Mock(return_value=True)
+        task._enabled = True
+        task.config = {
+            FLASH_DODGE_ENABLED: True,
+            FLASH_PARRY_ENABLED: False,
+            FLASH_SAMPLE_HZ: 60,
+            FLASH_DODGE_KEY: "lshift",
+            FLASH_PARRY_KEY: "mouse_right",
+        }
+        with (
+            patch("src.combat.flash_defense.win32gui.GetForegroundWindow", return_value=1001),
+            patch("src.combat.flash_defense.read_combat_flash", side_effect=["red", "yellow", "yellow"]),
+        ):
+            monitor = task._defense.make_monitor()
+            executor._frame = object()
+            self.assertTrue(monitor.step_once())
+            task.send_key.assert_called_once_with("lshift", down_time=0.08, after_sleep=0)
 
-    def test_monitor_rejects_inputs_outside_or_from_an_old_session(self):
-        self.assertFalse(self.defense._begin_sample())
-        self.combat._flash_session = object()
-        self.assertTrue(self.defense._begin_sample())
-        self.combat._flash_session = object()
-        self.assertFalse(self.defense._execute_flash_defense("red", monitor=self.monitor))
-        self.send_key.assert_not_called()
-        self.task.config[FLASH_SAMPLE_HZ] = 90
-        self.assertTrue(self.defense._begin_sample())
-        self.assertAlmostEqual(self.monitor.response.interval, 1 / 90)
-        self.assertTrue(self.defense._execute_flash_defense("red", monitor=self.monitor))
+            # Yellow parry disabled -> should not click right mouse button
+            now[0] += 0.25
+            executor._frame = object()
+            self.assertFalse(monitor.step_once())
+            executor.interaction.click.assert_not_called()
 
-    def test_new_session_clears_old_manual_input_and_monitor_overrides(self):
-        self.combat._flash_session = object()
-        self.monitor.pause()
-        self.monitor.set_mode(allow_red=False)
-        self.monitor.trigger("red")
-        self.monitor.send_signal(FlashSignal(FlashSignalKind.RESET_SESSION, hz=90))
-        with patch("src.combat.flash_defense.read_combat_flash", return_value=None):
-            self.assertFalse(self.monitor.step_once())
-        self.send_key.assert_not_called()
-        self.assertFalse(self.monitor.paused)
-        self.assertAlmostEqual(self.monitor.response.interval, 1 / 90)
-        self.monitor.trigger("red")
-        self.assertTrue(self.monitor.step_once())
+            # Enable yellow parry -> next yellow flash triggers right click without manual set_mode
+            task.config[FLASH_PARRY_ENABLED] = True
+            task.config[FLASH_SAMPLE_HZ] = 90
+            now[0] += 0.25
+            executor._frame = object()
+            self.assertTrue(monitor.step_once())
+            executor.interaction.click.assert_called_once_with(key="right", down_time=0.08)
+            self.assertAlmostEqual(monitor.response.interval, 1 / 90)
 
-    def test_migration_splits_old_switch_without_enabling_task(self):
-        current = {"_enabled": False, FLASH_DEFENSE: True, FLASH_DODGE_KEY: "space"}
-        self.assertEqual(self._migrate(current), current | {FLASH_DODGE_ENABLED: True, FLASH_PARRY_ENABLED: True})
+    def test_standalone_task_yields_when_combat_flash_defense_is_active(self):
+        executor = self._make_executor()
+        flash_task = AutoFlashDefenseTask(executor, SimpleNamespace(tr=str))
+        flash_task.active_time = lambda: 10.0
+        flash_task.send_key = Mock(return_value=True)
+        flash_task._enabled = True
+        register_flash_settings_provider(flash_task.flash_settings)
+        self.addCleanup(register_flash_settings_provider, None)
 
-    def test_migration_preserves_new_preferences_and_imports_standalone_settings(self):
-        current = {"_enabled": False, FLASH_DODGE_ENABLED: False}
-        standalone = {"_enabled": True, FLASH_PARRY_ENABLED: True, FLASH_SAMPLE_HZ: 90}
-        self.assertEqual(self._migrate(current, standalone), current | {FLASH_PARRY_ENABLED: True, FLASH_SAMPLE_HZ: 90})
+        combat_task = AutoCombatTask(executor, SimpleNamespace(tr=str))
+        combat_task.active_time = lambda: 10.0
+        combat_task.send_key = Mock(return_value=True)
+        combat_task.combat.state.active = True
+        combat_task.combat.state.reset_team(1)
+        combat_task.combat.state.set_current(0, 10.0)
 
-    def _migrate(self, current, standalone=None):
-        with TemporaryDirectory() as directory:
-            target = Path(directory, "AutoCombatTask.json")
-            target.write_text(json.dumps(current), encoding="utf-8")
-            if standalone is not None:
-                target.with_name("AutoFlashDefenseTask.json").write_text(json.dumps(standalone), encoding="utf-8")
+        self.assertTrue(combat_task._flash_settings().enabled)
+
+        with (
+            patch("src.combat.flash_defense.win32gui.GetForegroundWindow", return_value=1001),
+            patch("src.combat.flash_defense.read_combat_flash", return_value="red"),
+        ):
+            standalone_monitor = flash_task._defense.make_monitor()
+            combat_defense = CombatFlashDefense(combat_task.combat, combat_task._flash_settings())
+            with combat_defense.running(dodge=True, parry=True):
+                executor._frame = object()
+                self.assertFalse(standalone_monitor.step_once())
+                flash_task.send_key.assert_not_called()
+
+            # Once CombatFlashDefense exits, standalone resumes
+            executor._frame = object()
+            self.assertTrue(standalone_monitor.step_once())
+            flash_task.send_key.assert_called_once_with("lshift", down_time=0.08, after_sleep=0)
+
+    def test_migrate_flash_defense_config_copies_legacy_autocombat_settings(self):
+        import json
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        with TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            (tmp_dir / "AutoCombatTask.json").write_text(
+                json.dumps(
+                    {
+                        FLASH_DEFENSE: True,
+                        FLASH_SAMPLE_HZ: 90,
+                        FLASH_DODGE_KEY: "space",
+                        FLASH_PARRY_KEY: "mouse_left",
+                    }
+                ),
+                encoding="utf-8",
+            )
             with patch(
-                "src.core.config_migration.get_relative_path",
-                side_effect=lambda _folder, name: str(target.with_name(name)),
+                "src.core.config_migration.get_relative_path", side_effect=lambda _folder, name: str(tmp_dir / name)
             ):
                 migrate_flash_defense_config()
+            migrated = json.loads((tmp_dir / "AutoFlashDefenseTask.json").read_text(encoding="utf-8"))
+            self.assertEqual(
+                migrated,
+                {
+                    "_enabled": True,
+                    FLASH_SAMPLE_HZ: 90,
+                    FLASH_DODGE_KEY: "space",
+                    FLASH_PARRY_KEY: "mouse_left",
+                },
+            )
+
+    def test_migrate_flash_defense_preserves_per_color_preferences(self):
+        import json
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        with TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            source = tmp_dir / "AutoCombatTask.json"
+            target = tmp_dir / "AutoFlashDefenseTask.json"
+            options = {FLASH_DODGE_ENABLED: False, FLASH_PARRY_ENABLED: True, FLASH_SAMPLE_HZ: 90}
+            source.write_text(json.dumps(options | {"_enabled": False, FLASH_DEFENSE: True}), encoding="utf-8")
+            with patch(
+                "src.core.config_migration.get_relative_path", side_effect=lambda _folder, name: str(tmp_dir / name)
+            ):
                 migrate_flash_defense_config()
-            return json.loads(target.read_text(encoding="utf-8"))
+                self.assertEqual(json.loads(target.read_text(encoding="utf-8")), options | {"_enabled": False})
+                source.write_text(json.dumps({"_enabled": True, FLASH_DEFENSE: True}), encoding="utf-8")
+                migrate_flash_defense_config()
+            self.assertEqual(json.loads(target.read_text(encoding="utf-8")), options | {"_enabled": False})
+
+    def test_scheduler_policy_false_suppresses_standalone_task_during_combat(self):
+        from src.combat import BaseScheduler
+        from src.combat.flash_defense import is_combat_flash_defense_active
+
+        executor = self._make_executor()
+        flash_task = AutoFlashDefenseTask(executor, SimpleNamespace(tr=str))
+        flash_task.active_time = lambda: 10.0
+        flash_task.send_key = Mock(return_value=True)
+        flash_task._enabled = True
+        register_flash_settings_provider(flash_task.flash_settings)
+        self.addCleanup(register_flash_settings_provider, None)
+
+        seen_active_in_scheduler = []
+        standalone_holder: list[FlashDefenseMonitor] = []
+
+        class NoFlashScheduler(BaseScheduler):
+            policy = CombatPolicy(auto_dodge=False, auto_parry=False, auto_lock=False)
+
+            def run(self):
+                seen_active_in_scheduler.append(is_combat_flash_defense_active())
+                executor._frame = object()
+                standalone_holder[0].step_once()
+
+        combat_task = AutoCombatTask(executor, SimpleNamespace(tr=str))
+        combat_task.active_time = lambda: 10.0
+        combat_task.use_sleep_check = Mock(side_effect=lambda *_: nullcontext())
+        combat_task.combat = Combat(combat_task, meta={"scheduler": NoFlashScheduler, "chars": (None, None, None)})
+        combat_task.combat.detect_enter_combat = Mock(return_value=True)
+        combat_task.combat.detect_in_combat = Mock(return_value=False)
+        combat_task.combat.load_chars = Mock(return_value=True)
+        combat_task.combat.combat_end = Mock()
+
+        with (
+            patch("src.combat.flash_defense.win32gui.GetForegroundWindow", return_value=1001),
+            patch("src.combat.flash_defense.read_combat_flash", return_value="red"),
+        ):
+            standalone_holder.append(flash_task._defense.make_monitor())
+            self.assertTrue(combat_task.combat.combat_once())
+            self.assertEqual(seen_active_in_scheduler, [True])
+            flash_task.send_key.assert_not_called()
+            self.assertFalse(is_combat_flash_defense_active())
+
+    def test_combat_flash_defense_stops_immediately_when_task_disabled_mid_combat(self):
+        from src.combat import BaseScheduler
+
+        executor = self._make_executor()
+        flash_task = AutoFlashDefenseTask(executor, SimpleNamespace(tr=str))
+        flash_task.active_time = lambda: 10.0
+        flash_task.config = flash_task.default_config.copy()
+        flash_task._enabled = True
+        register_flash_settings_provider(flash_task.flash_settings)
+        self.addCleanup(register_flash_settings_provider, None)
+
+        results = []
+
+        class LiveToggleScheduler(BaseScheduler):
+            policy = CombatPolicy(auto_lock=False)
+
+            def run(self):
+                monitor = self.combat.flash_monitor
+                assert monitor is not None
+                executor._frame = object()
+                results.append(monitor.step_once())
+
+                # User disables AutoFlashDefenseTask mid-combat
+                flash_task._enabled = False
+                executor._frame = object()
+                results.append(monitor.step_once())
+
+        combat_task = AutoCombatTask(executor, SimpleNamespace(tr=str))
+        combat_task.active_time = lambda: 10.0
+        combat_task.send_key = Mock(return_value=True)
+        combat_task.use_sleep_check = Mock(side_effect=lambda *_: nullcontext())
+        combat_task.combat = Combat(combat_task, meta={"scheduler": LiveToggleScheduler, "chars": (None, None, None)})
+        combat_task.combat.detect_enter_combat = Mock(return_value=True)
+        combat_task.combat.detect_in_combat = Mock(return_value=False)
+        combat_task.combat.load_chars = Mock(return_value=True)
+        combat_task.combat.combat_end = Mock()
+
+        with (
+            patch.object(FlashDefenseMonitor, "start", return_value=None),
+            patch("src.combat.flash_defense.win32gui.GetForegroundWindow", return_value=1001),
+            patch("src.combat.flash_defense.read_combat_flash", return_value="red"),
+        ):
+            self.assertTrue(combat_task.combat.combat_once())
+            self.assertEqual(results, [True, False])
+            combat_task.send_key.assert_called_once_with("lshift", down_time=0.08, after_sleep=0)
+
+    def test_combat_flash_defense_activates_when_task_enabled_mid_combat(self):
+        from src.combat import BaseScheduler
+
+        executor = self._make_executor()
+        flash_task = AutoFlashDefenseTask(executor, SimpleNamespace(tr=str))
+        flash_task.active_time = lambda: 10.0
+        flash_task.config = flash_task.default_config.copy()
+        flash_task._enabled = False
+        register_flash_settings_provider(flash_task.flash_settings)
+        self.addCleanup(register_flash_settings_provider, None)
+
+        results = []
+
+        class LiveEnableScheduler(BaseScheduler):
+            policy = CombatPolicy(auto_lock=False)
+
+            def run(self):
+                monitor = self.combat.flash_monitor
+                assert monitor is not None
+                executor._frame = object()
+                results.append(monitor.step_once())
+
+                # User enables AutoFlashDefenseTask mid-combat
+                flash_task._enabled = True
+                executor._frame = object()
+                results.append(monitor.step_once())
+
+        combat_task = AutoCombatTask(executor, SimpleNamespace(tr=str))
+        combat_task.active_time = lambda: 10.0
+        combat_task.send_key = Mock(return_value=True)
+        combat_task.use_sleep_check = Mock(side_effect=lambda *_: nullcontext())
+        combat_task.combat = Combat(combat_task, meta={"scheduler": LiveEnableScheduler, "chars": (None, None, None)})
+        combat_task.combat.detect_enter_combat = Mock(return_value=True)
+        combat_task.combat.detect_in_combat = Mock(return_value=False)
+        combat_task.combat.load_chars = Mock(return_value=True)
+        combat_task.combat.combat_end = Mock()
+
+        with (
+            patch.object(FlashDefenseMonitor, "start", return_value=None),
+            patch("src.combat.flash_defense.win32gui.GetForegroundWindow", return_value=1001),
+            patch("src.combat.flash_defense.read_combat_flash", return_value="red"),
+        ):
+            self.assertTrue(combat_task.combat.combat_once())
+            self.assertEqual(results, [False, True])
+            combat_task.send_key.assert_called_once_with("lshift", down_time=0.08, after_sleep=0)
+
+    def test_nested_suppress_standalone_flash_defense_and_frame_isolation(self):
+        from src.combat.flash_defense import (
+            DEFAULT_FLASH_SAMPLE_HZ,
+            is_combat_flash_defense_active,
+            suppress_standalone_flash_defense,
+        )
+
+        self.assertFalse(is_combat_flash_defense_active())
+        with suppress_standalone_flash_defense():
+            self.assertTrue(is_combat_flash_defense_active())
+            with suppress_standalone_flash_defense():
+                self.assertTrue(is_combat_flash_defense_active())
+            self.assertTrue(is_combat_flash_defense_active())
+        self.assertFalse(is_combat_flash_defense_active())
+
+        executor = self._make_executor()
+        original_frame = object()
+        captured_frame = object()
+        executor._frame = original_frame
+        executor.can_capture = Mock(return_value=True)
+        executor.method = SimpleNamespace(get_frame=Mock(return_value=captured_frame))
+
+        flash_task = AutoFlashDefenseTask(executor, SimpleNamespace(tr=str))
+        monitor = flash_task._defense.make_monitor()
+        self.assertIs(flash_task._defense._capture_flash_frame(monitor), captured_frame)
+        self.assertIs(executor._frame, original_frame)
+
+        for bad_hz in ("invalid", ""):
+            flash_task.config = {FLASH_SAMPLE_HZ: bad_hz}
+            self.assertEqual(flash_task.flash_settings().sample_hz, DEFAULT_FLASH_SAMPLE_HZ)
+
+    def test_migrate_flash_defense_does_not_enable_when_autocombat_was_disabled(self):
+        import json
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        with TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            (tmp_dir / "AutoCombatTask.json").write_text(
+                json.dumps({"_enabled": False, FLASH_DEFENSE: True, FLASH_SAMPLE_HZ: 90}),
+                encoding="utf-8",
+            )
+            with patch(
+                "src.core.config_migration.get_relative_path", side_effect=lambda _folder, name: str(tmp_dir / name)
+            ):
+                migrate_flash_defense_config()
+            migrated = json.loads((tmp_dir / "AutoFlashDefenseTask.json").read_text(encoding="utf-8"))
+            self.assertEqual(migrated, {"_enabled": False, FLASH_SAMPLE_HZ: 90})
+
+    def test_trigger_tasks_registers_flash_defense_before_auto_combat(self):
+        from src.config import config
+
+        trigger_names = [class_name for _, class_name in config["trigger_tasks"]]
+        self.assertLess(
+            trigger_names.index("AutoFlashDefenseTask"),
+            trigger_names.index("AutoCombatTask"),
+        )

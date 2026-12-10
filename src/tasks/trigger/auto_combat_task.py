@@ -10,20 +10,9 @@ from ok import Handler, Logger, TriggerTask
 from pynput import keyboard
 
 from src.combat import Combat
-from src.combat.flash_defense import (
-    DEFAULT_FLASH_SAMPLE_HZ,
-    FLASH_DODGE_ENABLED,
-    FLASH_DODGE_KEY,
-    FLASH_KEY_DEFAULTS,
-    FLASH_PARRY_ENABLED,
-    FLASH_PARRY_KEY,
-    FLASH_SAMPLE_HZ,
-    MAX_FLASH_SAMPLE_HZ,
-    FlashDefenseSettings,
-)
+from src.combat.flash_defense import FlashDefenseSettings, get_flash_defense_settings
 from src.combat.flash_response import FlashSignal
 from src.core.base_game_task import BaseGameTask
-from src.core.config_migration import migrate_flash_defense_config
 from src.icons import Icons
 from src.tasks.trigger.combat_disable_link import register_combat_task
 from src.tasks.trigger.star_link_state import is_star_link_visible
@@ -117,10 +106,6 @@ class AutoCombatTask(BaseGameTask, TriggerTask):
                 FORCE_ON_KEY: False,
                 EXIT_RED_THRESHOLD: 70,
                 EXIT_BAR_FILL: 55,
-                FLASH_DODGE_ENABLED: False,
-                FLASH_PARRY_ENABLED: False,
-                FLASH_SAMPLE_HZ: DEFAULT_FLASH_SAMPLE_HZ,
-                **FLASH_KEY_DEFAULTS,
             }
         )
         self.config_description.update(
@@ -143,9 +128,6 @@ class AutoCombatTask(BaseGameTask, TriggerTask):
                 EXIT_BAR_FILL: self.tr(
                     "脱战判定时血条色带需要横贯的比例百分比。低于 55 可能把角色特效误判成血条，不建议调低；55 为默认。"
                 ),
-                FLASH_DODGE_ENABLED: self.tr("检测到红光招式提示时自动按下闪避键。"),
-                FLASH_PARRY_ENABLED: self.tr("检测到黄光招式提示时自动按下弹反键。"),
-                FLASH_SAMPLE_HZ: self.tr("闪光采样的目标帧率，实际帧率取决于游戏和截图方式。"),
             }
         )
         self.config_type.update(
@@ -154,21 +136,13 @@ class AutoCombatTask(BaseGameTask, TriggerTask):
                 BAR_FILL: {"min": 10, "max": 100, "step": 1},
                 EXIT_RED_THRESHOLD: {"min": 30, "max": 200, "step": 5},
                 EXIT_BAR_FILL: {"min": 30, "max": 100, "step": 1},
-                FLASH_DODGE_ENABLED: {"type": "combat_flash_switch"},
-                FLASH_PARRY_ENABLED: {"type": "combat_flash_switch"},
-                FLASH_SAMPLE_HZ: {"min": 1, "max": MAX_FLASH_SAMPLE_HZ, "step": 1},
             }
         )
-        for key in FLASH_KEY_DEFAULTS:
-            self.config_description[key] = self.tr(
-                "游戏改键时填写对应键名。鼠标键用 mouse_left、mouse_right 或 mouse_middle。"
-            )
         self.combat = Combat(
             self,
             battle_visible=self._battle_evidence,
             keep_battle_visible=self._keep_evidence,
-            flash_settings=self.flash_settings,
-            flash_host_enabled=lambda: self.enabled,
+            flash_settings=self._flash_settings,
             auto_lock_by_default=True,
         )
         # 战斗中按下的 E/R 由此轮询消费，直接刷新当前这场战斗的强制窗口。
@@ -298,34 +272,8 @@ class AutoCombatTask(BaseGameTask, TriggerTask):
                 else:
                     self._listener = listener
 
-    def load_config(self):
-        migrate_flash_defense_config()
-        super().load_config()
-
-    def flash_settings(self) -> FlashDefenseSettings:
-        options = self.config or self.default_config
-        configured_hz = options.get(FLASH_SAMPLE_HZ)
-        dodge_key = options.get(FLASH_DODGE_KEY)
-        parry_key = options.get(FLASH_PARRY_KEY)
-        try:
-            sample_hz = int(configured_hz) if isinstance(configured_hz, (int, float, str)) else DEFAULT_FLASH_SAMPLE_HZ
-        except (ValueError, OverflowError):
-            sample_hz = DEFAULT_FLASH_SAMPLE_HZ
-        return FlashDefenseSettings(
-            enabled=True,
-            dodge_enabled=bool(options.get(FLASH_DODGE_ENABLED, False)),
-            parry_enabled=bool(options.get(FLASH_PARRY_ENABLED, False)),
-            sample_hz=max(1, min(MAX_FLASH_SAMPLE_HZ, sample_hz)),
-            dodge_key=dodge_key if isinstance(dodge_key, str) else FLASH_KEY_DEFAULTS[FLASH_DODGE_KEY],
-            parry_key=parry_key if isinstance(parry_key, str) else FLASH_KEY_DEFAULTS[FLASH_PARRY_KEY],
-        )
-
-    def flash_switch_state(self, key: str) -> tuple[bool, bool]:
-        dodge, parry = self.combat.flash_actions()
-        policy = self.combat.state.policy
-        if key == FLASH_DODGE_ENABLED:
-            return dodge, self.enabled and policy.auto_dodge is None
-        return parry, self.enabled and policy.auto_parry is None
+    def _flash_settings(self) -> FlashDefenseSettings:
+        return get_flash_defense_settings()
 
     def send_flash_signal(self, signal: FlashSignal) -> bool:
         return self.combat.send_flash_signal(signal)
@@ -337,7 +285,6 @@ class AutoCombatTask(BaseGameTask, TriggerTask):
 
     def on_create(self):
         super().on_create()
-        self.combat.start_flash_monitor()
         register_combat_task(self)
         self._sync_listener()
 
@@ -346,14 +293,11 @@ class AutoCombatTask(BaseGameTask, TriggerTask):
         self._sync_listener()
 
     def disable(self):
-        with self.combat.input_lock:
-            self.combat.clear_flash_session()
-            super().disable()
+        super().disable()
         self._sync_listener()
 
     def on_destroy(self):
         self._destroyed = True
-        self.combat.stop_flash_monitor()
         register_combat_task(None)
         self._sync_listener()
         super().on_destroy()

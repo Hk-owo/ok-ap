@@ -21,8 +21,12 @@ from src.combat.combat_events import (
 )
 from src.combat.combat_policy import CombatPolicy
 from src.combat.combat_state import CombatOutcome, CombatResult, CombatState, SlotState
-from src.combat.flash_defense import CombatFlashDefense, FlashDefenseSettings
-from src.combat.flash_response import FlashSignal, FlashSignalKind
+from src.combat.flash_defense import (
+    CombatFlashDefense,
+    FlashDefenseSettings,
+    get_flash_defense_settings,
+    suppress_standalone_flash_defense,
+)
 from src.combat.meta import META
 from src.combat.registry import CombatMetaInput, load_plan, selected_plan, validate_meta
 from src.combat.team_manager import TeamManager, TeamSlot
@@ -36,7 +40,7 @@ from src.interaction.game_interaction import GameInteraction
 if TYPE_CHECKING:
     import numpy as np
 
-    from src.combat.flash_response import FlashDefenseMonitor
+    from src.combat.flash_response import FlashDefenseMonitor, FlashSignal
     from src.core.base_game_task import BaseGameTask
 
 
@@ -84,8 +88,7 @@ class Combat:
         keep_battle_visible: Callable[[], bool] | None = None,
         interrupt_action: Callable[[], bool] | None = None,
         on_enter: Callable[[], None] | None = None,
-        flash_settings: Callable[[], FlashDefenseSettings] | None = None,
-        flash_host_enabled: Callable[[], bool] | None = None,
+        flash_settings: Callable[[], FlashDefenseSettings] = get_flash_defense_settings,
         auto_lock_by_default: bool = False,
     ) -> None:
         self.task = task
@@ -98,9 +101,7 @@ class Combat:
         self.frame_action: Callable[[], bool] | None = None
         self._interrupt_action = interrupt_action
         self._on_enter = on_enter
-        self._flash_settings = flash_settings if flash_settings is not None else self._default_flash_settings
-        self._flash_host_enabled = flash_host_enabled
-        self._flash_session: object | None = None
+        self._flash_settings = flash_settings
         self._auto_lock_by_default = auto_lock_by_default
         self._defer_optional_hud = False
         self._last_break_press = -inf
@@ -565,12 +566,11 @@ class Combat:
 
     def send_flash_signal(self, signal: FlashSignal) -> bool:
         """向异步闪避/弹反监控器发送控制或触发信号。"""
-        with self.input_lock:
-            monitor = self.flash_monitor
-            if monitor is None or self._flash_session is None:
-                return False
-            monitor.send_signal(signal)
-            return True
+        monitor = self.flash_monitor
+        if monitor is None:
+            return False
+        monitor.send_signal(signal)
+        return True
 
     @contextmanager
     def preempt_perform_on_flash(self) -> Generator[Event, None, None]:
@@ -834,11 +834,7 @@ class Combat:
                         return False
                     started_at = self.state.started_at
                     self._scheduler = self._create_scheduler()
-                    if self.flash_monitor is None:
-                        with self.monitor_flash_defense():
-                            self._run_scheduler(self._scheduler)
-                    else:
-                        self._run_scheduler(self._scheduler)
+                    self._run_scheduler(self._scheduler)
                     outcome = CombatOutcome.SCHEDULER_RETURNED if self.state.active else CombatOutcome.ENDED
                     reason = self.state.end_reason or "scheduler returned"
             except CharDeadException:
@@ -873,54 +869,6 @@ class Combat:
             duration = max(0.0, self.task.active_time() - started_at) if entered else 0.0
             self.last_result = CombatResult(entered, outcome, reason, duration)
 
-    def _default_flash_settings(self) -> FlashDefenseSettings:
-        # 路线和委托等战斗宿主共用自动战斗里保存的按键和偏好。
-        lookup = getattr(self.task.executor, "get_task_by_class_name", None)
-        auto_combat = lookup("AutoCombatTask") if callable(lookup) else None
-        read_settings = getattr(auto_combat, "flash_settings", None)
-        settings = read_settings() if callable(read_settings) else None
-        return settings if isinstance(settings, FlashDefenseSettings) else FlashDefenseSettings()
-
-    def flash_actions(self, settings: FlashDefenseSettings | None = None) -> tuple[bool, bool]:
-        if self._flash_host_enabled is not None and not self._flash_host_enabled():
-            return False, False
-        settings = settings if settings is not None else self._flash_settings()
-        policy = self.state.policy
-        dodge = settings.enabled and settings.dodge_enabled if policy.auto_dodge is None else policy.auto_dodge
-        parry = settings.enabled and settings.parry_enabled if policy.auto_parry is None else policy.auto_parry
-        return dodge, parry
-
-    def start_flash_monitor(self) -> None:
-        with self.input_lock:
-            if self.flash_monitor is not None:
-                return
-            monitor = CombatFlashDefense(self, self._flash_settings(), managed=True)._make_monitor()
-            self.flash_monitor = monitor
-            try:
-                monitor.start()
-            except BaseException:
-                self.flash_monitor = None
-                raise
-
-    def stop_flash_monitor(self) -> None:
-        with self.input_lock:
-            self._flash_session = None
-            monitor, self.flash_monitor = self.flash_monitor, None
-        if monitor is not None:
-            monitor.stop()
-
-    @contextmanager
-    def monitor_flash_defense(self):
-        self.start_flash_monitor()
-        try:
-            yield
-        finally:
-            self.stop_flash_monitor()
-
-    def clear_flash_session(self) -> None:
-        with self.input_lock:
-            self._flash_session = None
-
     def _run_scheduler(self, scheduler: BaseScheduler) -> None:
         policy = scheduler.policy
         self.state.set_policy(policy)
@@ -932,16 +880,17 @@ class Combat:
         auto_lock = self._auto_lock_by_default if policy.auto_lock is None else policy.auto_lock
         if auto_lock and not has_kibo_target_lock(self.task.frame):
             self.acquire_target()
-        with self.input_lock:
-            if self.flash_monitor is not None:
-                self.flash_monitor.send_signal(
-                    FlashSignal(FlashSignalKind.RESET_SESSION, hz=self._flash_settings().sample_hz)
-                )
-            self._flash_session = object()
-        try:
-            scheduler.run()
-        finally:
-            self.clear_flash_session()
+        with suppress_standalone_flash_defense():
+            if policy.auto_dodge is False and policy.auto_parry is False:
+                scheduler.run()
+                return
+            settings = self._flash_settings()
+            dodge = True if policy.auto_dodge is None else policy.auto_dodge
+            parry = True if policy.auto_parry is None else policy.auto_parry
+            defense = CombatFlashDefense(self, settings)
+            defense._follow_live_settings = True
+            with defense.running(dodge=dodge, parry=parry):
+                scheduler.run()
 
     def combat_end(self) -> None:
         reason = self.state.end_reason or "combat ended"

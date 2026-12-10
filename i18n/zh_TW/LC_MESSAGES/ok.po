@@ -1537,18 +1537,23 @@ msgstr "子路線清單"
 msgid "请先为每条子路线录制至少一个途径点。"
 msgstr "請先為每條子路線錄製至少一個途徑點。"
 
-#: src/tasks/trigger/auto_combat_task.py
+
+#: src/tasks/trigger/auto_flash_defense_task.py
+msgid "独立检测敌人红光/黄光招式提示并自动闪避或弹反，无需开启自动战斗。"
+msgstr "獨立偵測敵人紅光/黃光招式提示並自動閃避或彈反，無需開啟自動戰鬥。"
+
+#: src/tasks/trigger/auto_flash_defense_task.py
 msgid "启用红光闪避"
 msgstr "啟用紅光閃避"
 
-#: src/tasks/trigger/auto_combat_task.py
+#: src/tasks/trigger/auto_flash_defense_task.py
 msgid "启用黄光弹反"
 msgstr "啟用黃光彈反"
 
-#: src/tasks/trigger/auto_combat_task.py
+#: src/tasks/trigger/auto_flash_defense_task.py
 msgid "检测到红光招式提示时自动按下闪避键。"
 msgstr "偵測到紅光招式提示時自動按下閃避鍵。"
 
-#: src/tasks/trigger/auto_combat_task.py
+#: src/tasks/trigger/auto_flash_defense_task.py
 msgid "检测到黄光招式提示时自动按下弹反键。"
 msgstr "偵測到黃光招式提示時自動按下彈反鍵。"
