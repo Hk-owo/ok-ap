@@ -140,7 +140,9 @@ class GameChildSessionInteraction(ChildSessionInteraction):
         super().__init__(capture, hwnd_window=hwnd_window, client=client)
         self.input_lock = RLock()
         self._pressed_keys: dict[str, tuple[str, int]] = {}  # logical key -> (agent key, hold count)
+        self._unreleased_keys: set[str] = set()  # agent keys whose last key_up failed
         self._held_buttons: set[str] = set()
+        self._unreleased_buttons: set[str] = set()  # mouse buttons whose last mouse_up failed
         self._agent_capabilities: tuple[tuple[object, object] | None, bool] = (None, False)
 
     def _call_ok(self, cmd: str, **kwargs) -> bool:
@@ -168,16 +170,23 @@ class GameChildSessionInteraction(ChildSessionInteraction):
 
     @_serialized_input
     def mouse_down(self, x=-1, y=-1, name=None, key="left"):
+        if key in self._unreleased_buttons and self._call_ok("mouse_up", key=key):
+            self._unreleased_buttons.discard(key)
+            time.sleep(0.015)
         if self._call_ok("mouse_down", x=int(x), y=int(y), key=key):
             self._held_buttons.add(key)
+            self._unreleased_buttons.discard(key)
             return True
         return False
 
     @_serialized_input
     def mouse_up(self, key="left", name=None):
+        self._held_buttons.discard(key)
         ok = self._call_ok("mouse_up", key=key)
         if ok:
-            self._held_buttons.discard(key)
+            self._unreleased_buttons.discard(key)
+        else:
+            self._unreleased_buttons.add(key)
         return ok
 
     @_serialized_input
@@ -244,7 +253,13 @@ class GameChildSessionInteraction(ChildSessionInteraction):
             if duration <= _SINGLE_RPC_KEY_MAX_DOWN_TIME and source not in self._pressed_keys:
                 target = agent_key_name(key_mapping.resolve(source))
                 if not any(held == target for held, _ in self._pressed_keys.values()):
-                    return self._call_ok("send_key", key=target, down_time=duration)
+                    if target in self._unreleased_keys and self._call_ok("key_up", key=target):
+                        self._unreleased_keys.discard(target)
+                        time.sleep(0.015)
+                    ok = self._call_ok("send_key", key=target, down_time=duration)
+                    if ok:
+                        self._unreleased_keys.discard(target)
+                    return ok
         if not self.send_key_down(key):
             return False
         try:
@@ -269,8 +284,13 @@ class GameChildSessionInteraction(ChildSessionInteraction):
             return True
         target = agent_key_name(key_mapping.resolve(source))
         already_held = any(held == target for held, _ in self._pressed_keys.values())
-        if not already_held and not self._call_ok("key_down", key=target):
-            return False
+        if not already_held:
+            if target in self._unreleased_keys and self._call_ok("key_up", key=target):
+                self._unreleased_keys.discard(target)
+                time.sleep(0.015)
+            if not self._call_ok("key_down", key=target):
+                return False
+            self._unreleased_keys.discard(target)
         self._pressed_keys[source] = (target, 1)
         return True
 
@@ -279,15 +299,22 @@ class GameChildSessionInteraction(ChildSessionInteraction):
         source = normalize_key(key)
         existing = self._pressed_keys.get(source)
         if existing is None:
+            target = agent_key_name(key_mapping.resolve(source))
+            if target in self._unreleased_keys and not any(held == target for held, _ in self._pressed_keys.values()):
+                if not self._call_ok("key_up", key=target):
+                    return False
+                self._unreleased_keys.discard(target)
             return True
         target, count = existing
         if count > 1:
             self._pressed_keys[source] = (target, count - 1)
             return True
-        still_held = any(k != source and held == target for k, (held, _) in self._pressed_keys.items())
-        if not still_held and not self._call_ok("key_up", key=target):
-            return False
         del self._pressed_keys[source]
+        still_held = any(held == target for held, _ in self._pressed_keys.values())
+        if not still_held and not self._call_ok("key_up", key=target):
+            self._unreleased_keys.add(target)
+            return False
+        self._unreleased_keys.discard(target)
         return True
 
     @_serialized_input
@@ -307,10 +334,16 @@ class GameChildSessionInteraction(ChildSessionInteraction):
                 if target not in released_keys:
                     client.try_call("key_up", key=target)
                     released_keys.add(target)
-            for button in list(self._held_buttons):
+            for target in self._unreleased_keys:
+                if target not in released_keys:
+                    client.try_call("key_up", key=target)
+                    released_keys.add(target)
+            for button in set(self._held_buttons) | self._unreleased_buttons:
                 client.try_call("mouse_up", key=button)
         self._pressed_keys.clear()
+        self._unreleased_keys.clear()
         self._held_buttons.clear()
+        self._unreleased_buttons.clear()
 
 
 _EXPLORER_POLICIES_KEY = r"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer"

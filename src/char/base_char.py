@@ -213,8 +213,9 @@ class BaseChar:
         if not self.wait_action():
             return False
         interaction = self.task.executor.interaction
+        if interaction.mouse_down(key="left") is False:
+            return False
         try:
-            interaction.mouse_down(key="left")
             for frame in self.task.loop(time_out=duration, raise_if_time_out=False):
                 self.check_combat()
                 if (

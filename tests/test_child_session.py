@@ -242,6 +242,61 @@ class TestGameChildSessionInteraction(unittest.TestCase):
         self.assertEqual(interaction._held_buttons, set())
         self.assertFalse(interaction.click(10, 20))
 
+    def test_failed_release_recovers_on_retry_and_next_press(self):
+        interaction, client, _ = self._make_interaction()
+
+        self.assertTrue(interaction.send_key_down("w"))
+        client.fail_commands.add("key_up")
+        self.assertFalse(interaction.send_key_up("w"))
+        self.assertEqual(interaction._pressed_keys, {})
+
+        # Retry send_key_up still dispatches key_up once agent recovers.
+        client.fail_commands.clear()
+        client.calls.clear()
+        self.assertTrue(interaction.send_key_up("w"))
+        self.assertEqual(client.calls, [("key_up", {"key": "w"})])
+
+        # If caller does not retry send_key_up, next send_key_down releases first then presses.
+        client.calls.clear()
+        self.assertTrue(interaction.send_key_down("f"))
+        client.fail_commands.add("key_up")
+        self.assertFalse(interaction.send_key_up("f"))
+        client.fail_commands.clear()
+        client.calls.clear()
+        with patch.object(cs.time, "sleep"):
+            self.assertTrue(interaction.send_key_down("f"))
+        self.assertEqual(client.calls, [("key_up", {"key": "f"}), ("key_down", {"key": "f"})])
+        self.assertTrue(interaction.send_key_up("f"))
+
+        # Same recovery for send_key after a failed key_up.
+        self.assertTrue(interaction.send_key_down("e"))
+        client.fail_commands.add("key_up")
+        self.assertFalse(interaction.send_key_up("e"))
+        client.fail_commands.clear()
+        client.calls.clear()
+        with patch.object(cs.time, "sleep"):
+            self.assertTrue(interaction.send_key("e", down_time=0.05))
+        self.assertEqual(client.calls, [("key_up", {"key": "e"}), ("send_key", {"key": "e", "down_time": 0.05})])
+
+        # Same recovery for mouse_down after a failed mouse_up, plus on_destroy cleanup.
+        self.assertTrue(interaction.mouse_down(10, 20, key="left"))
+        client.fail_commands.add("mouse_up")
+        self.assertFalse(interaction.mouse_up(key="left"))
+        client.fail_commands.clear()
+        client.calls.clear()
+        with patch.object(cs.time, "sleep"):
+            self.assertTrue(interaction.mouse_down(10, 20, key="left"))
+        self.assertEqual(
+            client.calls,
+            [("mouse_up", {"key": "left"}), ("mouse_down", {"x": 10, "y": 20, "key": "left"})],
+        )
+        client.fail_commands.add("mouse_up")
+        self.assertFalse(interaction.mouse_up(key="left"))
+        client.fail_commands.clear()
+        client.try_calls.clear()
+        interaction.on_destroy()
+        self.assertIn(("mouse_up", {"key": "left"}), client.try_calls)
+
     def test_move_relative_and_smooth_drag_ap_agent_and_fallback(self):
         interaction, client, _ = self._make_interaction(ap_agent=True)
         self.assertTrue(interaction.move_relative(100, -40, steps=4, delay=0.01))
