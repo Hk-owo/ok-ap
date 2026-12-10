@@ -6,7 +6,7 @@ from unittest.mock import Mock
 import cv2
 import numpy as np
 
-from src.image.kibo_hunt import confirmed_markers, special_kibo_markers
+from src.image.kibo_hunt import confirmed_markers, special_kibo_badges, special_kibo_markers
 
 FIXTURES = Path(__file__).parent / "fixtures" / "kibo"
 
@@ -58,8 +58,17 @@ class TestShinyDetector(unittest.TestCase):
         (marker,) = special_kibo_markers(frame)
         self.assertLessEqual(math.dist(marker, (51, 86)), 4)
 
+    def test_minimap_badge_still_visible_beneath_player_arrow(self):
+        frame = np.zeros((1080, 1920, 3), np.uint8)
+        insert(frame, "shiny_arrow_overlap", 0, 0)
+        (badge,) = special_kibo_badges(frame)
+        self.assertTrue(badge.minimap)
+        self.assertLessEqual(math.dist(badge.right_ear(), (71, 63)), 6)
+        self.assertGreaterEqual(badge.width, 8)
+        self.assertGreaterEqual(badge.height, 10)
+
     def test_minimap_transitions_and_obscured_flashes_do_not_trigger(self):
-        for name in ("minimap_question", "minimap_empty_rings", "shiny_arrow_overlap", "shiny_halo"):
+        for name in ("minimap_question", "minimap_empty_rings", "shiny_arrow_hidden", "shiny_halo"):
             with self.subTest(name=name):
                 frame = np.zeros((1080, 1920, 3), np.uint8)
                 insert(frame, name, 0, 0)

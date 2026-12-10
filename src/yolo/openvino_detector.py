@@ -1,14 +1,18 @@
 import gc
+from threading import Lock
 
 import cv2
 import numpy as np
-from ok import Box, Logger, sort_boxes
-from openvino import Core
+from ok import Box, Logger, og, sort_boxes
+
+from src.core.inference import WindowsMLBackend, WindowsMLInferenceError, WindowsMLSession, windows_ml_backend
 
 logger = Logger.get_logger(__name__)
 
 
 class OpenVinoYolo8Detect:
+    """YOLO with Windows ML and an OpenVINO fallback."""
+
     def __init__(
         self,
         weights="echo.onnx",
@@ -16,44 +20,90 @@ class OpenVinoYolo8Detect:
         model_h=640,
         model_w=640,
         iou_thres=0.45,
+        *,
+        input_size: tuple[int, int] | None = None,
+        cpu_threads: int | None = None,
     ):
         self.dic_labels = labels or {0: "battle_end"}
         self.weights = weights
         self.model_size = (model_w, model_h)
         self.iou_threshold = iou_thres
-        self.openfile_name_model = weights
+        self._input_size = input_size
+        self._cpu_threads = cpu_threads
+        self._lock = Lock()
+        self._windows_ml_session: WindowsMLSession | None = None
+        self._released = False
+        self.core = None
+        self.compiled_model = None
+        self.input_layer = None
+        self.output_layer = None
+
+        backend = windows_ml_backend(og.global_config)
+        self._allow_npu = backend is not WindowsMLBackend.CPU
+        if backend is not None:
+            try:
+                self._load_windows_ml(backend)
+                return
+            except Exception as exc:
+                logger.warning(f"Windows ML YOLO unavailable for {weights}, using OpenVINO: {exc}")
+        self._load_openvino()
+
+    def _load_windows_ml(self, backend: WindowsMLBackend):
+        width, height = self._input_size or self.model_size
+        session = WindowsMLSession(
+            self.weights,
+            backend=backend,
+            free_dimensions={"batch": 1, "height": height, "width": width},
+            cpu_threads=self._cpu_threads or 2,
+        )
+        _, _, model_h, model_w = session.get_inputs()[0].shape
+        self.input_width = model_w if isinstance(model_w, int) else width
+        self.input_height = model_h if isinstance(model_h, int) else height
+        if self._input_size is not None and (self.input_width, self.input_height) != self._input_size:
+            raise ValueError(f"YOLO model does not accept the requested input size {self._input_size}")
+        self._windows_ml_session = session
+
+    def _load_openvino(self):
+        from openvino import Core
 
         self.core = Core()
-
+        cpu_threads = self._cpu_threads
         try:
-            model = self.core.read_model(model=self.openfile_name_model)
+            model = self.core.read_model(model=self.weights)
+            if self._input_size is not None or model.input().partial_shape.is_dynamic:
+                width, height = self._input_size or self.model_size
+                model.reshape([1, 3, height, width])
 
             device_used = "CPU"
             compiled_model = None
 
-            if "NPU" in self.core.available_devices:
+            if cpu_threads is None and self._allow_npu:
                 try:
-                    compiled_model = self.core.compile_model(
-                        model=model,
-                        device_name="NPU",
-                        config={"PERFORMANCE_HINT": "LATENCY"},
-                    )
-                    device_used = "NPU"
+                    if self.core.get_property("NPU", "AVAILABLE_DEVICES"):
+                        compiled_model = self.core.compile_model(
+                            model=model,
+                            device_name="NPU",
+                            config={"PERFORMANCE_HINT": "LATENCY"},
+                        )
+                        device_used = "NPU"
                 except Exception:
                     pass
 
             if compiled_model is None:
+                config = {"PERFORMANCE_HINT": "LATENCY"}
+                if cpu_threads is not None:
+                    config.update(INFERENCE_NUM_THREADS=str(cpu_threads), INFERENCE_PRECISION_HINT="f32")
                 compiled_model = self.core.compile_model(
                     model=model,
                     device_name="CPU",
-                    config={"PERFORMANCE_HINT": "LATENCY"},
+                    config=config,
                 )
 
+            input_layer = compiled_model.input(0)
+            output_layer = compiled_model.output(0)
+            self.input_height, self.input_width = input_layer.shape[2], input_layer.shape[3]
+            self.input_layer, self.output_layer = input_layer, output_layer
             self.compiled_model = compiled_model
-            self.input_layer = compiled_model.input(0)
-            self.output_layer = compiled_model.output(0)
-            self.input_width = self.input_layer.shape[2]
-            self.input_height = self.input_layer.shape[3]
             logger.info(
                 f"OpenVINO model compiled successfully for {device_used} {self.input_width}x{self.input_height}."
             )
@@ -64,10 +114,10 @@ class OpenVinoYolo8Detect:
     def letterbox(self, img: np.ndarray, new_shape: tuple[int, int] = (640, 640)) -> tuple[np.ndarray, tuple[int, int]]:
         shape = img.shape[:2]
 
-        r = min(new_shape[0] / shape[0], new_shape[1] / shape[1])
+        r = min(new_shape[0] / shape[1], new_shape[1] / shape[0])
 
         new_unpad = round(shape[1] * r), round(shape[0] * r)
-        dw, dh = (new_shape[1] - new_unpad[0]) / 2, (new_shape[0] - new_unpad[1]) / 2
+        dw, dh = (new_shape[0] - new_unpad[0]) / 2, (new_shape[1] - new_unpad[1]) / 2
 
         if shape[::-1] != new_unpad:
             img = cv2.resize(img, new_unpad, interpolation=cv2.INTER_LINEAR)
@@ -133,36 +183,54 @@ class OpenVinoYolo8Detect:
 
         return results
 
-    def detect(self, image, threshold=0.7, label=-1):
-        try:
-            compiled_model = self.compiled_model
-            input_layer = self.input_layer
-            output_layer = self.output_layer
-            if compiled_model is None or input_layer is None or output_layer is None:
-                return []
-            h, w = image.shape[:2]
+    def _infer(self, image):
+        if self._released:
+            return None
+        if self._windows_ml_session is not None:
             img_data, pad = self._preprocess(image)
+            input_name = self._windows_ml_session.get_inputs()[0].name
+            try:
+                outputs = self._windows_ml_session.run(None, {input_name: img_data})
+            except WindowsMLInferenceError as exc:
+                self._windows_ml_session = None
+                logger.warning(f"Windows ML YOLO failed for {self.weights}, retrying with OpenVINO: {exc}")
+            else:
+                return outputs[0], pad
 
-            results = compiled_model({input_layer: img_data})
-            outputs = results[output_layer]
+        if self.compiled_model is None:
+            self._load_openvino()
 
-            boxes = self._postprocess(outputs, pad, (h, w), threshold, label)
+        if self.compiled_model is None or self.input_layer is None or self.output_layer is None:
+            return None
+        img_data, pad = self._preprocess(image)
+        results = self.compiled_model.infer_new_request({self.input_layer: img_data})
+        return results[self.output_layer], pad
 
-            return sort_boxes(boxes)
-        except Exception as e:
-            logger.error(f"OpenVINO yolo detect error: {e}")
-            return []
+    def detect(self, image, threshold=0.7, label=-1):
+        # Protect the model and its fallback from concurrent release.
+        with self._lock:
+            try:
+                result = self._infer(image)
+                if result is None:
+                    return []
+                outputs, pad = result
+                return sort_boxes(self._postprocess(outputs, pad, image.shape[:2], threshold, label))
+            except Exception as exc:
+                logger.error(f"YOLO detection failed: {exc}")
+                return []
 
     def release(self):
-        compiled_model = getattr(self, "compiled_model", None)
-        if compiled_model is not None and hasattr(compiled_model, "release_memory"):
-            try:
-                compiled_model.release_memory()
-            except Exception as e:
-                logger.debug(f"OpenVINO compiled_model release_memory failed: {e}")
+        with self._lock:
+            if self.compiled_model is not None and hasattr(self.compiled_model, "release_memory"):
+                try:
+                    self.compiled_model.release_memory()
+                except Exception as e:
+                    logger.debug(f"OpenVINO compiled_model release_memory failed: {e}")
 
-        self.compiled_model = None
-        self.input_layer = None
-        self.output_layer = None
-        self.core = None
+            self._released = True
+            self._windows_ml_session = None
+            self.compiled_model = None
+            self.input_layer = None
+            self.output_layer = None
+            self.core = None
         gc.collect()

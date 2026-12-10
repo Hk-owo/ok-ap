@@ -15,6 +15,7 @@ click==8.5.1
 comtypes==1.4.16
 cryptography==50.0.2
 dulwich==1.2.21
+flatbuffers==25.12.19
 greenlet==3.5.5
 h11==0.16.0
 httpcore2==2.16.2
@@ -33,13 +34,16 @@ ok-d3dshot==0.1.5
 ok-pyside-minimal==6.12.0.post2
 ok-script==3.0.23
 onnxocr-ppocrv6==0.0.1
+onnxruntime-windowsml==1.30.1.202610302006
 opencc==1.2.0
 opencv-python==4.12.0.88
 opentelemetry-api==1.45.2
 openvino==2026.4.1
 openvino-telemetry==2025.2.0
+packaging==26.3
 pillow==12.3.0
 playwright==1.57.0
+protobuf==7.36.2
 psutil==7.2.2
 pyappify==1.0.27
 pyautogui==0.9.54
@@ -75,3 +79,4 @@ typing-extensions==4.16.0
 typing-inspection==0.4.5
 urllib3==2.7.0
 uvicorn==0.54.0
+windowsml==2.6.93

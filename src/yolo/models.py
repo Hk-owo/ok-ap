@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import TypedDict
 
 DEFAULT_MODEL_KEY = "battle_end_default"
+SHINY_MODEL_KEY = "shiny"
 
 
 class YoloModelSpec(TypedDict):
@@ -17,6 +18,10 @@ YOLO_MODELS: dict[str, YoloModelSpec] = {
         "labels": {
             0: "battle_end",
         },
+    },
+    SHINY_MODEL_KEY: {
+        "model_path": "assets/models/yolo/shiny.onnx",
+        "labels": {0: "shiny"},
     },
 }
 

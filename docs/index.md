@@ -43,6 +43,21 @@
 
 首次安装时，「自动小游戏」的三个玩法开关均默认关闭。升级时沿用原来各玩法的开关和参数，之前有任一玩法启用就会开启「自动小游戏」总开关。只有旧版一次性任务配置时，保留已有参数，对应玩法默认关闭。
 
+## Windows ML 推理
+
+「设置 → 推理设置」中的「使用 Windows ML 加速」默认开启，推理后端默认「自动选择」。
+升级会沿用已保存的开关值。开关和后端的修改在重启应用后生效，适用于 YOLO 和 OCR。
+
+Windows 11 24H2 及以上在自动选择或指定厂商后端时会在后台准备兼容的 GPU 和 NPU 推理组件。
+NPU 选项包括 Intel OpenVINO NPU 和 AMD Vitis AI NPU，需要对应的硬件、驱动和模型支持。
+组件准备期间，识别照常运行。
+
+自动选择依次尝试厂商 NPU、厂商 GPU、DirectML、ONNX Runtime CPU 和原有 OpenVINO 后端。
+手动选择厂商后端时先尝试该后端，再回退到 DirectML 和 CPU。
+选择 ONNX Runtime CPU 时使用 CPU 推理。
+加速设备未接管的模型算子由 CPU 执行。当前会话运行失败时，程序会重试同一次推理。
+可在 `logs/ok-script.log` 查看所选设备、EP 和回退原因。
+
 ## 按键映射
 
 如果你在游戏里把交互键从 F 改成了 G，打开「设置 → 按键映射」，
@@ -224,7 +239,7 @@ Python 代码。导入他人路线时，请先检查 `meta.py` 及其导入的�
 │   ├── workshop/               作品包、地图预览、工坊客户端、安装和信任记录
 │   ├── interaction/            游戏交互（GameInteraction 模拟键鼠、ScreenPosition）
 │   ├── image/                  图像算法（旋转模板匹配、连通域、圆弧拟合、音游/叠叠乐检测等）
-│   ├── yolo/                   YOLO 模型注册与 OpenVINO 推理
+│   ├── yolo/                   YOLO 模型注册与推理
 │   ├── patches/                框架启动猴子补丁
 │   └── data/
 │       ├── feature_list.py     模板匹配特征枚举（由标注自动生成）

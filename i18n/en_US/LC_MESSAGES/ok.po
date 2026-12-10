@@ -1712,3 +1712,25 @@ msgstr "Automatically presses the dodge key when a red flash cue is detected."
 #: src/tasks/trigger/auto_flash_defense_task.py
 msgid "检测到黄光招式提示时自动按下弹反键。"
 msgstr "Automatically presses the parry key when a yellow flash cue is detected."
+
+msgid "推理设置"
+msgstr "Inference Settings"
+
+msgid "使用 Windows ML 加速"
+msgstr "Use Windows ML Acceleration"
+
+msgid "使用 Windows ML 推理 YOLO 和 OCR。支持的系统可能在后台下载 GPU 或 NPU 推理组件。修改推理设置后重启应用生效。"
+msgstr "Use Windows ML for YOLO and OCR inference. Supported systems may download GPU or NPU components in the background. Changes to inference settings take effect after restart."
+
+msgid "推理后端"
+msgstr "Inference Backend"
+
+msgid "自动选择"
+msgstr "Automatic"
+
+msgid "选择优先使用的后端。所选后端不可用时自动回退。"
+msgstr "Choose the preferred backend. The app falls back automatically if the selected backend is unavailable."
+
+#: cloud/launcher.py
+msgid "官方云游戏"
+msgstr "Official Cloud Game"

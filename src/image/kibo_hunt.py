@@ -1,10 +1,14 @@
 """野外闪光标记与锁定星标。识别坐标以 960×540 为基准。"""
 
-from functools import cache
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 import cv2
 import numpy as np
+
+from src.yolo.models import SHINY_MODEL_KEY, YOLO_MODELS
 
 
 def hunt_view(frame):
@@ -63,94 +67,115 @@ def has_kibo_target_lock(frame):
     return False
 
 
-# Both HUD sizes use the right ear as the patrol projection anchor.
-_MODEL = Path(__file__).resolve().parents[2] / "assets" / "models" / "cnn" / "shiny.onnx"
-_STRIDE = 4
-# Conservative raw logits calibrated on validation for clearly visible badges.
-# Every candidate peak must pass multi-scale, multi-phase verification (no direct bypass).
-_MAP_CANDIDATE = 1.00
-_MAP_MEDIAN = 1.80
-_FIELD_CANDIDATE = 1.20
-_FIELD_MEDIAN = 2.00
+_MINIMAP_CONFIDENCE = 0.28
+_FIELD_CONFIDENCE = 0.28
+_MINIMAP_VERIFICATION = 0.53
+_FIELD_VERIFICATION = 0.60
 
 
-@cache
-def _badge_model():
-    from openvino import Core
+@dataclass(frozen=True)
+class ShinyBadge:
+    """Full badge bounds in the 960 × 540 coordinate space."""
 
-    return Core().compile_model(
-        str(_MODEL),
-        "CPU",
-        {"PERFORMANCE_HINT": "LATENCY", "INFERENCE_NUM_THREADS": 3, "INFERENCE_PRECISION_HINT": "f32"},
+    x: float
+    y: float
+    width: float
+    height: float
+    confidence: float
+    minimap: bool
+
+    def right_ear(self) -> tuple[int, int]:
+        # Preserve the anchor used by patrol projection and custom routes.
+        ear_x, ear_y = (0.64, 0.30) if self.minimap else (0.67, 0.25)
+        return round(self.x + ear_x * self.width), round(self.y + ear_y * self.height)
+
+    @property
+    def on_minimap(self) -> bool:
+        return (self.x + self.width / 2 - 72.5) ** 2 + (self.y + self.height / 2 - 61.5) ** 2 <= 47**2
+
+
+def draw_shiny_badges(frame: np.ndarray, badges: Iterable[ShinyBadge]) -> np.ndarray:
+    """Draw the detected boxes on a copy of the original game frame."""
+    annotated = frame[:, :, :3].copy()
+    height, width = annotated.shape[:2]
+    sx, sy = width / 960, height / 540
+    thickness = max(1, round(sy))
+    for badge in badges:
+        cv2.rectangle(
+            annotated,
+            (round(badge.x * sx), round(badge.y * sy)),
+            (round((badge.x + badge.width) * sx), round((badge.y + badge.height) * sy)),
+            (60, 255, 60),
+            thickness,
+        )
+    return annotated
+
+
+@lru_cache(maxsize=3)
+def _shiny_detector(input_size: tuple[int, int]):
+    from src.yolo.openvino_detector import OpenVinoYolo8Detect
+
+    spec = YOLO_MODELS[SHINY_MODEL_KEY]
+    return OpenVinoYolo8Detect(
+        weights=str(Path(__file__).resolve().parents[2] / spec["model_path"]),
+        labels=spec["labels"],
+        input_size=input_size,
+        cpu_threads=3,
     )
 
 
-def _heatmap(image):
-    blob = cv2.dnn.blobFromImage(image, scalefactor=1 / 127.5, mean=(127.5,) * 3)
-    # Each caller owns its inference request and shares the compiled graph.
-    return _badge_model().infer_new_request(blob)[0][0, 0]
+def _verify_badge(image, box, confidence, *, field=False):
+    # Rerun the same box detector at nearby scales. Effects that resemble the badge at
+    # one sampling scale often fail to produce the same box when the scene is resampled.
+    detector = _shiny_detector((96, 96))
+    cx, cy = box.x + box.width / 2, box.y + box.height / 2
+    views = ((0.86, -1.5), (1.06, 0.0), (1.22, 2.0))
+    if field:
+        # Distant or translucent field icons can be better defined when enlarged.
+        views += ((1.36, -1.0),)
+    matches = 0
+    for scale, offset in views:
+        x, y = 48 + offset, 48 - offset
+        transform = np.array([[scale, 0, x - cx * scale], [0, scale, y - cy * scale]], dtype=np.float32)
+        tile = cv2.warpAffine(image, transform, (96, 96), borderMode=cv2.BORDER_REPLICATE)
+        if any(
+            (hit.x + hit.width / 2 - x) ** 2 + (hit.y + hit.height / 2 - y) ** 2 < 7**2
+            for hit in detector.detect(tile, threshold=confidence)
+        ):
+            matches += 1
+            if matches == 2:
+                return True
+    return False
 
 
-def _verification_score(image, x, y):
-    # The stride-four grid can give a single high response to an edge. Recheck
-    # nearby sampling phases and sizes in one tiled pass through the same CNN.
-    tiles = []
-    for scale in (0.88, 1.0, 1.14):
-        row = []
-        for dx, dy in ((0, 0), (2, 1), (1, 3)):
-            transform = np.array([[scale, 0, 32 + dx - x * scale], [0, scale, 32 + dy - y * scale]], dtype=np.float32)
-            row.append(cv2.warpAffine(image, transform, (64, 64), borderMode=cv2.BORDER_REPLICATE))
-        tiles.append(np.hstack(row))
-    logits = _heatmap(np.vstack(tiles))
-    # Each 64 px tile produces a 16 x 16 grid. Center cells 7..9 (px 28..36) keep
-    # the full 55 x 55 px receptive field (radius 27 px) inside their own tile.
-    peaks = logits.reshape(3, 16, 3, 16)[:, 7:10, :, 7:10].max(axis=(1, 3))
-    return float(np.median(peaks))
-
-
-def _badge_peaks(image, *, minimap):
-    logits = _heatmap(image)
-    threshold = _MAP_CANDIDATE if minimap else _FIELD_CANDIDATE
-    median = _MAP_MEDIAN if minimap else _FIELD_MEDIAN
-    maxima = cv2.dilate(logits, np.ones((3, 3), np.uint8))
-    rows, cols = np.nonzero((logits >= threshold) & (logits == maxima))
-    accepted = []
-    for i in np.argsort(-logits[rows, cols]):
-        x, y = int(cols[i]), int(rows[i])
-        if _verification_score(image, x * _STRIDE, y * _STRIDE) < median:
-            continue
-        # Refine the four-pixel grid before projecting a map marker to world coordinates.
-        left, top = max(x - 1, 0), max(y - 1, 0)
-        weights = np.exp(logits[top : y + 2, left : x + 2] - logits[y, x])
-        mass = cv2.moments(weights)
-        px = _STRIDE * (left + mass["m10"] / mass["m00"])
-        py = _STRIDE * (top + mass["m01"] / mass["m00"])
-        # A bright halo can produce a second peak on the other side of the same badge.
-        if all((px - u) ** 2 + (py - v) ** 2 > 12**2 for u, v in accepted):
-            accepted.append((px, py))
-            yield px, py
-
-
-def _on_minimap(x, y):
-    # The right ear sits slightly above and to the right of the badge center.
-    # Allow the rim, but exclude nearby HUD buttons outside the circular map.
-    return (x - 2.6 - 72.5) ** 2 + (y + 1.3 - 61.5) ** 2 <= 47**2
-
-
-def special_kibo_markers(frame):
-    """Yield shiny right ears, minimap first, in 960 x 540 coordinates."""
+def special_kibo_badges(
+    frame: np.ndarray | None,
+    *,
+    minimap_confidence: float = _MINIMAP_CONFIDENCE,
+    field_confidence: float = _FIELD_CONFIDENCE,
+) -> Iterator[ShinyBadge]:
+    """Yield the detected badge boxes, minimap first."""
     if frame is None or not frame.size:
         return
     height, width = frame.shape[:2]
-    # Read the minimap before downsampling the field to preserve small ear edges.
+    # Preserve the small map icons by cropping before resizing the field.
     corner = frame[: max(1, round(height * 116 / 540)), : max(1, round(width * 128 / 960)), :3]
     minimap = cv2.resize(corner, (256, 232), interpolation=cv2.INTER_LINEAR)
-    for x, y in _badge_peaks(minimap, minimap=True):
-        if _on_minimap(x / 2, y / 2):
-            yield round(x / 2), round(y / 2)
-    for x, y in _badge_peaks(hunt_view(frame), minimap=False):
-        if not _on_minimap(x, y):
-            yield round(x), round(y)
+    for box in _shiny_detector((256, 240)).detect(minimap, threshold=minimap_confidence):
+        badge = ShinyBadge(box.x / 2, box.y / 2, box.width / 2, box.height / 2, box.confidence, True)
+        if badge.on_minimap and _verify_badge(minimap, box, _MINIMAP_VERIFICATION):
+            yield badge
+    field = hunt_view(frame)
+    for box in _shiny_detector((960, 544)).detect(field, threshold=field_confidence):
+        badge = ShinyBadge(box.x, box.y, box.width, box.height, box.confidence, False)
+        if not badge.on_minimap and _verify_badge(field, box, _FIELD_VERIFICATION, field=True):
+            yield badge
+
+
+def special_kibo_markers(frame):
+    """Yield shiny right ears, minimap first, in 960 × 540 coordinates."""
+    for badge in special_kibo_badges(frame):
+        yield badge.right_ear()
 
 
 def confirmed_markers(frame, map_hud=None, map_text=None):

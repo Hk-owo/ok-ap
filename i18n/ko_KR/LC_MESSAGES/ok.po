@@ -1712,3 +1712,25 @@ msgstr "붉은 섬광 공격 신호가 감지되면 자동으로 회피 키를 �
 #: src/tasks/trigger/auto_flash_defense_task.py
 msgid "检测到黄光招式提示时自动按下弹反键。"
 msgstr "노란 섬광 공격 신호가 감지되면 자동으로 패리 키를 누릅니다."
+
+msgid "推理设置"
+msgstr "추론 설정"
+
+msgid "使用 Windows ML 加速"
+msgstr "Windows ML 가속 사용"
+
+msgid "使用 Windows ML 推理 YOLO 和 OCR。支持的系统可能在后台下载 GPU 或 NPU 推理组件。修改推理设置后重启应用生效。"
+msgstr "YOLO 및 OCR 추론에 Windows ML을 사용합니다. 지원되는 시스템에서는 GPU 또는 NPU 추론 구성 요소를 백그라운드에서 다운로드할 수 있습니다. 추론 설정 변경 사항은 앱을 다시 시작하면 적용됩니다."
+
+msgid "推理后端"
+msgstr "추론 백엔드"
+
+msgid "自动选择"
+msgstr "자동 선택"
+
+msgid "选择优先使用的后端。所选后端不可用时自动回退。"
+msgstr "우선 사용할 백엔드를 선택합니다. 선택한 백엔드를 사용할 수 없으면 자동으로 전환합니다."
+
+#: cloud/launcher.py
+msgid "官方云游戏"
+msgstr "공식 클라우드 게임"

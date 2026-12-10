@@ -7,14 +7,17 @@ from ok import ConfigOption, og
 from ok.device.interaction import BaseInteraction
 from ok.feature.Box import Box
 
+from src.core.inference import INFERENCE_OPTIONS
 from src.interaction.child_session import (
     BASE_WINDOWS_LAUNCH_ARGUMENTS,
     child_session_launch_arguments,
     device_uses_child_session,
 )
 from src.interaction.game_interaction import GameInteraction
+from src.patches.inference_patch import install_inference_patch
 from src.patches.window_capture_patch import install_window_capture_patch
 
+install_inference_patch()  # Global settings load and OCR warms up before my_app installs the remaining patches.
 install_window_capture_patch()
 
 version = "dev"
@@ -149,6 +152,7 @@ config: AppConfig = {
     "plugin": True,
     "debug": False,  # Optional, default: False
     "gui": {"type": "qt"},
+    "global_configs": [INFERENCE_OPTIONS],
     # The CLI supplies its own gui mapping and also reads this shared window size.
     "window_size": {"width": 1200, "height": 800, "min_width": 600, "min_height": 450},
     "config_folder": "configs",  # 最好不要修改

@@ -30,6 +30,7 @@ from PySide6.QtWidgets import QApplication
 
 from src.combat import META as COMBAT_META
 from src.combat.combat_state import CombatState
+from src.config import blur_area
 from src.core.base_mixin.map_mixin import MapLocalizationError, MapLockedError, MapUnavailableError, WaypointLockedError
 from src.core.config_migration import migrate_config_file_keys
 from src.core.game_window import ManualCaptureError
@@ -250,6 +251,7 @@ META = {"shiny": {"name": "自定义", "scheduler": Local}}
         task.loop = Mock(return_value=range(3))
         task._can_drive = Mock(return_value=True)
         frame = cv2.imread(str(FIXTURES / "kibo/shiny_field.jpg"))
+        assert frame is not None
         candidates = list(special_kibo_markers(hunt_view(frame)))
         self.assertTrue(any(math.dist(p, (345, 295)) < 8 for p in candidates))
         task._map_hud = Mock(return_value=False)
@@ -272,7 +274,9 @@ META = {"shiny": {"name": "自定义", "scheduler": Local}}
         task.replay_segment.assert_not_called()
         task.executor.pause.assert_called_once()
         self.assertTrue(task.log_info.call_args.kwargs["notify"])
-        self.assertIs(task.log_info.call_args.kwargs["images"], frame)
+        annotated = task.log_info.call_args.kwargs["images"]
+        self.assertEqual(annotated.shape, frame.shape)
+        self.assertTrue(np.any(np.any(annotated != frame, axis=2) & np.all(annotated == (60, 255, 60), axis=2)))
         self.assertIsNone(task.scheduler)
         self.assertIsNone(task.running_route_key)
 
@@ -2423,17 +2427,28 @@ class TestHuntSequence(unittest.TestCase):
         # At 101 m the animated gold ring filled the gap below the badge's base.
         frame = np.zeros((1080, 1920, 3), np.uint8)
         frame[808:968, 732:884] = cv2.imread(str(FIXTURES / "kibo/shiny_gold_ring.png"))
+        (uid_box,) = blur_area(1920, 1080)
+        uid = np.s_[uid_box.y : uid_box.y + uid_box.height, uid_box.x : uid_box.x + uid_box.width]
+        frame[uid] = 255
+        original = frame.copy()
         task = RunRouteTask(Mock(), Mock())
-        task.log_info = Mock()
         task._map_text = Mock()
         task._map_hud = Mock()
         task.tr = Mock(side_effect=str)
         task._map_text.return_value = []
-        with self.assertRaises(RoutePause), task.watching("shiny"):
+        with patch("ok.task.task.communicate") as bus, self.assertRaises(RoutePause), task.watching("shiny"):
             task._inspect_frame(frame)
         task._map_text.assert_not_called()
         task.executor.pause.assert_called_once()
-        self.assertIs(task.log_info.call_args.kwargs["images"], frame)
+        bus.notification.emit.assert_called_once()
+        message, _, _, tray, _, _, (annotated,) = bus.notification.emit.call_args.args
+        self.assertEqual(message, "发现闪光奇波！已停止操作，请前往捕捉。")
+        self.assertTrue(tray)
+        self.assertEqual(annotated.shape, frame.shape)
+        self.assertTrue(np.any(np.any(annotated != frame, axis=2) & np.all(annotated == (60, 255, 60), axis=2)))
+        self.assertFalse(np.any(annotated[uid]))
+        bus.screenshot.emit.assert_called_once_with(annotated, "notification/notification_1", False, None)
+        np.testing.assert_array_equal(frame, original)
 
     def test_gold_background_without_ring_edge_needs_no_distance(self):
         view = np.zeros((540, 960, 3), np.uint8)

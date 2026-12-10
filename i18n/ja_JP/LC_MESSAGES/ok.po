@@ -1808,3 +1808,25 @@ msgstr "赤の攻撃サインを検知すると自動で回避キーを押しま
 #: src/tasks/trigger/auto_flash_defense_task.py
 msgid "检测到黄光招式提示时自动按下弹反键。"
 msgstr "黄の攻撃サインを検知すると自動でパリィキーを押します。"
+
+msgid "推理设置"
+msgstr "推論設定"
+
+msgid "使用 Windows ML 加速"
+msgstr "Windows ML アクセラレーションを使用"
+
+msgid "使用 Windows ML 推理 YOLO 和 OCR。支持的系统可能在后台下载 GPU 或 NPU 推理组件。修改推理设置后重启应用生效。"
+msgstr "YOLO と OCR の推論に Windows ML を使用します。対応する環境では GPU または NPU の推論コンポーネントがバックグラウンドでダウンロードされる場合があります。推論設定の変更はアプリの再起動後に反映されます。"
+
+msgid "推理后端"
+msgstr "推論バックエンド"
+
+msgid "自动选择"
+msgstr "自動選択"
+
+msgid "选择优先使用的后端。所选后端不可用时自动回退。"
+msgstr "優先するバックエンドを選択します。選択したバックエンドが利用できない場合は自動で切り替わります。"
+
+#: cloud/launcher.py
+msgid "官方云游戏"
+msgstr "公式クラウドゲーム"
