@@ -871,16 +871,16 @@ class Combat:
 
     def _run_scheduler(self, scheduler: BaseScheduler) -> None:
         policy = scheduler.policy
-        self.state.set_policy(policy)
-        self._last_break_press = -inf
-        if self.state.hud_visible:
-            self._read_optional_hud(self.task.frame)
-        if self._on_enter is not None:
-            self._on_enter()
-        auto_lock = self._auto_lock_by_default if policy.auto_lock is None else policy.auto_lock
-        if auto_lock and not has_kibo_target_lock(self.task.frame):
-            self.acquire_target()
-        with suppress_standalone_flash_defense():
+        with suppress_standalone_flash_defense(policy):
+            self.state.set_policy(policy)
+            self._last_break_press = -inf
+            if self.state.hud_visible:
+                self._read_optional_hud(self.task.frame)
+            if self._on_enter is not None:
+                self._on_enter()
+            auto_lock = self._auto_lock_by_default if policy.auto_lock is None else policy.auto_lock
+            if auto_lock and not has_kibo_target_lock(self.task.frame):
+                self.acquire_target()
             if policy.auto_dodge is False and policy.auto_parry is False:
                 scheduler.run()
                 return

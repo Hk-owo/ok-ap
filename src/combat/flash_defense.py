@@ -17,6 +17,7 @@ from src.interaction.child_session import is_child_session_window
 
 if TYPE_CHECKING:
     from src.combat.combat import Combat
+    from src.combat.combat_policy import CombatPolicy
 
 FLASH_SAMPLE_HZ = "闪光采样频率（Hz）"
 FLASH_DEFENSE = "自动闪避与弹反"
@@ -43,7 +44,7 @@ class FlashDefenseSettings:
 _provider_lock = threading.Lock()
 _standalone_handoff_lock = threading.Lock()
 _flash_settings_provider: Callable[[], FlashDefenseSettings] | None = None
-_active_combat_defenses: set[object] = set()
+_active_combat_defenses: dict[object, CombatPolicy | None] = {}
 
 
 def register_flash_settings_provider(provider: Callable[[], FlashDefenseSettings] | None) -> None:
@@ -68,17 +69,22 @@ def is_combat_flash_defense_active() -> bool:
         return bool(_active_combat_defenses)
 
 
+def get_active_flash_policy() -> CombatPolicy | None:
+    with _provider_lock:
+        return next((policy for policy in reversed(_active_combat_defenses.values()) if policy is not None), None)
+
+
 @contextmanager
-def suppress_standalone_flash_defense():
+def suppress_standalone_flash_defense(policy: CombatPolicy | None = None):
     """在战斗调度器运行期间抑制独立后台闪避与弹反监控。"""
     token = object()
     with _standalone_handoff_lock, _provider_lock:
-        _active_combat_defenses.add(token)
+        _active_combat_defenses[token] = policy
     try:
         yield
     finally:
         with _provider_lock:
-            _active_combat_defenses.discard(token)
+            del _active_combat_defenses[token]
 
 
 class _BaseFlashDefense:

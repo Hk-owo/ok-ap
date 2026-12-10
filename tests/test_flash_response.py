@@ -624,35 +624,51 @@ class TestStandaloneAutoFlashDefenseTask(unittest.TestCase):
         register_flash_settings_provider(flash_task.flash_settings)
         self.addCleanup(register_flash_settings_provider, None)
 
-        seen_active_in_scheduler = []
+        seen_phases = []
         standalone_holder: list[FlashDefenseMonitor] = []
 
+        def check_suppression(phase):
+            seen_phases.append(phase)
+            self.assertTrue(is_combat_flash_defense_active())
+            self.assertIs(flash_task.flash_switch_override(FLASH_DODGE_ENABLED), False)
+            self.assertIs(flash_task.flash_switch_override(FLASH_PARRY_ENABLED), False)
+            executor._frame = object()
+            self.assertFalse(standalone_holder[0].step_once())
+
         class NoFlashScheduler(BaseScheduler):
-            policy = CombatPolicy(auto_dodge=False, auto_parry=False, auto_lock=False)
+            policy = CombatPolicy(auto_dodge=False, auto_parry=False, auto_lock=True)
 
             def run(self):
-                seen_active_in_scheduler.append(is_combat_flash_defense_active())
-                executor._frame = object()
-                standalone_holder[0].step_once()
+                check_suppression("scheduler")
 
         combat_task = AutoCombatTask(executor, SimpleNamespace(tr=str))
         combat_task.active_time = lambda: 10.0
         combat_task.use_sleep_check = Mock(side_effect=lambda *_: nullcontext())
-        combat_task.combat = Combat(combat_task, meta={"scheduler": NoFlashScheduler, "chars": (None, None, None)})
+        combat_task.combat = Combat(
+            combat_task,
+            meta={"scheduler": NoFlashScheduler, "chars": (None, None, None)},
+            on_enter=lambda: check_suppression("on_enter"),
+        )
         combat_task.combat.detect_enter_combat = Mock(return_value=True)
         combat_task.combat.detect_in_combat = Mock(return_value=False)
         combat_task.combat.load_chars = Mock(return_value=True)
         combat_task.combat.combat_end = Mock()
+        combat_task.combat.acquire_target = Mock(side_effect=lambda: check_suppression("auto_lock"))
 
         with (
             patch("src.combat.flash_defense.win32gui.GetForegroundWindow", return_value=1001),
             patch("src.combat.flash_defense.read_combat_flash", return_value="red"),
+            patch("src.combat.combat.has_kibo_target_lock", return_value=False),
         ):
             standalone_holder.append(flash_task._defense.make_monitor())
             self.assertTrue(combat_task.combat.combat_once())
-            self.assertEqual(seen_active_in_scheduler, [True])
+            self.assertEqual(seen_phases, ["on_enter", "auto_lock", "scheduler"])
             flash_task.send_key.assert_not_called()
             self.assertFalse(is_combat_flash_defense_active())
+            self.assertIsNone(flash_task.flash_switch_override(FLASH_DODGE_ENABLED))
+            self.assertIsNone(flash_task.flash_switch_override(FLASH_PARRY_ENABLED))
+            self.assertTrue(flash_task.flash_settings().dodge_enabled)
+            self.assertTrue(flash_task.flash_settings().parry_enabled)
 
     def test_combat_flash_defense_stops_immediately_when_task_disabled_mid_combat(self):
         from src.combat import BaseScheduler

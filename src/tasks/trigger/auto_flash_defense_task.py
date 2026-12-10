@@ -17,6 +17,7 @@ from src.combat.flash_defense import (
     MAX_FLASH_SAMPLE_HZ,
     FlashDefenseSettings,
     StandaloneFlashDefense,
+    get_active_flash_policy,
     register_flash_settings_provider,
 )
 from src.combat.flash_response import FlashDefenseMonitor, FlashSignal
@@ -45,6 +46,8 @@ class AutoFlashDefenseTask(BaseGameTask, TriggerTask):
                 **FLASH_KEY_DEFAULTS,
             }
         )
+        self.config_type[FLASH_DODGE_ENABLED] = {"type": "combat_flash_switch"}
+        self.config_type[FLASH_PARRY_ENABLED] = {"type": "combat_flash_switch"}
         self.config_type[FLASH_SAMPLE_HZ] = {"min": 1, "max": MAX_FLASH_SAMPLE_HZ, "step": 1}
         self.config_description.update(
             {
@@ -68,6 +71,12 @@ class AutoFlashDefenseTask(BaseGameTask, TriggerTask):
         migrate_flash_defense_config()
         super().load_config()
 
+    def flash_switch_override(self, key: str) -> bool | None:
+        policy = get_active_flash_policy()
+        if policy is None:
+            return None
+        return policy.auto_dodge if key == FLASH_DODGE_ENABLED else policy.auto_parry
+
     def flash_settings(self) -> FlashDefenseSettings:
         options = self.config or self.default_config
         sample_hz = options.get(FLASH_SAMPLE_HZ)
@@ -87,11 +96,10 @@ class AutoFlashDefenseTask(BaseGameTask, TriggerTask):
         )
 
     def _sync_monitor(self) -> None:
-        exit_event = getattr(getattr(self, "executor", None), "exit_event", None)
-        exit_set = bool(exit_event is not None and exit_event.is_set())
-        settings = self.flash_settings()
-        should_run = self.enabled and not self._destroyed and not exit_set
         with self._lifecycle_lock:
+            exit_event = getattr(self.executor, "exit_event", None)
+            settings = self.flash_settings()
+            should_run = settings.enabled and not self._destroyed and not (exit_event and exit_event.is_set())
             if not should_run:
                 if self._monitor is not None:
                     try:
