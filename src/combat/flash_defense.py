@@ -14,6 +14,7 @@ from src.combat.combat_events import CombatEvent, InterruptKind
 from src.combat.flash_response import FlashDefenseMonitor, FlashResponse
 from src.image.combat_flash import read_combat_flash
 from src.interaction.child_session import is_child_session_window
+from src.interaction.mouse import InputFocusError
 
 if TYPE_CHECKING:
     from src.combat.combat import Combat
@@ -146,9 +147,12 @@ class _BaseFlashDefense:
         return self.task.send_key(key, down_time=0.08, after_sleep=0) is not False
 
     def _send_flash_input(self, key: str) -> bool:
-        if key in MOUSE_BUTTONS:
-            return self.task.executor.interaction.click(key=MOUSE_BUTTONS[key], down_time=0.08) is not False
-        return self._send_flash_key(key)
+        try:
+            if key in MOUSE_BUTTONS:
+                return self.task.executor.interaction.click(key=MOUSE_BUTTONS[key], down_time=0.08) is not False
+            return self._send_flash_key(key)
+        except InputFocusError:
+            return False
 
 
 class CombatFlashDefense(_BaseFlashDefense):
@@ -221,11 +225,16 @@ class CombatFlashDefense(_BaseFlashDefense):
                 return False
             self.combat.on_flash_defense_sent()
             try:
+                event_timestamp = (
+                    self.combat.state.clock.now
+                    if self.combat.state.policy.track_timers
+                    else self.combat.task.active_time()
+                )
                 self.combat.state.events.emit(
                     CombatEvent(
                         name=f"combat.flash_{color}",
                         source_index=source_index,
-                        timestamp=self.combat.state.clock.now,
+                        timestamp=event_timestamp,
                         payload={"color": color, "key": key},
                     )
                 )

@@ -29,7 +29,6 @@ from src.config import config as app_config
 from src.core import game_window
 from src.core.base_game_task import BaseGameTask
 from src.core.base_mixin import framework_override_mixin, map_mixin, runtime_mixin
-from src.gui import route_tab
 from src.interaction import child_session as cs
 from src.interaction import child_session_agent
 from src.interaction.key_mapping import key_mapping
@@ -163,16 +162,7 @@ class TestChildSessionConfig(unittest.TestCase):
             patch.object(window_tracker.HwndWindow, "bring_to_front", window_tracker.HwndWindow.bring_to_front)
         )
         stack.enter_context(patch.object(App, "do_show_main", App.do_show_main))
-        stack.enter_context(
-            patch.object(game_window, "foreground_capture_window", game_window.foreground_capture_window)
-        )
-        stack.callback(
-            lambda: (
-                delattr(route_tab.RouteTab, "_return_to_editor")
-                if hasattr(route_tab.RouteTab, "_return_to_editor")
-                else None
-            )
-        )
+        stack.enter_context(patch.object(game_window, "capture_window", game_window.capture_window))
         try:
             session = SimpleNamespace(
                 hwnd=1234,
@@ -866,7 +856,7 @@ class TestChildSessionCoreAndTasks(unittest.TestCase):
     def test_manual_capture_uses_child_session_only(self):
         frame = np.full((1080, 1920, 3), 7, dtype=np.uint8)
         window = _FakeChildWindow(remote_hwnd=321, exists=True, foreground=False, iconic=True)
-        method = SimpleNamespace(get_frame=lambda busy_wait=0: frame)
+        method = SimpleNamespace(hwnd_window=window, get_frame=lambda busy_wait=0: frame)
         device = SimpleNamespace(hwnd_window=window, capture_method=method, config={})
 
         with patch.object(game_window.win32gui, "GetForegroundWindow", side_effect=AssertionError("host win32 called")):
@@ -879,7 +869,7 @@ class TestChildSessionCoreAndTasks(unittest.TestCase):
             window._foreground = False
             return frame
 
-        device.capture_method = SimpleNamespace(get_frame=drop_focus)
+        device.capture_method = SimpleNamespace(hwnd_window=window, get_frame=drop_focus)
         with self.assertRaises(game_window.ManualCaptureError):
             game_window.capture_manual_frame(device)
 
@@ -982,16 +972,6 @@ class TestChildSessionCoreAndTasks(unittest.TestCase):
             self.assertIsNotNone(rec_frame)
             self.assertEqual(route_task.inspected, 1)
 
-        # route_tab.return_to_editor never steals host focus for child-session games.
-        fake_window = Mock()
-        fake_tab = SimpleNamespace(
-            window=lambda: fake_window,
-            isVisible=lambda: True,
-            executor=task.executor,
-        )
-        route_tab.return_to_editor(fake_tab)
-        fake_window.bring_to_front.assert_not_called()
-
         # AutoMinigameTask passes remote child-session window id to gameplay methods.
         minigame = cast(Any, object.__new__(AutoMinigameTask))
         minigame._executor = task.executor
@@ -1019,6 +999,7 @@ class TestChildSessionStartupPatches(unittest.TestCase):
         self.stack.enter_context(patch.object(ctrl_cls, "start_device", ctrl_cls.start_device))
         self.stack.enter_context(patch.object(ctrl_cls, "_wait_until_device_ready", ctrl_cls._wait_until_device_ready))
         self.stack.enter_context(patch.object(ctrl_cls, "check_device_error", ctrl_cls.check_device_error))
+        self.stack.enter_context(patch.object(ctrl_cls, "check_resolution", ctrl_cls.check_resolution))
         self.stack.enter_context(patch.object(ctrl_cls, "_do_start", ctrl_cls._do_start))
         self.stack.enter_context(patch.object(exec_cls, "_prepare_task_for_run", exec_cls._prepare_task_for_run))
         self.stack.enter_context(patch.object(exec_cls, "start", exec_cls.start))
@@ -1073,7 +1054,7 @@ class TestChildSessionStartupPatches(unittest.TestCase):
         self.stack.enter_context(patch.object(controller, "check_device_error", return_value=None))
         self.stack.enter_context(
             patch.object(
-                controller, "_wait_until_login_page", side_effect=lambda: (wait_login_calls.append(1), True)[1]
+                controller, "_wait_until_login_page", side_effect=lambda *a, **kw: (wait_login_calls.append(1), True)[1]
             )
         )
 
@@ -1112,14 +1093,14 @@ class TestChildSessionStartupPatches(unittest.TestCase):
         device = SimpleNamespace(hwnd_window=window, capture_method=method)
 
         with (
-            patch.object(start_login_page_patch, "foreground_capture_window") as mock_fg,
+            patch.object(start_login_page_patch, "capture_window") as mock_fg,
             start_login_page_patch._startup_capture(device) as yielded,
         ):
             self.assertIs(yielded, method)
         mock_fg.assert_not_called()
 
         window._iconic = True
-        with patch.object(start_login_page_patch, "foreground_capture_window") as mock_fg:
+        with patch.object(start_login_page_patch, "capture_window") as mock_fg:
             start_login_page_patch._startup_capture(device)
         mock_fg.assert_called_once_with(device, method)
 

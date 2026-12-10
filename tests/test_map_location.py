@@ -8,6 +8,7 @@ import cv2
 import numpy as np
 from ok import Box
 
+from src.core.base_game_task import BaseGameTask
 from src.core.base_mixin.map_mixin import (
     MapLocalizationError,
     MapLockedError,
@@ -110,8 +111,62 @@ class TestMapDecisions(unittest.TestCase):
         self.assertTrue(all(call.args[0] is frame for call in locate.call_args_list))
 
     @patch("src.core.base_mixin.map_mixin.locate_map_view")
+    def test_slow_pans_reach_white_mausoleum_after_thirty_seconds(self, locate):
+        area = map_catalog()[100000]
+        point = area.waypoint(1000017)
+        px, py = point.pixel
+        task = Mock()
+        task.loop = BaseGameTask.loop.__get__(task)
+        task.next_frame.return_value = SimpleNamespace(shape=(1080, 1920, 3))
+        task.active_time.side_effect = lambda: 2 * task._pan_map.call_count
+        locate.side_effect = [MapView(area, 1, px - x, py - 540, 50, 0.1) for x in range(4500, 1499, -200)]
+
+        self.assertEqual(MapMixin._reveal_waypoint(task, area, point), (1500, 540))
+        self.assertEqual(task._pan_map.call_count, 15)
+
+    @patch("src.core.base_mixin.map_mixin.locate_map_view")
+    def test_waypoint_visible_on_idle_deadline_is_still_accepted(self, locate):
+        area = map_catalog()[100000]
+        point = area.waypoint(1000017)
+        px, py = point.pixel
+        frame = SimpleNamespace(shape=(1080, 1920, 3))
+        task = Mock()
+        task.loop.return_value = [frame, None, frame]
+        task.active_time.side_effect = [0, 0, 17, 18]
+        locate.side_effect = [MapView(area, 1, px - x, py - 540, 50, 0.1) for x in (1800, 1300)]
+        self.assertEqual(MapMixin._reveal_waypoint(task, area, point), (1300, 540))
+        task._pan_map.assert_called_once()
+
+    @patch("src.core.base_mixin.map_mixin.locate_map_view")
+    def test_waypoint_pan_times_out_on_oscillation_or_lost_terrain_and_has_a_total_limit(self, locate):
+        area = map_catalog()[100000]
+        point = area.waypoint(1000017)
+        px, py = point.pixel
+        for scenario, limit in (("oscillation", 18), ("lost terrain", 18), ("slow progress", 90)):
+            with self.subTest(scenario=scenario):
+                task = Mock()
+                task.loop = BaseGameTask.loop.__get__(task)
+                task.next_frame.return_value = SimpleNamespace(shape=(1080, 1920, 3))
+                task.active_time.side_effect = lambda: task.next_frame.call_count
+
+                def view(frame, area):
+                    step = task.next_frame.call_count - 1
+                    if scenario == "lost terrain":
+                        return None
+                    x = 4000 + 200 * (step % 2) if scenario == "oscillation" else 4000 - 10 * step
+                    return MapView(area, 1, px - x, py - 540, 50, 0.1)
+
+                locate.side_effect = view
+                with self.assertRaisesRegex(MapUnavailableError, "1000017"):
+                    MapMixin._reveal_waypoint(task, area, point)
+                self.assertAlmostEqual(task.active_time(), limit, delta=1)
+                if scenario == "lost terrain":
+                    task._pan_map.assert_not_called()
+
+    @patch("src.core.base_mixin.map_mixin.locate_map_view")
     def test_blocked_pan_changes_origin_before_zoom_and_resets_after_motion(self, locate):
         task = Mock()
+        task.active_time.return_value = 0
         frame = SimpleNamespace(shape=(1080, 1920, 3))
         task.loop.return_value = [None] + [frame] * 5
         area = map_catalog()[100000]
@@ -142,6 +197,7 @@ class TestMapDecisions(unittest.TestCase):
         for zoom_works in (True, False):
             with self.subTest(zoom_works=zoom_works):
                 task = Mock()
+                task.active_time.return_value = 0
                 task.loop.return_value = [SimpleNamespace(shape=(1080, 1920, 3))] * 20
                 locate.side_effect = [blocked] * 4 + [visible if zoom_works else blocked]
                 if zoom_works:
