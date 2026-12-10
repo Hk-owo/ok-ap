@@ -335,7 +335,7 @@ class StandaloneFlashDefense(_BaseFlashDefense):
             on_error=lambda error: self.task.log_warning(f"Flash defense monitor error: {error}"),
         )
         with self._settings_sync_lock:
-            monitor.set_mode(allow_red=settings.dodge_enabled, allow_yellow=settings.parry_enabled)
+            monitor.update_settings(allow_red=settings.dodge_enabled, allow_yellow=settings.parry_enabled)
             self.monitor = monitor
             self._last_mode = (settings.dodge_enabled, settings.parry_enabled)
             self._last_hz = sample_hz
