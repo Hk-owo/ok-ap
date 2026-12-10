@@ -140,3 +140,21 @@ class TestRubyAmmo(unittest.TestCase):
                         recognize.assert_not_called()
                     else:
                         recognize.assert_called_once()
+
+    def test_extra_parts_includes_detached_six_loop_and_excludes_unrelated_regions(self) -> None:
+        frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        _draw_hud_anchor(frame)
+        # 左侧竖笔画与右下断开的圆环（右下区域超出 right + 2 但仍在 anchor_x - 1 内）
+        dx, dy = _GEAR_X - 24, _GEAR_Y - 24
+        _draw_region_rect(frame, dx, dy, 6, 28, 255)
+        _draw_region_rect(frame, dx + 8, dy + 13, 12, 15, 255)
+        _draw_region_rect(frame, dx + 10, dy + 17, 6, 7, 0)
+        # 无关小噪点（像素数 < 10）与锚点右侧/下方无关区域应被排除
+        _draw_region_rect(frame, dx + 21, dy + 2, 2, 2, 255)
+        _draw_region_rect(frame, _GEAR_X + 2, dy + 2, 4, 6, 255)
+
+        recognize = Mock(return_value=("6", 0.95))
+        self.assertEqual(read_ruby_ammo(frame, recognize), 6)
+        crop = recognize.call_args.args[0]
+        # 包含左右两段后宽度应大于仅左竖笔画（6 + 14 = 20px，含左右 5px 白边约 30px）
+        self.assertGreaterEqual(crop.shape[1], 28)

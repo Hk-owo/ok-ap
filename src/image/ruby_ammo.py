@@ -115,14 +115,18 @@ def read_ruby_ammo(
     top = min(dy for _, _, dy, _, _ in digits)
     right = max(dx + dw for _, dx, _, dw, _ in digits)
     bottom = max(dy + dh for _, _, dy, _, dh in digits)
+    digit_indices = {index for index, *_ in digits}
+    max_right = min(anchor_x - 1, right + (14 if len(digits) == 1 else 2))
     extra = [
         (index, dx, dy, dw, dh)
-        for index, (dx, dy, dw, dh, _) in enumerate(stats[1:], 1)
-        if left - 8 <= dx
-        and dx + dw <= right + 2
+        for index, (dx, dy, dw, dh, pixels) in enumerate(stats[1:], 1)
+        if index not in digit_indices
+        and left - 8 <= dx
+        and dx + dw <= max_right
         and top - 2 <= dy
         and dy + dh <= bottom + 2
-        and dx + dw <= anchor_x - 1
+        and pixels >= 10
+        and dw <= 20
     ]
     all_parts = digits + extra
     left = min(dx for _, dx, _, _, _ in all_parts)
