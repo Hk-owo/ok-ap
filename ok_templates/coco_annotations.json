@@ -365,6 +365,12 @@
       "file_name": "seed_shop_batch.png",
       "width": 1920,
       "height": 1080
+    },
+    {
+      "id": 83,
+      "file_name": "screenshot_20261127_222930.png",
+      "width": 1920,
+      "height": 1080
     }
   ],
   "annotations": [
@@ -1550,6 +1556,19 @@
       ],
       "area": 2774.0,
       "iscrowd": 0
+    },
+    {
+      "id": 153,
+      "image_id": 83,
+      "category_id": 102,
+      "bbox": [
+        234,
+        869,
+        54,
+        55
+      ],
+      "area": 2970,
+      "iscrowd": 0
     }
   ],
   "categories": [
@@ -2000,6 +2019,11 @@
     {
       "id": 101,
       "name": "seed_shop_plus",
+      "supercategory": ""
+    },
+    {
+      "id": 102,
+      "name": "home_production_idle",
       "supercategory": ""
     }
   ]

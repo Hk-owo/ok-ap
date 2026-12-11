@@ -46,6 +46,25 @@ class HomeBuildingTask(BaseGameTask):
         """处理已打开的建筑，由子类实现。"""
         raise NotImplementedError
 
+    def _wait_click_claim(self, area: Box, time_out: float = 2, after_sleep: float = 1):
+        """等待家园建筑详情中的领取篮子出现并点击。
+
+        Args:
+            area: 搜索领取篮子的区域。
+            time_out: 等待篮子出现的最长时间，单位为秒。
+            after_sleep: 点击后等待的时间，单位为秒。
+
+        Returns:
+            找到篮子并点击时为 True，超时未找到时为 False。
+        """
+        return self.wait_click_feature(
+            FeatureList.home_hatch_collect,
+            box=area,
+            time_out=time_out,
+            raise_if_not_found=False,
+            after_sleep=after_sleep,
+        )
+
     def _find_row_buildings(self) -> dict[tuple[int, int], Box]:
         """多帧识别两行建筑，并按行列去重。
 

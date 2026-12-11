@@ -45,13 +45,7 @@ class HomeHatchTask(HomeBuildingTask):
         claim_area = self.box_of_screen(0.18, 0.49, 0.25, 0.90)
         claimed = 0
         for _ in range(self.MAX_CLAIMS):
-            if not self.wait_click_feature(
-                FeatureList.home_hatch_collect,
-                box=claim_area,
-                time_out=2,
-                raise_if_not_found=False,
-                after_sleep=1,
-            ):
+            if not self._wait_click_claim(claim_area):
                 break
             self.logger.info(f"孵化领取：已点击第 {claimed + 1} 次领取，等待结果")
             # 领取点击可能未生效；结果页未出现时重新识别并点击，保证流程稳定。
@@ -59,12 +53,7 @@ class HomeHatchTask(HomeBuildingTask):
                 FeatureList.home_hatch_result,
                 time_out=10,
                 raise_if_not_found=True,
-                post_action=lambda: self.wait_click_feature(
-                    FeatureList.home_hatch_collect,
-                    box=claim_area,
-                    time_out=1,
-                    raise_if_not_found=False,
-                ),
+                post_action=lambda: self._wait_click_claim(claim_area, time_out=1, after_sleep=0),
             )
             self.wait_feature(
                 FeatureList.tutorial_close,

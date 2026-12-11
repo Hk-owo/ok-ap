@@ -1,4 +1,5 @@
 import unittest
+from functools import partial
 from unittest.mock import MagicMock, call
 
 from src.tasks.onetime.home_building_task import HomeBuildingTask
@@ -9,6 +10,7 @@ class HomeHatchTaskTest(unittest.TestCase):
     def test_claim_is_bounded_and_closes_result_before_next_claim(self):
         task = MagicMock()
         task.MAX_CLAIMS = 4
+        task._wait_click_claim = partial(HomeBuildingTask._wait_click_claim, task)
         task.wait_click_feature.side_effect = [True, True, False]
         HomeHatchTask.process_building(task)
         self.assertEqual(task.wait_click_feature.call_count, 3)
@@ -17,7 +19,11 @@ class HomeHatchTaskTest(unittest.TestCase):
         task.wait_click_feature.side_effect = None
         result_waits[0].kwargs["post_action"]()
         task.wait_click_feature.assert_called_with(
-            "home_hatch_collect", box=task.box_of_screen.return_value, time_out=1, raise_if_not_found=False
+            "home_hatch_collect",
+            box=task.box_of_screen.return_value,
+            time_out=1,
+            raise_if_not_found=False,
+            after_sleep=0,
         )
         close_waits = task.wait_feature.call_args_list[1::2]
         self.assertTrue(all(entry.args[0] == "tutorial_close" for entry in close_waits))
@@ -106,6 +112,7 @@ class HomeHatchTaskTest(unittest.TestCase):
     def test_claim_stops_after_four(self):
         task = MagicMock()
         task.MAX_CLAIMS = 4
+        task._wait_click_claim = partial(HomeBuildingTask._wait_click_claim, task)
         task.wait_click_feature.return_value = True
         HomeHatchTask.process_building(task)
         self.assertEqual(task.wait_click_feature.call_count, 4)
