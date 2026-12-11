@@ -169,7 +169,7 @@ class TestGpuInference(unittest.TestCase):
         settings[INFERENCE_BACKEND] = WindowsMLBackend.DIRECTML.value
         self.settings = GlobalConfig(config["global_configs"])
         gpu = Mock()
-        gpu.get_inputs.return_value = [SimpleNamespace(name="images", shape=[1, 3, 640, 640])]
+        gpu.get_inputs.return_value = [SimpleNamespace(name="images", shape=[1, 3, "height", "width"])]
         gpu.run.side_effect = WindowsMLInferenceError("all Windows ML backends failed")
         self.enterContext(patch.object(og, "global_config", self.settings))
         gpu_factory = self.enterContext(patch("src.yolo.openvino_detector.WindowsMLSession", return_value=gpu))
@@ -181,9 +181,13 @@ class TestGpuInference(unittest.TestCase):
                 [(box.x, box.y, box.width, box.height, box.name) for box in actual],
                 [(box.x, box.y, box.width, box.height, box.name) for box in expected],
             )
-        gpu_factory.assert_called_once()
-        self.assertEqual(gpu_factory.call_args.kwargs["backend"], WindowsMLBackend.DIRECTML)
-        gpu.run.assert_called_once()
+        self.assertEqual(
+            [c.kwargs["free_dimensions"] for c in gpu_factory.call_args_list],
+            # The 1280x767 fixture scales to 960x575 before rectangular padding.
+            [{"batch": 1, "height": 256, "width": 256}, {"batch": 1, "height": 576, "width": 960}],
+        )
+        self.assertTrue(all(c.kwargs["backend"] == WindowsMLBackend.DIRECTML for c in gpu_factory.call_args_list))
+        self.assertEqual(gpu.run.call_count, 2)  # One failed attempt per model, then both reuse OpenVINO.
 
 
 class HardwareType(IntEnum):

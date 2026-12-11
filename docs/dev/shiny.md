@@ -1,114 +1,75 @@
 # 闪光奇波图标识别
 
-刷闪和巡游共用一个单类 YOLO 检测器。检测框覆盖蓝紫徽章本体、金色底座和边缘星饰。
-普通蛋、距离数字、外侧金圈、技能光效和角色翅膀按背景处理。
-徽章半遮挡时，只要仍能辨认主体，就标注整枚徽章的范围。
-强过曝、明显模糊和主体被挡住的过渡帧留待后续清晰帧识别。
+刷闪和巡游使用两份 YOLO26n 单类权重。
+检测框覆盖蓝紫徽章、金色底座和边缘星饰。距离数字和外光圈留在框外。
+主体仍可辨认时标整枚徽章的边界，完全过曝或被遮住的动画帧由后续清晰帧确认。
 
-## 推理与坐标
+## 截图如何进入模型
 
-- 模型使用 YOLO 的 P2、P3 检测头，跨度分别为 4 和 8 像素，以保留小尺寸徽章的轮廓。
-  发布模型位于 `assets/models/yolo/shiny.onnx`。检测和复检共用「推理设置」中的后端选择，
-  新配置默认使用 Windows ML 自动选择后端。
-  关闭 Windows ML 时，由 OpenVINO 在 CPU 上按需编译。
-- 野外按 960×540 检测。小地图直接从原帧左上角取样并缩放到 256×232。
-  两个视图交给同一份权重，各自执行置信度筛选和重叠框抑制。
-  候选框还会在 96×96 的局部画面上用同一模型复检。两种缩放下的框中心吻合才接受。
-  野外多检查一个放大尺度，用于区分透明特效中的徽章。
-- `special_kibo_badges(frame)` 先返回小地图，再返回野外，坐标均映射到 960×540。
-  小地图结果以检测框中心做圆形边界检查。野外扫描排除同一圆内的重复结果。
-- `confirmed_markers(frame, map_hud, map_text)` 将检测框换算为原来的右耳锚点。
-  自定义路线仍可传入旧的两个回调。巡游地图投影使用该锚点，见 `src/patrol/progress.py`。
+| | 小地图 | 野外 |
+| --- | --- | --- |
+| 发布文件 | `assets/models/yolo/shiny_minimap.onnx` | `assets/models/yolo/shiny_field.onnx` |
+| 1920×1080 取景 | 原图半开区间 `[17,273) × [0,256)`。256×256 方框围住以 (145,123) 为中心的小地图，顶部贴住客户区 | 等比缩至 960×540，在缩小后的画面遮住同一个小地图方框 |
+| 其他客户区 | HUD 以左上角为原点，按 `min(宽/1920, 高/1080)` 缩放裁区，截取后统一为 256×256 | 长边始终为 960，短边保留宽高比 |
+| 训练输入 | 256×256 | 等比图由训练器以灰值 114 居中补到 960×960 |
+| 验证、推理 | 256×256 | `rect=True`，短边只补到 32 的倍数。16:9 输入为 960×544，上下各补 2 行 |
+| 检测层 | P3，步长 8 | P3，步长 8 |
 
-## 发现截图
+`src/yolo/shiny_views.py` 定义训练、回放和应用共用的几何变换。
+小地图在 1080p 的 BGR 帧上直接切片。野外在缩小图或副本上填充遮罩，
+调用方可继续用原帧画框、发通知和定位。
 
-刷闪暂停时，`screenshots/notification/` 保存触发通知的带框截图。
-已启用的图片通知渠道会随文字发送带框截图，附件在发送前会遮挡 UID。
-巡游在登记新的闪光发现时，将带框截图写入 `screenshots/shiny/`。
-截图来自识别用的同一帧，绘制在原分辨率的画面副本上，并由框架遮挡账号信息。
-巡游以去重后的新发现为保存单位。
+两个模型各自保留官方 YOLO26n 到 P3 的特征提取层，只在步长 8 的 P3 上预测。
+野外在 960×544 输入上评估 8,160 个网格位置。
+每个位置预测一个类别分数及四个边距，发布图先选前 64 个位置再解码坐标。
+客户端每个视图运行一次网络，只在多个候选越过阈值时做重叠抑制。
+Windows ML 遵循「推理设置」，OpenVINO 后备路径复用推理请求。
 
-## 标注与训练
+## 供任务和路线调用的接口
 
-实机采集通过项目 MCP 调用 `capture_manual_frame(device_manager)`。
-保存截图前按项目设置遮挡账号信息。按采集会话、地点和移动过程划分训练、验证和留出评测，
-将相同原图以及在其上制作的合成图留在同一组。
-对每帧标出所有可辨徽章，同一只奇波在野外和小地图上的徽章各有一个框。
-训练框去掉距离和光晕，保留半遮挡时可合理估计的徽章完整边界。
-普通蛋、粉紫色发饰、传送门、问号、空光圈以及单帧技能光效适合作为困难负样本。
+- `special_kibo_badges(frame)` 先产出小地图，再产出野外，
+  返回 960×540 参考坐标下的 `ShinyBadge`。框与小地图圆相交即可覆盖贴边图标。
+- `special_kibo_markers(frame)` 和 `confirmed_markers(frame, map_hud, map_text)`
+  延续路线的右耳坐标约定。小地图锚点位于框宽的 64%、高的 30%，
+  野外分别为 67%、25%。旧版路线传入的 HUD 和 OCR 回调仍可保留。
+- 通用任务的 `yolo_detect("shiny")` 通过模型注册表调用同一双视图实现，
+  返回调用方图像坐标。指定 `box` 时在原图检测并按框中心过滤，
+  指定 `conf` 时同时应用于两路。战斗用的红色锁定星标由 `has_kibo_target_lock` 识别。
+- 刷闪暂停时，`screenshots/notification/` 保存带框通知截图。
+  巡游登记新的闪光发现时写入 `screenshots/shiny/`。绘框使用检测帧的原分辨率副本，
+  发送和保存沿用项目的 UID 遮挡设置。
 
-训练帧标注使用 960×540 坐标下的 `[左, 上, 右, 下]`。
-图片路径相对于标注文件。可用 `hard_field` 或 `hard_minimap` 补充无目标的困难区域中心。
-下面的第一张图包含一个野外徽章和一个小地图徽章，第二张没有徽章。
+## 标注、训练与回放
 
-```json
-{
-  "frames/clear.png": {
-    "field": [[328, 229, 347, 249]],
-    "minimap": [[45, 82, 56, 95]]
-  },
-  "frames/battle.png": {"hard_field": [[566, 139]]}
-}
-```
+原始标注按 960×540 参考系保存整框。保留来源路径、采集分组、原始文件哈希、
+训练/验证归属及待定坐标。合成样本保留背景和供体。
+采集新帧时使用 `capture_manual_frame(device_manager)`，并按项目设置遮挡账号信息。
+录制片段应按地点和时间段拆分，训练供体及其派生图放在同一侧。
 
-旧 CNN 的正样本以右耳为裁片中心。数据准备工具根据已知的徽章尺寸补估边界，
-并复用普通负样本及挖掘出的困难负样本。新采集帧可以直接用人工标注的整枚徽章框。
-如果提供训练区间的 256×232 小地图帧，工具还会提取玩家箭头并叠加到部分小地图徽章上，
-保留仍可辨认的半遮挡训练样本。
+本地完整数据位于 `data/shiny_yolo26/`。各数据集的 `data.yaml` 使用相对路径，
+`images/` 和 `labels/` 可直接用于 Ultralytics。`samples.json` 记录逐图来源和标签，
+`sources.json` 和 `raw/` 对应历史整帧，`replay.json` 保存逐组评测真值。
+训练依赖由仓库的 `train` 组管理。
 
-```powershell
-$data = "tmp/shiny_yolo"
-uv run --locked python tools/prepare_shiny_data.py "$data/dataset" `
-    --legacy tmp/shiny_cnn/v2_clean/train_final.npz `
-    --train "$data/train_boxes.json" --val "$data/val_boxes.json" `
-    --arrow-frames "$data/training_arrows"
-uv run --locked --group train python tools/train_shiny.py `
-    "$data/dataset/data.yaml" "$data/shiny.onnx"
-```
+训练报告和曲线随本地数据保存。该目录的 `REPORT.md` 记录双模型训练与验收，
+`field_p3_comparison/REPORT.md` 记录野外 P2 与 P3 的对照结果。
 
-训练依赖位于单独的 `train` 组。训练工具自动选择可用的 CUDA 或 CPU，也可传 `--device`。
-`--weights` 可以从已有训练检查点继续微调。
-`--export-only` 只将给定检查点导出为动态尺寸 ONNX。
-先在验证集选定野外和小地图置信度，再使用留出评测集核对。
-发布时随代码提交 ONNX 和小型回归样本。原始采集图和中间训练文件保存在本地。
-
-## 回放
-
-回放 `labels.json` 的值是所有可辨徽章的右耳坐标列表，坐标系为 960×540。负样本使用空列表。
-回放逐一匹配标注和检测，锚点容差 6 像素，重复框和不匹配的检测计为额外标记。
-对连续采集帧同时关注可辨图标的逐个召回和整次遇闪是否识别。
+以下命令从已保留的数据训练新实验。每次使用新的运行名，以保留已有检查点。
 
 ```powershell
-uv run --locked python -m tools.evaluate_shiny "$data/labels.json" `
-    --save-predictions "$data/predictions.json"
+$data = "data/shiny_yolo26"
+uv run --locked --group train python -m tools.train_shiny $data minimap `
+    --weights "$data/yolo26n.pt" --name map_repeat --epochs 45 `
+    --ranked --one-to-many
+uv run --locked --group train python -m tools.train_shiny $data field `
+    --weights "$data/yolo26n.pt" --name field_repeat --epochs 36 `
+    --ranked --one-to-many
+uv run --locked python -m tools.benchmark_shiny $data "$data/replays/repeat"
 uv run --locked python -m unittest discover -s tests -p test_shiny_detector.py
-uv run --locked python -m unittest discover -s tests -p test_routes.py
-uv run --locked python -m unittest discover -s tests -p test_patrol.py
 ```
 
-路径默认相对于标注文件，也可通过 `--image-root` 指定图片根目录。评估已保存的结果时使用
-`--predictions`。保留旧模型的回放结果可以在同一标注上复核改动前后的误报和漏报。
+回放按视图在 960×540 坐标下进行一对一匹配，右耳容差 6 像素。
+重复框计为误报，人工待定位置单独记录。对于使用旧格式的点位 JSON，
+可以继续通过 `python -m tools.evaluate_shiny` 评估和保存预测。
 
-## 随应用发布的模型
-
-基础训练使用 13,592 个裁片，其中 3,945 个含徽章。
-从第 7 轮的权重开始，在 10,401 个裁片上微调。微调集补充了 696 个难例裁片，
-覆盖过曝金圈、普通蛋、技能特效与 HUD。发布权重取微调第 4 轮。
-小地图和野外的整图候选阈值均为 0.28，局部复检阈值分别为 0.53 和 0.60。
-
-| 回放样本 | 旧 CNN 命中 | YOLO 命中 | YOLO 阴性帧误报 |
-| --- | ---: | ---: | ---: |
-| 54 张评测包中标签明确的 51 张 | 17/20 | 20/20 | 0/32 |
-| 留出的实机小地图箭头遮挡样本 | 22/37 | 37/37 | 0/22 |
-| 本次附图中的可辨徽章 | 3/4 | 4/4 | 0/5 |
-
-评测包另有 3 张原标为遮挡待定。复核时，玩家箭头覆盖一侧但主体仍可辨的帧能检出。
-首轮评测漏掉一张特效覆盖的云游戏画面，扩展野外复检尺度后复跑了同一评测集。
-本次通过 MCP 采集的 60 帧均命中野外徽章。可辨的稳定小地图徽章命中 27/27，
-带部分光圈覆盖的小地图徽章命中 2/8，21 帧图标消失或强过曝时的小地图报告数为 0。
-这些连续帧来自同一只闪光奇波。
-随后用发布配置重新取了 12 帧，刷闪调度器在 12 帧上均触发暂停。
-
-旧清晰标签的历史回放共 435 帧，命中 487/489 个标记。
-78 张阴性帧没有触发，26 个额外框位于已有闪光的帧内，
-全部出现在小地图的图标动画期间。
+野外训练默认使用单 P3，复现 P2 基线时指定 `--field-head p2`。

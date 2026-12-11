@@ -1,14 +1,11 @@
 """野外闪光标记与锁定星标。识别坐标以 960×540 为基准。"""
 
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass
-from functools import lru_cache
-from pathlib import Path
 
 import cv2
 import numpy as np
 
-from src.yolo.models import SHINY_MODEL_KEY, YOLO_MODELS
+from src.yolo.shiny_detector import FIELD_CONFIDENCE, MINIMAP_CONFIDENCE, ShinyBadge, shiny_detector
 
 
 def hunt_view(frame):
@@ -67,33 +64,6 @@ def has_kibo_target_lock(frame):
     return False
 
 
-_MINIMAP_CONFIDENCE = 0.28
-_FIELD_CONFIDENCE = 0.28
-_MINIMAP_VERIFICATION = 0.53
-_FIELD_VERIFICATION = 0.60
-
-
-@dataclass(frozen=True)
-class ShinyBadge:
-    """Full badge bounds in the 960 × 540 coordinate space."""
-
-    x: float
-    y: float
-    width: float
-    height: float
-    confidence: float
-    minimap: bool
-
-    def right_ear(self) -> tuple[int, int]:
-        # Preserve the anchor used by patrol projection and custom routes.
-        ear_x, ear_y = (0.64, 0.30) if self.minimap else (0.67, 0.25)
-        return round(self.x + ear_x * self.width), round(self.y + ear_y * self.height)
-
-    @property
-    def on_minimap(self) -> bool:
-        return (self.x + self.width / 2 - 72.5) ** 2 + (self.y + self.height / 2 - 61.5) ** 2 <= 47**2
-
-
 def draw_shiny_badges(frame: np.ndarray, badges: Iterable[ShinyBadge]) -> np.ndarray:
     """Draw the detected boxes on a copy of the original game frame."""
     annotated = frame[:, :, :3].copy()
@@ -111,65 +81,14 @@ def draw_shiny_badges(frame: np.ndarray, badges: Iterable[ShinyBadge]) -> np.nda
     return annotated
 
 
-@lru_cache(maxsize=3)
-def _shiny_detector(input_size: tuple[int, int]):
-    from src.yolo.openvino_detector import OpenVinoYolo8Detect
-
-    spec = YOLO_MODELS[SHINY_MODEL_KEY]
-    return OpenVinoYolo8Detect(
-        weights=str(Path(__file__).resolve().parents[2] / spec["model_path"]),
-        labels=spec["labels"],
-        input_size=input_size,
-        cpu_threads=3,
-    )
-
-
-def _verify_badge(image, box, confidence, *, field=False):
-    # Rerun the same box detector at nearby scales. Effects that resemble the badge at
-    # one sampling scale often fail to produce the same box when the scene is resampled.
-    detector = _shiny_detector((96, 96))
-    cx, cy = box.x + box.width / 2, box.y + box.height / 2
-    views = ((0.86, -1.5), (1.06, 0.0), (1.22, 2.0))
-    if field:
-        # Distant or translucent field icons can be better defined when enlarged.
-        views += ((1.36, -1.0),)
-    matches = 0
-    for scale, offset in views:
-        x, y = 48 + offset, 48 - offset
-        transform = np.array([[scale, 0, x - cx * scale], [0, scale, y - cy * scale]], dtype=np.float32)
-        tile = cv2.warpAffine(image, transform, (96, 96), borderMode=cv2.BORDER_REPLICATE)
-        if any(
-            (hit.x + hit.width / 2 - x) ** 2 + (hit.y + hit.height / 2 - y) ** 2 < 7**2
-            for hit in detector.detect(tile, threshold=confidence)
-        ):
-            matches += 1
-            if matches == 2:
-                return True
-    return False
-
-
 def special_kibo_badges(
     frame: np.ndarray | None,
     *,
-    minimap_confidence: float = _MINIMAP_CONFIDENCE,
-    field_confidence: float = _FIELD_CONFIDENCE,
+    minimap_confidence: float = MINIMAP_CONFIDENCE,
+    field_confidence: float = FIELD_CONFIDENCE,
 ) -> Iterator[ShinyBadge]:
     """Yield the detected badge boxes, minimap first."""
-    if frame is None or not frame.size:
-        return
-    height, width = frame.shape[:2]
-    # Preserve the small map icons by cropping before resizing the field.
-    corner = frame[: max(1, round(height * 116 / 540)), : max(1, round(width * 128 / 960)), :3]
-    minimap = cv2.resize(corner, (256, 232), interpolation=cv2.INTER_LINEAR)
-    for box in _shiny_detector((256, 240)).detect(minimap, threshold=minimap_confidence):
-        badge = ShinyBadge(box.x / 2, box.y / 2, box.width / 2, box.height / 2, box.confidence, True)
-        if badge.on_minimap and _verify_badge(minimap, box, _MINIMAP_VERIFICATION):
-            yield badge
-    field = hunt_view(frame)
-    for box in _shiny_detector((960, 544)).detect(field, threshold=field_confidence):
-        badge = ShinyBadge(box.x, box.y, box.width, box.height, box.confidence, False)
-        if not badge.on_minimap and _verify_badge(field, box, _FIELD_VERIFICATION, field=True):
-            yield badge
+    yield from shiny_detector().badges(frame, minimap_confidence, field_confidence)
 
 
 def special_kibo_markers(frame):

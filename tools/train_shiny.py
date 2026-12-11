@@ -1,102 +1,246 @@
-"""Train and export the small-object YOLO detector for shiny Kibo badges."""
+"""Train, validate and export a dedicated YOLO26n shiny badge detector."""
 
 import argparse
+import json
+import shutil
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
-try:
-    import onnx  # ty: ignore[import-not-found]  # The optional train group may be absent during lint.
-    import torch  # ty: ignore[import-not-found]  # The optional train group may be absent during lint.
-    from ultralytics import YOLO  # ty: ignore[import-not-found]  # The optional train group may be absent during lint.
-except ImportError as exc:
-    raise SystemExit("Run this command with uv run --locked --group train.") from exc
+import onnx  # ty: ignore[import-not-found]
+import torch  # ty: ignore[import-not-found]
+import yaml
+from torch import nn  # ty: ignore[import-not-found]
+from ultralytics import YOLO  # ty: ignore[import-not-found]
+from ultralytics.data import YOLODataset  # ty: ignore[import-not-found]
+from ultralytics.models.yolo.detect import DetectionTrainer, DetectionValidator  # ty: ignore[import-not-found]
+from ultralytics.utils import ROOT  # ty: ignore[import-not-found]
 
-ARCHITECTURE = """\
-nc: 1
-reg_max: 8
-backbone:
-  - [-1, 1, Conv, [12, 3, 2]]
-  - [-1, 1, Conv, [24, 3, 2]]
-  - [-1, 1, C2f, [24, true]]
-  - [-1, 1, Conv, [40, 3, 2]]
-  - [-1, 1, C2f, [40, true]]
-  - [-1, 1, Conv, [64, 3, 2]]
-  - [-1, 1, C2f, [64, true]]
-head:
-  - [-1, 1, nn.Upsample, [null, 2, nearest]]
-  - [[-1, 4], 1, Concat, [1]]
-  - [-1, 1, C2f, [40]]
-  - [-1, 1, nn.Upsample, [null, 2, nearest]]
-  - [[-1, 2], 1, Concat, [1]]
-  - [-1, 1, C2f, [24]]
-  - [[12, 9], 1, Detect, [nc]]
-"""
+DEFAULT_FIELD_HEAD = "p3"
 
 
-def export(checkpoint: Path, output: Path):
-    model = YOLO(checkpoint, task="detect")
-    model.model.names = {0: "shiny"}
-    file = Path(model.export(format="onnx", dynamic=True, simplify=False, opset=17, imgsz=96, device="cpu"))
-    exported = onnx.load(file)
-    for entry in exported.metadata_props:
-        if entry.key == "description":
-            entry.value = "OK-AzurPromilia shiny Kibo badge detector"
-    onnx.checker.check_model(exported)
-    onnx.save(exported, output)
+def validation_dataset(args, data, path, batch):
+    # The stock validator adds an extra half stride even on an already aligned dimension.
+    # Match batch-one rect inference exactly for each group of equal aspect ratio.
+    return YOLODataset(
+        img_path=path,
+        imgsz=args.imgsz,
+        batch_size=batch,
+        augment=False,
+        hyp=args,
+        data=data,
+        rect=True,
+        stride=32,
+        pad=0,
+        cache=args.cache,
+        task="detect",
+    )
+
+
+class ShinyTrainer(DetectionTrainer):
+    def build_dataset(self, img_path, mode="train", batch=None):
+        if mode == "val":
+            return validation_dataset(self.args, self.data, img_path, batch)
+        return super().build_dataset(img_path, mode=mode, batch=batch)
+
+
+class ShinyValidator(DetectionValidator):
+    def build_dataset(self, img_path, mode="val", batch=None):
+        return validation_dataset(self.args, self.data, img_path, batch)
+
+
+def build_model(region, output, weights, field_head=DEFAULT_FIELD_HEAD):
+    base = yaml.safe_load((ROOT / "cfg/models/26/yolo26.yaml").read_text(encoding="utf-8"))
+    head: list[list] = [[-1, 1, "Conv", [64, 1, 1]]]
+    if region == "field" and field_head == "p2":
+        head += [[-1, 1, "nn.Upsample", [None, 2, "nearest"]], [[-1, 2], 1, "Concat", [1]], [-1, 1, "Conv", [64, 1, 1]]]
+    # Retain the official nano P1-P3 feature extractor. Predict at just one spatial scale.
+    config = {
+        "nc": 1,
+        "scales": {"n": base["scales"]["n"]},
+        "end2end": True,
+        "reg_max": base["reg_max"],
+        "backbone": base["backbone"][:5],
+        "head": [*head, [[-1], 1, "Detect", ["nc"]]],
+    }
+    path = output / f"yolo26n-{region}.yaml"
+    path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
+    return YOLO(path, task="detect").load(str(weights))
+
+
+class RankedBadges(nn.Module):
+    """YOLO26 single-class, single-stride head; decode only the highest-scoring cells."""
+
+    def __init__(self, head, end2end):
+        super().__init__()
+        if head.nc != 1 or head.nl != 1 or head.reg_max != 1:
+            raise ValueError("Ranked badge export needs a single class, stride and regression bin")
+        self.i, self.f, self.type = head.i, head.f, head.type
+        self.box = (head.one2one_cv2 if end2end else head.cv2)[0]
+        self.score = (head.one2one_cv3 if end2end else head.cv3)[0]
+        self.stride = float(head.stride[0])
+        self.count = 16 if end2end else 64
+
+    def forward(self, features):
+        x = features[0]
+        logits, cells = self.score(x).flatten(2).topk(self.count, dim=2)
+        left, top, right, bottom = self.box(x).flatten(2).gather(2, cells.expand(-1, 4, -1)).unbind(1)
+        index = cells[:, 0]
+        cx, cy = (index % x.shape[3]).float() + 0.5, (index // x.shape[3]).float() + 0.5
+        return torch.stack(
+            (
+                (cx - left) * self.stride,
+                (cy - top) * self.stride,
+                (cx + right) * self.stride,
+                (cy + bottom) * self.stride,
+                logits[:, 0].sigmoid(),
+                torch.zeros_like(left),
+            ),
+            dim=-1,
+        )
+
+
+def export(checkpoint, region, destination, end2end=True, ranked=False, *, expected_stride=None):
+    # The minimap is always square. Keep field spatial dimensions open for non-16:9 clients.
+    model = checkpoint if isinstance(checkpoint, YOLO) else YOLO(checkpoint, task="detect")
+    if expected_stride is not None and list(model.model.stride) != [expected_stride]:
+        raise ValueError(f"Requested stride {expected_stride}, checkpoint has {model.model.stride.tolist()}")
+    if ranked:
+        model.model.end2end = end2end
+        net = model.model.float().eval().fuse()
+        net.model[-1] = RankedBadges(net.model[-1], end2end)
+        size = (544, 960) if region == "field" else (256, 256)
+        torch.onnx.export(
+            net,
+            torch.zeros(1, 3, *size),
+            str(destination),
+            input_names=["images"],
+            output_names=["detections"],
+            opset_version=17,
+            dynamo=False,
+            dynamic_axes={"images": {2: "height", 3: "width"}} if region == "field" else None,
+        )
+        onnx.checker.check_model(str(destination))
+        return
+    file = model.export(
+        format="onnx",
+        imgsz=(544, 960) if region == "field" else 256,
+        device="cpu",
+        dynamic=region == "field",
+        end2end=end2end,
+        max_det=16,
+        nms=False,
+        simplify=False,
+        opset=17,
+    )
+    graph = onnx.load(file)
+    onnx.checker.check_model(graph)
+    shutil.copyfile(file, destination)
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("data", type=Path, help="YOLO detection dataset YAML")
-    parser.add_argument("output", type=Path, help="Output ONNX file")
-    parser.add_argument("--epochs", type=int, default=28)
-    parser.add_argument("--batch", type=int, default=32)
-    parser.add_argument("--seed", type=int, default=20261210)
-    parser.add_argument("--device", default="0" if torch.cuda.is_available() else "cpu")
-    parser.add_argument("--weights", type=Path, help="Optional checkpoint to initialize training from")
-    parser.add_argument("--export-only", action="store_true", help="Export --weights without training")
-    args = parser.parse_args()
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-
-    if args.export_only:
-        if args.weights is None:
-            parser.error("--export-only requires --weights")
-        checkpoint = args.weights
-    else:
-        with TemporaryDirectory(prefix="shiny-yolo-") as temp:
-            model_file = Path(temp) / "model.yaml"
-            model_file.write_text(ARCHITECTURE, encoding="utf-8")
-            model = YOLO(args.weights or model_file, task="detect")
-            result = model.train(
-                data=str(args.data.resolve()),
-                project=str(args.output.parent.resolve()),
-                name=args.output.stem,
-                imgsz=96,
-                epochs=args.epochs,
-                batch=args.batch,
-                device=args.device,
-                seed=args.seed,
-                workers=0,
-                cache="ram",
-                optimizer="AdamW",
-                lr0=0.002 if args.weights is None else 0.0006,
-                warmup_epochs=3.0 if args.weights is None else 0.5,
-                cos_lr=True,
-                amp=False,
-                deterministic=False,
-                plots=False,
-                mosaic=0.0,
-                degrees=0.0,
-                translate=0.24,
-                scale=0.30,
-                fliplr=0.0,
-                hsv_h=0.008,
-                hsv_s=0.18,
-                hsv_v=0.18,
-                patience=12,
-            )
-        checkpoint = Path(result.save_dir) / "weights" / "best.pt"
-    export(checkpoint, args.output)
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("archive", type=Path)
+    p.add_argument("region", choices=("minimap", "field"))
+    p.add_argument("--weights", type=Path, required=True, help="YOLO26n COCO weights, or a specialized checkpoint")
+    p.add_argument(
+        "--field-head",
+        choices=("p2", "p3"),
+        help=f"Field detection level (new training: {DEFAULT_FIELD_HEAD}; fine-tuning and export: checkpoint level)",
+    )
+    p.add_argument("--name", help="New run directory name")
+    p.add_argument("--dataset", type=Path, help="Alternative data.yaml for a refinement run")
+    p.add_argument("--epochs", type=int)
+    p.add_argument("--batch", type=int)
+    p.add_argument("--lr", type=float, default=0.0015)
+    p.add_argument("--seed", type=int, default=20261211)
+    p.add_argument("--device", default="0" if torch.cuda.is_available() else "cpu")
+    p.add_argument("--finetune", action="store_true", help="Start from a trained model with the same architecture")
+    p.add_argument("--export-only", action="store_true")
+    p.add_argument("--one-to-many", action="store_true", help="Export the dense head for accuracy comparison")
+    p.add_argument("--ranked", action="store_true", help="Select scores before decoding box coordinates")
+    args = p.parse_args()
+    region = args.region
+    if args.field_head is not None and region != "field":
+        p.error("--field-head applies only to the field model")
+    checkpoint = args.weights.resolve()
+    model = YOLO(checkpoint, task="detect") if args.finetune or args.export_only else None
+    field_head = args.field_head or DEFAULT_FIELD_HEAD
+    if region == "field" and args.field_head is None and model is not None:
+        field_head = "p2" if model.model.stride.tolist() == [4] else "p3"
+    stride = 4 if region == "field" and field_head == "p2" else 8
+    archive = args.archive.resolve()
+    default_name = "field_p3" if region == "field" and field_head == "p3" else region
+    output = archive / "runs" / (args.name or default_name)
+    output.mkdir(parents=True, exist_ok=args.export_only)
+    size = 256 if region == "minimap" else 960
+    batch = args.batch or (32 if region == "minimap" else 8)
+    data = str(args.dataset.resolve() if args.dataset else archive / region / "data.yaml")
+    if not args.export_only:
+        if model is None:
+            model = build_model(region, output, checkpoint, field_head)
+        end2end = bool(model.model.end2end)
+        if not end2end or list(model.model.stride) != [stride]:
+            raise ValueError(f"Unexpected detection architecture: {model.model.stride}")
+        model.train(
+            trainer=ShinyTrainer,
+            data=data,
+            imgsz=size,
+            rect=False,
+            epochs=args.epochs or 36,
+            batch=batch,
+            device=args.device,
+            workers=0,
+            cache="ram",
+            optimizer="AdamW",
+            lr0=args.lr,
+            nbs=16,
+            warmup_epochs=1.5,
+            cos_lr=True,
+            seed=args.seed,
+            deterministic=True,
+            amp=args.device != "cpu",
+            mosaic=0,
+            close_mosaic=0,
+            fliplr=0,
+            translate=0.08,
+            scale=0.12,
+            hsv_h=0.012,
+            hsv_s=0.22,
+            hsv_v=0.25,
+            patience=12,
+            plots=False,
+            project=str(output.parent),
+            name=output.name,
+            exist_ok=True,
+            end2end=True,
+            max_det=16,
+        )
+        checkpoint = output / "weights/best.pt"
+        scores = YOLO(checkpoint).val(
+            validator=ShinyValidator,
+            data=data,
+            imgsz=size,
+            rect=True,
+            batch=batch,
+            device=args.device,
+            workers=0,
+            end2end=True,
+            max_det=16,
+            plots=True,
+            project=str(output),
+            name="validation",
+        )
+        (output / "validation.json").write_text(
+            json.dumps({"metrics": scores.results_dict, "speed": scores.speed}, indent=2), encoding="utf-8"
+        )
+    suffix = "dense" if args.one_to_many else "end2end"
+    export(
+        model if args.export_only else checkpoint,
+        region,
+        output / (("ranked_" if args.ranked else "") + suffix + ".onnx"),
+        not args.one_to_many,
+        args.ranked,
+        expected_stride=stride,
+    )
 
 
 if __name__ == "__main__":
