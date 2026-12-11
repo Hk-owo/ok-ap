@@ -20,7 +20,6 @@ Python 模块文件统一用 `snake_case.py`，`tests/` 中的测试文件用 `t
 | `src/core/base_mixin/map_mixin.py` | 区域地图与世界地图导航、玩家定位、传送和到达验证 |
 | `src/core/base_mixin/framework_override_mixin.py` | 用"同名覆写 + `super()`"扩展框架方法（不复制框架代码） |
 | `src/core/detector/` | **识别层**：把四类识别源（模板 / YOLO / OCR / 按钮）归一成统一判据 `Hit` / `Detector`，供 Action 生命周期编排使用 |
-| `src/core/inference.py`、`src/core/ocr_inference.py` | Windows ML 全局设置、GPU 和 NPU 设备选择、PP-OCR 模型适配和回退 |
 | `src/core/config_migration.py` | 配置键迁移工具（改键名时使用，防丢用户配置） |
 | `src/core/game_window.py` | 定位游戏窗口，手动截图前后核对捕获目标，仅在子会话内处理截图焦点 |
 | `src/core/user_data.py` | 角色模板、战斗方案、路线及其调度配置、路线方案、账号覆盖、按键映射和日常汇总的持久化路径 |
@@ -34,7 +33,7 @@ Python 模块文件统一用 `snake_case.py`，`tests/` 中的测试文件用 `t
 | `src/data/char_templates.py` | 本机角色头像与绑定索引 |
 | `src/interaction/` | 窗口与键鼠：`GameInteraction`、`CloudInteraction`、`GameChildSessionInteraction`、`child_session_agent`（子会话独立 Agent 入口：单 STA 线程 WGC 捕获、无边框 1080p 窗口贴合、前台保活与 `SendInput` 相对鼠标）、`ChildSessionLogonGuard`（子会话登录防护：Run/RunOnce 策略、StartupApproved 启动目录与 Run/Run32、UWP 启动项、含隐藏项的登录/会话切换计划任务以及 MuMu/UU 远程服务暂避与崩溃恢复）、`Mouse`、`ScreenPosition`。各输入后端与自动冲刺共用 `key_mapping.py`，任务传入原始键名，由发送端映射一次 |
 | `src/image/` | 图像算法：`rotated_template`（旋转模板匹配）、`stability`（图像指纹）、`frame_processes`、`hsv_config`、`button_detector`（固定 Box 按钮检测，无 OCR）、`glow_target_detector`（可射击光圈，HSV+圆弧拟合）、`treasure_band_detector`（开锁颜色带，HSV+连通域）、`rhythm_detector`（音游音符及长条头尾）、`jenga_detector`（祖赞卡之梯的悬挂图腾与塔顶） |
-| `src/yolo/` | YOLO 模型注册（`models.py`）、图像预处理、检测框后处理与推理 |
+| `src/yolo/` | YOLO 模型注册（`models.py`）与 OpenVINO 推理 |
 | `src/tasks/onetime/` | 一次性任务 |
 | `src/tasks/home_orders/` | 家园订单看板、材料来源和制作队列的识别与导航，整单材料预留和多建筑排产 |
 | `src/route/` | 路线与运行方案存储、分段录制、导航回放、每条路线的配置加载与调度器（含刷闪） |
@@ -56,29 +55,6 @@ Python 模块文件统一用 `snake_case.py`，`tests/` 中的测试文件用 `t
 | `i18n/` | gettext 目录（**UI 文案**） |
 | `scripts/` `tools/` | 语言同步、PO 修复、lang 类型桩生成、大地图与传送点提取（`tools/extract_maps.py`）等工具 |
 | `tests/` | unittest 测试 |
-
-## Windows ML 推理
-
-Windows x64 发布包使用 `windowsml[with-ort]`，新配置默认开启 Windows ML 并自动选后端。
-Windows 11 24H2 及以上按后端选择在后台准备兼容的厂商 EP，将其注册到当前 Python 进程的
-ONNX Runtime。较早版本从 DirectML 开始。Qualcomm QNN 需要 Windows ARM64 版应用。
-[Windows ML EP 文档](https://learn.microsoft.com/en-us/windows/ai/new-windows-ml/supported-execution-providers)
-
-自动选择依次尝试厂商 NPU EP、厂商 GPU EP、DirectML 和显式的 ONNX Runtime CPU 会话。
-NPU 由 Intel OpenVINO 或 AMD Vitis AI 提供。手动选择厂商后端时先尝试所选 EP 和设备类型，
-再尝试 DirectML 和 CPU。DirectML 和 CPU 选项跳过厂商 EP 的准备。
-GPU 候选按 Windows 的高性能顺序排列。只有实际接管算子的 GPU 或 NPU 会话才会被采用。
-同一会话内未分配给加速设备的算子由 CPU 执行。某个 EP 加载或运行失败后，
-模型会跳过失败的设备并用下一候选重试原请求。Windows ML 的候选全部失败后，
-识别器使用原有 OpenVINO 路径。显式选择 CPU 时，OpenVINO 也使用 CPU。
-后台注册完成后，模型会在下次 Windows ML 推理时尝试新候选。
-
-`src/patches/inference_patch.py` 在框架装载全局设置时迁移旧 GPU 开关，
-并接入共享 OCR 工厂。
-补丁需在全局设置读取和 OCR 预热前安装。
-升级 `ok-script` 或 `onnxocr-ppocrv6` 时，复核 OCR 工厂、模型初始化与推理入口。
-PP-OCR 的 NPU 会话按模型固定输入尺寸，复用 `onnxocr` 的填充、分批和检测图恢复逻辑。
-回退会话接收原始动态输入。小地图与野外闪光模型共用后端选择逻辑，各自复用匹配视图尺寸的推理会话。
 
 ## 页面导航与加载
 

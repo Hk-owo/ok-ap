@@ -5,8 +5,7 @@ description = "A ready-to-use template for building game automation tools on ok-
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "ok-script[default,qt,ocr]==3.0.23",
-    "onnxocr-ppocrv6[openvino]==0.0.1",
-    "windowsml[with-ort]==2.6.93; sys_platform == 'win32' and platform_machine == 'AMD64'",
+    "onnxocr-ppocrv6[openvino]",
     "opencv-python==4.12.0.88",
     "numpy>=2.0.0",
     "Pillow>=10.0.0",

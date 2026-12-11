@@ -1713,24 +1713,6 @@ msgstr "偵測到紅光招式提示時自動按下閃避鍵。"
 msgid "检测到黄光招式提示时自动按下弹反键。"
 msgstr "偵測到黃光招式提示時自動按下彈反鍵。"
 
-msgid "推理设置"
-msgstr "推論設定"
-
-msgid "使用 Windows ML 加速"
-msgstr "使用 Windows ML 加速"
-
-msgid "使用 Windows ML 推理 YOLO 和 OCR。支持的系统可能在后台下载 GPU 或 NPU 推理组件。修改推理设置后重启应用生效。"
-msgstr "使用 Windows ML 執行 YOLO 和 OCR 推論。支援的系統可能會在背景下載 GPU 或 NPU 推論元件。變更推論設定後，重新啟動應用程式即可生效。"
-
-msgid "推理后端"
-msgstr "推論後端"
-
-msgid "自动选择"
-msgstr "自動選擇"
-
-msgid "选择优先使用的后端。所选后端不可用时自动回退。"
-msgstr "選擇優先使用的後端。所選後端無法使用時會自動切換。"
-
 #: cloud/launcher.py
 msgid "官方云游戏"
 msgstr "官方雲端遊戲"

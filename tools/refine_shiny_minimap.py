@@ -5,7 +5,6 @@ import os
 import shutil
 from contextlib import ExitStack
 from pathlib import Path
-from unittest.mock import patch
 
 import cv2
 import numpy as np
@@ -98,8 +97,6 @@ def main():
     with ExitStack() as stack:
         src = archive / "baseline/src"
         legacy_module(stack, "src.yolo.models", src / "yolo/models.py")
-        engine = legacy_module(stack, "src.yolo.openvino_detector", src / "yolo/openvino_detector.py")
-        stack.enter_context(patch.object(engine, "windows_ml_backend", return_value=None))
         old = legacy_module(stack, "shiny_map_training_teacher", src / "image/kibo_hunt.py")
         teacher = old._shiny_detector((256, 240))
         by_id = {r["id"]: r for r in rows}

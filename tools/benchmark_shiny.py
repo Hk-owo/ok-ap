@@ -14,7 +14,6 @@ from unittest.mock import patch
 import cv2
 import numpy as np
 
-from src.core.inference import WindowsMLBackend
 from src.yolo.shiny_detector import FIELD_CONFIDENCE, MINIMAP_CONFIDENCE, ShinyDetector
 from src.yolo.shiny_views import ShinyLayout
 from tools.evaluate_shiny import compare
@@ -39,15 +38,11 @@ def legacy_module(stack, name, path):
 
 
 def detector(args, stack):
-    backend = WindowsMLBackend.DIRECTML if args.backend == "directml" else None
     if args.baseline:
         root = args.archive / "baseline/src"
         legacy_module(stack, "src.yolo.models", root / "yolo/models.py")
-        engine = legacy_module(stack, "src.yolo.openvino_detector", root / "yolo/openvino_detector.py")
-        stack.enter_context(patch.object(engine, "windows_ml_backend", return_value=backend))
         legacy = legacy_module(stack, "shiny_worktree_baseline", root / "image/kibo_hunt.py")
         return lambda frame, _m, _f: legacy.special_kibo_badges(frame)
-    stack.enter_context(patch("src.yolo.openvino_detector.windows_ml_backend", return_value=backend))
     if args.square_field:
         stack.enter_context(patch("src.yolo.shiny_detector.rect_size", return_value=(960, 960)))
     model = ShinyDetector(args.minimap, args.field)
@@ -139,7 +134,7 @@ def disjoint_views(sets, integrity):
 
 
 def benchmark(archive, sets, run, thresholds, rounds, channels):
-    # Uniform, deterministic sampling within each cohort. All backends see the same ordered BGR frames.
+    # Sample the same ordered frames for each detector.
     samples = []
     for group in ("validation", "external", "historical", "arrows", "patrol"):
         rows = sets[group]
@@ -169,10 +164,9 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("archive", type=Path)
     p.add_argument("output", type=Path)
-    p.add_argument("--baseline", action="store_true")
+    p.add_argument("--baseline", action="store_true", help="Run the archived detector and weights with OpenVINO")
     p.add_argument("--minimap", type=Path, default=Path("assets/models/yolo/shiny_minimap.onnx"))
     p.add_argument("--field", type=Path, default=Path("assets/models/yolo/shiny_field.onnx"))
-    p.add_argument("--backend", choices=("cpu", "directml"), default="cpu")
     p.add_argument("--groups", nargs="+", help="Replay groups to score")
     selection = p.add_mutually_exclusive_group()
     selection.add_argument("--thresholds", type=float, nargs=2, metavar=("MAP", "FIELD"))
