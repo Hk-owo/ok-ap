@@ -183,7 +183,7 @@ class WindowChoiceTests(unittest.TestCase):
                 frame.assert_called_once()
 
     @unittest.skipUnless(os.environ.get("OK_AP_CLOUD_TEST") == "1", "requires Windows with Microsoft Edge")
-    def test_game_window_picker_opens_stream_and_switches_back_offline(self):
+    def test_game_window_picker_opens_stream_with_windows_compat_layer_and_switches_back(self):
         qt = QApplication.instance() or QApplication([])
         parent = QWidget()
         picker = ConnectionPopover(parent)
@@ -193,6 +193,7 @@ class WindowChoiceTests(unittest.TestCase):
         guard = browser.GUARD.replace(browser.ORIGIN, FIXTURE_ORIGIN)
         with (
             tempfile.TemporaryDirectory() as tmp,
+            patch.dict(os.environ, {"__COMPAT_LAYER": "RunAsInvoker"}),
             patch.object(browser, "PROFILE", Path(tmp)),
             patch.object(browser, "ORIGIN", FIXTURE_ORIGIN),
             patch.object(browser, "GUARD", guard),
@@ -203,6 +204,9 @@ class WindowChoiceTests(unittest.TestCase):
                 capture = self.manager.capture_method
                 assert isinstance(capture, CloudCapture)
                 session = capture.session
+                assert session.inputs is not None
+                launch = session._run(session.inputs.cdp.send("Browser.getBrowserCommandLine"))
+                self.assertIn("--enable-automation", launch["arguments"])
                 self.assertTrue(win32gui.IsWindowVisible(session.hwnd))
                 self.assertFalse(win32gui.IsIconic(session.hwnd))
                 self.assertNotEqual(win32gui.GetForegroundWindow(), session.hwnd)
