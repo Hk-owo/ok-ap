@@ -1071,6 +1071,18 @@ msgstr "Installed. Open Manage to review the source and confirm trust before run
 msgid "取消信任"
 msgstr "Revoke trust"
 
+msgid "管理已安装"
+msgstr "Manage installed"
+
+msgid "返回浏览"
+msgstr "Back to browsing"
+
+msgid "正在检查更新…"
+msgstr "Checking for updates…"
+
+msgid "{count} 项可更新"
+msgstr "Updates available ({count})"
+
 msgid "未能同步更新和撤销状态。{error}"
 msgstr "Could not sync updates and revocations. {error}"
 

@@ -1167,6 +1167,18 @@ msgstr "インストールしました。管理画面でソースを確認し、
 msgid "取消信任"
 msgstr "信頼を取り消す"
 
+msgid "管理已安装"
+msgstr "インストール済みを管理"
+
+msgid "返回浏览"
+msgstr "閲覧に戻る"
+
+msgid "正在检查更新…"
+msgstr "更新を確認中…"
+
+msgid "{count} 项可更新"
+msgstr "{count} 件の更新あり"
+
 msgid "未能同步更新和撤销状态。{error}"
 msgstr "更新と取り消し状況を同期できませんでした。{error}"
 

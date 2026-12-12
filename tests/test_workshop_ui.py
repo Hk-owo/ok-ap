@@ -13,7 +13,7 @@ from ok.ui.qt.kit.theme import Theme, theme
 from PIL import Image
 from PySide6.QtCore import QCoreApplication, QEvent, Qt
 from PySide6.QtGui import QKeyEvent
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QLabel, QPushButton
 
 from src.gui.workshop_detail import DetailDialog
 from src.gui.workshop_dialogs import Jobs, LoginDialog, PublishDialog, SourceDialog, SubmissionDialog
@@ -290,6 +290,79 @@ class WorkshopUiTest(unittest.TestCase):
         self.assertTrue(self.page.has_update(row))
         self.assertTrue(row["revoked"])
         self.assertFalse(row["trusted"])
+
+    def test_installed_button_checks_on_open_and_updates_component(self):
+        self.wait(lambda: not self.page.checking)
+        self.page.hide()
+        installer.install(self.data)
+        installer.install(*self.client.download.return_value)
+        latest = {"id": 3, "version": "1.1.0"}
+        self.client.updates.side_effect = lambda versions: [
+            {**version, "revoked": False, "latest": latest} for version in versions
+        ]
+        self.page.last_sync = time.monotonic() - self.page.update_cache_seconds
+        self.page.show()
+        self.wait(lambda: "1 项可更新" in self.page.manage_installed.text())
+
+        self.page.page_size = 1
+        self.page.manage_installed.click()
+        self.wait(lambda: self.page.cards.count() == 1)
+        self.assertEqual(self.page.scope.findData("installed"), -1)
+        self.assertTrue(self.page.next.isEnabled())
+        first_item = self.page.cards.itemAt(0)
+        assert first_item is not None
+        first_card = first_item.widget()
+        assert first_card is not None
+        self.assertTrue(any("可更新  1.0.0 → 1.1.0" in label.text() for label in first_card.findChildren(QLabel)))
+        actions = {control.text(): control for control in first_card.findChildren(QPushButton)}
+        self.assertEqual(set(actions), {"更新", "管理"})
+        actions["管理"].click()
+        manage = self.dialog(InstalledDialog)
+        self.assertIsNotNone(manage)
+        self.assertFalse(any(control.text().startswith("更新") for control in manage.findChildren(QPushButton)))
+        manage.reject()
+
+        manifest = self.version["manifest"]
+        assert isinstance(manifest, dict)
+        upgraded = package.build_package(self.folder, {**manifest, "version": latest["version"]})
+        self.client.download.return_value = (
+            upgraded,
+            {
+                **self.client.download.return_value[1],
+                "version_id": latest["id"],
+                "version": latest["version"],
+                "file_size": len(upgraded),
+                "sha256": hashlib.sha256(upgraded).hexdigest(),
+            },
+        )
+        self.page.page_size = 12
+        with patch.object(self.page, "confirm_change", return_value=True) as confirm_change:
+            actions["更新"].click()
+            self.wait(lambda: self.dialog(InstalledDialog) and not self.page.checking and self.page.cards.count() == 2)
+        confirm_change.assert_called_once()
+        self.assertEqual(self.page.manage_installed.text(), "管理已安装")
+        self.assertFalse(self.page.has_update(self.dialog(InstalledDialog).row))
+        self.assertFalse(self.dialog(InstalledDialog).row["trusted"])
+        for index in range(self.page.cards.count()):
+            item = self.page.cards.itemAt(index)
+            assert item is not None
+            card = item.widget()
+            assert card is not None
+            self.assertEqual([control.text() for control in card.findChildren(QPushButton)], ["管理"])
+        self.dialog(InstalledDialog).reject()
+        self.page.back_to_browse.click()
+        self.wait(lambda: self.page.cards.count() == 1 and not self.page.managing_installed)
+
+    def test_update_check_failure_keeps_installed_management_available(self):
+        self.wait(lambda: not self.page.checking)
+        installer.install(*self.client.download.return_value)
+        self.client.updates.side_effect = ValueError("offline")
+        self.page.refresh()
+        self.wait(lambda: not self.page.checking)
+        self.assertIn("offline", self.page.sync_status.text())
+        self.assertEqual(self.page.manage_installed.text(), "管理已安装")
+        self.page.manage_installed.click()
+        self.wait(lambda: self.page.cards.count() == 1)
 
     def test_detail_dialog_displays_subroutes_summary(self):
         base_manifest = self.work["manifest"]

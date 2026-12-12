@@ -1071,6 +1071,18 @@ msgstr "설치가 완료되었습니다. 관리에서 소스를 확인하고 신
 msgid "取消信任"
 msgstr "신뢰 해제"
 
+msgid "管理已安装"
+msgstr "설치된 항목 관리"
+
+msgid "返回浏览"
+msgstr "둘러보기로 돌아가기"
+
+msgid "正在检查更新…"
+msgstr "업데이트 확인 중…"
+
+msgid "{count} 项可更新"
+msgstr "업데이트 {count}개 가능"
+
 msgid "未能同步更新和撤销状态。{error}"
 msgstr "업데이트 및 철회 상태를 동기화하지 못했습니다. {error}"
 

@@ -1071,6 +1071,18 @@ msgstr "安裝完成。請在管理中檢視原始碼，確認可信後再執行
 msgid "取消信任"
 msgstr "取消信任"
 
+msgid "管理已安装"
+msgstr "管理已安裝"
+
+msgid "返回浏览"
+msgstr "返回瀏覽"
+
+msgid "正在检查更新…"
+msgstr "正在檢查更新…"
+
+msgid "{count} 项可更新"
+msgstr "{count} 項可更新"
+
 msgid "未能同步更新和撤销状态。{error}"
 msgstr "無法同步更新和撤銷狀態。{error}"
 

@@ -1071,6 +1071,18 @@ msgstr "Instalación completada. Abre Gestionar y revisa el código antes de aut
 msgid "取消信任"
 msgstr "Retirar confianza"
 
+msgid "管理已安装"
+msgstr "Gestionar instalados"
+
+msgid "返回浏览"
+msgstr "Volver a explorar"
+
+msgid "正在检查更新…"
+msgstr "Buscando actualizaciones…"
+
+msgid "{count} 项可更新"
+msgstr "Actualizaciones disponibles ({count})"
+
 msgid "未能同步更新和撤销状态。{error}"
 msgstr "No se pudieron sincronizar las actualizaciones y revocaciones. {error}"
 
