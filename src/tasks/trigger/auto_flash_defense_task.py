@@ -29,7 +29,6 @@ class AutoFlashDefenseTask(BaseGameTask, TriggerTask):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.name = self.tr("自动闪避与弹反")
-        self.description = self.tr("配置自动闪避与弹反。战斗底座确认入战后生效，脱战时停止。")
         self.icon = Icons.Trigger
         self.default_config.update(
             {

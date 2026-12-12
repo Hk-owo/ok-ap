@@ -1694,8 +1694,8 @@ msgid "进出家园后未检测到加载画面，已停止移动。"
 msgstr "No apareció la pantalla de carga al entrar o salir del hogar. Se ha detenido el movimiento."
 
 #: src/tasks/trigger/auto_flash_defense_task.py
-msgid "配置自动闪避与弹反。战斗底座确认入战后生效，脱战时停止。"
-msgstr "Configura la esquiva y la parada automáticas. La detección de destellos comienza cuando el sistema confirma el combate y se detiene al salir de él."
+msgid "独立检测敌人红光/黄光招式提示并自动闪避或弹反，无需开启自动战斗。"
+msgstr "Detecta de forma independiente los destellos rojos/amarillos y esquiva o hace parry sin activar el combate automático."
 
 #: src/tasks/trigger/auto_flash_defense_task.py
 msgid "启用红光闪避"
