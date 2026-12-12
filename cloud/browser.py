@@ -382,8 +382,8 @@ class BrowserSession(BrowserCaptureMethod):
             return None
         return game if game.shape[:2] == SIZE[::-1] else cv2.resize(game, SIZE)
 
-    def call(self, op, *, key_deadline=None, **fields):
-        return self._run(self._call(op, fields, key_deadline))
+    def call(self, op, *, key_deadline=None, timeout=12, **fields):
+        return self._run(self._call(op, fields, key_deadline), timeout=timeout)
 
     async def _call(self, op, fields, key_deadline):
         inputs, page = self.inputs, self.page

@@ -14,6 +14,7 @@ import atexit
 import json
 import math
 import os
+import socket
 import struct
 import time
 import winreg
@@ -24,6 +25,7 @@ from threading import Lock, RLock, Timer
 from typing import Any, cast
 
 from ok import Logger, og
+from ok.child_session import protocol
 from ok.device.interaction_methods.base import BaseInteraction
 from ok.device.interaction_methods.child_session import ChildSessionInteraction
 
@@ -146,6 +148,57 @@ class GameChildSessionInteraction(ChildSessionInteraction):
 
     def _call_ok(self, cmd: str, **kwargs) -> bool:
         return self._call(cmd, **kwargs) is not None
+
+    def tap_flash_control(self, key: str, button: str | None, duration: float, timeout: float) -> bool:
+        # A separate connection avoids queueing behind the capture client's RPCs.
+        deadline = time.monotonic() + timeout
+        if button is None:
+            source = normalize_key(key)
+            target = agent_key_name(key_mapping.resolve(source))
+            if source in self._pressed_keys or any(held == target for held, _ in self._pressed_keys.values()):
+                return False
+        else:
+            if button in self._held_buttons:
+                return False
+            target = button
+        info = self.client.agent_info()
+        if not info or not info.get("port") or not info.get("token"):
+            return False
+
+        def remaining() -> float:
+            seconds = deadline - time.monotonic()
+            if seconds <= 0:
+                raise TimeoutError
+            return seconds
+
+        try:
+            with socket.create_connection((protocol.HOST, int(info["port"])), timeout=remaining()) as sock:
+                for request in (
+                    {"cmd": "hello", "token": info["token"], "version": protocol.PROTOCOL_VERSION},
+                    {
+                        "cmd": "flash_tap",
+                        "control": target,
+                        "mouse": button is not None,
+                        "duration": duration,
+                        "deadline": deadline,
+                    },
+                ):
+                    sock.settimeout(remaining())
+                    protocol.send_message(sock, request)
+                    reply = bytearray()
+                    while not reply.endswith(b"\n"):
+                        sock.settimeout(remaining())
+                        data = sock.recv(4096)
+                        if not data:
+                            return False
+                        reply.extend(data)
+                        if len(reply) > 4096:
+                            return False
+                    if not json.loads(reply).get("ok"):
+                        return False
+        except (OSError, ValueError):
+            return False
+        return True
 
     def _supports_ap_agent(self) -> bool:
         info = self.client.agent_info() or {}

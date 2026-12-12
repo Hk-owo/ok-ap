@@ -105,6 +105,7 @@ class Combat:
         self._defer_optional_hud = False
         self._last_break_press = -inf
         self.flash_monitor: FlashDefenseMonitor[np.ndarray] | None = None
+        self.flash_monitor_lock = Lock()
         self._flash_preempt: tuple[int, Event] | None = None
         self._dispatch_lock = Lock()
         self._input_lock = RLock()
@@ -566,7 +567,7 @@ class Combat:
     def send_flash_signal(self, signal: FlashSignal) -> bool:
         """向异步闪避/弹反监控器发送控制或触发信号。"""
         monitor = self.flash_monitor
-        if monitor is None:
+        if monitor is None or monitor.is_stopped:
             return False
         monitor.send_signal(signal)
         return True
@@ -620,13 +621,12 @@ class Combat:
         return self.frame_action is not None and self.frame_action()
 
     def _leave(self, reason: str) -> bool:
-        with self.input_lock:
+        with self.flash_monitor_lock:
             self.state.active = False
             monitor = self.flash_monitor
             self.flash_monitor = None
-        if monitor is not None:
-            # 立即发出停止信号，等调度器退出时再回收线程。
-            monitor.stop(timeout=0)
+            if monitor is not None:
+                monitor.stop(timeout=0)
         self.state.skip_combat_check = False
         self.state.end_reason = reason
         self.state.timers.clear()

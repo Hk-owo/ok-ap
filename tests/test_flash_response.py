@@ -596,6 +596,78 @@ class TestFlashDefenseSettingsAndLifecycle(unittest.TestCase):
             self.assertIsNone(combat.flash_monitor)
             executor.interaction.click.assert_called_once()
 
+    def test_monitor_exit_does_not_wait_for_in_flight_input(self):
+        for leave_combat in (False, True):
+            with self.subTest(leave_combat=leave_combat):
+                executor = self._make_executor()
+                task = self._make_combat_task(executor)
+                combat = task.combat
+                combat.state.active = True
+                defense = CombatFlashDefense(combat, FlashDefenseSettings(enabled=True))
+                input_started = threading.Event()
+                release_input = threading.Event()
+                context_exited = threading.Event()
+                monitors = []
+
+                def delayed_click(**_kwargs):
+                    input_started.set()
+                    return release_input.wait(timeout=3)
+
+                def run_defense():
+                    with defense.running(dodge=False, parry=True):
+                        monitors.append(combat.flash_monitor)
+                        if input_started.wait(timeout=2) and leave_combat:
+                            combat._leave("test combat ended")
+                    context_exited.set()
+
+                executor.interaction.click.side_effect = delayed_click
+                with (
+                    patch.object(defense, "_is_game_foreground", return_value=True),
+                    patch("src.combat.flash_defense.read_combat_flash", return_value="yellow"),
+                ):
+                    runner = threading.Thread(target=run_defense, daemon=True)
+                    runner.start()
+                    try:
+                        self.assertTrue(input_started.wait(timeout=2))
+                        self.assertTrue(context_exited.wait(timeout=1))
+                        monitor = monitors[0]
+                        self.assertTrue(monitor.is_stopped)
+                        self.assertIsNone(combat.flash_monitor)
+                    finally:
+                        release_input.set()
+                        runner.join(timeout=2)
+
+                monitors[0].stop()
+                self.assertFalse(monitors[0].is_running)
+                self.assertEqual(combat.state.events.drain(), [])
+                executor.interaction.click.assert_called_once()
+
+    def test_retiring_monitor_releases_a_pressed_key_without_waiting_for_hold(self):
+        executor = self._make_executor()
+        task = self._make_combat_task(executor)
+        combat = task.combat
+        combat.state.active = True
+        defense = CombatFlashDefense(combat, FlashDefenseSettings(enabled=True))
+        executor.interaction.send_key_down = Mock(return_value=True)
+        executor.interaction.send_key_up = Mock(return_value=True)
+        monitor = defense._make_monitor()
+        combat.flash_monitor = monitor
+
+        def cancel_when_waiting(timeout):
+            self.assertEqual(timeout, 0.08)
+            self.assertFalse(combat._leave("test combat ended"))
+            return monitor.is_stopped
+
+        with (
+            patch.object(monitor, "wait_until_stopped", side_effect=cancel_when_waiting),
+            patch.object(defense, "_is_game_foreground", return_value=True),
+        ):
+            self.assertFalse(defense._execute_flash_defense("red", monitor=monitor))
+
+        executor.interaction.send_key_down.assert_called_once_with("lshift")
+        executor.interaction.send_key_up.assert_called_once_with("lshift")
+        self.assertEqual(combat.state.events.drain(), [])
+
     def test_combat_monitor_reports_unsuccessful_key_release(self):
         executor = self._make_executor()
         executor.interaction.send_key_down = Mock(return_value=True)
