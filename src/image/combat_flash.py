@@ -68,15 +68,17 @@ def _has_cross(mask, brightness, *, allow_clipped=False, center_bounds=None):
     return False
 
 
-def read_combat_flash(frame):
-    if not valid_frame(frame):
+def read_combat_flash(frame, *, allow_red=True, allow_yellow=True):
+    if not (allow_red or allow_yellow) or not valid_frame(frame):
         return None
     view = cv2.resize(frame[:, :, :3], (960, 540), interpolation=cv2.INTER_AREA)
     hue, saturation, brightness = cv2.split(cv2.cvtColor(view, cv2.COLOR_BGR2HSV))
-    red = ((hue <= 12) | (hue >= 166)) & (saturation >= 58) & (brightness >= 150)
-    if _has_cross(red.astype(np.uint8), brightness, center_bounds=(112, 851, 65, 485)):
-        return "red"
-    yellow = (hue >= 12) & (hue <= 39) & (saturation >= 30) & (brightness >= 151)
-    if _has_cross(yellow.astype(np.uint8), brightness, allow_clipped=True):
-        return "yellow"
+    if allow_red:
+        red = ((hue <= 12) | (hue >= 166)) & (saturation >= 58) & (brightness >= 150)
+        if _has_cross(red.astype(np.uint8), brightness, center_bounds=(112, 851, 65, 485)):
+            return "red"
+    if allow_yellow:
+        yellow = (hue >= 12) & (hue <= 39) & (saturation >= 30) & (brightness >= 151)
+        if _has_cross(yellow.astype(np.uint8), brightness, allow_clipped=True):
+            return "yellow"
     return None
