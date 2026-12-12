@@ -101,8 +101,15 @@ class CombatFlashDefense:
         wait = time.sleep if monitor is None else monitor.wait_until_stopped
         try:
             if isinstance(interaction, GameChildSessionInteraction):
-                return interaction.tap_flash_control(key, button, FLASH_TAP_DURATION, FLASH_INPUT_TIMEOUT)
+                return interaction.tap_flash_control(
+                    key,
+                    button,
+                    FLASH_TAP_DURATION,
+                    FLASH_INPUT_TIMEOUT,
+                    cancelled=lambda: not self._is_current_monitor(monitor),
+                )
             if isinstance(interaction, CloudInteraction):
+                # A confirmed press triggers the event even if the browser is still releasing it.
                 return interaction.tap_flash_control(key, button, FLASH_TAP_DURATION, FLASH_INPUT_TIMEOUT, wait)
             if button is None:
                 return self._send_flash_key(key, wait)

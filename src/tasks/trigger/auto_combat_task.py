@@ -23,7 +23,7 @@ from src.combat.flash_defense import (
 )
 from src.combat.flash_response import FlashSignal
 from src.core.base_game_task import BaseGameTask
-from src.core.config_migration import migrate_flash_defense_config
+from src.core.config_migration import FLASH_MIGRATION_KEY, FLASH_MIGRATION_VERSION, migrate_flash_defense_config
 from src.icons import Icons
 from src.tasks.trigger.combat_disable_link import register_combat_task
 from src.tasks.trigger.star_link_state import is_star_link_visible
@@ -113,6 +113,7 @@ class AutoCombatTask(BaseGameTask, TriggerTask):
         self.icon = Icons.Trigger
         self.default_config.update(
             {
+                FLASH_MIGRATION_KEY: FLASH_MIGRATION_VERSION,
                 FLASH_DODGE_ENABLED: False,
                 FLASH_PARRY_ENABLED: False,
                 FLASH_SAMPLE_HZ: DEFAULT_FLASH_SAMPLE_HZ,

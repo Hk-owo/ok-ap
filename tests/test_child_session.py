@@ -183,6 +183,24 @@ class TestGameChildSessionInteraction(unittest.TestCase):
         sock.sendall.assert_called_once()
         self.assertEqual(json.loads(sock.sendall.call_args.args[0])["cmd"], "hello")
 
+    def test_flash_cancelled_during_handshake_does_not_dispatch_tap(self):
+        interaction, client, _ = self._make_interaction()
+        cancelled = threading.Event()
+        sock = Mock()
+
+        def acknowledge_hello(_size):
+            cancelled.set()
+            return b'{"ok":true}\n'
+
+        sock.recv.side_effect = acknowledge_hello
+        with (
+            patch.object(client, "agent_info", return_value={"port": 1234, "token": "mock-token"}),
+            patch.object(cs.socket, "create_connection", return_value=nullcontext(sock)),
+        ):
+            self.assertFalse(interaction.tap_flash_control("lshift", None, 0.08, 0.25, cancelled=cancelled.is_set))
+        sock.sendall.assert_called_once()
+        self.assertEqual(json.loads(sock.sendall.call_args.args[0])["cmd"], "hello")
+
     def test_key_mapping_refcount_and_remap_while_held(self):
         key_mapping._bindings = {"w": "up", "s": "up"}
         interaction, client, _ = self._make_interaction()

@@ -1,5 +1,6 @@
 """ok-script capture and input for the private cloud game window."""
 
+import logging
 import math
 import threading
 import time
@@ -211,6 +212,7 @@ class CloudInteraction(BaseInteraction):
     def tap_flash_control(
         self, key: str, button: str | None, duration: float, timeout: float, wait: Callable[[float], object]
     ) -> bool:
+        """Return whether the browser confirmed the press, independently of the release receipt."""
         if not self.lock.acquire(blocking=False):
             return False
         try:
@@ -237,8 +239,15 @@ class CloudInteraction(BaseInteraction):
             try:
                 wait(duration)
             finally:
-                released = session.call(op, type=up, timeout=timeout, **fields)
-            return bool(released)
+                try:
+                    released = session.call(op, type=up, timeout=timeout, **fields)
+                except TimeoutError:
+                    # BrowserInput shields the up task and retries via the press deadline.
+                    # A missing receipt must not cause a second defensive press.
+                    released = None
+                if not released:
+                    logging.getLogger(__name__).warning("Cloud flash %s confirmed, %s unconfirmed", down, up)
+            return True
         finally:
             self.lock.release()
 

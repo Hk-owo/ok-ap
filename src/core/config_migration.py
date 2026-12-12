@@ -283,6 +283,10 @@ def legacy_bool_switch_to_list(*, ops_key: str, defaults: list):
     return transform
 
 
+FLASH_MIGRATION_KEY = "_flash_defense_migration_version"
+FLASH_MIGRATION_VERSION = 1
+
+
 def migrate_flash_defense_config() -> None:
     """先读取独立防御任务，再回退到早期自动战斗总开关。保留自动战斗自身的启用状态。"""
     from src.combat.flash_defense import (
@@ -297,23 +301,24 @@ def migrate_flash_defense_config() -> None:
     target = Path(get_relative_path(Config.config_folder, "AutoCombatTask.json"))
     current = read_json_file(target) if target.exists() else {}
     switches = (FLASH_DODGE_ENABLED, FLASH_PARRY_ENABLED)
-    if not isinstance(current, dict) or all(key in current for key in switches):
+    if not isinstance(current, dict):
+        return
+    version = current.get(FLASH_MIGRATION_KEY)
+    if type(version) is int and version >= FLASH_MIGRATION_VERSION:
         return
 
     standalone = read_json_file(target.with_name("AutoFlashDefenseTask.json"))
     merged = current.copy()
     if isinstance(standalone, dict) and isinstance(standalone.get("_enabled"), bool):
         for key in switches:
-            merged.setdefault(key, standalone["_enabled"] and standalone.get(key, True) is True)
+            merged[key] = standalone["_enabled"] and standalone.get(key, True) is True
         for key in (FLASH_SAMPLE_HZ, FLASH_DODGE_KEY, FLASH_PARRY_KEY):
             if key in standalone:
                 merged[key] = standalone[key]
     elif isinstance(current.get(FLASH_DEFENSE), bool):
         for key in switches:
             merged.setdefault(key, current[FLASH_DEFENSE])
-    else:
-        return
-
+    merged[FLASH_MIGRATION_KEY] = FLASH_MIGRATION_VERSION
     target.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(dir=target.parent, prefix=".AutoCombatTask-", delete=False) as staged:
         temp = Path(staged.name)

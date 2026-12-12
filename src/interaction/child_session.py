@@ -149,7 +149,15 @@ class GameChildSessionInteraction(ChildSessionInteraction):
     def _call_ok(self, cmd: str, **kwargs) -> bool:
         return self._call(cmd, **kwargs) is not None
 
-    def tap_flash_control(self, key: str, button: str | None, duration: float, timeout: float) -> bool:
+    def tap_flash_control(
+        self,
+        key: str,
+        button: str | None,
+        duration: float,
+        timeout: float,
+        *,
+        cancelled: Callable[[], bool] | None = None,
+    ) -> bool:
         # A separate connection avoids queueing behind the capture client's RPCs.
         deadline = time.monotonic() + timeout
         if button is None:
@@ -184,6 +192,9 @@ class GameChildSessionInteraction(ChildSessionInteraction):
                     },
                 ):
                     sock.settimeout(remaining())
+                    # Recheck after hello. Once dispatched, the agent owns the entire press/release pair.
+                    if cancelled is not None and cancelled():
+                        return False
                     protocol.send_message(sock, request)
                     reply = bytearray()
                     while not reply.endswith(b"\n"):

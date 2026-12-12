@@ -21,7 +21,8 @@ from src.combat.flash_defense import (
 )
 from src.combat.flash_response import FlashDefenseMonitor, FlashResponse, FlashSignal, FlashSignalKind
 from src.combat.team_manager import TeamSlot
-from src.core.config_migration import migrate_flash_defense_config
+from src.core.config_migration import FLASH_MIGRATION_KEY, FLASH_MIGRATION_VERSION, migrate_flash_defense_config
+from src.interaction.cloud_game import CloudInteraction
 from src.tasks.trigger.auto_combat_task import AutoCombatTask
 
 
@@ -163,6 +164,30 @@ class TestCombatInterruptActionAndAutoCombatFlash(unittest.TestCase):
 
             events = task.combat.state.events.drain()
             self.assertEqual([e.name for e in events], ["combat.flash_yellow"])
+
+    def test_cloud_flash_only_preempts_after_confirmed_press_even_if_release_times_out(self):
+        for color in ("red", "yellow"):
+            for confirmed in (True, False):
+                with self.subTest(color=color, confirmed=confirmed):
+                    task = self._make_task()
+                    session = SimpleNamespace(
+                        call=Mock(side_effect=[True, TimeoutError()] if confirmed else [TimeoutError()])
+                    )
+                    capture = SimpleNamespace(connected=lambda: True, session=session)
+                    task.executor.interaction = CloudInteraction(capture, hwnd_window=None)
+                    combat = task.combat
+                    combat.state.active = True
+                    defense = CombatFlashDefense(combat, FlashDefenseSettings(enabled=True))
+                    with (
+                        combat.preempt_perform_on_flash() as interrupted,
+                        patch.object(defense, "_is_game_foreground", return_value=True),
+                        patch("src.combat.flash_defense.time.sleep"),
+                    ):
+                        self.assertEqual(defense._execute_flash_defense(color), confirmed)
+                        self.assertEqual(interrupted.is_set(), confirmed)
+                    self.assertEqual(session.call.call_count, 2 if confirmed else 1)
+                    events = [event.name for event in combat.state.events.drain()]
+                    self.assertEqual(events, [f"combat.flash_{color}"] if confirmed else [])
 
     def test_flash_send_rechecks_mask_when_character_enters_protected_action(self):
         task = self._make_task()
@@ -700,7 +725,8 @@ class TestFlashDefenseSettingsAndLifecycle(unittest.TestCase):
             ({FLASH_DEFENSE: False}, None, (False, False, 75)),
             ({FLASH_DEFENSE: True}, {"_enabled": False, FLASH_SAMPLE_HZ: 90}, (False, False, 90)),
             ({}, {"_enabled": True, FLASH_DODGE_ENABLED: False, FLASH_SAMPLE_HZ: 90}, (False, True, 90)),
-            ({FLASH_DODGE_ENABLED: True, FLASH_PARRY_ENABLED: False}, {"_enabled": False}, (True, False, 75)),
+            ({FLASH_DODGE_ENABLED: True, FLASH_PARRY_ENABLED: False}, {"_enabled": False}, (False, False, 75)),
+            ({FLASH_DODGE_ENABLED: False, FLASH_PARRY_ENABLED: False}, {"_enabled": True}, (True, True, 75)),
         ]
         for old, standalone, expected in cases:
             with self.subTest(old=old, standalone=standalone), TemporaryDirectory() as tmp:
@@ -714,13 +740,14 @@ class TestFlashDefenseSettingsAndLifecycle(unittest.TestCase):
                 with patch("src.core.config_migration.get_relative_path", return_value=str(target)):
                     migrate_flash_defense_config()
                     migrated = json.loads(target.read_text(encoding="utf-8"))
+                    self.assertEqual(migrated[FLASH_MIGRATION_KEY], FLASH_MIGRATION_VERSION)
                     self.assertEqual(
                         tuple(migrated[k] for k in (FLASH_DODGE_ENABLED, FLASH_PARRY_ENABLED, FLASH_SAMPLE_HZ)),
                         expected,
                     )
                     self.assertFalse(migrated["_enabled"])
                     self.assertEqual(migrated[FLASH_DODGE_KEY], "space")
-                    if standalone is not None and FLASH_PARRY_ENABLED not in old:
+                    if standalone is not None:
                         self.assertEqual(migrated[FLASH_PARRY_KEY], "q")
                     migrated[FLASH_PARRY_ENABLED] = not migrated[FLASH_PARRY_ENABLED]
                     target.write_text(json.dumps(migrated), encoding="utf-8")
