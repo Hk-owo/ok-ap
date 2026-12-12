@@ -10,6 +10,9 @@ from src.route.base_scheduler import RoutePause
 from src.route.default_scheduler import DefaultScheduler, PointResult
 from src.route.navigation import RouteNavigationError, party_and_minimap_visible
 
+# Bottom-right companion prompt: 唤回奇波 while the follower is out, 召出奇波 after Z.
+KIBO_PROMPT_REGION = (0.89, 0.72, 0.97, 0.76)
+
 
 class ShinyRouteCombat(Combat):
     REPOSITION_REASON = "route target still locked after 45 seconds without boss damage"
@@ -147,9 +150,44 @@ class ShinyScheduler(DefaultScheduler):
                 return frame
         raise RouteNavigationError(self.task.tr("无法确认本途径点已清空。"))
 
+    def _kibo_prompt(self, frame):
+        """True for 「唤回奇波」, False for 「召出奇波」, None when neither is visible."""
+        words = self.task.ocr(*KIBO_PROMPT_REGION, frame=frame)
+        labels = self.task.lang.map_ui
+        for key, visible in (("kibo_recall", True), ("kibo_summon", False)):
+            patterns = labels.matchers_for_all_locales(key)
+            if any(
+                (pattern in word.name if isinstance(pattern, str) else pattern.search(word.name))
+                for word in words
+                for pattern in patterns
+            ):
+                return visible
+        return None
+
+    def _recall_kibo(self):
+        """Press Z after dismounting so the follower kibo stops following, then confirm the prompt."""
+        next_check = next_press = 0.0
+        for frame in self.task.loop(time_out=4, raise_if_time_out=False):
+            now = self.task.active_time()
+            if now < next_check:
+                self.task.sleep(0.08)
+                continue
+            next_check = now + 0.25
+            prompt = self._kibo_prompt(frame)
+            if prompt is None:
+                return False
+            if prompt is False:
+                return True
+            if now >= next_press:
+                self.task.send_key("z", down_time=0.06, after_sleep=0.3)
+                next_press = self.task.active_time() + 1.5
+        self.task.logger.warning("The kibo recall prompt did not change after pressing Z")
+        return False
+
     def _clear_site(self):
         if not self.task._set_mounted(False):
             raise RouteNavigationError(self.task.tr("未能确认骑乘状态。"))
+        self._recall_kibo()
         frame = self.task.next_frame()
         first_heading = heading = minimap_heading(frame, camera=True)
         # Live camera yaw is about 90 degrees per 1170 mouse counts at default sensitivity.

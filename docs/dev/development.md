@@ -445,6 +445,49 @@ META = {"name": "到点等待", "scheduler": WaitScheduler}
 起点传送连续失败 3 次后，调度器停止重试并抛出最后一次异常。成功返回起点后计数清零，同一路段连续受阻仍可重试。
 重跑要求游戏仍在前台且任务可继续执行。发现闪光时，任务会暂停并通知玩家。手动停止、执行器退出或游戏提示地图或传送点未解锁时，任务结束。
 
+**随行奇波收回与切人策略。** 刷闪到点下坐骑（T）后，
+`ShinyScheduler._clear_site()` 先用 `map_ui.kibo_recall` 读右下角提示
+（简体/繁体「唤回奇波」），命中就按 Z 并等待提示变为
+`map_ui.kibo_summon`「召出奇波」；读不到或不是中文提示时静默跳过，
+按了 Z 仍不变或超时才记警告。两种情况都不中断路线。
+其它游戏语言需要往 `assets/lang/map_ui.json` 补对应提示文字；
+补齐前用 `{"pattern": "(?!)"}` 占位，避免误匹配。
+
+飞行途中轮流按 1/2/3 属于路线策略，不放进通用任务。需要时复制下面这段到路线目录的
+`meta.py`（或同目录的 `my_scheduler.py`），再把 `META` 的 scheduler 换成它：
+
+```python
+from src.route.shiny_scheduler import ShinyScheduler
+
+
+class ScanSwitchScheduler(ShinyScheduler):
+    switch_interval = 1.5
+
+    def __init__(self, task, route):
+        super().__init__(task, route)
+        self._slot = 0
+        self._next_switch = 0.0
+
+    def on_frame(self, frame):
+        super().on_frame(frame)  # 保留闪光奇波检测与暂停
+        if not self.task.running_route_key:
+            return  # 录制和回放不按键
+        now = self.task.active_time()
+        if now < self._next_switch:
+            return
+        self._next_switch = now + self.switch_interval
+        if self.task._riding(frame) is not True:
+            return
+        self._slot = (self._slot + 1) % 3
+        self.task.send_key(str(self._slot + 1), down_time=0.05)
+
+
+META = {"shiny": {"name": "刷闪·扫描切人", "scheduler": ScanSwitchScheduler}}
+```
+
+示例按 1.5 秒轮换，不判断刹车和到点距离；到点前频繁切人可能丢按键，
+需要时在 `on_frame` 里结合定位结果自行限频。
+
 刷闪和巡游通过 `src/image/kibo_hunt.py` 调用两个闪光图标检测器。
 小地图取 1080p 等效的 256×256 原帧裁区，野外遮住同一裁区后按长边 960 等比检测。
 检测框映射回 960×540 坐标系的右耳位置。

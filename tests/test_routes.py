@@ -2072,6 +2072,7 @@ class TestHuntSequence(unittest.TestCase):
     def test_empty_site_scans_four_views_in_place_and_leaves(self):
         task = Mock(tr=str)
         scheduler = ShinyScheduler(task, None)
+        scheduler._recall_kibo = Mock()
         scheduler.combat = Mock()
         frame = np.zeros((540, 960, 3), np.uint8)
         task.next_frame.return_value = scheduler.combat.acquire_target.return_value = frame
@@ -2089,6 +2090,7 @@ class TestHuntSequence(unittest.TestCase):
     def test_combat_mid_sweep_resumes_remaining_views_once(self):
         task = Mock(tr=str)
         scheduler = ShinyScheduler(task, None)
+        scheduler._recall_kibo = Mock()
         scheduler.combat = Mock()
         scheduler._search_view = Mock(side_effect=[False, True, False, False])
         scheduler._wait_for_field_after_combat = Mock(return_value=np.zeros((540, 960, 3), np.uint8))
@@ -2119,6 +2121,7 @@ class TestHuntSequence(unittest.TestCase):
     def test_final_view_waits_for_the_field_before_releasing_the_site(self):
         task = Mock(tr=str)
         scheduler = ShinyScheduler(task, None)
+        scheduler._recall_kibo = Mock()
         scheduler.combat = Mock()
         scheduler._search_view = Mock(side_effect=[False, False, False, True])
         scheduler._wait_for_field_after_combat = Mock(return_value=np.zeros((540, 960, 3), np.uint8))
@@ -2129,6 +2132,7 @@ class TestHuntSequence(unittest.TestCase):
     def test_final_view_fights_a_visible_follow_up_once_even_if_the_marker_persists(self):
         task = Mock(tr=str)
         scheduler = ShinyScheduler(task, None)
+        scheduler._recall_kibo = Mock()
         combat = Mock()
         scheduler.combat = combat
         empty = np.zeros((1080, 1920, 3), np.uint8)
@@ -2156,6 +2160,7 @@ class TestHuntSequence(unittest.TestCase):
     def test_sweep_adapts_to_a_different_mouse_sensitivity_without_extra_turns(self):
         task = Mock(tr=str)
         scheduler = ShinyScheduler(task, None)
+        scheduler._recall_kibo = Mock()
         scheduler.combat = Mock()
         scheduler._search_view = Mock(return_value=False)
         scheduler._wait_for_field_after_combat = Mock()
@@ -2166,6 +2171,7 @@ class TestHuntSequence(unittest.TestCase):
     def test_sweep_stops_on_focus_loss(self):
         task = Mock(tr=str)
         scheduler = ShinyScheduler(task, None)
+        scheduler._recall_kibo = Mock()
         scheduler.combat = Mock()
         scheduler._search_view = Mock(return_value=False)
         scheduler._wait_for_field_after_combat = Mock()
@@ -2609,6 +2615,80 @@ class TestHuntSequence(unittest.TestCase):
             timer.side_effect = lambda seconds, callback: Mock(start=callback)
             BaseRouteTask._pulse(task, ("w", "space"), 1)
         self.assertEqual(device.send_key_up.call_args_list, [call("space"), call("w"), call("space")])
+
+    def test_kibo_prompt_recognizes_recall_and_summon(self):
+        task = Mock()
+        task.lang = LangAccessor()
+        task.ocr.side_effect = [
+            [SimpleNamespace(name="唤回奇波")],
+            [SimpleNamespace(name="喚回奇波")],
+            [SimpleNamespace(name="召出奇波")],
+            [],
+        ]
+        scheduler = ShinyScheduler(task, None)
+        self.assertIs(scheduler._kibo_prompt(object()), True)
+        self.assertIs(scheduler._kibo_prompt(object()), True)
+        self.assertIs(scheduler._kibo_prompt(object()), False)
+        self.assertIsNone(scheduler._kibo_prompt(object()))
+
+    def test_dismount_recalls_the_follower_kibo_with_z(self):
+        task = Mock()
+        task.lang = LangAccessor()
+        task.active_time.side_effect = [10.0, 10.3, 10.4]
+        task.loop.return_value = [object(), object()]
+        task.ocr.side_effect = [
+            [SimpleNamespace(name="唤回奇波")],
+            [SimpleNamespace(name="召出奇波")],
+        ]
+        scheduler = ShinyScheduler(task, None)
+        self.assertTrue(scheduler._recall_kibo())
+        task.send_key.assert_called_once_with("z", down_time=0.06, after_sleep=0.3)
+
+    def test_recall_is_skipped_when_no_companion_prompt_is_visible(self):
+        task = Mock()
+        task.lang = LangAccessor()
+        task.active_time.return_value = 10.0
+        task.loop.return_value = [object()]
+        task.ocr.return_value = []
+        scheduler = ShinyScheduler(task, None)
+        self.assertFalse(scheduler._recall_kibo())
+        task.send_key.assert_not_called()
+
+    def test_recall_timeout_warns_and_keeps_the_route(self):
+        task = Mock()
+        task.lang = LangAccessor()
+        task.active_time.side_effect = [10.0, 10.4, 10.6, 10.9, 11.3, 11.7]
+        task.loop.return_value = [object()] * 5
+        task.ocr.return_value = [SimpleNamespace(name="唤回奇波")]
+        scheduler = ShinyScheduler(task, None)
+        self.assertFalse(scheduler._recall_kibo())
+        task.send_key.assert_called_once()
+        task.logger.warning.assert_called_once()
+
+    def test_recall_without_confirmation_returns_false_quietly(self):
+        task = Mock()
+        task.lang = LangAccessor()
+        task.active_time.side_effect = [10.0, 10.3, 10.4]
+        task.loop.return_value = [object(), object()]
+        task.ocr.side_effect = [[SimpleNamespace(name="唤回奇波")], []]
+        scheduler = ShinyScheduler(task, None)
+        self.assertFalse(scheduler._recall_kibo())
+        task.send_key.assert_called_once()
+        task.logger.warning.assert_not_called()
+
+    def test_site_clearing_recalls_the_follower_after_dismounting(self):
+        calls = []
+        task = Mock()
+        task._set_mounted.side_effect = lambda mode: calls.append("dismount") or True
+        task.next_frame.side_effect = lambda: calls.append("frame") or np.zeros((540, 960, 3), np.uint8)
+        task._route_turn.return_value = True
+        task.active_time.return_value = 10.0
+        scheduler = ShinyScheduler(task, None)
+        scheduler._recall_kibo = Mock(side_effect=lambda: calls.append("recall"))
+        scheduler._search_view = Mock(return_value=False)
+        with patch("src.route.shiny_scheduler.minimap_heading", return_value=None):
+            self.assertFalse(scheduler._clear_site())
+        self.assertEqual(calls[:3], ["dismount", "recall", "frame"])
 
 
 class TestRouteSubroutes(unittest.TestCase):
