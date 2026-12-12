@@ -14,8 +14,93 @@ from src.yolo.models import SHINY_MODEL_KEY, YOLO_MODELS
 from src.yolo.openvino_detector import OpenVinoYolo8Detect
 from src.yolo.shiny_views import MAP_SIZE, PAD_COLOR, ShinyLayout, rect_size
 
-MINIMAP_CONFIDENCE = 0.75
-FIELD_CONFIDENCE = 0.62
+# Scores are from the corresponding YOLO26n head, before spatial verification.
+MINIMAP_CONFIDENCE = 0.20
+FIELD_CONFIDENCE = 0.15
+
+_SEARCH_RADIUS = 18
+_ALIGNMENT = 4
+_MAX_COST = 45**2
+_PAIR_COST = 38**2
+_LOCAL_WINDOW = np.ones((2 * _ALIGNMENT + 1, 2 * _ALIGNMENT + 1), np.uint8)
+
+
+def _appearance(bgr):
+    """Keep differences between channels while reducing sensitivity to scene brightness."""
+    values = bgr.astype(np.float32)
+    return values - 0.6 * values.mean(axis=2, keepdims=True)
+
+
+@lru_cache(maxsize=2)
+def _profile(minimap):
+    path = Path(__file__).resolve().parents[2] / "assets/data/shiny_profiles.npz"
+    with np.load(path, allow_pickle=False) as profiles:
+        return _appearance(profiles["minimap" if minimap else "field"])
+
+
+def _local_centres(image, box, profile, min_gap):
+    """Match a native-scale core near a proposal. A lone offset match cannot create a detection."""
+    left, top, right, bottom, _ = box
+    cx, cy = round((left + right) / 2), round((top + bottom) / 2)
+    height, width = profile.shape[:2]
+    r = _SEARCH_RADIUS
+    # YOLO coordinates refer to pixel boundaries. OpenCV samples pixel centres.
+    patch = cv2.getRectSubPix(image, (width + 2 * r, height + 2 * r), (cx - 0.5, cy - 0.5))
+    cost = cv2.matchTemplate(_appearance(patch), profile, cv2.TM_SQDIFF) / (width * height)
+    band = slice(r - _ALIGNMENT, r + _ALIGNMENT + 1)
+    error, _, (x, y), _ = cv2.minMaxLoc(cost[band, band])
+    if error > _MAX_COST:
+        return
+    x, y = x - _ALIGNMENT, y - _ALIGNMENT
+    yield cx + x, cy + y
+
+    # Only resolve a merged proposal when both cores independently meet the stricter limit.
+    if error > _PAIR_COST:
+        return
+    minima = (cost == cv2.erode(cost, _LOCAL_WINDOW)) & (cost <= _PAIR_COST)
+    if not minima[r + y, r + x] or np.count_nonzero(minima) != 2:
+        return
+    minima[r + y, r + x] = False
+    row, col = np.unravel_index(minima.argmax(), minima.shape)
+    dx, dy = int(col) - r, int(row) - r
+    if min_gap**2 <= (x - dx) ** 2 + (y - dy) ** 2 <= r**2:
+        yield cx + dx, cy + dy
+
+
+def _badge_boxes(image, boxes, minimap):
+    """Merge proposals that agree on a centre, preserving neighbours with high box IoU."""
+    if not boxes:
+        return []
+    profile = _profile(minimap)
+    min_gap = 10 if minimap else 6
+    default = MINIMAP_CONFIDENCE if minimap else FIELD_CONFIDENCE
+    primary, secondary, extra = [], [], []
+    for box in sorted(boxes, key=lambda b: b[4], reverse=True):
+        for index, (x, y) in enumerate(_local_centres(image, box, profile, min_gap)):
+            if box[4] < default:
+                # Lower thresholds can add centres, never take one from a verified split.
+                extra.append((x, y, box))
+            else:
+                (secondary if index else primary).append((x, y, box))
+
+    # Prefer an independent network score over a second core in a shared proposal.
+    hits = []
+    for x, y, box in primary + secondary + extra:
+        if all((x - u) ** 2 + (y - v) ** 2 >= min_gap**2 for u, v, _ in hits):
+            hits.append((x, y, box))
+
+    # Median annotated extents in each view. Split boxes share their proposal's score.
+    h, w = image.shape[:2]
+    half_w, half_h = (12.5, 13.5) if minimap else (9.5, 10.5)
+    single = sum(box[4] >= default for _, _, box in hits) == 1
+    result = []
+    for x, y, box in hits:
+        if single and box[4] >= default:
+            # Keep the original single-badge bounds even when replay asks for weaker proposals.
+            result.append(box)
+        else:
+            result.append((max(0, x - half_w), max(0, y - half_h), min(w, x + half_w), min(h, y + half_h), box[4]))
+    return result
 
 
 @dataclass(frozen=True)
@@ -48,7 +133,7 @@ class _BadgeNetwork(OpenVinoYolo8Detect):
         return cv2.dnn.blobFromImage(img, scalefactor=1 / 255, swapRB=True), (top, left)
 
     def boxes(self, image, threshold):
-        # The owner serializes inference and release. Filter the ranked output before decoding coordinates.
+        # The owner serializes inference and release. YOLO26 returns xyxy, confidence and class.
         result = self._infer(image)
         if result is None:
             return []
@@ -61,36 +146,7 @@ class _BadgeNetwork(OpenVinoYolo8Detect):
             y1, y2 = max(0, y1 - top), min(h, y2 - top)
             if x2 > x1 and y2 > y1:
                 boxes.append((x1, y1, x2, y2, score))
-        if len(boxes) > 1:
-            keep = cv2.dnn.NMSBoxes(
-                [(x, y, r - x, b - y) for x, y, r, b, _ in boxes], [s for *_, s in boxes], 0.0, 0.45
-            )
-            return [boxes[i] for i in keep]
         return boxes
-
-
-def _overexposed_map_core(image, x1, y1, x2, y2):
-    """During the weak transition a yellow-white flash can cover the badge body."""
-    w, h = x2 - x1, y2 - y1
-    core = image[round(y1 + 0.28 * h) : round(y1 + 0.68 * h), round(x1 + 0.29 * w) : round(x1 + 0.65 * w)]
-    if not core.size:
-        return False
-    blue, green, red = core.astype(np.int16).transpose(2, 0, 1)
-    return ((red > 180) & (green > 150) & (blue > 120) & (red > blue + 12)).mean() >= 0.60
-
-
-def _visible_field_badge(image, x1, y1, x2, y2):
-    """A field badge has a cool body and often a gold base, even when partially occluded."""
-    crop = image[int(y1) : max(int(y1) + 1, round(y2)), int(x1) : max(int(x1) + 1, round(x2))]
-    b, g, r = cv2.resize(crop, (24, 28)).astype(np.int16).transpose(2, 0, 1)
-    body = np.s_[5:20, 5:19]
-    blue, green, red = b[body], g[body], r[body]
-    violet = ((blue > 125) & (blue > green + 18) & (blue > red + 13) & (red > green - 8)).mean()
-    if violet >= 0.20:
-        return True
-    base = np.s_[17:25, 4:18]
-    blue, green, red = b[base], g[base], r[base]
-    return violet >= 0.04 and ((red > 125) & (red > green + 15) & (green > blue + 12)).mean() >= 0.06
 
 
 class ShinyDetector:
@@ -116,21 +172,14 @@ class ShinyDetector:
                     network.release()
                 network = _BadgeNetwork(weights=str(self.paths[minimap]), input_size=size, cpu_threads=3)
                 self._networks[minimap] = network
-            boxes = network.boxes(image, threshold)
+            # A stricter caller cutoff must not discard an independent score before splitting.
+            default = MINIMAP_CONFIDENCE if minimap else FIELD_CONFIDENCE
+            boxes = network.boxes(image, min(default, threshold))
         sx, sy, ox, oy = layout.to_reference(minimap)
         badges = []
-        # Larger-than-nominal badges can lose confidence at this fixed feature stride.
-        # Permit the lower band only above 1.15 times the training median in linear scale.
-        regular_conf, large_area = (0.78, 26 * 29 * 1.15**2) if minimap else (0.71, 21.5 * 24 * 1.15**2)
+        boxes = _badge_boxes(image, boxes, minimap)
         for x1, y1, x2, y2, score in boxes:
-            if score < regular_conf and (x2 - x1) * (y2 - y1) < large_area:
-                continue
-            # Edge indicators can straddle the rim. Accept any overlap with the circular map.
-            if minimap and max(x1 - 128, 128 - x2, 0) ** 2 + max(y1 - 123, 123 - y2, 0) ** 2 > 94**2:
-                continue
-            if minimap and score < 0.80 and _overexposed_map_core(image, x1, y1, x2, y2):
-                continue
-            if not minimap and not _visible_field_badge(image, x1, y1, x2, y2):
+            if score < threshold:
                 continue
             badges.append(ShinyBadge(x1 * sx + ox, y1 * sy + oy, (x2 - x1) * sx, (y2 - y1) * sy, score, minimap))
         return badges

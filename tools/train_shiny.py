@@ -1,20 +1,27 @@
 """Train, validate and export a dedicated YOLO26n shiny badge detector."""
 
 import argparse
+import csv
+import hashlib
 import json
 import shutil
 from pathlib import Path
 
+import cv2
+import numpy as np
 import onnx  # ty: ignore[import-not-found]
 import torch  # ty: ignore[import-not-found]
 import yaml
 from torch import nn  # ty: ignore[import-not-found]
-from ultralytics import YOLO  # ty: ignore[import-not-found]
 from ultralytics.data import YOLODataset  # ty: ignore[import-not-found]
 from ultralytics.models.yolo.detect import DetectionTrainer, DetectionValidator  # ty: ignore[import-not-found]
 from ultralytics.utils import ROOT  # ty: ignore[import-not-found]
 
+from src.yolo.shiny_views import ShinyLayout
+from ultralytics import YOLO  # ty: ignore[import-not-found]
+
 DEFAULT_FIELD_HEAD = "p3"
+YOLO26N_COCO_SHA256 = "9b09cc8bf347f0fc8a5f7657480587f25db09b34bf33b0652110fb03a8ad4fef"
 
 
 def validation_dataset(args, data, path, batch):
@@ -45,6 +52,112 @@ class ShinyTrainer(DetectionTrainer):
 class ShinyValidator(DetectionValidator):
     def build_dataset(self, img_path, mode="val", batch=None):
         return validation_dataset(self.args, self.data, img_path, batch)
+
+
+class OriginalTrainer(DetectionTrainer):
+    """Use only stride padding and tensor formatting, including for training."""
+
+    def build_dataset(self, img_path, mode="train", batch=None):
+        # Ultralytics hashes paths and total byte count, so equal-length edits can
+        # reuse stale boxes even with cache="ram". Rebuild only this split's index.
+        (Path(img_path).parents[1] / "labels" / f"{mode}.cache").unlink(missing_ok=True)
+        return validation_dataset(self.args, self.data, img_path, batch)
+
+
+def verify_originals(archive, region):
+    """Check the reviewed labels and pixels against the source screenshots before training."""
+    data = yaml.safe_load((archive / region / "data.yaml").read_text(encoding="utf-8"))
+    if data.get("path") or data["train"] != "images/train" or data["val"] != "images/val":
+        raise ValueError("Dataset paths must refer to the reviewed images/train and images/val folders")
+    if "test" in data and data["test"] != "images/test":
+        raise ValueError("Test data must refer to the reviewed images/test folder")
+    with (archive / "manifest.csv").open(encoding="utf-8-sig", newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    for row in rows:
+        if row["split"] not in ("train", "val", "test"):
+            raise ValueError(f"Unknown split: {row['split']}")
+    for key in ("sha256", "group", "pixels"):
+        owners = {}
+        for row in rows:
+            split = owners.setdefault(row[key], row["split"])
+            if split != row["split"]:
+                raise ValueError(f"Shared {key} across {split} and {row['split']}")
+    seen = set()
+    for row in rows:
+        if row["view"] != region:
+            continue
+        image = archive / row["image"]
+        if image.parent != archive / region / "images" / row["split"] or image in seen:
+            raise ValueError(f"Invalid or duplicate view: {image}")
+        seen.add(image)
+        source = Path(row["source"]).read_bytes()
+        if hashlib.sha256(source).hexdigest() != row["sha256"]:
+            raise ValueError(f"Source changed: {row['source']}")
+        frame = cv2.imdecode(np.frombuffer(source, np.uint8), cv2.IMREAD_COLOR)
+        if frame is None:
+            raise ValueError(f"Cannot decode screenshot: {row['source']}")
+        layout = ShinyLayout(frame.shape[1], frame.shape[0])
+        view = layout.minimap_view(frame) if region == "minimap" else layout.field_view(frame)
+        actual = cv2.imdecode(np.frombuffer(image.read_bytes(), np.uint8), cv2.IMREAD_COLOR)
+        if actual is None:
+            raise ValueError(f"Cannot decode training view: {image}")
+        if not np.array_equal(view, actual) or hashlib.sha256(actual).hexdigest() != row["pixels"]:
+            raise ValueError(f"View differs from runtime preprocessing: {image}")
+        label = archive / region / "labels" / row["split"] / image.with_suffix(".txt").name
+        expected = [[0, *box] for box in json.loads(row["boxes"])]
+        labels = [list(map(float, line.split())) for line in label.read_text().splitlines() if line.strip()]
+        if len(labels) != len(expected) or not np.allclose(labels, expected, atol=1e-9, rtol=0):
+            raise ValueError(f"Labels differ from review: {label}")
+    files = {path for path in (archive / region / "images").rglob("*") if path.is_file()}
+    if not seen or seen != files:
+        raise ValueError("Image inventory differs from review manifest")
+
+
+def train_originals(args):
+    region = args.region
+    archive = args.archive.resolve()
+    output = archive / "runs" / (args.name or f"{region}_full")
+    if hashlib.sha256(args.weights.read_bytes()).hexdigest() != YOLO26N_COCO_SHA256:
+        raise ValueError("Use the original yolo26n.pt checkpoint recorded for this dataset")
+    model = YOLO(args.weights.resolve(), task="detect")
+    if model.model.stride.tolist() != [8, 16, 32] or not model.model.end2end or len(model.names) != 80:
+        raise ValueError("Expected the original YOLO26n COCO checkpoint")
+    verify_originals(archive, region)
+    output.mkdir(parents=True, exist_ok=False)
+    size, batch, epochs = (256, 32, 55) if region == "minimap" else (960, 6, 40)
+    model.train(
+        trainer=OriginalTrainer,
+        data=str(archive / region / "data.yaml"),
+        imgsz=size,
+        rect=True,
+        epochs=args.epochs or epochs,
+        batch=args.batch or batch,
+        device=args.device,
+        workers=0,
+        cache="ram",
+        optimizer="AdamW",
+        lr0=args.lr if args.lr is not None else 0.001,
+        nbs=32,
+        warmup_epochs=2,
+        warmup_bias_lr=0,
+        seed=args.seed if args.seed is not None else 1212,
+        amp=args.device != "cpu",
+        mosaic=0,
+        close_mosaic=0,
+        fliplr=0,
+        translate=0,
+        scale=0,
+        hsv_h=0,
+        hsv_s=0,
+        hsv_v=0,
+        erasing=0,
+        auto_augment=None,
+        patience=args.patience or 13,
+        project=str(output.parent),
+        name=output.name,
+        exist_ok=True,
+    )
+    export(output / "weights/best.pt", region, output / "end2end.onnx", max_det=300)
 
 
 def build_model(region, output, weights, field_head=DEFAULT_FIELD_HEAD):
@@ -98,7 +211,7 @@ class RankedBadges(nn.Module):
         )
 
 
-def export(checkpoint, region, destination, end2end=True, ranked=False, *, expected_stride=None):
+def export(checkpoint, region, destination, end2end=True, ranked=False, *, expected_stride=None, max_det=16):
     # The minimap is always square. Keep field spatial dimensions open for non-16:9 clients.
     model = checkpoint if isinstance(checkpoint, YOLO) else YOLO(checkpoint, task="detect")
     if expected_stride is not None and list(model.model.stride) != [expected_stride]:
@@ -126,7 +239,7 @@ def export(checkpoint, region, destination, end2end=True, ranked=False, *, expec
         device="cpu",
         dynamic=region == "field",
         end2end=end2end,
-        max_det=16,
+        max_det=max_det,
         nms=False,
         simplify=False,
         opset=17,
@@ -150,14 +263,20 @@ def main():
     p.add_argument("--dataset", type=Path, help="Alternative data.yaml for a refinement run")
     p.add_argument("--epochs", type=int)
     p.add_argument("--batch", type=int)
-    p.add_argument("--lr", type=float, default=0.0015)
-    p.add_argument("--seed", type=int, default=20261211)
+    p.add_argument("--lr", type=float)
+    p.add_argument("--seed", type=int)
+    p.add_argument("--patience", type=int)
+    p.add_argument("--full", action="store_true", help="Full YOLO26n on reviewed original screenshots only")
     p.add_argument("--device", default="0" if torch.cuda.is_available() else "cpu")
     p.add_argument("--finetune", action="store_true", help="Start from a trained model with the same architecture")
     p.add_argument("--export-only", action="store_true")
     p.add_argument("--one-to-many", action="store_true", help="Export the dense head for accuracy comparison")
     p.add_argument("--ranked", action="store_true", help="Select scores before decoding box coordinates")
     args = p.parse_args()
+    if args.full:
+        if any((args.finetune, args.export_only, args.ranked, args.one_to_many, args.field_head, args.dataset)):
+            p.error("--full takes a reviewed archive and the original COCO checkpoint")
+        return train_originals(args)
     region = args.region
     if args.field_head is not None and region != "field":
         p.error("--field-head applies only to the field model")
@@ -191,11 +310,11 @@ def main():
             workers=0,
             cache="ram",
             optimizer="AdamW",
-            lr0=args.lr,
+            lr0=args.lr if args.lr is not None else 0.0015,
             nbs=16,
             warmup_epochs=1.5,
             cos_lr=True,
-            seed=args.seed,
+            seed=args.seed if args.seed is not None else 20261211,
             deterministic=True,
             amp=args.device != "cpu",
             mosaic=0,
@@ -206,7 +325,7 @@ def main():
             hsv_h=0.012,
             hsv_s=0.22,
             hsv_v=0.25,
-            patience=12,
+            patience=args.patience or 12,
             plots=False,
             project=str(output.parent),
             name=output.name,

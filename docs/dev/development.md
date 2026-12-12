@@ -449,7 +449,7 @@ META = {"name": "到点等待", "scheduler": WaitScheduler}
 小地图取 1080p 等效的 256×256 原帧裁区，野外遮住同一裁区后按长边 960 等比检测。
 检测框映射回 960×540 坐标系的右耳位置。
 巡游据此换算地图坐标，刷闪在命中后暂停，由玩家接手捕捉。红色锁定星标由战斗逻辑独立识别。
-两个 ONNX 存放在 `assets/models/yolo/`，见[训练、回放与标注约定](shiny.md)。
+两个 ONNX 模型存放在 `assets/models/yolo/`，图标外观统计存放在 `assets/data/shiny_profiles.npz`，见[训练、回放与标注约定](shiny.md)。
 
 #### 路线存储格式 V3
 

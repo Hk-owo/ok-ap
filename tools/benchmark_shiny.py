@@ -203,6 +203,8 @@ def main():
             print({k: v for k, v in speed.items() if k != "raw_ms"})
             return
         predictions = read(args.predictions) if args.predictions else {}
+        # Keep the usual sweep range, including explicitly requested lower cutoffs.
+        floor = min(0.005, *thresholds.values()) if thresholds else 0.005
         for group, rows in sets.items():
             for row in rows:
                 name = row["path"]
@@ -211,7 +213,7 @@ def main():
                         raise ValueError(f"Missing saved prediction for {name}")
                     frame = frame_at(args.archive, name)
                     hits = {"field": [], "map": []}
-                    for badge in run(frame, 0.005, 0.005):
+                    for badge in run(frame, floor, floor):
                         hits["map" if badge.minimap else "field"].append([*badge.right_ear(), badge.confidence])
                     predictions[name] = hits
             print(group, len(rows), flush=True)

@@ -2,7 +2,7 @@
 
 刷闪和巡游使用两份 YOLO26n 单类权重。
 检测框覆盖蓝紫徽章、金色底座和边缘星饰。距离数字和外光圈留在框外。
-主体仍可辨认时标整枚徽章的边界，完全过曝或被遮住的动画帧由后续清晰帧确认。
+只标主体清晰的徽章。问号、普通蛋、仅剩亮环或过曝到看不清主体的帧为阴性。难以确认的帧不进入数据集。
 
 ## 截图如何进入模型
 
@@ -11,24 +11,53 @@
 | 发布文件 | `assets/models/yolo/shiny_minimap.onnx` | `assets/models/yolo/shiny_field.onnx` |
 | 1920×1080 取景 | 原图半开区间 `[17,273) × [0,256)`。256×256 方框围住以 (145,123) 为中心的小地图，顶部贴住客户区 | 等比缩至 960×540，在缩小后的画面遮住同一个小地图方框 |
 | 其他客户区 | HUD 以左上角为原点，按 `min(宽/1920, 高/1080)` 缩放裁区，截取后统一为 256×256 | 长边始终为 960，短边保留宽高比 |
-| 训练输入 | 256×256 | 等比图由训练器以灰值 114 居中补到 960×960 |
+| 训练输入 | 256×256 | 长边 960，按灰值 114 居中补到 32 的倍数，16:9 为 960×544 |
 | 验证、推理 | 256×256 | `rect=True`，短边只补到 32 的倍数。16:9 输入为 960×544，上下各补 2 行 |
-| 检测层 | P3，步长 8 | P3，步长 8 |
+| 检测层 | P3、P4、P5 | P3、P4、P5 |
 
 `src/yolo/shiny_views.py` 定义训练、回放和应用共用的几何变换。
 小地图在 1080p 的 BGR 帧上直接切片。野外在缩小图或副本上填充遮罩，
 调用方可继续用原帧画框、发通知和定位。
 
-两个模型各自保留官方 YOLO26n 到 P3 的特征提取层，只在步长 8 的 P3 上预测。
-野外在 960×544 输入上评估 8,160 个网格位置。
-每个位置预测一个类别分数及四个边距，发布图先选前 64 个位置再解码坐标。
-客户端每个视图运行一次网络，只在多个候选越过阈值时做重叠抑制。
-两个模型分别在 OpenVINO CPU 上推理，并复用各自的推理请求。
+两个模型从官方 COCO 预训练的 YOLO26n 分别训练，保留步长 8、16、32 的三个检测层。
+ONNX 使用端到端输出，每个视图返回 300 行框坐标、分数和类别。
+
+### 候选和清晰度
+
+小地图默认分数线为 0.20，野外为 0.15。每路运行一次网络，先在默认分数线上核验候选、去重和拆分。
+去掉 letterbox 补边后，在原视图上核对候选中心。没有 YOLO 提名的区域不会单独触发检测。
+分数代表网络对候选框的评分，没有做概率校准。
+
+`assets/data/shiny_profiles.npz` 保存两路训练集的图标中心统计。
+只取单目标训练视图，对齐标注中心，逐像素计算 BGR 中位数。
+小地图取 15×19，野外取 11×15。
+统计区域覆盖主体，避开容易混入地形、距离文字和外光圈的边缘。每个视图使用自身的原生像素尺度。
+
+1. 对统计值和候选邻域使用相同变换，每通道减去该像素三通道均值的 60%，保留通道间的差异。
+2. 在框中心左右、上下各 4 像素内寻找匹配代价最低的位置。代价是每像素三通道平方差之和的均值。
+   均方根距离超过 45 时舍弃候选。该步骤不单独判断黄色比例、金底或某一种颜色的像素数。
+3. 两个候选落到同一图标中心时保留较高分。
+   小地图中心相距至少 10 像素、野外至少 6 像素时允许分别报告。
+   重叠面积较大的相邻框仍可保留。若一个候选覆盖两枚图标，需要在局部找到恰好两个独立极小值，
+   两处均方根距离均不超过 38，间距不超过 18 像素。优先采用各自的网络分数。
+   只有一个网络框达到默认分数线时，分开的两个结果共享该候选分数，不能当作两次独立的网络确认。
+4. 提高调用方的 `conf` 时，按已确定的分数过滤，邻近的低分框不会重新获得高分框的分数。
+   降低分数线时，较弱的候选按分数降序补充尚未匹配的中心，已有框的位置和分数保持不变。
+   `tools.benchmark_shiny` 可据此用一次低分数线回放的结果复算较高分数线。旧的预测文件需要重新生成。
+
+三个资源须配套更新。重新计算中心统计时，给出两路各自含 `manifest.csv` 的数据目录。
+脚本只读取对应视图的训练行，并校验原图和推理视图的哈希。
+
+```powershell
+$mapData = Join-Path $HOME "shiny_revisit/expanded/dataset"
+$fieldData = Join-Path $HOME "shiny_revisit/dataset"
+uv run --locked python -m tools.build_shiny_profiles $mapData $fieldData assets/data/shiny_profiles.npz
+```
 
 ## 供任务和路线调用的接口
 
 - `special_kibo_badges(frame)` 先产出小地图，再产出野外，
-  返回 960×540 参考坐标下的 `ShinyBadge`。框与小地图圆相交即可覆盖贴边图标。
+  返回 960×540 参考坐标下的 `ShinyBadge`。
 - `special_kibo_markers(frame)` 和 `confirmed_markers(frame, map_hud, map_text)`
   延续路线的右耳坐标约定。小地图锚点位于框宽的 64%、高的 30%，
   野外分别为 67%、25%。旧版路线传入的 HUD 和 OCR 回调仍可保留。
@@ -41,35 +70,39 @@
 
 ## 标注、训练与回放
 
-原始标注按 960×540 参考系保存整框。保留来源路径、采集分组、原始文件哈希、
-训练/验证归属及待定坐标。合成样本保留背景和供体。
-采集新帧时使用 `capture_manual_frame(device_manager)`，并按项目设置遮挡账号信息。
-录制片段应按地点和时间段拆分，训练供体及其派生图放在同一侧。
+使用原始游戏截图，按实际视图记录 YOLO 归一化整框。排除带标注框的通知截图、合成图和拼接图。
+手动采集新帧时使用 `capture_manual_frame(device_manager)`，并按项目设置遮挡账号信息。
+同一采集组放在同一侧，按原图哈希和视图像素去重。分别确认两路标签，避免将一侧未标注的目标当作阴性。
 
-本地完整数据位于 `data/shiny_yolo26/`。各数据集的 `data.yaml` 使用相对路径，
-`images/` 和 `labels/` 可直接用于 Ultralytics。`samples.json` 记录逐图来源和标签，
-`sources.json` 和 `raw/` 对应历史整帧，`replay.json` 保存逐组评测真值。
-训练依赖由仓库的 `train` 组管理。
+本地数据根目录下的 `manifest.csv` 记录 `view`、`split`、`group`、原图路径 `source`（相对仓库）、
+原图 SHA-256 `sha256`、视图路径 `image`（相对数据根目录）、BGR 像素 SHA-256 `pixels`
+和归一化的 `boxes`（JSON 格式的中心点、宽高数组）。`minimap/` 和 `field/` 各含一份
+`data.yaml`，其中 `train`、`val` 分别指向 `images/train`、`images/val`。
+可选的 `test` 指向 `images/test`，只作独立留出评测。三个分组的采集组、原图哈希和视图像素哈希均须互不重叠。
+`labels/` 下同名 TXT 保存单类标注。每一张阴性图都要有空 TXT。
+训练前逐图核对原始截图、运行时预处理结果和标签，包括留出集。
+`--full` 在训练和验证时都关闭图像增强，加载前分别重建 `labels/train.cache` 和 `labels/val.cache`，
+保证修改标注后即使文件字节数不变也能读到新坐标。旧版单层训练和合成数据仅供复现历史实验。
 
-训练报告和曲线随本地数据保存。该目录的 `REPORT.md` 记录双模型训练与验收，
-`field_p3_comparison/REPORT.md` 记录野外 P2 与 P3 的对照结果。
-
-以下命令从已保留的数据训练新实验。每次使用新的运行名，以保留已有检查点。
+从仓库根目录运行，按本地位置调整数据根目录和原权重路径。每次使用新的运行名。
 
 ```powershell
-$data = "data/shiny_yolo26"
-uv run --locked --group train python -m tools.train_shiny $data minimap `
-    --weights "$data/yolo26n.pt" --name map_repeat --epochs 45 `
-    --ranked --one-to-many
-uv run --locked --group train python -m tools.train_shiny $data field `
-    --weights "$data/yolo26n.pt" --name field_repeat --epochs 36 `
-    --ranked --one-to-many
-uv run --locked python -m tools.benchmark_shiny $data "$data/replays/repeat"
-uv run --locked python -m unittest discover -s tests -p test_shiny_detector.py
+$mapData = Join-Path $HOME "shiny_revisit/expanded/dataset"
+$fieldData = Join-Path $HOME "shiny_revisit/dataset"
+$weights = "data/shiny_yolo26/yolo26n.pt"
+uv run --locked --group train python -m tools.train_shiny $mapData minimap `
+    --full --weights $weights --name map_repeat
+uv run --locked --group train python -m tools.train_shiny $fieldData field `
+    --full --weights $weights --name field_repeat
 ```
 
-回放按视图在 960×540 坐标下进行一对一匹配，右耳容差 6 像素。
-重复框计为误报，人工待定位置单独记录。对于使用旧格式的点位 JSON，
-可以继续通过 `python -m tools.evaluate_shiny` 评估和保存预测。
-
-野外训练默认使用单 P3，复现 P2 基线时指定 `--field-head p2`。
+回放按视图在 960×540 坐标下进行一对一匹配，右耳容差 6 像素，重复框计为误报。
+清晰图标必须检出。光圈过渡期间，若相邻画面能确认检测框指向同一枚真实闪光，单列为过渡命中。
+没有检出过渡目标不计为清晰帧遗漏。未标注的过渡帧要先复核，再判定是否误报。
+离线回放用于排查问题。实机验收需跑完来源为 APAP 的全部巡游，逐次核对清晰图标和检测结果。
+巡游报告会合并相近的发现，单看发现次数无法判断漏检。
+远处图标会固定在小地图边缘。1080p 参考图上，校正后距圆心达到 63 像素时只记录目击，
+进入内圈后再用小地图坐标细化，避免沿飞行方向重复标记同一远处目标。
+同帧同一视图中的不同图标分别登记，小地图和野外可以匹配同一条发现。多枚边缘图标共享玩家坐标时，
+巡游按最近观测的方向匹配后续图标。报告中的 `bearing` 是首次目击时从地图正北顺时针量取的角度，
+野外单独目击或已经定位的记录为 `null`。地图在同一个星标旁显示该位置的所有编号。

@@ -1,7 +1,8 @@
 """Flight primitives and extension hooks shared by local and workshop patrols."""
 
 import math
-from dataclasses import replace
+from collections import deque
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 
 import numpy as np
@@ -12,9 +13,21 @@ from src.data.game_map import map_catalog
 from src.data.map_images import request_map
 from src.image.kibo_hunt import ShinyBadge, draw_shiny_badges, special_kibo_badges
 from src.image.route_navigation import MinimapLocator, minimap_heading
-from src.patrol.progress import Discoveries, Progress, marker_position, save_report
+from src.patrol.progress import Discoveries, Progress, marker_bearing, marker_position, save_report
 from src.route.navigation import DIRECTIONS, FlightControl, RouteKeys, RouteNavigationError
 from src.route.store import RoutePose
+
+
+@dataclass
+class _ShinyScan:
+    """Keep per-badge evidence without changing the public detect/mark pair."""
+
+    frame: np.ndarray
+    badges: tuple[ShinyBadge, ...] = ()
+    pending: dict[tuple[tuple[float, float], str], deque[ShinyBadge]] = field(default_factory=dict)
+    map_matches: set[int] = field(default_factory=set)
+    field_matches: set[int] = field(default_factory=set)
+    saved: bool = False
 
 
 class _TrackingLocator(MinimapLocator):
@@ -54,9 +67,7 @@ class PatrolScheduler:
         self.tracks: list[tuple[int, list[tuple[float, float]]]] = []
         self.discoveries = Discoveries()
         self._next_scan = self._next_switch = 0.0
-        self._shiny_evidence: (
-            dict[tuple[tuple[float, float], str], tuple[np.ndarray, tuple[ShinyBadge, ...]]] | None
-        ) = None
+        self._shiny_evidence: _ShinyScan | None = None
         self._slot = 1
         self._speed = self.cruise_speed
         self._lifting_until = None
@@ -301,7 +312,7 @@ class PatrolScheduler:
         if now >= self._next_scan:
             self._next_scan = now + self.scan_interval
             previous_evidence = self._shiny_evidence
-            self._shiny_evidence = {}
+            self._shiny_evidence = _ShinyScan(frame)
             try:
                 for xz, source in self.detect(frame):
                     self.mark(xz, source)
@@ -313,11 +324,19 @@ class PatrolScheduler:
             self.on_frame(frame)
 
     def detect(self, frame):
+        if self.locator is None:
+            return
         badges = tuple(special_kibo_badges(frame))
+        scan = self._shiny_evidence
+        if scan is not None:
+            scan.badges = badges
         for badge in badges:
-            xz, source = marker_position(self.locator, *badge.right_ear())
-            if self._shiny_evidence is not None:
-                self._shiny_evidence[(tuple(xz), source)] = frame, badges
+            if badge.minimap:
+                xz, source = marker_position(self.locator, *badge.right_ear())
+            else:
+                xz, source = self.locator.position, "sighting"
+            if scan is not None:
+                scan.pending.setdefault(((xz[0], xz[1]), source), deque[ShinyBadge]()).append(badge)
             yield xz, source
 
     def wait(self, seconds):
@@ -334,6 +353,16 @@ class PatrolScheduler:
     def mark(self, xz, source="minimap"):
         sub = self._current_subroute()
         count = len(self.discoveries.items)
+        scan = self._shiny_evidence
+        pending = scan.pending.get((tuple(xz), source)) if scan is not None else None
+        bearing = matched = None
+        if scan is not None and pending:
+            badge = pending.popleft()
+            if badge.minimap:
+                bearing = marker_bearing(*badge.right_ear())
+                matched = scan.map_matches
+            else:
+                matched = scan.field_matches
         found = self.discoveries.add(
             xz,
             source,
@@ -341,15 +370,13 @@ class PatrolScheduler:
             self._seconds(),
             area_id=sub.area_id,
             subroute=(self.subroute + 1 if self.subroute is not None else 1),
+            bearing=bearing,
+            matched=matched,
         )
         if found:
-            if (
-                len(self.discoveries.items) > count
-                and self._shiny_evidence
-                and (evidence := self._shiny_evidence.get((found.xz, source)))
-            ):
-                frame, badges = evidence
-                self.task.screenshot("shiny/patrol", frame=draw_shiny_badges(frame, badges))
+            if len(self.discoveries.items) > count and scan is not None and matched is not None and not scan.saved:
+                scan.saved = True
+                self.task.screenshot("shiny/patrol", frame=draw_shiny_badges(scan.frame, scan.badges))
             self._publish()
             self.task.info_set(self.task.tr("特殊奇波"), len(self.discoveries.items))
             self.on_discovery(found)

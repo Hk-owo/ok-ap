@@ -71,6 +71,7 @@ from src.route.shiny_scheduler import ShinyRouteCombat, ShinyScheduler
 from src.route.store import RoutePoint, RoutePose, RouteStore
 from src.route.task import BaseRouteTask, RecordingControl, TaskEventBus
 from src.tasks.onetime.run_route_task import RunRouteTask
+from src.yolo.shiny_views import ShinyLayout
 
 
 class _EventRouteTask[T](RunRouteTask):
@@ -2450,13 +2451,13 @@ class TestHuntSequence(unittest.TestCase):
         bus.screenshot.emit.assert_called_once_with(annotated, "notification/notification_1", False, None)
         np.testing.assert_array_equal(frame, original)
 
-    def test_gold_background_without_ring_edge_needs_no_distance(self):
-        view = np.zeros((540, 960, 3), np.uint8)
-        crop = cv2.imread(str(FIXTURES / "kibo/shiny_gold_ring.png"))
-        assert crop is not None
-        view[404:484, 366:442] = cv2.resize(crop, (76, 80), interpolation=cv2.INTER_AREA)
-        rows, cols = np.ogrid[:540, :960]
-        view[(cols - 402) ** 2 + (rows - 440) ** 2 >= 18**2] = (160, 230, 255)
+    def test_badge_in_golden_grass_without_ring_needs_no_distance_ocr(self):
+        frame = cv2.imread(str(FIXTURES / "kibo/shiny_flight.png"))
+        assert frame is not None
+        # Isolate the actual field input so a minimap hit cannot cause the pause.
+        view = ShinyLayout(frame.shape[1], frame.shape[0]).field_view(frame)
+        (marker,) = special_kibo_markers(view)
+        self.assertLessEqual(math.dist(marker, (320, 416)), 4)
         task = Mock(tr=str)
         task._map_text.return_value = []
         with self.assertRaises(RoutePause):
