@@ -683,7 +683,8 @@ ok-script 维护安装根目录的 `configs/`（任务参数和界面设置）�
 
 自定义调度器用 `with combat.preempt_perform_on_flash() as preempted:` 包裹动作时，
 默认两色都可抢占。传入 `dodge=False, parry=True` 可只允许黄光打断动作，不影响发键和事件。
-使用 `from src.combat.combat_events import FlashDefensePreempted` 导入异常。`src.combat` 未导出该异常。
+使用 `from src.combat.combat_events import FlashDefensePreempted` 导入异常。
+`src.combat` 未导出该异常。
 在上下文外捕获 `FlashDefensePreempted`，按需在动作返回后检查 `preempted.is_set()`，
 由调度器决定如何恢复。原有动作保护和 `allow_preempt` 仍然生效。
 
