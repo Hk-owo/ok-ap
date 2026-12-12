@@ -1694,8 +1694,8 @@ msgid "进出家园后未检测到加载画面，已停止移动。"
 msgstr "No loading screen appeared after confirming travel. Movement stopped."
 
 #: src/tasks/trigger/auto_flash_defense_task.py
-msgid "独立检测敌人红光/黄光招式提示并自动闪避或弹反，无需开启自动战斗。"
-msgstr "Independently detects red/yellow attack flash cues and dodges or parries without enabling Auto Combat."
+msgid "配置自动闪避与弹反。战斗底座确认入战后生效，脱战时停止。"
+msgstr "Configure automatic dodging and parrying. Flash detection starts when the combat system confirms combat and stops when combat ends."
 
 #: src/tasks/trigger/auto_flash_defense_task.py
 msgid "启用红光闪避"

@@ -1694,8 +1694,8 @@ msgid "进出家园后未检测到加载画面，已停止移动。"
 msgstr "進出家園後未偵測到載入畫面，已停止移動。"
 
 #: src/tasks/trigger/auto_flash_defense_task.py
-msgid "独立检测敌人红光/黄光招式提示并自动闪避或弹反，无需开启自动战斗。"
-msgstr "獨立偵測敵人紅光/黃光招式提示並自動閃避或彈反，無需開啟自動戰鬥。"
+msgid "配置自动闪避与弹反。战斗底座确认入战后生效，脱战时停止。"
+msgstr "設定自動閃避與彈反。戰鬥底座確認進入戰鬥後生效，脫戰時停止。"
 
 #: src/tasks/trigger/auto_flash_defense_task.py
 msgid "启用红光闪避"

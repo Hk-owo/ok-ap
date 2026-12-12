@@ -25,7 +25,6 @@ from src.combat.flash_defense import (
     CombatFlashDefense,
     FlashDefenseSettings,
     get_flash_defense_settings,
-    suppress_standalone_flash_defense,
 )
 from src.combat.meta import META
 from src.combat.registry import CombatMetaInput, load_plan, selected_plan, validate_meta
@@ -621,7 +620,13 @@ class Combat:
         return self.frame_action is not None and self.frame_action()
 
     def _leave(self, reason: str) -> bool:
-        self.state.active = False
+        with self.input_lock:
+            self.state.active = False
+            monitor = self.flash_monitor
+            self.flash_monitor = None
+        if monitor is not None:
+            # 立即发出停止信号，等调度器退出时再回收线程。
+            monitor.stop(timeout=0)
         self.state.skip_combat_check = False
         self.state.end_reason = reason
         self.state.timers.clear()
@@ -871,27 +876,26 @@ class Combat:
 
     def _run_scheduler(self, scheduler: BaseScheduler) -> None:
         policy = scheduler.policy
-        with suppress_standalone_flash_defense():
-            self.state.set_policy(policy)
-            self._last_break_press = -inf
-            if self.state.hud_visible:
-                self._read_optional_hud(self.task.frame)
-            if self._on_enter is not None:
-                self._on_enter()
-            auto_lock = self._auto_lock_by_default if policy.auto_lock is None else policy.auto_lock
-            if auto_lock and not has_kibo_target_lock(self.task.frame):
-                self.acquire_target()
-            if policy.auto_dodge is False and policy.auto_parry is False:
+        self.state.set_policy(policy)
+        self._last_break_press = -inf
+        if self.state.hud_visible:
+            self._read_optional_hud(self.task.frame)
+        if self._on_enter is not None:
+            self._on_enter()
+        auto_lock = self._auto_lock_by_default if policy.auto_lock is None else policy.auto_lock
+        if auto_lock and not has_kibo_target_lock(self.task.frame):
+            self.acquire_target()
+        if policy.auto_dodge is False and policy.auto_parry is False:
+            scheduler.run()
+            return
+        settings = self._flash_settings()
+        dodge = (settings.enabled and settings.dodge_enabled) if policy.auto_dodge is None else policy.auto_dodge
+        parry = (settings.enabled and settings.parry_enabled) if policy.auto_parry is None else policy.auto_parry
+        if dodge or parry:
+            with CombatFlashDefense(self, settings).running(dodge=dodge, parry=parry):
                 scheduler.run()
-                return
-            settings = self._flash_settings()
-            dodge = (settings.enabled and settings.dodge_enabled) if policy.auto_dodge is None else policy.auto_dodge
-            parry = (settings.enabled and settings.parry_enabled) if policy.auto_parry is None else policy.auto_parry
-            if dodge or parry:
-                with CombatFlashDefense(self, settings).running(dodge=dodge, parry=parry):
-                    scheduler.run()
-            else:
-                scheduler.run()
+        else:
+            scheduler.run()
 
     def combat_end(self) -> None:
         reason = self.state.end_reason or "combat ended"

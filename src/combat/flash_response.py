@@ -273,7 +273,7 @@ class FlashDefenseMonitor[FrameT]:
             thread = self._thread
             self._stop_event.set()
             self._wake_event.set()
-        if thread is not None and thread.is_alive():
+        if timeout > 0 and thread is not None and thread.is_alive():
             thread.join(timeout=timeout)
         with self._state_lock:
             if self._thread is thread and (thread is None or not thread.is_alive()):
