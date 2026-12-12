@@ -68,10 +68,11 @@ def get_flash_defense_settings() -> FlashDefenseSettings:
 class CombatFlashDefense:
     """用当前战斗宿主的截图和输入执行调度器选中的闪光防御。"""
 
-    def __init__(self, combat: Combat, settings: FlashDefenseSettings) -> None:
+    def __init__(self, combat: Combat, settings: FlashDefenseSettings, *, manual: bool = False) -> None:
         self.combat = combat
         self.task = combat.task
         self.settings = settings
+        self.manual = manual
 
     def _flash_key(self, color: str) -> str:
         option = FLASH_DODGE_KEY if color == "red" else FLASH_PARRY_KEY
@@ -153,6 +154,9 @@ class CombatFlashDefense:
         from src.combat.combat import CombatScene
 
         frame, captured = self._capture_raw_frame()
+        if self.manual:
+            # A background defense poll must not replace another trigger's frame.
+            return frame if captured and self._is_current_monitor(monitor) else None
         if captured:
             if monitor is not None and (monitor.is_stopped or self.combat.flash_monitor is not monitor):
                 return None
@@ -165,6 +169,8 @@ class CombatFlashDefense:
 
     def _can_run_flash_monitor(self) -> bool:
         if not self.combat.state.active:
+            return False
+        if self.manual and not self.combat.manual_flash_ready():
             return False
         executor = self.task.executor
         if getattr(executor, "current_task", None) is self.task and not getattr(self.task, "enabled", True):
@@ -231,15 +237,24 @@ class CombatFlashDefense:
         )
         return monitor
 
-    @contextmanager
-    def running(self, *, dodge: bool, parry: bool):
+    def start(self, *, dodge: bool, parry: bool) -> FlashDefenseMonitor:
         monitor = self._make_monitor()
         monitor.set_mode(allow_red=dodge, allow_yellow=parry)
-        try:
-            with self.combat.flash_monitor_lock:
-                if self.combat.state.active:
-                    self.combat.flash_monitor = monitor
+        with self.combat.flash_monitor_lock:
+            if self.combat.state.active and self.combat.flash_monitor is None:
+                self.combat.flash_monitor = monitor
+                try:
                     monitor.start()
+                except Exception:
+                    self.combat.flash_monitor = None
+                    monitor.stop(timeout=0)
+                    raise
+        return monitor
+
+    @contextmanager
+    def running(self, *, dodge: bool, parry: bool):
+        monitor = self.start(dodge=dodge, parry=parry)
+        try:
             yield
         finally:
             with self.combat.flash_monitor_lock:

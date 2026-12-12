@@ -498,16 +498,18 @@ class TestFlashDefenseSettingsAndLifecycle(unittest.TestCase):
         task.combat.load_chars = Mock(return_value=True)
         return task
 
-    def test_settings_task_registers_without_running_or_capturing(self):
+    def test_settings_task_waits_for_battle_evidence_before_starting_monitor(self):
         executor = self._make_executor()
         task = AutoFlashDefenseTask(executor, SimpleNamespace(tr=str))
         task.config = task.default_config | {"_enabled": True, FLASH_SAMPLE_HZ: 90}
+        task.combat.detect_enter_combat = Mock(return_value=False)
         self.addCleanup(task.on_destroy)
 
         with patch.object(FlashDefenseMonitor, "start") as start:
             task.on_create()
-            self.assertFalse(task.should_trigger())
+            self.assertTrue(task.should_trigger())
             task.run()
+            task.combat.detect_enter_combat.assert_called_once()
             self.assertEqual(self._make_combat_task(executor)._flash_settings(), task.flash_settings())
             self.assertTrue(task.flash_settings().enabled)
             self.assertEqual(task.flash_settings().sample_hz, 90)
@@ -522,6 +524,126 @@ class TestFlashDefenseSettingsAndLifecycle(unittest.TestCase):
         for bad_hz in ("invalid", ""):
             task.config[FLASH_SAMPLE_HZ] = bad_hz
             self.assertEqual(task.flash_settings().sample_hz, DEFAULT_FLASH_SAMPLE_HZ)
+
+    def test_manual_battle_uses_combat_detection_without_loading_characters(self):
+        executor = self._make_executor()
+        task = AutoFlashDefenseTask(executor, SimpleNamespace(tr=str))
+        task.config = task.default_config | {"_enabled": True}
+        task.active_time = Mock(return_value=10.0)
+        task.send_key = Mock(return_value=True)
+        task.on_create()
+        self.addCleanup(task.on_destroy)
+        combat = task.combat
+        cached_frame = executor._frame
+        executor.method.get_frame.side_effect = lambda **_: object()
+        auto_combat = self._make_combat_task(executor)
+        self.assertFalse(auto_combat.enabled)
+        with (
+            patch("src.combat.combat.battle_visible", return_value=False) as visible,
+            patch.object(combat.team_manager, "team_state", return_value=(True, 0, 3)),
+            patch.object(combat, "load_chars") as load_chars,
+            patch.object(FlashDefenseMonitor, "start") as start,
+            patch("src.combat.flash_defense.win32gui.GetForegroundWindow", return_value=1001),
+            patch("src.combat.flash_defense.read_combat_flash", side_effect=["red", "yellow"]) as detect,
+        ):
+            task.run()
+            start.assert_not_called()
+            detect.assert_not_called()
+            self.assertIsNone(combat.flash_monitor)
+
+            visible.return_value = True
+            task.run()
+            monitor = combat.flash_monitor
+            assert monitor is not None
+            self.assertTrue(monitor.step_once())
+            task.send_key.assert_called_once_with("lshift", down_time=0.08, after_sleep=0)
+            task.active_time.return_value += 0.25
+            self.assertTrue(monitor.step_once())
+            executor.interaction.click.assert_called_once_with(key="right", down_time=0.08)
+            self.assertIs(executor._frame, cached_frame)
+            self.assertFalse(auto_combat.enabled)
+            load_chars.assert_not_called()
+
+            visible.return_value = False
+            task.active_time.return_value += combat.COMBAT_EXIT_DELAY + 0.1
+            task.run()
+            self.assertTrue(monitor.is_stopped)
+            self.assertIsNone(combat.flash_monitor)
+            self.assertFalse(monitor.step_once())
+            self.assertEqual(detect.call_count, 2)
+            self.assertEqual(combat.state.events.drain(), [])
+
+    def test_scheduled_policy_takes_over_manual_defense_even_when_disabled(self):
+        for allowed in (False, True):
+            with self.subTest(allowed=allowed), ExitStack() as cleanup:
+                executor = self._make_executor()
+                manual = AutoFlashDefenseTask(executor, SimpleNamespace(tr=str))
+                manual.config = manual.default_config | {"_enabled": True}
+                manual.on_create()
+                cleanup.callback(manual.on_destroy)
+                manual.combat.detect_enter_combat = Mock(return_value=True)
+                auto = self._make_combat_task(executor)
+                auto.combat.detect_enter_combat = Mock(return_value=True)
+
+                def run_scheduler(current=auto, manual_task=manual, expect_monitor=allowed):
+                    manual_task.run()
+                    self.assertIsNone(manual_task.combat.flash_monitor)
+                    self.assertEqual(current.combat.flash_monitor is not None, expect_monitor)
+
+                scheduler = SimpleNamespace(
+                    policy=CombatPolicy(auto_lock=False, auto_dodge=allowed, auto_parry=allowed),
+                    run=Mock(side_effect=run_scheduler),
+                )
+                auto.combat._create_scheduler = Mock(return_value=scheduler)
+                with patch.object(FlashDefenseMonitor, "start") as start:
+                    manual.run()
+                    first_monitor = manual.combat.flash_monitor
+                    assert first_monitor is not None
+                    self.assertTrue(auto.combat.combat_once())
+                    scheduler.run.assert_called_once()
+                    self.assertTrue(first_monitor.is_stopped)
+                    self.assertFalse(first_monitor.step_once())
+                    self.assertIsNone(auto.combat.flash_monitor)
+                    self.assertEqual(start.call_count, 1 + int(allowed))
+
+                    manual.combat.detect_enter_combat.return_value = False
+                    manual.run()
+                    self.assertIsNone(manual.combat.flash_monitor)
+                    manual.combat.detect_enter_combat.return_value = True
+                    manual.run()
+                    self.assertIsNotNone(manual.combat.flash_monitor)
+                    self.assertIsNot(manual.combat.flash_monitor, first_monitor)
+                    self.assertEqual(start.call_count, 2 + int(allowed))
+                    self.assertEqual(manual.combat.detect_enter_combat.call_count, 3)
+
+                    manual.disable()
+                    self.assertIsNone(manual.combat.flash_monitor)
+                    executor.interaction.click.assert_not_called()
+
+    def test_entry_result_from_before_scheduler_takeover_is_discarded(self):
+        executor = self._make_executor()
+        manual = AutoFlashDefenseTask(executor, SimpleNamespace(tr=str))
+        manual.config = manual.default_config | {"_enabled": True}
+        manual.on_create()
+        self.addCleanup(manual.on_destroy)
+        auto = self._make_combat_task(executor)
+        auto.combat.detect_enter_combat = Mock(return_value=True)
+        auto.combat._create_scheduler = Mock(
+            return_value=SimpleNamespace(
+                policy=CombatPolicy(auto_lock=False, auto_dodge=False, auto_parry=False),
+                run=Mock(),
+            )
+        )
+
+        def entry_result():
+            self.assertTrue(auto.combat.combat_once())
+            return True
+
+        manual.combat.detect_enter_combat = Mock(side_effect=entry_result)
+        with patch.object(FlashDefenseMonitor, "start") as start:
+            manual.run()
+            start.assert_not_called()
+            self.assertIsNone(manual.combat.flash_monitor)
 
     def test_monitor_runs_only_from_combat_entry_until_leave(self):
         executor = self._make_executor()

@@ -4,9 +4,10 @@ from collections.abc import Callable, Generator, Iterator, Sequence
 from contextlib import ExitStack, contextmanager
 from math import inf
 from threading import Event, Lock, RLock, get_ident
+from time import monotonic
 from typing import TYPE_CHECKING, NoReturn, overload
 
-from ok import BaseScene, TaskDisabledException, WaitFailedException
+from ok import BaseScene, TaskDisabledException, TriggerTask, WaitFailedException
 
 from src.char import BASE_CHAR_NAME
 from src.char.base_char import BaseChar
@@ -69,12 +70,26 @@ class CombatScene(BaseScene):
         self.checked.clear()
 
 
+class _FlashDefenseOwnership:
+    """Shared by Combat instances using the same task executor."""
+
+    def __init__(self) -> None:
+        self.lock = Lock()
+        self.manual: Combat | None = None
+        self.scheduler_count = 0
+        self.revision = 0
+
+
+_ownership_init_lock = Lock()
+
+
 class Combat:
     """管理一支队伍的战斗。默认在入战时读取所选方案，显式传入 meta 可固定打法。"""
 
     FREEZE_HISTORY_WINDOW = 60.0
     HUD_HIDE_TIMEOUT = 6.0
     COMBAT_EXIT_DELAY = 1.5
+    MANUAL_FLASH_CHECK_MAX_AGE = 0.5
 
     def __init__[ValueT](
         self,
@@ -106,6 +121,9 @@ class Combat:
         self._last_break_press = -inf
         self.flash_monitor: FlashDefenseMonitor[np.ndarray] | None = None
         self.flash_monitor_lock = Lock()
+        self._manual_flash_settings: FlashDefenseSettings | None = None
+        self._manual_flash_checked_at = -inf
+        self._manual_flash_interaction: object = None
         self._flash_preempt: tuple[int, Event] | None = None
         self._dispatch_lock = Lock()
         self._input_lock = RLock()
@@ -623,10 +641,7 @@ class Combat:
     def _leave(self, reason: str) -> bool:
         with self.flash_monitor_lock:
             self.state.active = False
-            monitor = self.flash_monitor
-            self.flash_monitor = None
-            if monitor is not None:
-                monitor.stop(timeout=0)
+            self._retire_flash_monitor()
         self.state.skip_combat_check = False
         self.state.end_reason = reason
         self.state.timers.clear()
@@ -636,6 +651,107 @@ class Combat:
         if isinstance(scene := self.task.scene, CombatScene):
             scene.checked.discard(self)
         return False
+
+    def _retire_flash_monitor(self) -> None:
+        """Called with flash_monitor_lock held."""
+        monitor = self.flash_monitor
+        self.flash_monitor = None
+        if monitor is not None:
+            monitor.stop(timeout=0)
+
+    def _flash_ownership(self) -> _FlashDefenseOwnership:
+        executor_state = vars(self.task.executor)
+        with _ownership_init_lock:
+            owner = executor_state.get("_ap_flash_defense_ownership")
+            if not isinstance(owner, _FlashDefenseOwnership):
+                owner = _FlashDefenseOwnership()
+                executor_state["_ap_flash_defense_ownership"] = owner
+            return owner
+
+    def _leave_manual_flash_defense(self, ownership: _FlashDefenseOwnership) -> None:
+        """End this manual session with the ownership lock held."""
+        if ownership.manual is self:
+            ownership.manual = None
+            ownership.revision += 1
+            self._manual_flash_settings = None
+            self._manual_flash_checked_at = -inf
+            self._manual_flash_interaction = None
+            self._leave("manual flash defense ended")
+
+    def stop_manual_flash_defense(self) -> None:
+        ownership = self._flash_ownership()
+        with ownership.lock:
+            ownership.revision += 1
+            self._leave_manual_flash_defense(ownership)
+
+    def manual_flash_ready(self) -> bool:
+        executor = self.task.executor
+        current_task = getattr(executor, "current_task", None)
+        return (
+            self.task.enabled
+            and executor.interaction is self._manual_flash_interaction
+            and getattr(executor, "exclusive_owner", None) is None
+            and (current_task is None or isinstance(current_task, TriggerTask))
+            and monotonic() - self._manual_flash_checked_at <= self.MANUAL_FLASH_CHECK_MAX_AGE
+        )
+
+    def update_manual_flash_defense(self, settings: FlashDefenseSettings) -> None:
+        if not settings.enabled or not (settings.dodge_enabled or settings.parry_enabled):
+            self.stop_manual_flash_defense()
+            return
+
+        ownership = self._flash_ownership()
+        executor = self.task.executor
+        interaction = executor.interaction
+        with ownership.lock:
+            if ownership.scheduler_count or ownership.manual not in (None, self):
+                return
+            if ownership.manual is self and interaction is not self._manual_flash_interaction:
+                self._leave_manual_flash_defense(ownership)
+            revision = ownership.revision
+        in_combat = self.detect_in_combat() if self.state.active else self.detect_enter_combat()
+        with ownership.lock:
+            # A screen check started before a handoff must not re-open the monitor.
+            if revision != ownership.revision or not self.task.enabled or interaction is not executor.interaction:
+                return
+            if not in_combat:
+                self._leave_manual_flash_defense(ownership)
+                return
+            self._manual_flash_checked_at = monotonic()
+            monitor = self.flash_monitor
+            if settings == self._manual_flash_settings and monitor is not None and not monitor.is_stopped:
+                return
+            if ownership.manual is None:
+                self.state.set_policy(CombatPolicy(allow_preempt=False, collect_events=False, track_timers=False))
+                self.state.active = True
+                ownership.manual = self
+                ownership.revision += 1
+            with self.flash_monitor_lock:
+                self._retire_flash_monitor()
+            self._manual_flash_settings = settings
+            self._manual_flash_interaction = interaction
+            try:
+                CombatFlashDefense(self, settings, manual=True).start(
+                    dodge=settings.dodge_enabled, parry=settings.parry_enabled
+                )
+            except Exception:
+                self._leave_manual_flash_defense(ownership)
+                raise
+
+    @contextmanager
+    def _reserve_scheduled_flash_defense(self) -> Generator[None, None, None]:
+        ownership = self._flash_ownership()
+        with ownership.lock:
+            ownership.revision += 1
+            if ownership.manual is not None:
+                ownership.manual._leave_manual_flash_defense(ownership)
+            ownership.scheduler_count += 1
+        try:
+            yield
+        finally:
+            with ownership.lock:
+                ownership.scheduler_count -= 1
+                ownership.revision += 1
 
     def reset_combat_state(self, reason: str = "combat reset") -> None:
         self._leave(reason)
@@ -838,8 +954,9 @@ class Combat:
                             raise WaitFailedException(reason)
                         return False
                     started_at = self.state.started_at
-                    self._scheduler = self._create_scheduler()
-                    self._run_scheduler(self._scheduler)
+                    with self._reserve_scheduled_flash_defense():
+                        self._scheduler = self._create_scheduler()
+                        self._run_scheduler(self._scheduler)
                     outcome = CombatOutcome.SCHEDULER_RETURNED if self.state.active else CombatOutcome.ENDED
                     reason = self.state.end_reason or "scheduler returned"
             except CharDeadException:

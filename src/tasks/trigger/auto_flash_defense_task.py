@@ -1,9 +1,10 @@
-"""提供战斗底座使用的自动闪避与弹反配置。"""
+"""自动闪避与弹反设置，以及手打时的入战入口。"""
 
 from __future__ import annotations
 
 from ok import TriggerTask, communicate
 
+from src.combat.combat import Combat
 from src.combat.flash_defense import (
     DEFAULT_FLASH_SAMPLE_HZ,
     FLASH_DODGE_ENABLED,
@@ -22,7 +23,7 @@ from src.icons import Icons
 
 
 class AutoFlashDefenseTask(BaseGameTask, TriggerTask):
-    """在触发任务列表中提供自动闪避与弹反的开关和设置。"""
+    """周期性更新手打防御，监控由战斗底座管理。"""
 
     view_config_while_running = True
 
@@ -30,6 +31,8 @@ class AutoFlashDefenseTask(BaseGameTask, TriggerTask):
         super().__init__(*args, **kwargs)
         self.name = self.tr("自动闪避与弹反")
         self.icon = Icons.Trigger
+        self.trigger_interval = 0.1
+        self.combat = Combat(self)
         self.default_config.update(
             {
                 FLASH_DODGE_ENABLED: True,
@@ -73,25 +76,30 @@ class AutoFlashDefenseTask(BaseGameTask, TriggerTask):
             parry_key=parry_key if isinstance(parry_key, str) else FLASH_KEY_DEFAULTS[FLASH_PARRY_KEY],
         )
 
-    def should_trigger(self) -> bool:
-        return False
+    def run(self) -> None:
+        self.combat.update_manual_flash_defense(self.flash_settings())
 
     def _set_enabled(self, enabled: bool) -> None:
         self.config["_enabled"] = enabled
         self._enabled = enabled
         # ok-script registers task signals dynamically on the event bus.
         communicate.task.emit(self)  # ty: ignore[missing-attribute]
+        wake_executor = getattr(self.executor, "_wake_executor", None)
+        if callable(wake_executor):
+            wake_executor()
 
     def enable(self) -> None:
         self._set_enabled(True)
 
     def disable(self) -> None:
         self._set_enabled(False)
+        self.combat.stop_manual_flash_defense()
 
     def on_create(self):
         super().on_create()
         register_flash_settings_provider(self.flash_settings)
 
     def on_destroy(self):
+        self.combat.stop_manual_flash_defense()
         register_flash_settings_provider(None)
         super().on_destroy()
