@@ -134,12 +134,13 @@ class CombatFlashDefense:
         if callable(can_capture) and can_capture() and method is not None:
             frame = method.get_frame(busy_wait=0)
             if frame is not None:
-                if not self._is_current_monitor(monitor):
-                    return None
-                executor._frame = frame
-                scene = getattr(executor, "scene", None)
-                if isinstance(scene, CombatScene):
-                    scene.checked.discard(self.combat)
+                with self.combat.flash_monitor_lock:
+                    if not self._is_current_monitor(monitor):
+                        return None
+                    executor._frame = frame
+                    scene = getattr(executor, "scene", None)
+                    if isinstance(scene, CombatScene):
+                        scene.checked.discard(self.combat)
                 return frame
         return getattr(executor, "_frame", None)
 

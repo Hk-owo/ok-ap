@@ -3,6 +3,7 @@ from __future__ import annotations
 import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
@@ -472,6 +473,32 @@ class TestAsyncFlashDefenseMonitor(unittest.TestCase):
         with patch("src.combat.flash_defense.win32gui.GetForegroundWindow", return_value=1001):
             self.assertFalse(defense._execute_flash_defense("red", monitor=stale_monitor))
         task.send_key.assert_not_called()
+
+    def test_monitor_replaced_during_capture_cannot_publish_old_frame(self):
+        captured = threading.Event()
+
+        def get_frame(*, busy_wait):
+            captured.set()
+            return object()
+
+        executor = SimpleNamespace(scene=CombatScene(), debug=False, interaction=Mock(), reset_scene=Mock())
+        task = AutoCombatTask(executor, SimpleNamespace(tr=str))
+        combat = task.combat
+        defense = CombatFlashDefense(combat, task._flash_settings())
+        executor.can_capture = lambda: True
+        executor.method = SimpleNamespace(get_frame=get_frame)
+        old_monitor = combat.flash_monitor = defense._make_monitor()
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            with combat.flash_monitor_lock:
+                result = worker.submit(defense._capture_flash_frame, old_monitor)
+                self.assertTrue(captured.wait(2))
+                self.assertFalse(result.done())
+                combat.flash_monitor = defense._make_monitor()
+                new_frame = executor._frame = object()
+                executor.scene.checked.add(combat)
+            self.assertIsNone(result.result(timeout=2))
+        self.assertIs(executor._frame, new_frame)
+        self.assertIn(combat, executor.scene.checked)
 
     def test_execute_flash_defense_propagates_send_key_down_failure(self):
         hwnd_window = SimpleNamespace(hwnd=1001, top_hwnd=1001)
