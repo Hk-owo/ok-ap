@@ -674,7 +674,9 @@ ok-script 维护安装根目录的 `configs/`（任务参数和界面设置）�
 每项独立解析，`None` 继承宿主设置，`True` 强制开启，`False` 强制关闭。
 两项都关闭时不启动监控。两色同帧出现时，优先响应已启用的红光。
 
-监控线程直接发键，成功后发布 `combat.flash_red` 或 `combat.flash_yellow`。
+监控线程直接发键。只有启用事件收集（`CombatPolicy.collect_events=True`）时，
+对应的 `combat.flash_red` 或 `combat.flash_yellow` 才会在发键成功后进入事件队列。
+关闭事件收集时，监控线程仍会发送弹反输入，自定义调度器不应等待这两种事件。
 事件表示输入已发送，不能证明游戏内防御成功。
 `DefaultScheduler` 继续当前连招，只有声明 `preempt_on_parry = True` 的角色会因黄光在检查点让出行动。
 游戏取消的动作不会自动重试。
