@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from ok import TaskDisabledException
+
 from src.core.account_override_mixin import AccountOverrideMixin
 from src.core.base_game_task import BaseGameTask
 from src.core.detector.ocr_detector import OcrDetector
@@ -10,10 +12,11 @@ from src.icons import Icons
 from src.image.frame_processes import local_contrast_map
 from src.tasks.daily.daily_feature import DailyFeature
 from src.tasks.onetime.home_hatch_task import HomeHatchTask
+from src.tasks.onetime.seed_shop_task import SeedShopTask
 
 
 class HomeDailyTask(BaseGameTask):
-    """家园每日任务：收菜 → 收取孵化 → 回主界面。
+    """家园每日任务：收菜 → 收取孵化 → 回主界面 → 按需买种子。
 
     独立运行；也可由 ``DailyFeature`` 包装后接入一键日常（日常不继承本类）。
     """
@@ -26,10 +29,11 @@ class HomeDailyTask(BaseGameTask):
     #   1. 本任务面板可编辑（_init_home_daily_config 注册）
     #   2. 被日常执行时经 _sub_task_cfg 读取（多账号覆盖 → 自身配置 → 默认值）
     #   3. 「账号配置」页可按账号覆盖（account_config_tab 收集声明了参数的子任务）
-    # 目前暂无参数；未来加参数时在这里填，例如 {"喂饭阈值": 100}。
-    sub_task_default_config: dict = {}
+    sub_task_default_config: dict = {"自动买种子": False}
     # 与 sub_task_default_config 同键的说明文案
-    sub_task_config_description: dict = {}
+    sub_task_config_description: dict = {
+        "自动买种子": "在「自动买种子」任务中勾选种子。每种买到当日上限，未勾选时跳过。",
+    }
     # 运行时由 DailyFeature 注入：宿主的账号覆盖查询 fn(config_name) -> dict。
     # 独立运行时为 None，参数直接读自身配置。
     _account_override_provider = None
@@ -199,8 +203,14 @@ class HomeDailyTask(BaseGameTask):
         # 喂饭
         # self.feed()
 
-        # 回主页面
-        self.ui_ensure(page_main)
+        # 子任务不会执行独立启动时的归位检查，按 H 进家园前必须先回到主界面。
+        if not self.ui_ensure(page_main):
+            raise TaskDisabledException()
+        if (
+            self._sub_task_cfg("自动买种子") is True
+            and DailyFeature(self, SeedShopTask, switch_key="自动买种子").run() is False
+        ):
+            raise RuntimeError(self.tr("未找到自动买种子任务"))
 
     def run(self):
         self.run_home_daily()

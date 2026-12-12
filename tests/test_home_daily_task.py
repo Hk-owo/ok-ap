@@ -1,14 +1,19 @@
 import unittest
 from pathlib import Path
-from unittest.mock import ANY, Mock, call, patch
+from unittest.mock import Mock, call, patch
 
 import cv2
 import numpy as np
+from ok import TaskDisabledException, WaitFailedException
 from ok.feature.FeatureSet import FeatureSet
 
 from src.config import config
 from src.data.feature_list import FeatureList
+from src.data.page import page_main
+from src.tasks.onetime.daily_task import DailyTask
 from src.tasks.onetime.home_daily_task import HomeDailyTask
+from src.tasks.onetime.home_hatch_task import HomeHatchTask
+from src.tasks.onetime.seed_shop_task import SeedShopTask
 
 SCREENSHOTS = Path(__file__).resolve().parents[1] / "ok_templates"
 MEDAL = np.s_[160:281, 900:1021]
@@ -20,15 +25,81 @@ def _imread(path: Path) -> np.ndarray:
     return frame
 
 
-class TestHomeDailyHatch(unittest.TestCase):
-    def test_home_daily_runs_hatch_after_harvest(self):
-        task = Mock()
-        with patch("src.tasks.onetime.home_daily_task.DailyFeature") as feature:
-            feature.return_value.run.return_value = None
-            HomeDailyTask.run_home_daily(task)
-        task.claim.assert_called_once_with()
-        feature.return_value.run.assert_called_once_with()
-        self.assertLess(task.mock_calls.index(call.claim()), task.mock_calls.index(call.ui_ensure(ANY)))
+class TestHomeDailyFlow(unittest.TestCase):
+    def setUp(self):
+        self.executor = Mock()
+        self.app = Mock(tr=lambda message: message)
+        self.home = HomeDailyTask(self.executor, self.app)
+        hatch = HomeHatchTask(self.executor, self.app)
+        self.shop = SeedShopTask(self.executor, self.app)
+        self.executor.onetime_tasks = [self.home, hatch, self.shop]
+        self.home.config = dict(self.home.default_config)
+        self.shop.config = dict(self.shop.default_config)
+        self.steps = Mock()
+        self.home.claim = self.steps.claim
+        hatch.run = self.steps.hatch
+        self.home.ui_ensure = self.steps.ui_ensure
+        self.steps.ui_ensure.return_value = True
+
+    def test_default_only_harvests_and_hatches_even_with_seeds_selected(self):
+        self.shop.config["红茄种子"] = True
+        self.shop.run = self.steps.buy
+        self.assertIs(self.home.config["自动买种子"], False)
+        self.home.run()
+        self.assertEqual(self.steps.mock_calls, [call.claim(), call.hatch(), call.ui_ensure(page_main)])
+
+    def test_buy_after_returning_to_main_skips_shop_when_selection_is_empty(self):
+        self.home.config["自动买种子"] = True
+        self.shop._open_shop = Mock()
+        self.shop.log_info = Mock()
+        self.steps.buy.side_effect = self.shop.run
+        self.shop.run = self.steps.buy
+        self.home.run()
+        self.assertEqual(self.steps.mock_calls, [call.claim(), call.hatch(), call.ui_ensure(page_main), call.buy()])
+        self.shop._open_shop.assert_not_called()
+
+    def test_cancelled_navigation_does_not_start_purchase(self):
+        self.home.config["自动买种子"] = True
+        self.steps.ui_ensure.return_value = False
+        self.shop.run = Mock()
+        with self.assertRaises(TaskDisabledException):
+            self.home.run()
+        self.shop.run.assert_not_called()
+
+    def test_missing_enabled_shop_fails_home_daily(self):
+        self.home.config["自动买种子"] = True
+        self.home.log_info = Mock()
+        self.executor.onetime_tasks.remove(self.shop)
+        with self.assertRaisesRegex(RuntimeError, "自动买种子"):
+            self.home.run()
+
+    def test_daily_forwards_account_switch_and_seed_selection_without_leaking(self):
+        daily = DailyTask(self.executor, self.app)
+        daily.running = True
+        daily.config = {"多账户独立配置": True}
+        self.shop.config["红茄种子"] = True
+        purchases = []
+        self.shop.run = lambda: purchases.append((self.shop.current_user, self.shop._requested()))
+        overrides = {
+            ("first", "HomeDailyTask"): {"自动买种子": "true"},
+            ("first", "SeedShopTask"): {"红茄种子": "false", "派派种子": True},
+            ("second", "HomeDailyTask"): {"自动买种子": True},
+        }
+        with patch("src.core.account_override_mixin.get_account_task_overrides") as lookup:
+            lookup.side_effect = lambda account, name, **kwargs: overrides.get((account, name))
+            for user in ("first", "second", "third"):
+                daily.current_user = user
+                daily.home_daily.run()
+        self.assertEqual(purchases, [("first", ["派派种子"]), ("second", ["红茄种子"])])
+        self.assertIsNone(self.shop._account_override_provider)
+        self.assertEqual(self.shop._requested(), ["红茄种子"])
+
+    def test_purchase_error_is_not_retried(self):
+        self.home.config["自动买种子"] = True
+        self.shop.run = Mock(side_effect=WaitFailedException("未确认到账"))
+        with self.assertRaisesRegex(WaitFailedException, "未确认到账"):
+            self.home.run()
+        self.shop.run.assert_called_once_with()
 
 
 class TestHomeHarvest(unittest.TestCase):

@@ -64,8 +64,9 @@ class DailyFeature:
         )
         impl.current_account_id = getattr(self.host, "current_account_id", "")
         impl.current_user = getattr(self.host, "current_user", "")
-        impl._account_override_provider = (
-            self.host._account_override_for if hasattr(self.host, "_account_override_for") else None
+        # 家园每日等子任务还会调用其他任务，继续传递一键日常的账号配置查询。
+        impl._account_override_provider = getattr(self.host, "_account_override_for", None) or getattr(
+            self.host, "_account_override_provider", None
         )
         try:
             return getattr(impl, self.run_method)()

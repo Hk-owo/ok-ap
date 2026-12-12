@@ -119,8 +119,14 @@ msgstr "Home Daily"
 msgid "完成家园每日任务"
 msgstr "Complete home daily tasks"
 
-msgid "执行家园每日：收菜、做饭、喂饭"
-msgstr "Run home daily: harvest crops, cook, and feed"
+msgid "收菜并领取已孵化的奇波。可在「家园每日」中开启自动买种子。"
+msgstr "Harvest crops and collect hatched Kibo. You can enable seed purchases in Home Daily."
+
+msgid "在「自动买种子」任务中勾选种子。每种买到当日上限，未勾选时跳过。"
+msgstr "Select seeds in the “Buy seeds” task. Each selected seed is bought up to its daily limit. If none are selected, the shop is skipped."
+
+msgid "未找到自动买种子任务"
+msgstr "Could not find the “Buy seeds” task."
 
 #: src/tasks/trigger/auto_minigame_task.py
 msgid "自动小游戏"

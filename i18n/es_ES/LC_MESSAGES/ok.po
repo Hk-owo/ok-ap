@@ -119,8 +119,14 @@ msgstr "Diario del hogar"
 msgid "完成家园每日任务"
 msgstr "Completa las tareas diarias del hogar"
 
-msgid "执行家园每日：收菜、做饭、喂饭"
-msgstr "Ejecutar el diario del hogar: cosechar, cocinar y alimentar"
+msgid "收菜并领取已孵化的奇波。可在「家园每日」中开启自动买种子。"
+msgstr "Cosecha los cultivos y recoge los Kibo que han nacido. Puedes activar la compra de semillas en «Diario del hogar»."
+
+msgid "在「自动买种子」任务中勾选种子。每种买到当日上限，未勾选时跳过。"
+msgstr "Elige las semillas en la tarea «Comprar semillas». Se comprará cada tipo hasta el límite diario. Si no eliges ninguna, se omitirá la tienda."
+
+msgid "未找到自动买种子任务"
+msgstr "No se encontró la tarea «Comprar semillas»."
 
 #: src/tasks/trigger/auto_minigame_task.py
 msgid "自动小游戏"

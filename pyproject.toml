@@ -74,6 +74,10 @@ ignore = [
     "UP042",
 ]
 
+[tool.ruff.lint.isort]
+# Windows 下本地的 Ultralytics/ 目录会让 Ruff 把同名依赖误判为项目模块。
+known-third-party = ["ultralytics"]
+
 [tool.ruff.lint.per-file-ignores]
 # subTest 循环里定义并立即调用的闭包，捕获当轮变量是有意的
 "tests/**" = ["B023"]
