@@ -13,12 +13,12 @@ import onnx  # ty: ignore[import-not-found]
 import torch  # ty: ignore[import-not-found]
 import yaml
 from torch import nn  # ty: ignore[import-not-found]
+from ultralytics import YOLO  # ty: ignore[import-not-found]
 from ultralytics.data import YOLODataset  # ty: ignore[import-not-found]
 from ultralytics.models.yolo.detect import DetectionTrainer, DetectionValidator  # ty: ignore[import-not-found]
 from ultralytics.utils import ROOT  # ty: ignore[import-not-found]
 
 from src.yolo.shiny_views import ShinyLayout
-from ultralytics import YOLO  # ty: ignore[import-not-found]
 
 DEFAULT_FIELD_HEAD = "p3"
 YOLO26N_COCO_SHA256 = "9b09cc8bf347f0fc8a5f7657480587f25db09b34bf33b0652110fb03a8ad4fef"
