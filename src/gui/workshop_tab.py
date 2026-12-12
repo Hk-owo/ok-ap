@@ -8,7 +8,7 @@ from ok.ui.qt.kit.inputs import ComboBox
 from ok.ui.qt.widget.CustomTab import CustomTab
 from PySide6.QtCore import QSignalBlocker, Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QLineEdit, QVBoxLayout
+from PySide6.QtWidgets import QBoxLayout, QFileDialog, QHBoxLayout, QLineEdit, QVBoxLayout
 from shiboken6 import isValid
 
 from src.gui.workshop_detail import DetailDialog, thumbnail
@@ -165,16 +165,23 @@ class WorkshopTab(CustomTab):
             self.add_widget(self.notice)
             self.error(str(exc))
             return
-        header = QHBoxLayout()
-        header.addWidget(plain(self.tr("创意工坊"), "subtitle"))
-        header.addStretch()
+        self.header = QHBoxLayout()
+        self.header_title = QHBoxLayout()
+        self.header.addLayout(self.header_title)
+        self.header_title.addWidget(plain(self.tr("创意工坊"), "subtitle"))
+        self.header_title.addStretch()
+        self.header_title.addWidget(button(self.tr("导入 ZIP"), self._import, icon="download"))
+        self.header_title.addWidget(
+            button(self.tr("分享作品"), lambda: PublishDialog(self).open(), primary=True, icon="plus")
+        )
+        self.header_actions = QHBoxLayout()
+        self.header_actions.addStretch()
         self.manage_installed = button(self.tr("管理已安装"), lambda: self.show_scope("installed"))
-        header.addWidget(self.manage_installed)
+        self.header_actions.addWidget(self.manage_installed)
         self.login = button(self.tr("使用 GitHub 登录"), self._login)
-        header.addWidget(self.login)
-        header.addWidget(button(self.tr("导入 ZIP"), self._import, icon="download"))
-        header.addWidget(button(self.tr("分享作品"), lambda: PublishDialog(self).open(), primary=True, icon="plus"))
-        self.addLayout(header)
+        self.header_actions.addWidget(self.login)
+        self.header.addLayout(self.header_actions)
+        self.addLayout(self.header)
         filters = QHBoxLayout()
         self.back_to_browse = button(self.tr("返回浏览"), lambda: self.show_scope(self.scope.currentData()))
         self.back_to_browse.hide()
@@ -262,7 +269,18 @@ class WorkshopTab(CustomTab):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        self._layout_header()
         self._schedule_covers()
+
+    def _layout_header(self):
+        viewport = self.viewport()
+        if viewport is None or not hasattr(self, "header"):
+            return
+        margins = self.vBoxLayout.contentsMargins()
+        available = viewport.width() - margins.left() - margins.right()
+        required = self.header_title.sizeHint().width() + self.header.spacing() + self.header_actions.sizeHint().width()
+        direction = QBoxLayout.Direction
+        self.header.setDirection(direction.TopToBottom if required > available else direction.LeftToRight)
 
     def _schedule_covers(self):
         if getattr(self, "pending_covers", None):
@@ -298,6 +316,7 @@ class WorkshopTab(CustomTab):
         self.login.setText(
             self.tr("退出登录") + "  @" + self.user["login"] if self.user else self.tr("使用 GitHub 登录")
         )
+        self._layout_header()
 
     def _login(self):
         if not self.user:
@@ -356,8 +375,10 @@ class WorkshopTab(CustomTab):
     def _set_update_count(self, count):
         label = self.tr("管理已安装")
         if count:
-            label += "  ·  " + self.tr("{count} 项可更新").format(count=count)
+            label += f" ({count})"
         self.manage_installed.setText(label)
+        self.manage_installed.setToolTip(self.tr("{count} 项可更新").format(count=count) if count else "")
+        self._layout_header()
 
     def _synced(self, result):
         if not self._finish_update_check():
@@ -560,11 +581,17 @@ class WorkshopTab(CustomTab):
 
     def download(self, work_id, version_id, parent):
         client = self.client
-        if client is None:
+        if client is None or not parent.isEnabled():
             return
         origin = client.origin
+        parent.setEnabled(False)
+
+        def scan_failed(error):
+            parent.setEnabled(True)
+            parent.error(error)
 
         def ready(rows):
+            parent.setEnabled(True)
             row = next((r for r in rows if r["work_id"] == work_id and r["origin"] == origin), None)
             if row and not self.confirm_change(parent, self.tr("安装"), row):
                 return
@@ -575,7 +602,7 @@ class WorkshopTab(CustomTab):
 
             self._install(install, parent)
 
-        parent.jobs.run(installer.installed, ready)
+        parent.jobs.run(installer.installed, ready, scan_failed)
 
     def _install(self, operation, parent):
         parent.setEnabled(False)
