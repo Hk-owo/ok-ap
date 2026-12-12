@@ -71,7 +71,7 @@ class DailyTask(AccountMixin, BaseGameTask):
         )
         self.config_description.update(
             {
-                "家园每日": "执行家园每日：收菜、做饭、喂饭",
+                "家园每日": self.tr("收菜并领取已孵化的奇波。可在「家园每日」中开启自动买种子。"),
                 "委托每日": "执行委托每日：消耗体力刷选定的每日委托（需先解锁自动战斗）",
                 "每日收菜": "执行每日收菜：邮件、惊喜盒子、日常/周常活跃、大月卡",
                 "生成汇总文件": self.tr("任务结束后将执行情况写入 {folder}").format(

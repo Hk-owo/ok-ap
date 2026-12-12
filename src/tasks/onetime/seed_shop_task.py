@@ -4,6 +4,7 @@ from contextlib import ExitStack
 
 from ok import WaitFailedException
 
+from src.core.account_override_mixin import AccountOverrideMixin
 from src.core.base_game_task import BaseGameTask
 from src.data.feature_list import FeatureList as F
 from src.data.page import page_claim_popup
@@ -27,19 +28,32 @@ SEEDS = {
 
 
 class SeedShopTask(BaseGameTask):
+    sub_task_config_name = "SeedShopTask"
+    sub_task_default_config = dict.fromkeys(SEEDS, False)
+    _account_override_provider = None
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.name = "自动买种子"
         self.description = "自动进家园，按每日剩余限额批量购买勾选的种子。已在家园时会先退出再进入。"
         self.icon = Icons.Task
-        self.default_config.update(dict.fromkeys(SEEDS, False))
+        self.default_config.update(self.sub_task_default_config)
 
     def should_ensure_main_on_start(self):
         return bool(self._requested()) and super().should_ensure_main_on_start()
 
     def _requested(self):
         config = self.config if self.config is not None else self.default_config
-        return [name for name in SEEDS if config.get(name) is True]
+        provider = self._account_override_provider
+        overrides = provider(self.sub_task_config_name) if provider is not None else None
+        requested = []
+        for name in SEEDS:
+            enabled = config.get(name, False)
+            if overrides and name in overrides:
+                enabled = AccountOverrideMixin._coerce_override_value(enabled, overrides[name])
+            if enabled is True:
+                requested.append(name)
+        return requested
 
     def _click(self, target):
         if not target or not self.click(target):
