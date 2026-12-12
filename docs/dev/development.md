@@ -445,11 +445,12 @@ META = {"name": "到点等待", "scheduler": WaitScheduler}
 起点传送连续失败 3 次后，调度器停止重试并抛出最后一次异常。成功返回起点后计数清零，同一路段连续受阻仍可重试。
 重跑要求游戏仍在前台且任务可继续执行。发现闪光时，任务会暂停并通知玩家。手动停止、执行器退出或游戏提示地图或传送点未解锁时，任务结束。
 
-**随行奇波收回与切人策略。** 刷闪到点下坐骑（T）后，
-`ShinyScheduler._clear_site()` 先用 `map_ui.kibo_recall` 读右下角提示
-（简体/繁体「唤回奇波」），命中就按 Z 并等待提示变为
-`map_ui.kibo_summon`「召出奇波」；读不到或不是中文提示时静默跳过，
-按了 Z 仍不变或超时才记警告。两种情况都不中断路线。
+**随行奇波收回与切人策略。** 到点确认下坐骑后，`ShinyScheduler._recall_kibo()`
+优先检查目标锁定和战斗画面。发现目标时立即把当前帧交给索敌逻辑，不再等待召回。
+否则读取右下角的 `map_ui.kibo_recall`（「唤回奇波」「喚回奇波」「キボを呼び戻す」），
+命中后按 Z，等待提示变为 `map_ui.kibo_summon`（「召出奇波」「キボを召喚」）。
+4 秒内每次重试前都为按键和下一次识别预留时间。读不到提示时静默跳过，
+按键后提示一直不变才记录超时警告，随后继续扫点。
 其它游戏语言需要往 `assets/lang/map_ui.json` 补对应提示文字；
 补齐前用 `{"pattern": "(?!)"}` 占位，避免误匹配。
 
@@ -477,6 +478,9 @@ class ScanSwitchScheduler(ShinyScheduler):
             return
         self._next_switch = now + self.switch_interval
         if self.task._riding(frame) is not True:
+            return
+        # OCR 期间玩家可能切走窗口，发送按键前再次确认。
+        if self.task.paused or not self.task._can_drive():
             return
         self._slot = (self._slot + 1) % 3
         self.task.send_key(str(self._slot + 1), down_time=0.05)
