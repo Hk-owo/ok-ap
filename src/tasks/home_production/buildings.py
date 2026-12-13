@@ -44,18 +44,19 @@ QUEUE_CLAIM_BOX = (0.210, 0.490, 0.248, 0.883)
 QUEUE_SLOT_COUNT = 4
 QUEUE_SLOT_CENTERS = tuple(0.540 + index * 0.092 for index in range(QUEUE_SLOT_COUNT))
 MAX_RECIPE_SCROLLS = 18
-RECIPE_TABS = {
-    COOKING_POT: ("all_recipes",),
-    COOKING_SHOP: ("all_recipes",),
-    WORKBENCH: ("merchandise", "exploration_tools", "other_recipes"),
-    WORKSHOP: ("merchandise", "exploration_tools", "other_recipes"),
+COOKING_RECIPE_TABS = ("recent_recipes", "all_recipes")
+RECIPE_TABS: dict[str, tuple[str, ...]] = {
+    COOKING_POT: COOKING_RECIPE_TABS,
+    COOKING_SHOP: COOKING_RECIPE_TABS,
+    WORKBENCH: ("merchandise",),
+    WORKSHOP: ("production_recipes", "decoration_recipes", "merchandise", "exploration_tools"),
     ELEMENTAL_KILN: ("elemental_fusion", "elemental_conversion"),
-    RESONANCE: ("starbond_cards", "memories"),
+    RESONANCE: ("all_recipes",),
 }
 
 
 class RecipeNotFoundError(OrderReadError):
-    """The available recipe lists were checked without finding the requested recipe."""
+    """The requested recipe could not be located in the building."""
 
 
 class ProductionStatus(Enum):
@@ -85,6 +86,7 @@ class ProductionEntry:
             None,
             ProductionStatus.BUSY,
             ProductionStatus.READ_FAILED,
+            ProductionStatus.RECIPE_NOT_FOUND,
         )
 
 
@@ -491,26 +493,26 @@ class ProductionBuildingTask(HomeBuildingTask):
     def _open_product(self, frame, product):
         if self._on_product(frame, product):
             return frame
+        building_tabs = RECIPE_TABS.get(self.building, ())
         tabs = self._recipe_tab_positions(frame)
-        cooking = self.building in (COOKING_POT, COOKING_SHOP)
-        preferred_tab = "all_recipes" if cooking else HOME_PRODUCTS[product].preferred_tab
-        preferred = tabs.pop(preferred_tab, None)
-        if cooking and preferred is None:
-            raise OrderReadError("The All recipes tab could not be found")
-        tabbed = preferred is not None or bool(tabs)
-        if preferred is not None:
-            self.click(*preferred, after_sleep=0.45)
-            frame = self._next_production_frame()
-        if (
-            selected := self._search_recipe_panel(frame, product, tabbed=tabbed, title_checked=preferred is None)
-        ) is not None:
-            return selected
-        for point in tabs.values():
+        if len(building_tabs) == 1 or "all_recipes" in building_tabs:
+            required_tab = building_tabs[-1]
+            search_tabs = building_tabs
+        else:
+            required_tab = HOME_PRODUCTS[product].preferred_tab
+            search_tabs = sorted(tabs, key=lambda tab: tab != required_tab)
+            if required_tab not in tabs:
+                selected = self._search_recipe_panel(frame, product, tabbed=bool(building_tabs), title_checked=True)
+                if selected is not None:
+                    return selected
+        for tab in search_tabs:
+            if (point := tabs.get(tab)) is None:
+                continue
             self.click(*point, after_sleep=0.45)
             if (selected := self._search_recipe_panel(self._next_production_frame(), product, tabbed=True)) is not None:
                 return selected
-        if preferred is None and preferred_tab in RECIPE_TABS.get(self.building, ()):
-            raise OrderReadError(f"The required recipe tab could not be read: {preferred_tab}")
+        if required_tab in building_tabs and required_tab not in tabs:
+            raise RecipeNotFoundError(f"The required recipe tab could not be read: {required_tab}")
         raise RecipeNotFoundError(f"Recipe details could not be verified: {product}")
 
     def _quality_control(self, frame):

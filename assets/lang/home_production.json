@@ -19,6 +19,26 @@
       "pattern": "(?i)^(?:todo|todas|todos|todaslasrecetas)$"
     }
   },
+  "recent_recipes": {
+    "zh_CN": {
+      "pattern": "(?:近期|最近)"
+    },
+    "zh_TW": {
+      "pattern": "(?:近期|最近)"
+    },
+    "en_US": {
+      "pattern": "(?:recent|recentrecipes|recentlymade)"
+    },
+    "ja_JP": {
+      "pattern": "(?:最近|直近)"
+    },
+    "ko_KR": {
+      "pattern": "(?:최근|최근제작)"
+    },
+    "es_ES": {
+      "pattern": "(?:reciente|recientes)"
+    }
+  },
   "merchandise": {
     "zh_CN": {
       "string": "商品"
@@ -1459,24 +1479,44 @@
       "pattern": "(?:herramientasdeexploración|objetosdeexploración)"
     }
   },
-  "other_recipes": {
+  "production_recipes": {
     "zh_CN": {
-      "pattern": "(?:道具|物品|其他|其它|材料|加工)"
+      "string": "生产"
     },
     "zh_TW": {
-      "pattern": "(?:道具|物品|其他|其它|材料|加工)"
+      "string": "生產"
     },
     "en_US": {
-      "pattern": "(?:items|others|other|materials)"
+      "string": "Production"
     },
     "ja_JP": {
-      "pattern": "(?:道具|アイテム|その他|素材)"
+      "string": "生産"
     },
     "ko_KR": {
-      "pattern": "(?:도구|아이템|기타|재료)"
+      "string": "생산"
     },
     "es_ES": {
-      "pattern": "(?:objetos|otros|materiales)"
+      "string": "Producción"
+    }
+  },
+  "decoration_recipes": {
+    "zh_CN": {
+      "string": "装饰"
+    },
+    "zh_TW": {
+      "string": "裝飾"
+    },
+    "en_US": {
+      "pattern": "(?:decoration|decorations)"
+    },
+    "ja_JP": {
+      "string": "装飾"
+    },
+    "ko_KR": {
+      "string": "장식"
+    },
+    "es_ES": {
+      "pattern": "(?:decoración|decoraciones)"
     }
   },
   "elemental_fusion": {
@@ -1517,46 +1557,6 @@
     },
     "es_ES": {
       "pattern": "(?:conversión|conversiónelemental|elementos)"
-    }
-  },
-  "starbond_cards": {
-    "zh_CN": {
-      "pattern": "(?:星结卡|星结)"
-    },
-    "zh_TW": {
-      "pattern": "(?:星结卡|星结)"
-    },
-    "en_US": {
-      "pattern": "(?:starbondcards|starbond)"
-    },
-    "ja_JP": {
-      "pattern": "(?:星绊カード|ステラカード)"
-    },
-    "ko_KR": {
-      "pattern": "(?:별인연카드)"
-    },
-    "es_ES": {
-      "pattern": "(?:cartasdevínculoestelar)"
-    }
-  },
-  "memories": {
-    "zh_CN": {
-      "pattern": "(?:灵子|记忆|未开封的记忆)"
-    },
-    "zh_TW": {
-      "pattern": "(?:灵子|记忆|未开封的记忆)"
-    },
-    "en_US": {
-      "pattern": "(?:anima|memories|memory)"
-    },
-    "ja_JP": {
-      "pattern": "(?:アニマ|记忆|未开封の记忆)"
-    },
-    "ko_KR": {
-      "pattern": "(?:기억|영자)"
-    },
-    "es_ES": {
-      "pattern": "(?:recuerdos|ánima)"
     }
   },
   "mill": {

@@ -178,6 +178,9 @@ class HomeProductionModule(_LangModuleBaseT):
     all_recipes: str
     """全部"""
 
+    recent_recipes: re.Pattern[str]
+    """(?:近期|最近)"""
+
     merchandise: str
     """商品"""
 
@@ -394,20 +397,17 @@ class HomeProductionModule(_LangModuleBaseT):
     exploration_tools: re.Pattern[str]
     """(?:探索道具|探索工具|探索|冒[险險](?:道具)?|工具)"""
 
-    other_recipes: re.Pattern[str]
-    """(?:道具|物品|其他|其它|材料|加工)"""
+    production_recipes: str
+    """生产"""
+
+    decoration_recipes: str
+    """装饰"""
 
     elemental_fusion: re.Pattern[str]
     """(?:融合|合成|元素融合|材料融合|素材融合)"""
 
     elemental_conversion: re.Pattern[str]
     """(?:转化|转换|元素转化|元素转换|元素)"""
-
-    starbond_cards: re.Pattern[str]
-    """(?:星结卡|星结)"""
-
-    memories: re.Pattern[str]
-    """(?:灵子|记忆|未开封的记忆)"""
 
     mill: str
     """磨坊"""
