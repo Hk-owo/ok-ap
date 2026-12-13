@@ -44,12 +44,11 @@ QUEUE_CLAIM_BOX = (0.210, 0.490, 0.248, 0.883)
 QUEUE_SLOT_COUNT = 4
 QUEUE_SLOT_CENTERS = tuple(0.540 + index * 0.092 for index in range(QUEUE_SLOT_COUNT))
 MAX_RECIPE_SCROLLS = 18
-WORKSHOP_RECIPE_TABS = ("production_recipes", "decoration_recipes", "merchandise", "exploration_tools")
 RECIPE_TABS: dict[str, tuple[str, ...]] = {
     COOKING_POT: ("all_recipes",),
     COOKING_SHOP: ("all_recipes",),
-    WORKBENCH: WORKSHOP_RECIPE_TABS,
-    WORKSHOP: WORKSHOP_RECIPE_TABS,
+    WORKBENCH: ("merchandise",),
+    WORKSHOP: ("merchandise",),
     ELEMENTAL_KILN: ("elemental_fusion", "elemental_conversion"),
     RESONANCE: (),  # Opens on the complete recipe list.
 }

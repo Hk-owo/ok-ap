@@ -1439,66 +1439,6 @@
       "string": "Recuerdo precioso sin abrir"
     }
   },
-  "exploration_tools": {
-    "zh_CN": {
-      "pattern": "(?:探索道具|探索工具|探索|冒[险險](?:道具)?|工具)"
-    },
-    "zh_TW": {
-      "pattern": "(?:探索道具|探索工具|探索|冒[险險](?:道具)?|工具)"
-    },
-    "en_US": {
-      "pattern": "(?:explorationtools|explorationitems|tools|adventureitems)"
-    },
-    "ja_JP": {
-      "pattern": "(?:探索道具|探索アイテム|道具)"
-    },
-    "ko_KR": {
-      "pattern": "(?:탐험도구|탐험아이템)"
-    },
-    "es_ES": {
-      "pattern": "(?:herramientasdeexploración|objetosdeexploración)"
-    }
-  },
-  "production_recipes": {
-    "zh_CN": {
-      "string": "生产"
-    },
-    "zh_TW": {
-      "string": "生產"
-    },
-    "en_US": {
-      "string": "Production"
-    },
-    "ja_JP": {
-      "string": "生産"
-    },
-    "ko_KR": {
-      "string": "생산"
-    },
-    "es_ES": {
-      "string": "Producción"
-    }
-  },
-  "decoration_recipes": {
-    "zh_CN": {
-      "string": "装饰"
-    },
-    "zh_TW": {
-      "string": "裝飾"
-    },
-    "en_US": {
-      "pattern": "(?:decoration|decorations)"
-    },
-    "ja_JP": {
-      "string": "装飾"
-    },
-    "ko_KR": {
-      "string": "장식"
-    },
-    "es_ES": {
-      "pattern": "(?:decoración|decoraciones)"
-    }
-  },
   "elemental_fusion": {
     "zh_CN": {
       "pattern": "(?:融合|合成|元素融合|材料融合|素材融合)"

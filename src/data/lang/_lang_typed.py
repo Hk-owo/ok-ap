@@ -391,15 +391,6 @@ class HomeProductionModule(_LangModuleBaseT):
     unopened_precious_memory: str
     """未开封的珍贵记忆"""
 
-    exploration_tools: re.Pattern[str]
-    """(?:探索道具|探索工具|探索|冒[险險](?:道具)?|工具)"""
-
-    production_recipes: str
-    """生产"""
-
-    decoration_recipes: str
-    """装饰"""
-
     elemental_fusion: re.Pattern[str]
     """(?:融合|合成|元素融合|材料融合|素材融合)"""
 

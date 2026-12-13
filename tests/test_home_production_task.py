@@ -535,17 +535,6 @@ class ProductionQueueTests(unittest.TestCase):
             task._open_product(initial, product)
         task.click.assert_not_called()
 
-    def test_workbench_and_workshop_recognize_the_same_recipe_categories(self):
-        labels = [("生产", 0.294, 0.204), ("装饰", 0.370, 0.204), ("商品", 0.440, 0.204), ("冒险", 0.515, 0.204)]
-        for building in (WORKBENCH, WORKSHOP):
-            with self.subTest(building=building):
-                task = self.building(building)
-                task._words = Mock(return_value=labels)
-                self.assertEqual(
-                    tuple(task._recipe_tab_positions(None)),
-                    ("production_recipes", "decoration_recipes", "merchandise", "exploration_tools"),
-                )
-
     def test_resonance_searches_the_open_all_page_without_switching_tabs(self):
         task = self.building(RESONANCE)
         product = "precious_starbond_card"
@@ -803,29 +792,37 @@ class ProductionQueueTests(unittest.TestCase):
         self.assertIs(entry.status, ProductionStatus.READ_FAILED)
         self.assertTrue(entry.needs_batch)
 
-    def test_missing_preferred_tab_and_missing_product_have_the_same_status(self):
-        task = self.building(WORKSHOP)
+    def test_workbench_and_workshop_only_search_merchandise(self):
         product = "large_seeking_totem"
-        frame = object()
+        initial, merchandise_frame = object(), object()
         merchandise = ("商品", 0.370, 0.204)
-        exploration = ("冒险", 0.440, 0.204)
-        task._make_room = Mock(return_value=(frame, False))
-        task._on_product = Mock(return_value=False)
-        task._search_recipe_panel = Mock(return_value=None)
-        task._next_production_frame = Mock(return_value=frame)
-        task.click = Mock()
-        for labels in ([merchandise], [merchandise, exploration]):
-            with self.subTest(labels=labels):
-                entry = ProductionEntry(WORKSHOP, product, 2)
+        other_tabs = [("生产", 0.294, 0.204), ("装饰", 0.340, 0.204), ("冒险", 0.440, 0.204)]
+        for building in (WORKBENCH, WORKSHOP):
+            with self.subTest(building=building):
+                task = self.building(building)
+                entry = ProductionEntry(building, product, 2)
                 task._entry = entry
-                task._words = Mock(return_value=labels)
-                self.assertIsNone(task.process_building())
+                task._make_room = Mock(return_value=(initial, False))
+                task._on_product = Mock(return_value=False)
+                task._search_recipe_panel = Mock(return_value=None)
+                task._next_production_frame = Mock(return_value=merchandise_frame)
+                task._words = Mock(return_value=[*other_tabs, merchandise])
+                task.click = Mock()
+                task.process_building()
+                task.click.assert_called_once_with(0.370, 0.204 - 0.033, after_sleep=0.45)
+                task._search_recipe_panel.assert_called_once_with(merchandise_frame, product, tabbed=True)
                 self.assertIs(entry.status, ProductionStatus.RECIPE_NOT_FOUND)
                 self.assertTrue(entry.needs_batch)
 
-        task._words.return_value = [merchandise]
-        task._search_recipe_panel.return_value = frame
-        self.assertIs(task._open_product(frame, product), frame)
+                task._words.return_value = other_tabs
+                task.click.reset_mock()
+                task._search_recipe_panel.reset_mock()
+                entry.status = None
+                task.process_building()
+                task.click.assert_not_called()
+                task._search_recipe_panel.assert_not_called()
+                self.assertIs(entry.status, ProductionStatus.RECIPE_NOT_FOUND)
+                self.assertTrue(entry.needs_batch)
 
     def test_progress_counts_confirmed_quantities_and_stops_at_the_scheduled_goal(self):
         task = self.task
