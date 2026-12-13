@@ -13,8 +13,9 @@ from tempfile import NamedTemporaryFile
 from threading import RLock
 from uuid import uuid4
 
-from PySide6.QtCore import QFile, QLockFile
+from PySide6.QtCore import QFile
 
+from src.core import queue_plans
 from src.core.user_data import ROUTE_DIR, ROUTE_META_NAME, ROUTE_PLANS_FILE
 from src.data.game_map import map_catalog
 from src.workshop import store as workshop
@@ -298,18 +299,8 @@ def _write_lines(file, records):
             tmp.unlink(missing_ok=True)
 
 
-def _read_plans(path):
-    try:
-        plans = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return {}
-    if not isinstance(plans, dict) or any(not name.strip() or name != name.strip() for name in plans):
-        raise ValueError("Invalid route plan names")
-    return plans
-
-
 def route_plan_names(*, path=None):
-    return sorted(_read_plans(path or ROUTE_PLANS_FILE), key=str.casefold)
+    return queue_plans.plan_names(path or ROUTE_PLANS_FILE)
 
 
 def _valid_route_key(key):
@@ -325,32 +316,16 @@ def _validate_plan(plan):
 
 
 def load_route_plan(name, *, path=None):
-    plan = _read_plans(path or ROUTE_PLANS_FILE)[name]
+    plan = queue_plans.read_plans(path or ROUTE_PLANS_FILE)[name]
     _validate_plan(plan)
     return plan["queue"], plan["repeat"]
 
 
 def save_route_plan(name, queue, repeat, *, overwrite=False, path=None):
     """Return False when replacing an existing plan needs confirmation."""
-    name = name.strip()
-    if not name:
-        raise ValueError("Missing route plan name")
     plan = {"queue": queue, "repeat": repeat}
     _validate_plan(plan)
-    path = path or ROUTE_PLANS_FILE
-    path.parent.mkdir(parents=True, exist_ok=True)
-    lock = QLockFile(str(path) + ".lock")
-    if not lock.tryLock(0):
-        raise OSError(str(lock.error()))
-    try:
-        plans = _read_plans(path)
-        if name in plans and not overwrite:
-            return False
-        plans[name] = plan
-        _write_lines(path, [plans])
-        return True
-    finally:
-        lock.unlock()
+    return queue_plans.save_plan(path or ROUTE_PLANS_FILE, name, plan, overwrite=overwrite)
 
 
 def _ensure_meta(folder):

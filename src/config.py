@@ -208,6 +208,7 @@ config: AppConfig = {
         ["src.tasks.onetime.home_order_task", "HomeOrderTask"],
         ["src.tasks.onetime.home_mill_task", "HomeMillTask"],
         ["src.tasks.onetime.seed_shop_task", "SeedShopTask"],
+        ["src.tasks.onetime.home_production_task", "HomeProductionTask"],
         ["src.tasks.onetime.run_route_task", "RunRouteTask"],
         ["src.tasks.onetime.run_patrol_task", "RunPatrolTask"],
         ["src.tasks.test.test_screenshot_task", "TestScreenshotTask"],

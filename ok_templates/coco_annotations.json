@@ -7,6 +7,12 @@
       "height": 1080
     },
     {
+      "id": 2,
+      "file_name": "screenshot_20261213_010652.png",
+      "width": 1920,
+      "height": 1080
+    },
+    {
       "id": 3,
       "file_name": "screenshot_20260915_200549.png",
       "width": 1920,
@@ -427,6 +433,19 @@
       "iscrowd": 0
     },
     {
+      "id": 5,
+      "image_id": 2,
+      "category_id": 22,
+      "bbox": [
+        247,
+        387,
+        115,
+        84
+      ],
+      "area": 9660,
+      "iscrowd": 0
+    },
+    {
       "id": 6,
       "image_id": 12,
       "category_id": 5,
@@ -632,6 +651,19 @@
         30
       ],
       "area": 930,
+      "iscrowd": 0
+    },
+    {
+      "id": 22,
+      "image_id": 2,
+      "category_id": 31,
+      "bbox": [
+        1283,
+        410,
+        109,
+        67
+      ],
+      "area": 7303,
       "iscrowd": 0
     },
     {
@@ -1569,6 +1601,19 @@
       ],
       "area": 2970,
       "iscrowd": 0
+    },
+    {
+      "id": 154,
+      "image_id": 64,
+      "category_id": 19,
+      "bbox": [
+        598,
+        574,
+        99,
+        94
+      ],
+      "area": 9306,
+      "iscrowd": 0
     }
   ],
   "categories": [
@@ -1657,6 +1702,11 @@
       "supercategory": ""
     },
     {
+      "id": 19,
+      "name": "home_building_furnace",
+      "supercategory": ""
+    },
+    {
       "id": 20,
       "name": "home_claim_cross",
       "supercategory": ""
@@ -1664,6 +1714,11 @@
     {
       "id": 21,
       "name": "home_building_pot",
+      "supercategory": ""
+    },
+    {
+      "id": 22,
+      "name": "home_building_tanning_table",
       "supercategory": ""
     },
     {
@@ -1704,6 +1759,11 @@
     {
       "id": 30,
       "name": "commission_daily_equipment_check",
+      "supercategory": ""
+    },
+    {
+      "id": 31,
+      "name": "home_building_spinning_wheel",
       "supercategory": ""
     },
     {

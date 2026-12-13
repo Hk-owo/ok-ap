@@ -2,16 +2,16 @@
 
 from ok import og
 from ok.ui.qt.kit.buttons import Button
-from ok.ui.qt.kit.dialogs import Dialog
 from ok.ui.qt.kit.inputs import ComboBox
 from ok.ui.qt.kit.labels import Label
 from ok.ui.qt.tasks.config_editors import ConfigEditor
 from ok.util.config import Config
-from PySide6.QtCore import QSignalBlocker, Qt, QTimer
+from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtGui import QStandardItemModel
 from PySide6.QtWidgets import QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
 
 from src.core.user_data import PATROL_PLANS_FILE
+from src.gui.queue_plan_dialogs import choose_plan_name, confirm_overwrite
 from src.route import store
 
 
@@ -121,28 +121,8 @@ class RouteQueueEditor(ConfigEditor):
         self.message.show()
 
     def _plan_name(self, names, saving):
-        title = self.save_button.text() if saving else self.load_button.text()
-        if saving:
-            prompt = _tr("输入新方案名称，或选择要覆盖的方案。")
-        elif self.patrol:
-            prompt = _tr("读取后将替换当前巡游队列。")
-        else:
-            prompt = _tr("读取后将替换当前路线队列和循环设置。")
-        dialog = Dialog(self, title, prompt, ok_text=title, cancel_text=_tr("取消"))
-        choice = ComboBox(names)
-        choice.setAccessibleName(_tr("方案名称"))
-        if saving:
-            choice.setEditable(True)
-            choice.setInsertPolicy(ComboBox.InsertPolicy.NoInsert)
-            choice.setCurrentIndex(-1)
-            dialog.ok_button.setEnabled(False)
-            choice.currentTextChanged.connect(lambda text: dialog.ok_button.setEnabled(bool(text.strip())))
-        dialog.body.addWidget(choice)
-        QTimer.singleShot(0, choice.setFocus)
-        try:
-            return choice.currentText().strip() if dialog.exec() else ""
-        finally:
-            dialog.deleteLater()
+        prompt = _tr("读取后将替换当前巡游队列。") if self.patrol else _tr("读取后将替换当前路线队列和循环设置。")
+        return choose_plan_name(self, names, saving=saving, load_prompt=prompt)
 
     def _choose_plan(self, *, saving):
         self.message.hide()
@@ -177,20 +157,8 @@ class RouteQueueEditor(ConfigEditor):
         queue = self._values()
         repeat = self.config.get(self.repeat_key, False) if self.repeat_key else False
         if not store.save_route_plan(name, queue, repeat, path=self.plans_file):
-            dialog = Dialog(
-                self,
-                _tr("保存方案"),
-                _tr("覆盖已有方案「{name}」？").format(name=name),
-                ok_text=_tr("覆盖"),
-                cancel_text=_tr("取消"),
-                danger=True,
-            )
-            dialog.message_label.setTextFormat(Qt.TextFormat.PlainText)
-            try:
-                if not dialog.exec():
-                    return
-            finally:
-                dialog.deleteLater()
+            if not confirm_overwrite(self, name):
+                return
             store.save_route_plan(name, queue, repeat, overwrite=True, path=self.plans_file)
         self._show_message(_tr("已保存方案「{name}」。").format(name=name))
 
