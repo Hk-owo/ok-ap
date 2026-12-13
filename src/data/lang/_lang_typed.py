@@ -178,9 +178,6 @@ class HomeProductionModule(_LangModuleBaseT):
     all_recipes: str
     """全部"""
 
-    recent_recipes: re.Pattern[str]
-    """(?:近期|最近)"""
-
     merchandise: str
     """商品"""
 

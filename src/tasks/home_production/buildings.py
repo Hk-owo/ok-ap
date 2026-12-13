@@ -44,12 +44,12 @@ QUEUE_CLAIM_BOX = (0.210, 0.490, 0.248, 0.883)
 QUEUE_SLOT_COUNT = 4
 QUEUE_SLOT_CENTERS = tuple(0.540 + index * 0.092 for index in range(QUEUE_SLOT_COUNT))
 MAX_RECIPE_SCROLLS = 18
-COOKING_RECIPE_TABS = ("recent_recipes", "all_recipes")
+WORKSHOP_RECIPE_TABS = ("production_recipes", "decoration_recipes", "merchandise", "exploration_tools")
 RECIPE_TABS: dict[str, tuple[str, ...]] = {
-    COOKING_POT: COOKING_RECIPE_TABS,
-    COOKING_SHOP: COOKING_RECIPE_TABS,
-    WORKBENCH: ("merchandise",),
-    WORKSHOP: ("production_recipes", "decoration_recipes", "merchandise", "exploration_tools"),
+    COOKING_POT: ("all_recipes",),
+    COOKING_SHOP: ("all_recipes",),
+    WORKBENCH: WORKSHOP_RECIPE_TABS,
+    WORKSHOP: WORKSHOP_RECIPE_TABS,
     ELEMENTAL_KILN: ("elemental_fusion", "elemental_conversion"),
     RESONANCE: ("all_recipes",),
 }
@@ -493,10 +493,14 @@ class ProductionBuildingTask(HomeBuildingTask):
     def _open_product(self, frame, product):
         if self._on_product(frame, product):
             return frame
+        if self.building in (COOKING_POT, COOKING_SHOP):
+            selected = self._search_recipe_panel(frame, product, tabbed=True, title_checked=True)
+            if selected is not None:
+                return selected
         building_tabs = RECIPE_TABS.get(self.building, ())
         tabs = self._recipe_tab_positions(frame)
-        if len(building_tabs) == 1 or "all_recipes" in building_tabs:
-            required_tab = building_tabs[-1]
+        if len(building_tabs) == 1:
+            required_tab = building_tabs[0]
             search_tabs = building_tabs
         else:
             required_tab = HOME_PRODUCTS[product].preferred_tab

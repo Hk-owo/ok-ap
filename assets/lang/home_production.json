@@ -19,26 +19,6 @@
       "pattern": "(?i)^(?:todo|todas|todos|todaslasrecetas)$"
     }
   },
-  "recent_recipes": {
-    "zh_CN": {
-      "pattern": "(?:近期|最近)"
-    },
-    "zh_TW": {
-      "pattern": "(?:近期|最近)"
-    },
-    "en_US": {
-      "pattern": "(?:recent|recentrecipes|recentlymade)"
-    },
-    "ja_JP": {
-      "pattern": "(?:最近|直近)"
-    },
-    "ko_KR": {
-      "pattern": "(?:최근|최근제작)"
-    },
-    "es_ES": {
-      "pattern": "(?:reciente|recientes)"
-    }
-  },
   "merchandise": {
     "zh_CN": {
       "string": "商品"

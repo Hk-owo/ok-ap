@@ -503,72 +503,70 @@ class ProductionQueueTests(unittest.TestCase):
         )
         self.assertEqual(list(self.worker._recipe_cards(None, "soft_fleece_scarf", tabbed=True)), [(0.440, 0.389)])
 
-    def test_cooking_checks_recent_then_all_if_needed(self):
+    def test_cooking_searches_the_open_page_before_looking_for_the_all_tab(self):
         task = self.building(COOKING_SHOP)
         product = "wheat_and_thigh_layers"
-        initial, recent, all_recipes, selected = (object() for _ in range(4))
-        recent_click = call(0.294, 0.204 - 0.033, after_sleep=0.45)
+        initial, all_recipes, selected = object(), object(), object()
         all_click = call(0.370, 0.204 - 0.033, after_sleep=0.45)
         task._on_product = Mock(return_value=False)
-        task._words = Mock(return_value=[("近期", 0.294, 0.204), ("全部", 0.370, 0.204), ("恢复", 0.440, 0.204)])
+        task._words = Mock(return_value=[("全部", 0.370, 0.204), ("恢复", 0.440, 0.204)])
         task.click = Mock()
-        task._next_production_frame = Mock(side_effect=[recent, recent, all_recipes])
+        task._next_production_frame = Mock(return_value=all_recipes)
         task._search_recipe_panel = Mock(return_value=selected)
         self.assertIs(task._open_product(initial, product), selected)
-        self.assertEqual(task.click.call_args_list, [recent_click])
-        task._search_recipe_panel.assert_called_once_with(recent, product, tabbed=True)
+        task._words.assert_not_called()
+        task.click.assert_not_called()
+        task._search_recipe_panel.assert_called_once_with(initial, product, tabbed=True, title_checked=True)
 
-        task.click.reset_mock()
         task._search_recipe_panel.reset_mock()
         task._search_recipe_panel.side_effect = [None, selected]
         self.assertIs(task._open_product(initial, product), selected)
-        self.assertEqual(task.click.call_args_list, [recent_click, all_click])
+        task._words.assert_called_once()
+        self.assertEqual(task.click.call_args_list, [all_click])
         self.assertEqual(
             task._search_recipe_panel.call_args_list,
-            [call(recent, product, tabbed=True), call(all_recipes, product, tabbed=True)],
+            [call(initial, product, tabbed=True, title_checked=True), call(all_recipes, product, tabbed=True)],
         )
 
         task.click.reset_mock()
         task._words.return_value = [("最近", 0.294, 0.204)]
-        task._next_production_frame.side_effect = [recent]
         task._search_recipe_panel.side_effect = [None]
         with self.assertRaisesRegex(RecipeNotFoundError, "all_recipes"):
             task._open_product(initial, product)
-        self.assertEqual(task.click.call_args_list, [recent_click])
+        task.click.assert_not_called()
 
-    def test_workshop_recognizes_four_recipe_categories(self):
+    def test_workbench_and_workshop_recognize_the_same_recipe_categories(self):
         labels = [("生产", 0.294, 0.204), ("装饰", 0.370, 0.204), ("商品", 0.440, 0.204), ("冒险", 0.515, 0.204)]
-        self.worker._words = Mock(return_value=labels)
-        self.assertEqual(
-            tuple(self.worker._recipe_tab_positions(None)),
-            ("production_recipes", "decoration_recipes", "merchandise", "exploration_tools"),
-        )
-
-    def test_single_recipe_tab_does_not_fall_back_to_other_categories(self):
-        initial, target = object(), object()
-        for building, product, label, tab, other in (
-            (WORKBENCH, "soft_fleece_scarf", "商品", "merchandise", "冒险"),
-            (RESONANCE, "precious_starbond_card", "全部", "all_recipes", "记忆"),
-        ):
+        for building in (WORKBENCH, WORKSHOP):
             with self.subTest(building=building):
                 task = self.building(building)
-                task._on_product = Mock(return_value=False)
-                task._words = Mock(return_value=[(other, 0.294, 0.204), (label, 0.440, 0.204)])
-                task.click = Mock()
-                task._next_production_frame = Mock(return_value=target)
-                task._search_recipe_panel = Mock(return_value=None)
-                with self.assertRaisesRegex(RecipeNotFoundError, "Recipe details"):
-                    task._open_product(initial, product)
-                task.click.assert_called_once_with(0.440, 0.204 - 0.033, after_sleep=0.45)
-                task._search_recipe_panel.assert_called_once_with(target, product, tabbed=True)
+                task._words = Mock(return_value=labels)
+                self.assertEqual(
+                    tuple(task._recipe_tab_positions(None)),
+                    ("production_recipes", "decoration_recipes", "merchandise", "exploration_tools"),
+                )
 
-                task.click.reset_mock()
-                task._search_recipe_panel.reset_mock()
-                task._words.return_value = [(other, 0.294, 0.204)]
-                with self.assertRaisesRegex(RecipeNotFoundError, tab):
-                    task._open_product(initial, product)
-                task.click.assert_not_called()
-                task._search_recipe_panel.assert_not_called()
+    def test_resonance_searches_only_the_all_tab(self):
+        task = self.building(RESONANCE)
+        product = "precious_starbond_card"
+        initial, target = object(), object()
+        task._on_product = Mock(return_value=False)
+        task._words = Mock(return_value=[("记忆", 0.294, 0.204), ("全部", 0.440, 0.204)])
+        task.click = Mock()
+        task._next_production_frame = Mock(return_value=target)
+        task._search_recipe_panel = Mock(return_value=None)
+        with self.assertRaisesRegex(RecipeNotFoundError, "Recipe details"):
+            task._open_product(initial, product)
+        task.click.assert_called_once_with(0.440, 0.204 - 0.033, after_sleep=0.45)
+        task._search_recipe_panel.assert_called_once_with(target, product, tabbed=True)
+
+        task.click.reset_mock()
+        task._search_recipe_panel.reset_mock()
+        task._words.return_value = [("记忆", 0.294, 0.204)]
+        with self.assertRaisesRegex(RecipeNotFoundError, "all_recipes"):
+            task._open_product(initial, product)
+        task.click.assert_not_called()
+        task._search_recipe_panel.assert_not_called()
 
     def test_cooking_quantity_retries_with_more_margin_when_ocr_misses_the_digit(self):
         self.worker._text = Mock(side_effect=["", "1"])
