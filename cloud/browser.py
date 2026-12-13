@@ -60,7 +60,12 @@ GAME_TAP = (
       this.port = port1;
       port1.onmessage = ({data}) => {
         if (data === 'open') { this.readyState = 1; this.onopen?.(); }
-        if (data === 'request') this.onmessage?.();
+        if (data === 'request') {
+          // The upstream handler clones tap.latest synchronously, before its first await.
+          // A newer frame may already be available when Python receives this reply.
+          this.frameStamp = window.__okWebRtcTap?.latest?.timestamp;
+          this.onmessage?.();
+        }
         if (data === 'error') this.onerror?.();
         if (data === 'close') this.close();
       };
@@ -107,7 +112,8 @@ STREAM_STATE = """(() => {
     const valid = last && tap.element === s.el && (s.el.tagName === 'CANVAS'
       ? tap.source.canvas === s.el : s.el.srcObject?.getVideoTracks?.().includes(tap.source));
     const age = valid ? sampled - updated : Infinity;
-    return [s.stamp, generation, s.x, s.y, s.width, s.height, Number.isFinite(age) ? age : null];
+    return [s.stamp, generation, s.x, s.y, s.width, s.height,
+            tap?.ws?.frameStamp ?? null, Number.isFinite(age) ? age : null];
   }});
 })()"""
 
@@ -119,6 +125,7 @@ class BrowserSession(BrowserCaptureMethod):
         self.profile = Path(profile).resolve()
         self.inputs = None
         self._screencasting = False
+        self._stream_frames = threading.local()
         self._close_lock = threading.Lock()
         self._closer = None
         self._submission_lock = threading.RLock()
@@ -328,7 +335,12 @@ class BrowserSession(BrowserCaptureMethod):
         return self.exe_full_path
 
     def frame(self, busy_wait=0):
+        self._stream_frames.identity = None
         return self.get_frame(busy_wait=busy_wait)
+
+    @property
+    def stream_frame_id(self):
+        return getattr(self._stream_frames, "identity", None)
 
     async def _install_tap_async(self):
         page, inputs = self.page, self.inputs
@@ -369,18 +381,21 @@ class BrowserSession(BrowserCaptureMethod):
         if (
             frame is None
             or not after
-            or before[:-1] != after[:-1]
+            or before[:-2] != after[:-2]
             or before[-1] is None
             or after[-1] is None
             or before[-1] + (time.monotonic() - started) * 1000 > 650
             or after[-1] > 650
         ):
             return None
-        _, _, x, y, width, height, _ = after
+        surface, generation, x, y, width, height, stamp, _ = after
         game = frame[max(0, round(y)) : round(y + height), max(0, round(x)) : round(x + width)]
         if game.size == 0:
             return None
-        return game if game.shape[:2] == SIZE[::-1] else cv2.resize(game, SIZE)
+        result = game if game.shape[:2] == SIZE[::-1] else cv2.resize(game, SIZE)
+        if stamp is not None:
+            self._stream_frames.identity = ((surface, generation), stamp)
+        return result
 
     def call(self, op, *, key_deadline=None, **fields):
         return self._run(self._call(op, fields, key_deadline))

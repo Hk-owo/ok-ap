@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from enum import Enum
 
 import cv2
+from cv2.typing import MatLike
 from ok import WaitFailedException
 
 from src.core.base_game_task import BaseGameTask
@@ -82,6 +83,8 @@ class ProductionBuildingTask(HomeBuildingTask):
     """One building type, operating within the scheduler's existing task run."""
 
     BUILDING_GRID = (0.0880, 0.1213, 0.7995, 0.8694)
+    BUILDING_DETAIL_BOX = (0.10, 0.30, 0.23, 0.49)
+    BUILDING_DETAIL_THRESHOLD = 0.6
 
     def __init__(self, scheduler: BaseGameTask, building: str):
         super().__init__(scheduler.executor, scheduler._app)
@@ -96,6 +99,22 @@ class ProductionBuildingTask(HomeBuildingTask):
 
     def active_time(self) -> float:
         return self._scheduler.active_time()
+
+    def _on_building(self, frame: MatLike) -> bool:
+        return self._matches_building_detail(frame, self.building_feature) and not self._ui_page_appear_in_frame(
+            page_home_building, frame
+        )
+
+    def _matches_building_detail(self, frame: MatLike, features: FeatureList | list[FeatureList]) -> bool:
+        return (
+            self.find_one(
+                features,
+                box=self.box_of_screen(*self.BUILDING_DETAIL_BOX),
+                threshold=self.BUILDING_DETAIL_THRESHOLD,
+                frame=frame,
+            )
+            is not None
+        )
 
     def _return_to_building_list(self):
         frame = self._next_production_frame()
@@ -138,7 +157,7 @@ class ProductionBuildingTask(HomeBuildingTask):
                 found = True
                 try:
                     self.click_box(target)
-                    self.wait_until(self.is_building_open, time_out=5, raise_if_not_found=True)
+                    self.wait_building_open()
                 except WaitFailedException as exc:
                     self._log_read_failure(entry, exc)
                 else:

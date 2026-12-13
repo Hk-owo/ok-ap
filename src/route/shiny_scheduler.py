@@ -4,7 +4,7 @@ from src.combat import Combat, CombatTeamError
 from src.config import config as app_config
 from src.core.base_mixin.map_mixin import MapLockedError, WaypointLockedError
 from src.image.combat_hud import BOSS_BAR_WIDTH, battle_visible, boss_health_width
-from src.image.kibo_hunt import draw_shiny_badges, has_kibo_target_lock, special_kibo_badges
+from src.image.kibo_hunt import ShinyConfirmation, draw_shiny_badges, has_kibo_target_lock
 from src.image.route_navigation import minimap_heading
 from src.route.base_scheduler import RoutePause
 from src.route.default_scheduler import DefaultScheduler, PointResult
@@ -60,9 +60,11 @@ class ShinyScheduler(DefaultScheduler):
     def __init__(self, task, route):
         super().__init__(task, route)
         self.combat = ShinyRouteCombat(task)
+        self._shiny_confirmation = ShinyConfirmation()
         self._start_attempts = 0
 
     def go_to_start(self, subroute: int = 0):
+        self._shiny_confirmation = ShinyConfirmation()
         self._start_attempts += 1
         super().go_to_start(subroute)
         self._start_attempts = 0
@@ -95,7 +97,7 @@ class ShinyScheduler(DefaultScheduler):
             self.task.next_frame()
 
     def on_frame(self, frame):
-        if badges := tuple(special_kibo_badges(frame)):
+        if badges := self._shiny_confirmation.scan(frame, self.task.executor.method):
             # Apply UID masking before notification providers receive the screenshot.
             annotated = app_config["screenshot_processor"](draw_shiny_badges(frame, badges))
             raise RoutePause(

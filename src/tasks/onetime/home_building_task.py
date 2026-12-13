@@ -19,7 +19,7 @@ class HomeBuildingTask(BaseGameTask):
     ├─ 每轮扫描两行
     │  ├─ _find_row_buildings 多帧检测建筑，按行列去重
     │  ├─ 按行列倒序逐个调用 _visit_building
-    │  │  ├─ 点击建筑，等待匹配详情页模板
+    │  │  ├─ 点击建筑，等待生产队列出现
     │  │  ├─ 调用子类处理建筑
     │  │  └─ 返回建筑管理
     │  ├─ 每处理完一个建筑计数一次，达到数量上限立即停止
@@ -32,36 +32,24 @@ class HomeBuildingTask(BaseGameTask):
     ROW_BOUNDARIES: Final = (0.20, 0.78)
     COLUMN_BOUNDARIES: Final = (0.08, 0.80)
     MAX_SCROLLS: Final = 5
-    BUILDING_DETAIL_BOX = (0.10, 0.30, 0.23, 0.49)
-    BUILDING_DETAIL_THRESHOLD = 0.6
     IDLE_SLOT_BOX = (0.105, 0.510, 0.165, 0.866)
     QUEUE_CAPACITY = 4
     MAX_BUILDINGS: int
     building_feature: FeatureList
-    building_detail_feature: FeatureList | None = None
 
-    def is_building_open(self) -> bool:
-        """判断当前画面是否为目标建筑的详情页。"""
-        return self._on_building(self.frame)
+    def wait_building_open(self, pre_action=None) -> None:
+        """等待普通布局或锻造铺的生产队列出现。
 
-    def _on_building(self, frame: MatLike | None) -> bool:
-        if frame is None:
-            return False
-        feature = self.building_detail_feature or self.building_feature
-        # 列表滚动时建筑图标也可能经过详情页的搜索区。
-        return self._matches_building_detail(frame, feature) and not self._ui_page_appear_in_frame(
-            page_home_building, frame
-        )
-
-    def _matches_building_detail(self, frame: MatLike, features: FeatureList | list[FeatureList]) -> bool:
-        return (
-            self.find_one(
-                features,
-                box=self.box_of_screen(*self.BUILDING_DETAIL_BOX),
-                threshold=self.BUILDING_DETAIL_THRESHOLD,
-                frame=frame,
-            )
-            is not None
+        Args:
+            pre_action: 每次检查前执行的操作。
+        """
+        self.wait_feature(
+            FeatureList.home_production_queue,
+            box=self.box_of_screen(0.175, 0.65, 0.26, 0.81),
+            threshold=0.8,
+            time_out=10,
+            pre_action=pre_action,
+            raise_if_not_found=True,
         )
 
     def _count_idle_slots(self, frame: MatLike | None) -> int | None:
@@ -125,12 +113,13 @@ class HomeBuildingTask(BaseGameTask):
         Args:
             station: 建筑模板匹配框。
         """
-        self.wait_until(
-            self.is_building_open,
-            time_out=10,
-            raise_if_not_found=True,
-            pre_action=lambda station=station: self.click_box(station, after_sleep=1),
-        )
+
+        def enter():
+            # 翻书时建筑列表已消失，避免再次点击详情页。
+            if self.ui_page_appear(page_home_building):
+                self.click_box(station, after_sleep=1)
+
+        self.wait_building_open(pre_action=enter)
         self.logger.info(f"建筑扫描：已进入坐标 {station.center()} 的建筑")
         self.process_building()
         self.send_key("esc", after_sleep=1)

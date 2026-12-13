@@ -73,7 +73,7 @@ class MillScreenTests(unittest.TestCase):
         grid = cv2.imread(str(ROOT / "ok_templates/home_buildings_idle.png"))
         assert grid is not None
         task.next_frame = Mock(return_value=grid)
-        task.executor.frame = None
+        task.executor.frame = grid
         task.loop = Mock(return_value=[None, grid])
         task.scroll_relative = Mock()
         task.ui_ensure = Mock()
@@ -85,7 +85,6 @@ class MillScreenTests(unittest.TestCase):
         task.run()
         task.scroll_relative.assert_not_called()
         self.assertEqual(task.wait_click_feature.call_args.args[0], FeatureList.home_building_manage)
-        self.assertEqual(task.wait_until.call_args.args[0], task.is_building_open)
         tile = task.click_box.call_args.args[0]
         self.assertEqual(tile.name, FeatureList.home_building_mill)
         self.assertEqual(tile.center(), (292, 525))
@@ -107,18 +106,32 @@ class MillScreenTests(unittest.TestCase):
         # 模拟第一列图标滚进详情判定区，右侧建筑管理标识仍在。
         grid[:, :1500] = np.roll(grid[:, :1500], -105, axis=0)
         self.assertTrue(self.task._ui_page_appear_in_frame(page_home_building, grid))
-        self.assertFalse(self.task._on_building(grid))
+        self.assertFalse(self.task._in_mill(grid))
         grid[:, 1500:] = 0
         self.task.executor.frame = grid
-        self.assertTrue(self.task.is_building_open())
-        self.assertFalse(self.task._on_building(None))
+        self.assertTrue(self.task._in_mill(grid))
+        self.assertFalse(self.task._in_mill(None))
 
     def test_open_waits_for_book_animation_before_allowing_another_click(self):
         frame = fixture("home_mill/ja_mill.jpg", 176, 144)
-        self.task.executor.frame = np.zeros_like(frame)
-        self.task.loop = Mock(return_value=[None, frame])
-        self.assertTrue(self.task.is_building_open())
-        self.task.click.assert_not_called()
+        task = self.task
+        task.executor.frame = cv2.imread(str(ROOT / "ok_templates/home_buildings_idle.png"))
+        frames = iter([np.zeros_like(frame), frame])
+
+        def next_frame():
+            task.executor.frame = next(frames)
+            return task.executor.frame
+
+        task.next_frame = next_frame
+        task.executor.exit_event.is_set.return_value = False
+        task.executor.wait_until_settle_time = 0
+        task.click_box = Mock()
+        task.process_building = Mock()
+        task.ui_ensure = Mock()
+        station = Box(270, 410, 60, 60)
+        task._visit_building(station)
+        task.click_box.assert_called_once_with(station, after_sleep=1)
+        task.process_building.assert_called_once_with()
 
     def test_other_building_pages_still_match_and_are_not_the_mill(self):
         for name, page in (
@@ -127,7 +140,33 @@ class MillScreenTests(unittest.TestCase):
         ):
             frame = cv2.imread(str(ROOT / f"ok_templates/screenshot_{name}.png"))
             self.assertTrue(self.task._ui_page_appear_in_frame(page, frame))
-            self.assertFalse(self.task._on_building(frame))
+            self.assertFalse(self.task._in_mill(frame))
+
+    def test_queue_edge_distinguishes_building_details_from_overlays(self):
+        task = self.task
+        for name, visible in (
+            ("home_hatch_claim", True),
+            ("home_buildings_idle", False),
+            ("home_hatch_result", False),
+            ("screenshot_20261127_222930", True),
+        ):
+            with self.subTest(name=name):
+                frame = cv2.imread(str(ROOT / f"ok_templates/{name}.png"))
+                assert frame is not None
+                task.executor.method.height, task.executor.method.width = frame.shape[:2]
+                task.executor.frame = frame
+                task.wait_until = Mock(side_effect=lambda condition, **kw: self.assertEqual(bool(condition()), visible))
+                task.wait_building_open()
+
+    def test_mill_cleanup_does_not_leave_mail(self):
+        task = self.task
+        mail = cv2.imread(str(ROOT / "ok_templates/screenshot_20260925_123443.png"))
+        assert mail is not None
+        task.executor.frame = mail
+        task.next_frame = Mock(return_value=mail)
+        task.loop = Mock(return_value=[mail, mail])
+        task._leave_interrupted_mill()
+        task.send_key.assert_not_called()
 
     def test_ocr_isolates_title_from_category_and_stock_and_reads_abbreviated_cost(self):
         source = fixture("home_orders/ja_furnace.jpg", 60, 149)
@@ -143,7 +182,7 @@ class MillScreenTests(unittest.TestCase):
     def test_japanese_mill_cards_detail_and_mixed_queue(self):
         frame = fixture("home_mill/ja_mill.jpg", 176, 144)
         task = self.task
-        self.assertTrue(task._on_building(frame))
+        self.assertTrue(task._in_mill(frame))
         cards = task._words(frame, mill._RECIPE_GRID)
         for _, key in mill.PRODUCTS:
             with self.subTest(key=key):
@@ -159,7 +198,7 @@ class MillScreenTests(unittest.TestCase):
         frame = fixture("home_mill/ja_mill.jpg", 176, 144)
         task = self.task
         task.loop = Mock(return_value=[frame])
-        task._on_building = Mock(return_value=True)
+        task._in_mill = Mock(return_value=True)
         task._detail_matches = Mock(return_value=True)
         task._quantity = Mock(return_value=1)
         for text, owned in (("60913", 609), ("609l3", 609), ("609|3", 609), ("1.5万13", 15000), ("1.5萬|3", 15000)):
@@ -190,7 +229,7 @@ class MillScreenTests(unittest.TestCase):
         task = self.task
         self.assertTrue(task._in_picker(frame))
         closed = cv2.imread(str(ROOT / "ok_templates/screenshot_20261127_222930.png"))
-        task._on_building = Mock(side_effect=lambda f: f is closed)
+        task._in_mill = Mock(side_effect=lambda f: f is closed)
         task.loop = Mock(side_effect=[[frame], [frame], [frame], [closed]])
         self.assertTrue(task._pick_material("product_wheat_flour", 1))
         self.assertAlmostEqual(task.click.call_args_list[1].args[0], 878, delta=4)
@@ -211,7 +250,7 @@ class MillProductionTests(unittest.TestCase):
         self.frame = np.full((1080, 1920, 3), 230, np.uint8)
         self.task.next_frame = Mock(return_value=self.frame)
         self.task.loop = Mock(return_value=[self.frame])
-        self.task._on_building = Mock(return_value=True)
+        self.task._in_mill = Mock(return_value=True)
         self.task._in_picker = Mock(return_value=False)
         self.task.ocr = Mock(return_value=[])
         self.task._product_offset = 0
@@ -239,7 +278,7 @@ class MillProductionTests(unittest.TestCase):
         self.assertIsNone(task._find_recipe("product_salt"))
         task.ocr.return_value = []
         task.loop.return_value = [None, self.frame, self.frame]
-        task._on_building.side_effect = lambda f: f is not None
+        task._in_mill.side_effect = lambda f: f is not None
         with self.assertRaises(RuntimeError):
             task._find_recipe("product_salt")
         self.assertGreater(task.ocr.call_args.kwargs["frame"].shape[0], self.frame.shape[0])
@@ -409,7 +448,7 @@ class MillProductionTests(unittest.TestCase):
     def test_missing_mill_does_not_silently_succeed(self):
         task = self.task
         task.config["先执行家园每日收菜"] = False
-        task._on_building.return_value = False
+        task._in_mill.return_value = False
         task.ui_ensure = Mock()
         task.wait_click_feature = Mock()
         task._find_row_buildings = Mock(return_value={})
@@ -421,7 +460,7 @@ class MillProductionTests(unittest.TestCase):
 
     def test_stop_propagates_without_cleanup_clicks(self):
         task = self.task
-        task._on_building.return_value = False
+        task._in_mill.return_value = False
         task.get_task_by_class = Mock(side_effect=TaskDisabledException())
         with self.assertRaises(TaskDisabledException):
             task.run()

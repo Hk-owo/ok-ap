@@ -711,7 +711,7 @@ class ProductionQueueTests(unittest.TestCase):
         task._return_to_building_list = Mock()
         task._scroll_building_list = Mock(return_value=True)
         task._find_row_buildings = Mock(side_effect=[{(1, 0): first, (0, 0): next_tile}, {(0, 0): refreshed}])
-        task.wait_until = Mock()
+        task.wait_building_open = Mock()
         task.click_box = Mock()
 
         outcomes = iter((ProductionStatus.BUSY, None))
@@ -725,6 +725,7 @@ class ProductionQueueTests(unittest.TestCase):
         task.produce(entry)
         self.assertFalse(entry.needs_batch)
         self.assertEqual(task.click_box.call_args_list, [call(first), call(refreshed)])
+        self.assertEqual(task.wait_building_open.call_count, 2)
         self.assertEqual(task._find_row_buildings.call_count, 2)
         task._scroll_building_list.assert_not_called()
         self.assertIsNone(task._entry)
@@ -735,7 +736,7 @@ class ProductionQueueTests(unittest.TestCase):
         task._next_production_frame = Mock()
         task._on_building = Mock(return_value=False)
         task._return_to_building_list = Mock()
-        task.wait_until = Mock()
+        task.wait_building_open = Mock()
         target = object()
         calls = Mock()
         calls.tiles.side_effect = [{}, {}, {(1, 0): target}]

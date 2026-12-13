@@ -11,7 +11,7 @@ from ok import TaskDisabledException
 from src.core.base_mixin.map_mixin import MapLocalizationError
 from src.data.game_map import map_catalog
 from src.data.map_images import request_map
-from src.image.kibo_hunt import ShinyBadge, draw_shiny_badges, special_kibo_badges
+from src.image.kibo_hunt import ShinyBadge, ShinyConfirmation, draw_shiny_badges
 from src.image.route_navigation import MinimapLocator, minimap_heading
 from src.patrol.progress import Discoveries, Progress, marker_bearing, marker_position, save_report
 from src.route.navigation import DIRECTIONS, FlightControl, RouteKeys, RouteNavigationError
@@ -68,6 +68,7 @@ class PatrolScheduler:
         self.discoveries = Discoveries()
         self._next_scan = self._next_switch = 0.0
         self._shiny_evidence: _ShinyScan | None = None
+        self._shiny_confirmation = ShinyConfirmation()
         self._slot = 1
         self._speed = self.cruise_speed
         self._lifting_until = None
@@ -171,6 +172,7 @@ class PatrolScheduler:
             offset += len(sub.points)
 
     def go_to_start(self, subroute: int = 0):
+        self._shiny_confirmation = ShinyConfirmation()
         sub = self.plan.subroutes[subroute]
         self.subroute = subroute
         self.segment = None
@@ -326,7 +328,7 @@ class PatrolScheduler:
     def detect(self, frame):
         if self.locator is None:
             return
-        badges = tuple(special_kibo_badges(frame))
+        badges = self._shiny_confirmation.scan(frame, self.task.executor.method)
         scan = self._shiny_evidence
         if scan is not None:
             scan.badges = badges

@@ -36,6 +36,11 @@ class CloudCapture(BaseCaptureMethod):
     def do_get_frame_wait(self, timeout):
         return self.session.frame(timeout) if self.connected() else None
 
+    @property
+    def stream_frame_id(self):
+        # WebRTC timestamps identify frames within a track, not positions on the WGC clock.
+        return self.session.stream_frame_id
+
 
 _MODIFIERS = {"Alt": 1, "Control": 2, "Shift": 8}
 

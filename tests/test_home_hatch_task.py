@@ -2,27 +2,11 @@ import unittest
 from functools import partial
 from unittest.mock import MagicMock, call
 
-from src.data.feature_list import FeatureList
-from src.data.page import page_home_building
 from src.tasks.onetime.home_building_task import HomeBuildingTask
 from src.tasks.onetime.home_hatch_task import HomeHatchTask
 
 
 class HomeHatchTaskTest(unittest.TestCase):
-    def test_uses_the_hatch_detail_template_for_entering(self):
-        task = HomeHatchTask(MagicMock(), MagicMock())
-        frame = task.executor.frame
-        task.box_of_screen = MagicMock()
-        task.find_one = MagicMock(return_value=object())
-        task._ui_page_appear_in_frame = MagicMock(return_value=False)
-
-        self.assertTrue(task.is_building_open())
-        task.find_one.assert_called_once_with(
-            FeatureList.tutorial_close, box=task.box_of_screen.return_value, threshold=0.8, frame=frame
-        )
-        task.box_of_screen.assert_called_once_with(0.63, 0.79, 0.69, 0.89)
-        task._ui_page_appear_in_frame.assert_called_once_with(page_home_building, frame)
-
     def test_claim_is_bounded_and_closes_result_before_next_claim(self):
         task = MagicMock()
         task.MAX_CLAIMS = 4

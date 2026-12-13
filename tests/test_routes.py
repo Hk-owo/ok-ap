@@ -53,6 +53,7 @@ from src.image.route_navigation import (
     minimap_heading,
     scene_image,
 )
+from src.image.shiny_views import ShinyLayout
 from src.patches import cascade_dropdown_patch
 from src.route import store as route_storage
 from src.route.base_scheduler import BaseScheduler, RoutePause
@@ -73,7 +74,6 @@ from src.route.shiny_scheduler import ShinyRouteCombat, ShinyScheduler
 from src.route.store import RoutePoint, RoutePose, RouteStore
 from src.route.task import BaseRouteTask, RecordingControl, TaskEventBus
 from src.tasks.onetime.run_route_task import RunRouteTask
-from src.yolo.shiny_views import ShinyLayout
 
 
 class _EventRouteTask[T](RunRouteTask):
@@ -267,7 +267,10 @@ META = {"shiny": {"name": "自定义", "scheduler": Local}}
         def teleport(area, waypoint):
             if teleport_mock.call_count == 1:
                 raise MapUnavailableError("map covered")
+            task.executor.method.frame_timestamp = 1.0
             task._inspect_frame(frame)
+            task.executor.method.frame_timestamp = 1.2
+            task._inspect_frame(frame.copy())
 
         teleport_mock.side_effect = teleport
         task.teleport_to = teleport_mock
@@ -2441,12 +2444,19 @@ class TestHuntSequence(unittest.TestCase):
         frame[uid] = 255
         original = frame.copy()
         task = RunRouteTask(Mock(), Mock())
+        task.executor.method.frame_timestamp = 1.0
         task._map_text = Mock()
         task._map_hud = Mock()
         task.tr = Mock(side_effect=str)
         task._map_text.return_value = []
         with patch("ok.task.task.communicate") as bus, self.assertRaises(RoutePause), task.watching("shiny"):
             task._inspect_frame(frame)
+            task._inspect_frame(frame.copy())  # Same WGC capture.
+            task.executor.pause.assert_not_called()
+            bus.notification.emit.assert_not_called()
+            task.executor.method.frame_timestamp = 1.2
+            task._inspect_frame(frame.copy())
+        self.assertEqual(task.executor.method.frame_timestamp, 1.2)
         task._map_text.assert_not_called()
         task.executor.pause.assert_called_once()
         bus.notification.emit.assert_called_once()
@@ -2468,9 +2478,23 @@ class TestHuntSequence(unittest.TestCase):
         self.assertLessEqual(math.dist(marker, (320, 416)), 4)
         task = Mock(tr=str)
         task._map_text.return_value = []
+        scheduler = ShinyScheduler(task, None)
+        task.executor.method.frame_timestamp = 1.0
+        scheduler.on_frame(view)
+        task.executor.method.frame_timestamp = 1.2
+        scheduler.on_frame(np.zeros_like(view))
+        task.executor.method.frame_timestamp = 1.4
         with self.assertRaises(RoutePause):
-            ShinyScheduler(task, None).on_frame(view)
+            scheduler.on_frame(view.copy())
         task._map_text.assert_not_called()
+
+    def _check_no_shiny_pause(self, task, frame):
+        # A single field false positive no longer causes a pause.
+        scheduler = ShinyScheduler(task, None)
+        task.executor.method.frame_timestamp = 1.0
+        scheduler.on_frame(frame)
+        task.executor.method.frame_timestamp = 1.2
+        scheduler.on_frame(frame.copy())
 
     def test_flying_mount_wing_is_not_a_shiny_badge(self):
         view = np.zeros((540, 960, 3), np.uint8)
@@ -2479,7 +2503,7 @@ class TestHuntSequence(unittest.TestCase):
         task = Mock(tr=str)
         task._map_hud.return_value = False
         task._map_text.return_value = []
-        ShinyScheduler(task, None).on_frame(view)
+        self._check_no_shiny_pause(task, view)
 
     def test_party_slot_over_companion_does_not_stop_the_hunt(self):
         view = np.zeros((540, 960, 3), np.uint8)
@@ -2487,7 +2511,7 @@ class TestHuntSequence(unittest.TestCase):
         task = Mock(tr=str)
         task._map_hud.return_value = True
         task._map_text.return_value = []
-        ShinyScheduler(task, None).on_frame(view)
+        self._check_no_shiny_pause(task, view)
 
     def test_visible_world_marker_beside_party_badges_still_stops_the_hunt(self):
         view = np.zeros((540, 960, 3), np.uint8)
@@ -2497,27 +2521,31 @@ class TestHuntSequence(unittest.TestCase):
         task = Mock(tr=str)
         task._map_hud.return_value = True
         task._map_text.return_value = []
+        scheduler = ShinyScheduler(task, None)
+        task.executor.method.frame_timestamp = 1.0
+        scheduler.on_frame(view)
+        task.executor.method.frame_timestamp = 1.2
         with self.assertRaises(RoutePause):
-            ShinyScheduler(task, None).on_frame(view)
+            scheduler.on_frame(view.copy())
 
     def test_combat_glow_does_not_stop_the_hunt(self):
         view = np.zeros((540, 960, 3), np.uint8)
         view[98:387, 352:477] = cv2.imread(str(FIXTURES / "kibo/combat_glow.webp"))
         task = Mock(tr=str)
         task._map_text.return_value = []
-        ShinyScheduler(task, None).on_frame(view)
+        self._check_no_shiny_pause(task, view)
 
     def test_grass_lit_by_rainbow_attack_does_not_stop_the_hunt(self):
         view = np.zeros((540, 960, 3), np.uint8)
         view[332:400, 77:145] = cv2.imread(str(FIXTURES / "kibo/rainbow_grass.png"))
         task = Mock(tr=str)
         task._map_text.return_value = []
-        ShinyScheduler(task, None).on_frame(view)
+        self._check_no_shiny_pause(task, view)
 
     def test_badge_ears_recognized_at_field_and_minimap_sizes(self):
         reference = hunt_view(cv2.imread(str(FIXTURES / "kibo/shiny_field.jpg")))
         badge = reference[268:325, 315:377]
-        for scale in (0.55, 0.70, 0.85, 1.0, 1.18):
+        for scale in (0.55, 0.70, 0.85, 0.95, 1.0, 1.1, 1.18, 1.25, 1.3, 1.4):
             with self.subTest(scale=scale):
                 sample = cv2.resize(badge, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
                 view = np.zeros((540, 960, 3), np.uint8)
@@ -2533,27 +2561,25 @@ class TestHuntSequence(unittest.TestCase):
         view[282:367, 467:544] = cv2.imread(str(FIXTURES / "kibo/character_sleeve.webp"))
         task = Mock(tr=str)
         task._map_text.return_value = [object()]
-        ShinyScheduler(task, None).on_frame(view)
+        self._check_no_shiny_pause(task, view)
 
     def test_quest_distance_over_xiaoyu_during_boss_fight_is_not_a_shiny(self):
         frame = np.zeros((1080, 1920, 3), np.uint8)
         frame[780:920, 850:1010] = cv2.imread(str(FIXTURES / "kibo/quest_marker.png"))
         task = Mock(tr=str)
         task._map_text.return_value = [object()]  # The quest really does say 384 m.
-        scheduler = ShinyScheduler(task, None)
         for size in ((1280, 720), (1920, 1080), (2560, 1440)):
             with self.subTest(size=size):
-                scheduler.on_frame(cv2.resize(frame, size))
+                self._check_no_shiny_pause(task, cv2.resize(frame, size))
         task._map_text.assert_not_called()
 
     def test_companion_wing_against_grass_does_not_trigger_a_shiny_pause(self):
         frame = np.zeros((1080, 1920, 3), np.uint8)
         frame[444:580, 438:598] = cv2.imread(str(FIXTURES / "kibo/companion_wing.png"))
         task = Mock(tr=str)
-        scheduler = ShinyScheduler(task, None)
         for size in ((1280, 720), (1920, 1080), (2560, 1440)):
             with self.subTest(size=size):
-                scheduler.on_frame(cv2.resize(frame, size))
+                self._check_no_shiny_pause(task, cv2.resize(frame, size))
         task._map_text.assert_not_called()
 
     def test_cancelled_rerecord_never_replaces_a_saved_segment(self):
