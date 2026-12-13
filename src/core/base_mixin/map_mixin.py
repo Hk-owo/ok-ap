@@ -34,6 +34,10 @@ class MapLocalizationError(MapUnavailableError):
     """Too little terrain or player-marker evidence for a reliable position."""
 
 
+class MapArrivalTimeout(MapUnavailableError):
+    """Travel was requested, but the HUD did not stabilize within the wait."""
+
+
 _SIMPLIFY = OpenCC("t2s")
 TITLE = (0.015, 0.009, 0.24, 0.079)
 WORLD_BUTTON = (0.86, 0.915, 0.995, 0.985)
@@ -218,7 +222,7 @@ class MapMixin(TaskMixinBase):
             else:
                 since = None
             self.sleep(0.12)
-        raise MapUnavailableError("The game HUD did not appear after travel")
+        raise MapArrivalTimeout("The game HUD did not appear after travel")
 
     def _enter_map_home(self, home):
         self._return_map_hud()

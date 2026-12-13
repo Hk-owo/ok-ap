@@ -1348,6 +1348,14 @@ msgid "运行巡游"
 msgstr "巡回を開始"
 
 #: src/gui/patrol_tab.py
+msgid "继续巡游"
+msgstr "巡回を再開"
+
+#: src/gui/patrol_tab.py
+msgid "从头开始"
+msgstr "最初から開始"
+
+#: src/gui/patrol_tab.py
 msgid "停止巡游"
 msgstr "巡回を停止"
 

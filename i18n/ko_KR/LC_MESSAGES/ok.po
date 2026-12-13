@@ -1252,6 +1252,14 @@ msgid "运行巡游"
 msgstr "순찰 시작"
 
 #: src/gui/patrol_tab.py
+msgid "继续巡游"
+msgstr "순찰 재개"
+
+#: src/gui/patrol_tab.py
+msgid "从头开始"
+msgstr "처음부터 시작"
+
+#: src/gui/patrol_tab.py
 msgid "停止巡游"
 msgstr "순찰 중지"
 

@@ -189,7 +189,11 @@ class TestHomeHarvest(unittest.TestCase):
 
     def test_levelup_after_a_harvest_transition(self):
         transition = np.zeros_like(self.home)
-        task = self.claim_frames(self.home, transition, transition, transition, self.popup, self.harvest)
+        # Brief glimpses of home during the transition and after dismissing the
+        # level-up must not release the next claim before the harvest result.
+        task = self.claim_frames(
+            self.home, transition, transition, transition, self.home, self.popup, self.home, self.harvest
+        )
         claim, dismiss, close = [call.args[0] for call in task.click.call_args_list]
         self.assertEqual(claim.name, FeatureList.home_building_claim)
         self.assertEqual(dismiss, task.safe_box)
@@ -229,13 +233,12 @@ class TestHomeHarvest(unittest.TestCase):
         )
 
     def test_pending_claim_waits_for_harvest_before_claiming_other_spot(self):
-        # One delayed home frame after clicking building claim should not immediately
-        # consume the ranch claim before the building harvest screen opens.
+        # Both badges remain visible for 2.4 s after each click. The first wait
+        # must block the ranch click, and the second must block the idle exit.
         task = self.claim_frames(
-            self.home,
-            self.home,
+            *([self.home] * 5),
             self.harvest,
-            self.home,
+            *([self.home] * 5),
             self.harvest,
             self.home,
             self.home,
@@ -253,12 +256,9 @@ class TestHomeHarvest(unittest.TestCase):
         )
 
     def test_unresponsive_claim_spot_is_ignored_after_one_attempt(self):
-        # If clicking building claim never leaves the home page, ignore it after settling
-        # and still claim the ranch once before finishing cleanly.
+        # Only a sustained lack of response should allow the next claim.
         task = self.claim_frames(
-            self.home,
-            self.home,
-            self.home,
+            *([self.home] * 11),
             self.harvest,
             self.home,
             self.home,
