@@ -181,12 +181,6 @@ class HomeProductionModule(_LangModuleBaseT):
     merchandise: str
     """商品"""
 
-    workshop: str
-    """工作室"""
-
-    workbench: str
-    """工作台"""
-
     softwood_board: str
     """软木板"""
 
@@ -258,33 +252,6 @@ class HomeProductionModule(_LangModuleBaseT):
 
     sharp_beak_seal: str
     """锋喙契印"""
-
-    furnace: re.Pattern[str]
-    """(?:熔炉|家园熔炉)"""
-
-    smeltery: str
-    """熔炼铺"""
-
-    tanning_table: str
-    """制革台"""
-
-    tannery: str
-    """制革铺"""
-
-    spinning_wheel: str
-    """纺车"""
-
-    weavery: str
-    """纺织铺"""
-
-    elemental_kiln: str
-    """元素石炉"""
-
-    alchemy: str
-    """炼金台"""
-
-    resonance: str
-    """共鸣石台"""
 
     large_seeking_totem: str
     """寻识图腾（大）"""
@@ -396,15 +363,6 @@ class HomeProductionModule(_LangModuleBaseT):
 
     elemental_conversion: re.Pattern[str]
     """(?:转化|转换|元素转化|元素转换|元素)"""
-
-    mill: str
-    """磨坊"""
-
-    cooking_pot: str
-    """烹饪锅"""
-
-    cooking_shop: str
-    """料理铺"""
 
     salt: str
     """盐"""

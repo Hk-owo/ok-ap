@@ -99,9 +99,6 @@ class HomeMillTask(HomeBuildingTask):
     MAX_BUILDINGS = 1
     building_feature = FeatureList.home_building_mill
 
-    IDLE_SLOT_BOX = (0.105, 0.510, 0.165, 0.866)
-    QUEUE_CAPACITY = 4
-
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.name = "磨坊生产"
@@ -133,27 +130,15 @@ class HomeMillTask(HomeBuildingTask):
 
     def is_building_open(self) -> bool:
         # 翻书动画可能超过基类点击后的等待时间。等图标落位，避免基类再次点击详情页。
-        if self._in_mill(self.frame):
+        if super().is_building_open():
             return True
         for frame in self.loop(1.5, raise_if_time_out=False):
-            if self._in_mill(frame):
+            if self._on_building(frame):
                 return True
             if frame is not None and self._ui_page_appear_in_frame(page_home_building, frame):
                 break
             self.sleep(0.1)
         return False
-
-    def _in_mill(self, frame) -> bool:
-        # 网格滚动时同一图标也可能经过详情页左侧，需排除建筑管理页。
-        if frame is None:
-            return False
-        icon = self.find_one(
-            self.building_feature,
-            box=self.box_of_screen(0.1224, 0.3454, 0.2010, 0.4389),
-            threshold=0.6,
-            frame=frame,
-        )
-        return icon is not None and not self._ui_page_appear_in_frame(page_home_building, frame)
 
     def _in_picker(self, frame) -> bool:
         if frame is None:
@@ -211,7 +196,7 @@ class HomeMillTask(HomeBuildingTask):
 
     def _leave_interrupted_mill(self):
         self._close_picker()
-        if self._in_mill(self.next_frame()):
+        if self._on_building(self.next_frame()):
             self.send_key("esc", after_sleep=1)
             self.ui_ensure(page_home_building)
 
@@ -276,7 +261,7 @@ class HomeMillTask(HomeBuildingTask):
         if made_progress and free:
             return
         for frame in self.loop(6 * 3600, raise_if_time_out=False):
-            if not self._in_mill(frame):
+            if not self._on_building(frame):
                 return
             if self._count_idle_slots(frame) != free or self.find_one(
                 FeatureList.home_hatch_collect, box=self.box_of_screen(*_FIRST_CLAIM_BOX), frame=frame
@@ -284,33 +269,12 @@ class HomeMillTask(HomeBuildingTask):
                 return
             self.sleep(3)
 
-    def _count_idle_slots(self, frame) -> int | None:
-        """统计生产队列中的空位图标。
-
-        Args:
-            frame: 当前磨坊画面。没有可用画面时传 None。
-
-        Returns:
-            命中的空位数，范围为 0 到 QUEUE_CAPACITY（含）。
-            没有可用画面时返回 None。
-        """
-        if frame is None:
-            return None
-        return len(
-            self.find_feature(
-                FeatureList.home_production_idle,
-                box=self.box_of_screen(*self.IDLE_SLOT_BOX),
-                frame=frame,
-                limit=self.QUEUE_CAPACITY,
-            )
-        )
-
     def _wait_idle_count(self, accept_idle=None, settle_time: float = 0, raise_on_timeout: bool = True) -> int | None:
         """等待可用的空位计数，可要求结果持续符合条件。"""
 
         def match_idle_count():
             frame = self.frame
-            if self._in_mill(frame):
+            if self._on_building(frame):
                 free = self._count_idle_slots(frame)
                 if free is not None and (accept_idle is None or accept_idle(free)):
                     # 0 个空位也是有效计数，包装后 wait_until 不会当成未命中。
@@ -375,7 +339,7 @@ class HomeMillTask(HomeBuildingTask):
         self.sleep(0.3)
         quantity = None
         for frame in self.loop(3, raise_if_time_out=False):
-            if self._in_mill(frame) and self._detail_matches(frame, key) and self._count_idle_slots(frame) == free:
+            if self._on_building(frame) and self._detail_matches(frame, key) and self._count_idle_slots(frame) == free:
                 quantity = self._quantity(frame)
                 if quantity is not None and quantity >= _MIN_BATCH_SIZE:
                     break
@@ -399,7 +363,7 @@ class HomeMillTask(HomeBuildingTask):
         for dx in (0.09, 0.0):
             self._tap(int(x + dx * self.width), int(y))
             for frame in self.loop(1.5, raise_if_time_out=False):
-                if self._in_mill(frame) and self._detail_matches(frame, key):
+                if self._on_building(frame) and self._detail_matches(frame, key):
                     return True
                 self.sleep(0.15)
         return False
@@ -417,7 +381,7 @@ class HomeMillTask(HomeBuildingTask):
         # 点击 MIN 或切换品质后，等数量和原料栏都可读再计算可用库存。
         enlarge = False
         for frame in self.loop(3, raise_if_time_out=False):
-            if self._in_mill(frame) and self._detail_matches(frame, key):
+            if self._on_building(frame) and self._detail_matches(frame, key):
                 if self._quantity(frame, enlarge=enlarge) == 1 and (
                     amounts := self._ingredient_amounts(frame, enlarge=enlarge)
                 ):
@@ -483,7 +447,7 @@ class HomeMillTask(HomeBuildingTask):
     def _find_recipe(self, key):
         enlarge = False
         for frame in self.loop(3, raise_if_time_out=False):
-            if self._in_mill(frame):
+            if self._on_building(frame):
                 words = self._words(frame, _RECIPE_GRID, enlarge=enlarge)
                 for word in words:
                     if self._matches(key, word.name):
@@ -537,7 +501,7 @@ class HomeMillTask(HomeBuildingTask):
             raise self._recipe_error(key)
         self._tap(*_PICKER_CONFIRM)
         for frame in self.loop(3, raise_if_time_out=False):
-            if self._in_mill(frame) and not self._in_picker(frame):
+            if self._on_building(frame) and not self._in_picker(frame):
                 return True
             self.sleep(0.15)
         raise self._recipe_error(key)

@@ -2,6 +2,7 @@
 
 from typing import Final
 
+from cv2.typing import MatLike
 from ok.feature.Box import Box
 
 from src.core.base_game_task import BaseGameTask
@@ -18,7 +19,7 @@ class HomeBuildingTask(BaseGameTask):
     ├─ 每轮扫描两行
     │  ├─ _find_row_buildings 多帧检测建筑，按行列去重
     │  ├─ 按行列倒序逐个调用 _visit_building
-    │  │  ├─ 点击建筑，等待子类确认进入
+    │  │  ├─ 点击建筑，等待匹配详情页模板
     │  │  ├─ 调用子类处理建筑
     │  │  └─ 返回建筑管理
     │  ├─ 每处理完一个建筑计数一次，达到数量上限立即停止
@@ -31,16 +32,50 @@ class HomeBuildingTask(BaseGameTask):
     ROW_BOUNDARIES: Final = (0.20, 0.78)
     COLUMN_BOUNDARIES: Final = (0.08, 0.80)
     MAX_SCROLLS: Final = 5
+    BUILDING_DETAIL_BOX = (0.10, 0.30, 0.23, 0.49)
+    BUILDING_DETAIL_THRESHOLD = 0.6
+    IDLE_SLOT_BOX = (0.105, 0.510, 0.165, 0.866)
+    QUEUE_CAPACITY = 4
     MAX_BUILDINGS: int
     building_feature: FeatureList
+    building_detail_feature: FeatureList | None = None
 
     def is_building_open(self) -> bool:
-        """判断是否进入建筑详情页，由子类实现。
+        """判断当前画面是否为目标建筑的详情页。"""
+        return self._on_building(self.frame)
 
-        Returns:
-            bool: 已进入详情页时为 True。
-        """
-        raise NotImplementedError
+    def _on_building(self, frame: MatLike | None) -> bool:
+        if frame is None:
+            return False
+        feature = self.building_detail_feature or self.building_feature
+        # 列表滚动时建筑图标也可能经过详情页的搜索区。
+        return self._matches_building_detail(frame, feature) and not self._ui_page_appear_in_frame(
+            page_home_building, frame
+        )
+
+    def _matches_building_detail(self, frame: MatLike, features: FeatureList | list[FeatureList]) -> bool:
+        return (
+            self.find_one(
+                features,
+                box=self.box_of_screen(*self.BUILDING_DETAIL_BOX),
+                threshold=self.BUILDING_DETAIL_THRESHOLD,
+                frame=frame,
+            )
+            is not None
+        )
+
+    def _count_idle_slots(self, frame: MatLike | None) -> int | None:
+        """统计空位模板的命中数，缺少画面时返回 None。"""
+        if frame is None:
+            return None
+        return len(
+            self.find_feature(
+                FeatureList.home_production_idle,
+                box=self.box_of_screen(*self.IDLE_SLOT_BOX),
+                frame=frame,
+                limit=self.QUEUE_CAPACITY,
+            )
+        )
 
     def process_building(self) -> None:
         """处理已打开的建筑，由子类实现。"""

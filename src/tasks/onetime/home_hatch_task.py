@@ -18,7 +18,10 @@ class HomeHatchTask(HomeBuildingTask):
 
     MAX_CLAIMS = 4
     MAX_BUILDINGS = 3
+    BUILDING_DETAIL_BOX = (0.63, 0.79, 0.69, 0.89)
+    BUILDING_DETAIL_THRESHOLD = 0.8
     building_feature = FeatureList.home_hatch_station
+    building_detail_feature = FeatureList.tutorial_close
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -26,19 +29,6 @@ class HomeHatchTask(HomeBuildingTask):
         self.name = "自动孵化"
         self.description = "目前仅支持收取"
         self.icon = Icons.Task
-
-    def is_building_open(self) -> bool:
-        """判断是否进入孵化柱详情页。
-
-        Returns:
-            bool: 已进入详情页时为 True。
-        """
-        return bool(
-            self.find_one(
-                FeatureList.tutorial_close,
-                box=self.box_of_screen(0.63, 0.79, 0.69, 0.89),
-            )
-        )
 
     def process_building(self) -> None:
         """领取当前孵化柱中已完成的奇波，最多领取四次。"""

@@ -13,7 +13,7 @@ from src.data.home_products import (
 )
 from src.icons import Icons
 from src.tasks.home_orders.interface import OrderReadError
-from src.tasks.home_production.buildings import PRODUCTION_BUILDINGS, ProductionEntry, ProductionStatus
+from src.tasks.home_production.buildings import ProductionBuildingTask, ProductionEntry, ProductionStatus
 
 
 class HomeProductionTask(BaseGameTask):
@@ -86,7 +86,7 @@ class HomeProductionTask(BaseGameTask):
         entries = self._configured_entries()
         repeat = self.config.get(self.repeat_config_key, False)
         buildings = {
-            kind: PRODUCTION_BUILDINGS[kind](self) for kind in dict.fromkeys(entry.building for entry in entries)
+            kind: ProductionBuildingTask(self, kind) for kind in dict.fromkeys(entry.building for entry in entries)
         }
         self.production_progress = ()
         self._publish_progress(entries)

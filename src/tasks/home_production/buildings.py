@@ -5,45 +5,34 @@ from dataclasses import dataclass
 from enum import Enum
 
 import cv2
-from cv2.typing import MatLike
 from ok import WaitFailedException
 
 from src.core.base_game_task import BaseGameTask
 from src.data.feature_list import FeatureList
 from src.data.home_products import (
-    ALCHEMY,
     BUILDINGS,
     COOKING_POT,
     COOKING_SHOP,
     ELEMENTAL_KILN,
-    FURNACE,
     HOME_PRODUCTS,
-    MILL,
     RESONANCE,
-    SMELTERY,
-    SPINNING_WHEEL,
-    TANNERY,
-    TANNING_TABLE,
-    WEAVERY,
     WORKBENCH,
     WORKSHOP,
 )
 from src.data.page import PageNotFoundError, page_home_building
 from src.image.stability import hamming_distance, perceptual_hash
-from src.tasks.home_orders.interface import OrderReadError, clean, crop, is_workshop, item_name, ratio
+from src.tasks.home_orders.interface import OrderReadError, clean, crop, item_name, ratio
 from src.tasks.onetime.home_building_task import HomeBuildingTask
 
-BUILDING_TITLE = (0.044, 0.144, 0.221, 0.197)
 RECIPE_GRID = (0.245, 0.155, 0.627, 0.861)
 RECIPE_TITLE = (0.653, 0.185, 0.797, 0.226)
 QUALITY_SWITCH = (0.636, 0.483, 0.827, 0.546)
 INGREDIENT_COUNTS = ((0.676, 0.373), (0.703, 0.469), (0.777, 0.496), (0.840, 0.489))
 QUANTITY_ROW_Y = 0.762
-QUEUE_IDLE_BOX = (0.105, 0.510, 0.165, 0.866)
 QUEUE_CLAIM_BOX = (0.210, 0.490, 0.248, 0.883)
-QUEUE_SLOT_COUNT = 4
-QUEUE_SLOT_CENTERS = tuple(0.540 + index * 0.092 for index in range(QUEUE_SLOT_COUNT))
+QUEUE_SLOT_CENTERS = tuple(0.540 + index * 0.092 for index in range(HomeBuildingTask.QUEUE_CAPACITY))
 MAX_RECIPE_SCROLLS = 18
+PRODUCTION_BUILDING_FEATURES = [feature for _, feature in BUILDINGS.values()]
 RECIPE_TABS: dict[str, tuple[str, ...]] = {
     COOKING_POT: ("all_recipes",),
     COOKING_SHOP: ("all_recipes",),
@@ -92,12 +81,12 @@ class ProductionEntry:
 class ProductionBuildingTask(HomeBuildingTask):
     """One building type, operating within the scheduler's existing task run."""
 
-    building: str
     BUILDING_GRID = (0.0880, 0.1213, 0.7995, 0.8694)
 
-    def __init__(self, scheduler: BaseGameTask):
+    def __init__(self, scheduler: BaseGameTask, building: str):
         super().__init__(scheduler.executor, scheduler._app)
-        self.building_feature = BUILDINGS[self.building][1]
+        self.building = building
+        self.building_feature = BUILDINGS[building][1]
         self._scheduler = scheduler
         self._entry: ProductionEntry | None = None
 
@@ -108,12 +97,11 @@ class ProductionBuildingTask(HomeBuildingTask):
     def active_time(self) -> float:
         return self._scheduler.active_time()
 
-    def is_building_open(self) -> bool:
-        return self._on_building(self.frame)
-
     def _return_to_building_list(self):
         frame = self._next_production_frame()
-        if is_workshop(frame):
+        if self._ui_page_appear_in_frame(page_home_building, frame):
+            return
+        if self._matches_building_detail(frame, PRODUCTION_BUILDING_FEATURES):
             self.send_key("esc", after_sleep=0.6)
         if not self.ui_ensure(page_home_building):
             raise OrderReadError("Could not reach Building Management")
@@ -225,7 +213,8 @@ class ProductionBuildingTask(HomeBuildingTask):
         self.log_info(f"{self.building}: Collected production, free slots {free} -> {available}")
         return frame, True
 
-    def _enqueue_in_building(self, entry):
+    def _enqueue_in_building(self, entry: ProductionEntry) -> int | None:
+        """Return the confirmed batch size, zero for red ingredients, or None if the batch is unconfirmed."""
         product = HOME_PRODUCTS[entry.product]
         remaining = entry.quantity - entry.scheduled
         may_have_started = False
@@ -252,7 +241,7 @@ class ProductionBuildingTask(HomeBuildingTask):
             may_have_started = True
 
         def confirm(actual):
-            index = QUEUE_SLOT_COUNT - free_before
+            index = self.QUEUE_CAPACITY - free_before
             self._wait_queue(
                 "new production slot",
                 lambda frame, free: free == free_before - 1 and self._new_slot_quantity(frame, index) == actual,
@@ -267,17 +256,16 @@ class ProductionBuildingTask(HomeBuildingTask):
                 queue_ready=queue_ready,
                 after_start=confirm,
             )
-            if actual == 0:
-                raise OrderReadError("Ingredient counts became red while setting the batch quantity")
         except OrderReadError as exc:
             if may_have_started:
                 entry.status = ProductionStatus.UNCONFIRMED
                 self.log_warning(f"{self.building}: {exc}")
-                return False
+                return None
             raise
-        entry.status = None
-        self.log_info(f"Queued {self.building}: {product.name} x{actual} (remaining {remaining})")
-        return True
+        if actual:
+            entry.status = None
+            self.log_info(f"Queued {self.building}: {product.name} x{actual} (remaining {remaining})")
+        return actual
 
     def _mark_material_shortage(self, entry):
         entry.status = ProductionStatus.OUT_OF_MATERIALS
@@ -288,7 +276,7 @@ class ProductionBuildingTask(HomeBuildingTask):
         previous_selection_lacked_materials = False
         retry_at_scheduled_count = None
         batches_started = 0
-        while entry.needs_batch and batches_started < QUEUE_SLOT_COUNT:
+        while entry.needs_batch and batches_started < self.QUEUE_CAPACITY:
             frame, collected = self._make_room()
             if frame is None:
                 entry.status = ProductionStatus.BUSY
@@ -307,15 +295,18 @@ class ProductionBuildingTask(HomeBuildingTask):
             if selectable_quality:
                 frame = self._refresh_quality(entry.product, "high")
             selection_lacks_materials = self._has_red_ingredient_count(frame)
+            if not selection_lacks_materials:
+                actual = self._enqueue_in_building(entry)
+                if actual is None:
+                    return
+                selection_lacks_materials = actual == 0
+                if actual:
+                    batches_started += 1
             if selection_lacks_materials and (not selectable_quality or previous_selection_lacked_materials):
                 self._mark_material_shortage(entry)
                 return
 
-            if not selection_lacks_materials:
-                if not self._enqueue_in_building(entry):
-                    return
-                batches_started += 1
-            if not selectable_quality or not entry.needs_batch or batches_started >= QUEUE_SLOT_COUNT:
+            if not selectable_quality or not entry.needs_batch or batches_started >= self.QUEUE_CAPACITY:
                 continue
 
             # Another refresh can use different stock once a batch starts or products are collected.
@@ -368,13 +359,6 @@ class ProductionBuildingTask(HomeBuildingTask):
                 if name == expected or (suffix and name.endswith(expected)):
                     return True
         return False
-
-    def _on_building(self, frame):
-        return (
-            frame is not None
-            and is_workshop(frame)
-            and self._production_match(self.building, self._text(frame, BUILDING_TITLE))
-        )
 
     def _on_product(self, frame, product):
         if not self._on_building(frame):
@@ -634,18 +618,6 @@ class ProductionBuildingTask(HomeBuildingTask):
         after_start(actual)
         return actual
 
-    def _count_idle_slots(self, frame: MatLike | None) -> int | None:
-        if frame is None:
-            return None
-        return len(
-            self.find_feature(
-                FeatureList.home_production_idle,
-                box=self.box_of_screen(*QUEUE_IDLE_BOX),
-                frame=frame,
-                limit=QUEUE_SLOT_COUNT,
-            )
-        )
-
     def _new_slot_quantity(self, frame, index):
         y = QUEUE_SLOT_CENTERS[index]
         region = (0.150, y - 0.016, 0.208, y + 0.018)
@@ -669,77 +641,3 @@ class ProductionBuildingTask(HomeBuildingTask):
         if number is not None and number[0].isdecimal() and int(number[0]) <= number[1]:
             return number[1]
         return None
-
-
-class WorkbenchProduction(ProductionBuildingTask):
-    building = WORKBENCH
-
-
-class WorkshopProduction(ProductionBuildingTask):
-    building = WORKSHOP
-
-
-class FurnaceProduction(ProductionBuildingTask):
-    building = FURNACE
-
-
-class SmelteryProduction(ProductionBuildingTask):
-    building = SMELTERY
-
-
-class TanningTableProduction(ProductionBuildingTask):
-    building = TANNING_TABLE
-
-
-class TanneryProduction(ProductionBuildingTask):
-    building = TANNERY
-
-
-class SpinningWheelProduction(ProductionBuildingTask):
-    building = SPINNING_WHEEL
-
-
-class WeaveryProduction(ProductionBuildingTask):
-    building = WEAVERY
-
-
-class ElementalKilnProduction(ProductionBuildingTask):
-    building = ELEMENTAL_KILN
-
-
-class AlchemyProduction(ProductionBuildingTask):
-    building = ALCHEMY
-
-
-class ResonanceProduction(ProductionBuildingTask):
-    building = RESONANCE
-
-
-class MillProduction(ProductionBuildingTask):
-    building = MILL
-
-
-class CookingPotProduction(ProductionBuildingTask):
-    building = COOKING_POT
-
-
-class CookingShopProduction(ProductionBuildingTask):
-    building = COOKING_SHOP
-
-
-PRODUCTION_BUILDINGS = {
-    WORKBENCH: WorkbenchProduction,
-    WORKSHOP: WorkshopProduction,
-    FURNACE: FurnaceProduction,
-    SMELTERY: SmelteryProduction,
-    TANNING_TABLE: TanningTableProduction,
-    TANNERY: TanneryProduction,
-    SPINNING_WHEEL: SpinningWheelProduction,
-    WEAVERY: WeaveryProduction,
-    ELEMENTAL_KILN: ElementalKilnProduction,
-    ALCHEMY: AlchemyProduction,
-    RESONANCE: ResonanceProduction,
-    MILL: MillProduction,
-    COOKING_POT: CookingPotProduction,
-    COOKING_SHOP: CookingShopProduction,
-}

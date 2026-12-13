@@ -31,26 +31,26 @@ from src.data.home_products import (
     SMELTERY,
     SPINNING_WHEEL,
     TANNING_TABLE,
+    WEAVERY,
     WORKBENCH,
     WORKSHOP,
     empty_production_row,
 )
 from src.data.lang import get_lang_accessor
-from src.data.page import PageNotFoundError
+from src.data.page import PageNotFoundError, page_home_building
 from src.gui import production_queue_editor
 from src.patches import cascade_dropdown_patch
 from src.tasks.home_orders.interface import OrderReadError
 from src.tasks.home_production.buildings import (
-    PRODUCTION_BUILDINGS,
     QUALITY_SWITCH,
     QUANTITY_ROW_Y,
-    QUEUE_SLOT_COUNT,
     RECIPE_GRID,
     ProductionBuildingTask,
     ProductionEntry,
     ProductionStatus,
     RecipeNotFoundError,
 )
+from src.tasks.onetime import home_production_task
 from src.tasks.onetime.home_building_task import HomeBuildingTask
 from src.tasks.onetime.home_production_task import HomeProductionTask
 from tests import test_home_order_task as order_fixtures
@@ -70,7 +70,7 @@ class ProductionQueueTests(unittest.TestCase):
         self.worker = self.building(WORKSHOP)
 
     def building(self, kind):
-        worker = PRODUCTION_BUILDINGS[kind](self.task)
+        worker = ProductionBuildingTask(self.task, kind)
         worker.lang = self.task.lang
         worker.tr = self.task.tr
         return worker
@@ -83,7 +83,6 @@ class ProductionQueueTests(unittest.TestCase):
         self.assertIn(["src.tasks.onetime.home_production_task", "HomeProductionTask"], config["onetime_tasks"])
         self.assertIsInstance(self.worker, HomeBuildingTask)
         self.assertEqual(ProductionBuildingTask.__bases__, (HomeBuildingTask,))
-        self.assertEqual(set(PRODUCTION_BUILDINGS), set(BUILDINGS))
         self.assertFalse(self.task.default_config[self.task.repeat_config_key])
         self.assertEqual(self.task.default_config[QUEUE_KEY], [])
         self.assertEqual(len(BUILDINGS), 14)
@@ -97,8 +96,10 @@ class ProductionQueueTests(unittest.TestCase):
         self.assertNotIn("medium_popo_cake", HOME_PRODUCTS)
         self.assertNotIn("large_popo_cake", HOME_PRODUCTS)
         self.assertEqual(HOME_PRODUCTS["rolled_omelette"].buildings, (COOKING_SHOP,))
-        for key, (name, _) in BUILDINGS.items():
-            self.assertTrue(self.worker._production_match(key, name))
+        for key, (_, feature) in BUILDINGS.items():
+            worker = self.building(key)
+            self.assertEqual(worker.building, key)
+            self.assertEqual(worker.building_feature, feature)
         for key, product in HOME_PRODUCTS.items():
             self.assertTrue(self.worker._production_match(key, product.name))
         self.queue_config[QUEUE_KEY] = [{"product": ORNAMENT, "maximum": True, "quantity": 3}]
@@ -168,7 +169,6 @@ class ProductionQueueTests(unittest.TestCase):
             ([("high", True), ("low", False), ("high", False)], 3, None),
             ([("high", True), ("low", True)], None, None),
             ([("high", True), ("low", False), ("high", True)], None, "after restoring high quality"),
-            ([("high", False)], 0, "while setting the batch quantity"),
         ):
             with self.subTest(selections=selections, maximum=maximum):
                 entry = ProductionEntry(COOKING_SHOP, "rolled_omelette", 10, scheduled=7)
@@ -270,7 +270,7 @@ class ProductionQueueTests(unittest.TestCase):
 
     def test_station_stops_switching_quality_after_its_last_batch(self):
         task = self.building(COOKING_SHOP)
-        entry = ProductionEntry(COOKING_SHOP, "rolled_omelette", QUEUE_SLOT_COUNT + 1)
+        entry = ProductionEntry(COOKING_SHOP, "rolled_omelette", task.QUEUE_CAPACITY + 1)
         task._make_room = Mock(return_value=(object(), False))
         task._open_product = Mock()
         task._refresh_quality = Mock()
@@ -278,14 +278,14 @@ class ProductionQueueTests(unittest.TestCase):
 
         def enqueue(entry):
             entry.scheduled += 1
-            return True
+            return 1
 
         task._enqueue_in_building = Mock(side_effect=enqueue)
         task._schedule_in_building(entry)
 
-        expected = ["high", "low"] * (QUEUE_SLOT_COUNT - 1) + ["high"]
+        expected = ["high", "low"] * (task.QUEUE_CAPACITY - 1) + ["high"]
         self.assertEqual(task._refresh_quality.call_args_list, [call(entry.product, mode) for mode in expected])
-        self.assertEqual(entry.scheduled, QUEUE_SLOT_COUNT)
+        self.assertEqual(entry.scheduled, task.QUEUE_CAPACITY)
 
     def test_ordinary_recipe_with_red_ingredients_skips_max(self):
         task = self.building(WORKSHOP)
@@ -303,6 +303,32 @@ class ProductionQueueTests(unittest.TestCase):
         task._refresh_quality.assert_not_called()
         task._enqueue_batch.assert_not_called()
         self.assertIs(entry.status, ProductionStatus.OUT_OF_MATERIALS)
+
+    def test_red_ingredients_after_max_use_the_shortage_flow(self):
+        for building, product, qualities in (
+            (WEAVERY, "cloud_cotton_cloth", []),
+            (COOKING_SHOP, "warming_stew", ["high", "low"]),
+        ):
+            with self.subTest(building=building):
+                task = self.building(building)
+                frame, low = object(), object()
+                entry = ProductionEntry(building, product, 1)
+                task._entry = entry
+                task._make_room = Mock(return_value=(frame, False))
+                task._open_product = Mock(return_value=frame)
+                task._refresh_quality = Mock(side_effect=[frame, low])
+                task._has_red_ingredient_count = Mock(side_effect=lambda value: value is low)
+                task._wait_quantity_preview = Mock(return_value=(frame, 0))
+                task.click = Mock()
+
+                task.process_building()
+
+                task.click.assert_called_once_with(0.865, QUANTITY_ROW_Y, after_sleep=0.4)
+                self.assertEqual(
+                    task._refresh_quality.call_args_list, [call(product, quality) for quality in qualities]
+                )
+                self.assertEqual(entry.scheduled, 0)
+                self.assertIs(entry.status, ProductionStatus.OUT_OF_MATERIALS)
 
     def test_load_config_keeps_numbers_and_discards_legacy_mode_and_placeholders(self):
         saved = {"product": ORNAMENT, "quantity": 3, "maximum": True}
@@ -761,11 +787,14 @@ class ProductionQueueTests(unittest.TestCase):
                 entry.scheduled += 1
                 entry.status = None
 
-        with patch.dict(
-            PRODUCTION_BUILDINGS, {kind: Mock(return_value=Mock(produce=produce)) for kind in (COOKING_SHOP, WORKSHOP)}
-        ):
+        cooking_shop = Mock(produce=produce)
+        workshop = Mock(produce=produce)
+        with patch.object(
+            home_production_task, "ProductionBuildingTask", side_effect=[cooking_shop, workshop]
+        ) as worker_class:
             task.run()
 
+        self.assertEqual(worker_class.call_args_list, [call(task, COOKING_SHOP), call(task, WORKSHOP)])
         self.assertEqual(events, [first.product, second.product, first.product])
         task.sleep.assert_called_once_with(8)
 
@@ -778,8 +807,9 @@ class ProductionQueueTests(unittest.TestCase):
         task.sleep = Mock()
         worker = Mock()
         worker.produce.side_effect = lambda entry: setattr(entry, "status", ProductionStatus.BUSY)
-        with patch.dict(PRODUCTION_BUILDINGS, {COOKING_SHOP: Mock(return_value=worker)}):
+        with patch.object(home_production_task, "ProductionBuildingTask", return_value=worker) as worker_class:
             task.run()
+        worker_class.assert_called_once_with(task, COOKING_SHOP)
         self.assertEqual(worker.produce.call_args_list, [call(first), call(second)])
         task.sleep.assert_not_called()
 
@@ -840,7 +870,7 @@ class ProductionQueueTests(unittest.TestCase):
 
                 self.info_updates.reset_mock()
                 task.sleep.reset_mock()
-                with patch.dict(PRODUCTION_BUILDINGS, {WORKSHOP: Mock(return_value=Mock(produce=produce))}):
+                with patch.object(home_production_task, "ProductionBuildingTask", return_value=Mock(produce=produce)):
                     task.run()
                 self.assertEqual(task.sleep.call_count, len(partial_updates))
                 self.assertEqual(
@@ -873,15 +903,17 @@ class ProductionQueueTests(unittest.TestCase):
     def test_opening_management_failure_does_not_scroll_or_click(self):
         task = self.building(WORKSHOP)
         task.next_frame = Mock(return_value=object())
+        task._on_building = Mock(return_value=False)
+        task._ui_page_appear_in_frame = Mock(return_value=False)
+        task._matches_building_detail = Mock(return_value=False)
         task._scroll_building_list = Mock()
         task.click_box = Mock()
         for ui_ensure in (Mock(return_value=False), Mock(side_effect=PageNotFoundError("Unknown page"))):
             task.ui_ensure = ui_ensure
-            with patch("src.tasks.home_production.buildings.is_workshop", return_value=False):
-                entry = ProductionEntry(WORKSHOP, ORNAMENT, 1)
-                task.produce(entry)
-                self.assertIs(entry.status, ProductionStatus.READ_FAILED)
-                self.assertTrue(entry.needs_batch)
+            entry = ProductionEntry(WORKSHOP, ORNAMENT, 1)
+            task.produce(entry)
+            self.assertIs(entry.status, ProductionStatus.READ_FAILED)
+            self.assertTrue(entry.needs_batch)
         task._scroll_building_list.assert_not_called()
         task.click_box.assert_not_called()
 
@@ -1050,11 +1082,13 @@ class ProductionScreenTest(unittest.TestCase):
     def setUp(self):
         current = order_fixtures.JapaneseOrderScreenTests()
         current.setUp()
+        # ty: ignore[invalid-argument-type]  ok-script 3.0.23 运行时接收拆分模板配置。
+        current.task.executor.feature_set = FeatureSet(debug=False, coco_json=None, **config["template_matching"])
         self.scheduler = HomeProductionTask(current.task.executor, Mock())
         self.scheduler.lang = get_lang_accessor("zh_CN")
 
     def building(self, kind):
-        worker = PRODUCTION_BUILDINGS[kind](self.scheduler)
+        worker = ProductionBuildingTask(self.scheduler, kind)
         worker.lang = self.scheduler.lang
         return worker
 
@@ -1069,16 +1103,34 @@ class ProductionScreenTest(unittest.TestCase):
                 task = self.building(kind)
                 frame = cv2.imread(f"ok_templates/{filename}")
                 task.loop = Mock(return_value=[frame])
-                # ty: ignore[invalid-argument-type]  ok-script 3.0.23 运行时接收拆分模板配置。
-                task.executor.feature_set = FeatureSet(debug=False, coco_json=None, **config["template_matching"])
                 self.assertIn(cell, task._find_row_buildings())
 
     def test_free_slot_template_matches_all_four_furnace_slots(self):
         task = self.building(FURNACE)
         frame = order_fixtures.fixture_frame("ja_furnace.jpg", 60, 149)
-        # ty: ignore[invalid-argument-type]  ok-script 3.0.23 运行时接收拆分模板配置。
-        task.executor.feature_set = FeatureSet(debug=False, coco_json=None, **config["template_matching"])
-        self.assertEqual(task._count_idle_slots(frame), QUEUE_SLOT_COUNT)
+        self.assertEqual(task._count_idle_slots(frame), task.QUEUE_CAPACITY)
+
+    def test_returns_from_another_building_before_the_start_button_appears(self):
+        task = self.building(WORKSHOP)
+        frame = order_fixtures.fixture_frame("ja_furnace.jpg", 60, 149)
+        # The title and icon can appear before the dark start button is drawn.
+        frame[900:930, 1300:1600] = 230
+        task._next_production_frame = Mock(return_value=frame)
+        task.send_key = Mock()
+        task.ui_ensure = Mock(return_value=True)
+
+        self.assertTrue(self.building(FURNACE)._on_building(frame))
+        self.assertFalse(task._on_building(frame))
+        task._return_to_building_list()
+        task.send_key.assert_called_once_with("esc", after_sleep=0.6)
+        task.ui_ensure.assert_called_once_with(page_home_building)
+
+        task._next_production_frame.return_value = cv2.imread("ok_templates/home_buildings_idle.png")
+        task.send_key.reset_mock()
+        task.ui_ensure.reset_mock()
+        task._return_to_building_list()
+        task.send_key.assert_not_called()
+        task.ui_ensure.assert_not_called()
 
     def test_furnace_recipes_use_the_first_card_row_without_a_tab(self):
         task = self.building(FURNACE)
@@ -1088,6 +1140,8 @@ class ProductionScreenTest(unittest.TestCase):
         task.scroll_relative = Mock()
         task._wait_view = Mock(return_value=frame)
 
+        self.assertTrue(task._on_building(frame))
+        self.assertFalse(self.building(WORKSHOP)._on_building(frame))
         self.assertTrue(task._on_product(frame, "wind_copper_ingot"))
         task._on_product = Mock(wraps=task._on_product)
         self.assertIs(task._open_product(frame, "charcoal"), frame)
