@@ -51,7 +51,7 @@ RECIPE_TABS: dict[str, tuple[str, ...]] = {
     WORKBENCH: WORKSHOP_RECIPE_TABS,
     WORKSHOP: WORKSHOP_RECIPE_TABS,
     ELEMENTAL_KILN: ("elemental_fusion", "elemental_conversion"),
-    RESONANCE: ("all_recipes",),
+    RESONANCE: (),  # Opens on the complete recipe list.
 }
 
 
@@ -506,7 +506,9 @@ class ProductionBuildingTask(HomeBuildingTask):
             required_tab = HOME_PRODUCTS[product].preferred_tab
             search_tabs = sorted(tabs, key=lambda tab: tab != required_tab)
             if required_tab not in tabs:
-                selected = self._search_recipe_panel(frame, product, tabbed=bool(building_tabs), title_checked=True)
+                selected = self._search_recipe_panel(
+                    frame, product, tabbed=self.building in RECIPE_TABS, title_checked=True
+                )
                 if selected is not None:
                     return selected
         for tab in search_tabs:

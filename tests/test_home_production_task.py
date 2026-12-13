@@ -546,27 +546,24 @@ class ProductionQueueTests(unittest.TestCase):
                     ("production_recipes", "decoration_recipes", "merchandise", "exploration_tools"),
                 )
 
-    def test_resonance_searches_only_the_all_tab(self):
+    def test_resonance_searches_the_open_all_page_without_switching_tabs(self):
         task = self.building(RESONANCE)
         product = "precious_starbond_card"
-        initial, target = object(), object()
+        initial, selected = object(), object()
         task._on_product = Mock(return_value=False)
-        task._words = Mock(return_value=[("记忆", 0.294, 0.204), ("全部", 0.440, 0.204)])
+        task._words = Mock()
         task.click = Mock()
-        task._next_production_frame = Mock(return_value=target)
-        task._search_recipe_panel = Mock(return_value=None)
+        task._search_recipe_panel = Mock(return_value=selected)
+        self.assertIs(task._open_product(initial, product), selected)
+        task._search_recipe_panel.assert_called_once_with(initial, product, tabbed=True, title_checked=True)
+
+        task._search_recipe_panel.reset_mock()
+        task._search_recipe_panel.return_value = None
         with self.assertRaisesRegex(RecipeNotFoundError, "Recipe details"):
             task._open_product(initial, product)
-        task.click.assert_called_once_with(0.440, 0.204 - 0.033, after_sleep=0.45)
-        task._search_recipe_panel.assert_called_once_with(target, product, tabbed=True)
-
-        task.click.reset_mock()
-        task._search_recipe_panel.reset_mock()
-        task._words.return_value = [("记忆", 0.294, 0.204)]
-        with self.assertRaisesRegex(RecipeNotFoundError, "all_recipes"):
-            task._open_product(initial, product)
+        task._search_recipe_panel.assert_called_once_with(initial, product, tabbed=True, title_checked=True)
+        task._words.assert_not_called()
         task.click.assert_not_called()
-        task._search_recipe_panel.assert_not_called()
 
     def test_cooking_quantity_retries_with_more_margin_when_ocr_misses_the_digit(self):
         self.worker._text = Mock(side_effect=["", "1"])
