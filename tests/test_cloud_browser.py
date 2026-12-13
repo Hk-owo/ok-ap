@@ -7,13 +7,15 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+import numpy as np
 import win32gui
 
 from cloud import browser, launcher
 from cloud.route import RunRouteTask
 from main_cloud import main
+from src.image.kibo_hunt import ShinyBadge, ShinyConfirmation
 from src.interaction import mouse
 from src.interaction.cloud_game import CloudCapture, CloudInteraction
 from src.interaction.key_mapping import key_mapping
@@ -53,6 +55,40 @@ class OfflineBrowser(browser.BrowserSession):
 class BrowserTests(unittest.TestCase):
     def setUp(self):
         self.bindings = self.enterContext(patch.object(key_mapping, "_bindings", {}))
+
+    def test_shiny_confirmation_counts_each_decoded_frame_once_per_stream(self):
+        session = browser.BrowserSession(".")
+        self.addCleanup(session.close)
+        session.hwnd = 1
+        capture = CloudCapture(SimpleNamespace(hwnd=1), None, session)
+        field = ShinyBadge(320, 200, 19, 21, 0.99, False)
+        pin = ShinyBadge(66, 45, 12.5, 13.5, 0.9, True)
+        confirmation = ShinyConfirmation()
+        page = Mock()
+        # Stream state before/after each reply. The first two replies clone the same VideoFrame.
+        states = [
+            [5, generation, 0, 0, 64, 36, stamp, 20]
+            for generation, stamp in [(1, None), (1, 100), (1, 100), (1, 100), (1, 100), (1, 200), (2, None), (2, 200)]
+        ]
+        with (
+            patch.object(browser, "SIZE", (64, 36)),
+            patch.object(session, "page", page),
+            patch.object(session, "connected", return_value=True),
+            patch.object(session, "_run_quietly", side_effect=[*states, None]),
+            patch.object(session, "_webrtc_frame", side_effect=lambda: np.zeros((36, 64, 3), np.uint8)),
+            patch("src.image.kibo_hunt.special_kibo_badges", return_value=[pin, field]),
+            patch("src.image.kibo_hunt.time.perf_counter", side_effect=[1, 1.1, 1.2, 1.3]),
+        ):
+            page.is_closed.return_value = False
+            for expected in ((pin,), (pin,), (pin, field), (pin,)):
+                frame = capture.get_frame()
+                self.assertIsNotNone(frame)
+                self.assertEqual(confirmation.scan(frame, capture), expected)
+            with ThreadPoolExecutor(1) as pool:
+                self.assertIsNone(pool.submit(lambda: capture.stream_frame_id).result())
+            self.assertIsNotNone(capture.stream_frame_id)
+            self.assertIsNone(capture.get_frame())
+            self.assertIsNone(capture.stream_frame_id)
 
     @unittest.skipUnless(os.environ.get("OK_AP_CLOUD_TEST") == "1", "requires Windows with Microsoft Edge")
     def test_official_exit_overlay_and_queue_control(self):
@@ -314,6 +350,22 @@ class BrowserTests(unittest.TestCase):
         capture = CloudCapture(window, threading.Event(), session)
         self.assertEqual(session._run(session._install_tap_async())[0], "ok", session.messages)
         return session, capture, CloudInteraction(capture, window)
+
+    @unittest.skipUnless(os.environ.get("OK_AP_CLOUD_TEST") == "1", "requires Windows with Microsoft Edge")
+    def test_repeated_webrtc_requests_keep_the_decoded_frame_id(self):
+        session, capture, _ = self.open_offline_game()
+        session._run(session.page.wait_for_function("__okApStream()?.at(-1) != null", polling=30))
+        session.evaluate("clearInterval(ticks)")
+        time.sleep(0.1)
+        self.assertIsNotNone(capture.get_frame())
+        first = capture.stream_frame_id
+        self.assertIsNotNone(first)
+        self.assertIsNotNone(capture.get_frame())
+        self.assertEqual(capture.stream_frame_id, first)
+        session.evaluate("() => { window.frozen = __okWebRtcTap.latest; return draw(); }")
+        session._run(session.page.wait_for_function("__okWebRtcTap.latest !== frozen", polling=20))
+        self.assertIsNotNone(capture.get_frame())
+        self.assertNotEqual(capture.stream_frame_id, first)
 
     @unittest.skipUnless(os.environ.get("OK_AP_CLOUD_TEST") == "1", "requires Windows with Microsoft Edge")
     def test_mapped_keyboard_events_reach_the_offline_game(self):

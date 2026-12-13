@@ -131,18 +131,6 @@ class HomeMillTask(HomeBuildingTask):
             }
         )
 
-    def is_building_open(self) -> bool:
-        # 翻书动画可能超过基类点击后的等待时间。等图标落位，避免基类再次点击详情页。
-        if self._in_mill(self.frame):
-            return True
-        for frame in self.loop(1.5, raise_if_time_out=False):
-            if self._in_mill(frame):
-                return True
-            if frame is not None and self._ui_page_appear_in_frame(page_home_building, frame):
-                break
-            self.sleep(0.1)
-        return False
-
     def _in_mill(self, frame) -> bool:
         # 网格滚动时同一图标也可能经过详情页左侧，需排除建筑管理页。
         if frame is None:

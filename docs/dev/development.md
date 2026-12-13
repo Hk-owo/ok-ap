@@ -492,11 +492,17 @@ META = {"shiny": {"name": "刷闪·扫描切人", "scheduler": ScanSwitchSchedul
 示例按 1.5 秒轮换，不判断刹车和到点距离；到点前频繁切人可能丢按键，
 需要时在 `on_frame` 里结合定位结果自行限频。
 
-刷闪和巡游通过 `src/image/kibo_hunt.py` 调用两个闪光图标检测器。
+刷闪和巡游通过 `src/image/kibo_hunt.py` 调用同一个闪光图标检测器。
 小地图取 1080p 等效的 256×256 原帧裁区，野外遮住同一裁区后按长边 960 等比检测。
 检测框映射回 960×540 坐标系的右耳位置。
-巡游据此换算地图坐标，刷闪在命中后暂停，由玩家接手捕捉。红色锁定星标由战斗逻辑独立识别。
-两个 ONNX 模型存放在 `assets/models/yolo/`，图标外观统计存放在 `assets/data/shiny_profiles.npz`，见[训练、回放与标注约定](shiny.md)。
+巡游据此换算地图坐标，刷闪在确认后暂停，由玩家接手捕捉。红色锁定星标由战斗逻辑独立识别。
+OpenCV 定位后，线性 SVM 与部件轮廓共同初筛。
+OpenVINO 复核全部野外候选及小地图存疑候选的 33×33 裁片，
+两路共用 `assets/models/shiny/review.onnx`。图标的外观统计和分类参数分别存放在
+`assets/data/shiny_profiles.npz` 和 `assets/data/shiny_verifier.npz`。
+相邻图标按各自的中心分框，旧路线的 `yolo_detect("shiny")` 也使用此单帧实现。
+刷闪与巡游各自维护 `ShinyConfirmation`。小地图命中立即生效，野外需要最近三次扫描中至少两次命中同一位置附近。
+详见[训练、回放与标注约定](shiny.md)。
 
 #### 路线存储格式 V3
 

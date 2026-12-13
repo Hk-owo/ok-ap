@@ -1,21 +1,18 @@
 """Calibrate on reviewed validation frames, score held-out replays and time the game entry point."""
 
 import argparse
-import importlib.util
 import json
 import math
-import sys
 from collections import Counter
 from contextlib import ExitStack
 from pathlib import Path
 from time import perf_counter_ns
-from unittest.mock import patch
 
 import cv2
 import numpy as np
 
-from src.yolo.shiny_detector import FIELD_CONFIDENCE, MINIMAP_CONFIDENCE, ShinyDetector
-from src.yolo.shiny_views import ShinyLayout
+from src.image.shiny_detector import FIELD_CONFIDENCE, MINIMAP_CONFIDENCE, REVIEW_MODEL, ShinyDetector
+from src.image.shiny_views import ShinyLayout
 from tools.evaluate_shiny import compare
 
 
@@ -27,25 +24,8 @@ def write(path, data):
     path.write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
 
 
-def legacy_module(stack, name, path):
-    spec = importlib.util.spec_from_file_location(name, path)
-    if spec is None or spec.loader is None:
-        raise ImportError(f"Cannot load archived module {path}")
-    module = importlib.util.module_from_spec(spec)
-    stack.enter_context(patch.dict(sys.modules, {name: module}))
-    spec.loader.exec_module(module)
-    return module
-
-
 def detector(args, stack):
-    if args.baseline:
-        root = args.archive / "baseline/src"
-        legacy_module(stack, "src.yolo.models", root / "yolo/models.py")
-        legacy = legacy_module(stack, "shiny_worktree_baseline", root / "image/kibo_hunt.py")
-        return lambda frame, _m, _f: legacy.special_kibo_badges(frame)
-    if args.square_field:
-        stack.enter_context(patch("src.yolo.shiny_detector.rect_size", return_value=(960, 960)))
-    model = ShinyDetector(args.minimap, args.field)
+    model = ShinyDetector(args.model)
     stack.callback(model.release)
     if args.time_view:
         minimap = args.time_view == "minimap"
@@ -164,9 +144,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("archive", type=Path)
     p.add_argument("output", type=Path)
-    p.add_argument("--baseline", action="store_true", help="Run the archived detector and weights with OpenVINO")
-    p.add_argument("--minimap", type=Path, default=Path("assets/models/yolo/shiny_minimap.onnx"))
-    p.add_argument("--field", type=Path, default=Path("assets/models/yolo/shiny_field.onnx"))
+    p.add_argument("--model", type=Path, default=REVIEW_MODEL, help="Local 33 x 33 review classifier")
     p.add_argument("--groups", nargs="+", help="Replay groups to score")
     selection = p.add_mutually_exclusive_group()
     selection.add_argument("--thresholds", type=float, nargs=2, metavar=("MAP", "FIELD"))
@@ -175,12 +153,11 @@ def main():
     )
     p.add_argument("--timing", type=int, default=0, help="Time this many 50-frame passes without running calibration")
     p.add_argument("--channels", type=int, choices=(3, 4), default=3)
-    p.add_argument("--time-view", choices=("minimap", "field"), help="Measure just one specialist from the full frame")
-    p.add_argument("--square-field", action="store_true", help="Pad to 960 square for a same-weights ablation")
+    p.add_argument("--time-view", choices=("minimap", "field"), help="Measure just one view from the full frame")
     p.add_argument("--predictions", type=Path, help="Rescore saved detections without running the detector")
     args = p.parse_args()
-    if args.time_view and (not args.timing or args.baseline):
-        p.error("--time-view needs --timing for the dual-model detector")
+    if args.time_view and not args.timing:
+        p.error("--time-view needs --timing")
     args.output.mkdir(parents=True, exist_ok=True)
     sets = read(args.archive / "replay.json")
     if args.groups:
@@ -219,8 +196,6 @@ def main():
             print(group, len(rows), flush=True)
     if not args.predictions:
         write(args.output / "predictions.json", predictions)
-    if args.baseline:
-        thresholds = {"map": 0, "field": 0}
     audit = args.archive / "integrity.json"
     unique_sets = disjoint_views(sets, read(audit)) if audit.exists() else sets
     if thresholds is None:
@@ -229,14 +204,15 @@ def main():
     summary, errors = {}, {}
     for group, rows in sets.items():
         summary[group], errors[group] = score(rows, predictions, thresholds)
-    write(args.output / "scores.json", {"thresholds": thresholds, "groups": summary})
+    overall, _ = score([row for rows in sets.values() for row in rows], predictions, thresholds)
+    write(args.output / "scores.json", {"thresholds": thresholds, "groups": summary, "total": overall})
     if audit.exists():
         write(
             args.output / "disjoint_scores.json",
             {g: score(r, predictions, thresholds)[0] for g, r in unique_sets.items()},
         )
     write(args.output / "errors.json", errors)
-    print(thresholds, summary, flush=True)
+    print(thresholds, overall, flush=True)
 
 
 if __name__ == "__main__":

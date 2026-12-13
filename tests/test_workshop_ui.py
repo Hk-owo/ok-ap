@@ -7,13 +7,14 @@ from contextlib import chdir
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event
 from unittest.mock import Mock, patch
 
 from ok.ui.qt.kit.theme import Theme, theme
 from PIL import Image
 from PySide6.QtCore import QCoreApplication, QEvent, Qt
 from PySide6.QtGui import QKeyEvent
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QLabel, QPushButton
 
 from src.gui.workshop_detail import DetailDialog
 from src.gui.workshop_dialogs import Jobs, LoginDialog, PublishDialog, SourceDialog, SubmissionDialog
@@ -290,6 +291,151 @@ class WorkshopUiTest(unittest.TestCase):
         self.assertTrue(self.page.has_update(row))
         self.assertTrue(row["revoked"])
         self.assertFalse(row["trusted"])
+
+    def test_update_actions_fit_narrow_viewport(self):
+        self.wait(lambda: not self.page.checking)
+        installer.install(*self.client.download.return_value)
+        self.client.updates.return_value = [
+            {"work_id": 13, "version_id": 2, "revoked": False, "latest": {"id": 3, "version": "1.1.0"}},
+        ]
+        self.page.refresh()
+        self.wait(lambda: not self.page.checking)
+        self.page.manage_installed.click()
+        self.wait(lambda: self.page.cards.count() == 1)
+        self.page.resize(500, 700)
+        self.app.processEvents()
+        viewport = self.page.viewport()
+        assert viewport is not None
+        item = self.page.cards.itemAt(0)
+        assert item is not None
+        card = item.widget()
+        assert card is not None
+        actions = {control.text(): control for control in card.findChildren(QPushButton)}
+        for name in ("更新", "管理"):
+            control = actions[name]
+            rect = control.rect()
+            rect.moveTopLeft(control.mapTo(viewport, rect.topLeft()))
+            self.assertTrue(viewport.rect().contains(rect), (name, rect, viewport.rect()))
+
+    def test_repeated_update_clicks_share_one_scan_and_download(self):
+        self.wait(lambda: not self.page.jobs.callbacks)
+        row = installer.install(*self.client.download.return_value)
+        self.page.updates = {(13, 2): {"id": 3, "version": "1.1.0"}, (14, 4): {"id": 5, "version": "1.1.0"}}
+        self.page._card(row, True)
+        self.page._card({**row, "work_id": 14, "version_id": 4}, True)
+        updates = [control for control in self.page.findChildren(QPushButton) if control.text() == "更新"]
+        self.assertEqual(len(updates), 2)
+        release = Event()
+
+        def scan():
+            release.wait(5)
+            return [row, {**row, "work_id": 14, "version_id": 4}]
+
+        with (
+            patch.object(installer, "installed", side_effect=scan),
+            patch.object(self.page, "confirm_change", return_value=True) as confirm_change,
+        ):
+            try:
+                updates[0].click()
+                updates[0].click()
+                updates[1].click()
+            finally:
+                release.set()
+            self.wait(lambda: not self.page.jobs.callbacks)
+        confirm_change.assert_called_once()
+        self.client.download.assert_called_once_with(13, 3)
+        self.assertTrue(self.page.isEnabled())
+
+    def test_update_can_retry_after_scan_failure_cancel_and_download_failure(self):
+        self.wait(lambda: not self.page.jobs.callbacks)
+        installer.install(*self.client.download.return_value)
+        with patch.object(installer, "installed", side_effect=ValueError("scan failed")):
+            self.page.download(13, 3, self.page)
+            self.wait(lambda: not self.page.jobs.callbacks)
+        self.assertIn("scan failed", self.page.notice.text())
+        with patch.object(self.page, "confirm_change", side_effect=[False, True]) as confirm_change:
+            self.page.download(13, 3, self.page)
+            self.wait(lambda: not self.page.jobs.callbacks)
+            self.client.download.assert_not_called()
+            self.client.download.side_effect = ValueError("download failed")
+            self.page.download(13, 3, self.page)
+            self.wait(lambda: not self.page.jobs.callbacks)
+        self.assertEqual(confirm_change.call_count, 2)
+        self.assertIn("download failed", self.page.notice.text())
+        self.assertTrue(self.page.isEnabled())
+
+    def test_installed_button_checks_on_open_and_updates_component(self):
+        self.wait(lambda: not self.page.checking)
+        self.page.hide()
+        installer.install(self.data)
+        installer.install(*self.client.download.return_value)
+        latest = {"id": 3, "version": "1.1.0"}
+        self.client.updates.side_effect = lambda versions: [
+            {**version, "revoked": False, "latest": latest} for version in versions
+        ]
+        self.page.last_sync = time.monotonic() - self.page.update_cache_seconds
+        self.page.show()
+        self.wait(lambda: self.page.manage_installed.text() == "管理已安装 (1)")
+
+        self.page.page_size = 1
+        self.page.manage_installed.click()
+        self.wait(lambda: self.page.cards.count() == 1)
+        self.assertEqual(self.page.scope.findData("installed"), -1)
+        self.assertTrue(self.page.next.isEnabled())
+        first_item = self.page.cards.itemAt(0)
+        assert first_item is not None
+        first_card = first_item.widget()
+        assert first_card is not None
+        self.assertTrue(any("可更新  1.0.0 → 1.1.0" in label.text() for label in first_card.findChildren(QLabel)))
+        actions = {control.text(): control for control in first_card.findChildren(QPushButton)}
+        self.assertEqual(set(actions), {"更新", "管理"})
+        actions["管理"].click()
+        manage = self.dialog(InstalledDialog)
+        self.assertIsNotNone(manage)
+        self.assertFalse(any(control.text().startswith("更新") for control in manage.findChildren(QPushButton)))
+        manage.reject()
+
+        manifest = self.version["manifest"]
+        assert isinstance(manifest, dict)
+        upgraded = package.build_package(self.folder, {**manifest, "version": latest["version"]})
+        self.client.download.return_value = (
+            upgraded,
+            {
+                **self.client.download.return_value[1],
+                "version_id": latest["id"],
+                "version": latest["version"],
+                "file_size": len(upgraded),
+                "sha256": hashlib.sha256(upgraded).hexdigest(),
+            },
+        )
+        self.page.page_size = 12
+        with patch.object(self.page, "confirm_change", return_value=True) as confirm_change:
+            actions["更新"].click()
+            self.wait(lambda: self.dialog(InstalledDialog) and not self.page.checking and self.page.cards.count() == 2)
+        confirm_change.assert_called_once()
+        self.assertEqual(self.page.manage_installed.text(), "管理已安装")
+        self.assertFalse(self.page.has_update(self.dialog(InstalledDialog).row))
+        self.assertFalse(self.dialog(InstalledDialog).row["trusted"])
+        for index in range(self.page.cards.count()):
+            item = self.page.cards.itemAt(index)
+            assert item is not None
+            card = item.widget()
+            assert card is not None
+            self.assertEqual([control.text() for control in card.findChildren(QPushButton)], ["管理"])
+        self.dialog(InstalledDialog).reject()
+        self.page.back_to_browse.click()
+        self.wait(lambda: self.page.cards.count() == 1 and not self.page.managing_installed)
+
+    def test_update_check_failure_keeps_installed_management_available(self):
+        self.wait(lambda: not self.page.checking)
+        installer.install(*self.client.download.return_value)
+        self.client.updates.side_effect = ValueError("offline")
+        self.page.refresh()
+        self.wait(lambda: not self.page.checking)
+        self.assertIn("offline", self.page.sync_status.text())
+        self.assertEqual(self.page.manage_installed.text(), "管理已安装")
+        self.page.manage_installed.click()
+        self.wait(lambda: self.page.cards.count() == 1)
 
     def test_detail_dialog_displays_subroutes_summary(self):
         base_manifest = self.work["manifest"]

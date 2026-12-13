@@ -1,6 +1,7 @@
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import textwrap
 import unittest
@@ -177,6 +178,8 @@ class TestReleaseSyncWorkflow(unittest.TestCase):
         github_env.write_text("", encoding="utf-8")
         self.env = os.environ.copy()
         self.env.update(
+            # Match actions/setup-python for post-checkout even when the test runner hasn't activated the venv.
+            PATH=os.pathsep.join((str(Path(sys.executable).parent), self.env["PATH"])),
             GIT_CONFIG_NOSYSTEM="1",
             GIT_CONFIG_GLOBAL=git_config.as_posix(),
             GIT_ALLOW_PROTOCOL="file",
@@ -228,9 +231,9 @@ class TestReleaseSyncWorkflow(unittest.TestCase):
             capture_output=True,
             text=True,
             encoding="utf-8",
-            check=True,
             timeout=30,
         )
+        self.assertEqual(result.returncode, 0, f"{result.args}\n{result.stdout}{result.stderr}")
         return result.stdout.strip()
 
     def set_case_insensitive(self, directory):

@@ -1,11 +1,15 @@
 """野外闪光标记与锁定星标。识别坐标以 960×540 为基准。"""
 
+import math
+import time
+import weakref
 from collections.abc import Iterable, Iterator
+from itertools import product
 
 import cv2
 import numpy as np
 
-from src.yolo.shiny_detector import FIELD_CONFIDENCE, MINIMAP_CONFIDENCE, ShinyBadge, shiny_detector
+from src.image.shiny_detector import FIELD_CONFIDENCE, MINIMAP_CONFIDENCE, ShinyBadge, shiny_detector
 
 
 def hunt_view(frame):
@@ -89,6 +93,90 @@ def special_kibo_badges(
 ) -> Iterator[ShinyBadge]:
     """Yield the detected badge boxes, minimap first."""
     yield from shiny_detector().badges(frame, minimap_confidence, field_confidence)
+
+
+class ShinyConfirmation:
+    """Per-route field evidence. Only emit boxes present in the current scan."""
+
+    max_age = 0.65
+    max_distance = 48  # Right-ear coordinates in the 960 x 540 reference space.
+    ear_tolerance = 6  # Same localisation tolerance as the labelled replays.
+
+    def __init__(self):
+        self._last_frame = None
+        self._last_time = None
+        self._last_stream_frame = (None, None)
+        self._previous: list[tuple[tuple[int, int], float]] = []
+
+    def scan(self, frame, method) -> tuple[ShinyBadge, ...]:
+        # WGC can return the same capture in two different arrays.
+        stamp = getattr(method, "frame_timestamp", None)
+        now = stamp if isinstance(stamp, (int, float)) and math.isfinite(stamp) else time.perf_counter()
+        stream_frame = getattr(method, "stream_frame_id", None)
+        if not isinstance(stream_frame, tuple):
+            stream_frame = (None, None)
+        return self.update(frame, special_kibo_badges(frame), now, stream_frame=stream_frame)
+
+    def update(
+        self, frame, badges: Iterable[ShinyBadge], now: float, *, stream_frame=(None, None)
+    ) -> tuple[ShinyBadge, ...]:
+        badges = tuple(badges)
+        source, stamp = stream_frame
+        if source != self._last_stream_frame[0]:
+            # A new video track has no temporal continuity with the previous one.
+            self._previous.clear()
+        elif (
+            self._last_time == now
+            or (self._last_frame is not None and self._last_frame() is frame)
+            or (stamp is not None and stream_frame == self._last_stream_frame)
+        ):
+            return tuple(b for b in badges if b.minimap)
+        self._last_stream_frame = stream_frame
+        self._last_frame = weakref.ref(frame)
+
+        # Allow one missed scan while limiting age and screen displacement.
+        current = {i: b.right_ear() for i, b in enumerate(badges) if not b.minimap}
+        pairs = sorted(
+            (distance, i, j)
+            for i, ear in current.items()
+            for j, (old, seen) in enumerate(self._previous)
+            if 0 < now - seen <= self.max_age and (distance := math.dist(ear, old)) <= self.max_distance
+        )
+        matched, used = set(), set()
+        moving = []
+        for distance, i, j in pairs:
+            if i not in matched and j not in used:
+                matched.add(i)
+                used.add(j)
+                if distance > self.ear_tolerance and self._previous[j][1] == self._last_time:
+                    moving.append((i, j))
+
+        if moving and len(matched) < min(len(current), len(self._previous)):
+            self._recover_moving_pairs(current, pairs, moving, matched, used)
+
+        # One old box can support only one new box, even for overlapping badges.
+        missed = [item for j, item in enumerate(self._previous) if j not in used and item[1] == self._last_time]
+        self._previous = [(ear, now) for ear in current.values()] + missed
+        self._last_time = now
+        return tuple(b for i, b in enumerate(badges) if b.minimap or i in matched)
+
+    def _recover_moving_pairs(self, current, pairs, moving, matched, used):
+        # A pan can put the new left badge closest to the old right badge. Only
+        # exchange that match if both neighbours moved together in the same scan.
+        # Never displace a stationary match or combine two different capture times.
+        for i, j in moving:
+            neighbours = [k for _, k, old in pairs if old == j and k not in matched]
+            spares = [
+                k for _, new, k in pairs if new == i and k not in used and self._previous[k][1] == self._last_time
+            ]
+            (x, y), _ = self._previous[j]
+            for other, spare in product(neighbours, spares):
+                (sx, sy), _ = self._previous[spare]
+                dx, dy = current[other][0] - x, current[other][1] - y
+                if math.dist(current[i], (sx + dx, sy + dy)) <= self.ear_tolerance:
+                    matched.add(other)
+                    used.add(spare)
+                    break
 
 
 def special_kibo_markers(frame):

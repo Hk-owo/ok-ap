@@ -1569,6 +1569,19 @@
       ],
       "area": 2970,
       "iscrowd": 0
+    },
+    {
+      "id": 164,
+      "image_id": 75,
+      "category_id": 112,
+      "bbox": [
+        609.0,
+        945.0,
+        55.0,
+        67.0
+      ],
+      "area": 3685.0,
+      "iscrowd": 0
     }
   ],
   "categories": [
@@ -2024,6 +2037,11 @@
     {
       "id": 102,
       "name": "home_production_idle",
+      "supercategory": ""
+    },
+    {
+      "id": 112,
+      "name": "home_production_queue",
       "supercategory": ""
     }
   ]

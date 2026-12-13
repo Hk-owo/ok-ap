@@ -9,7 +9,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from src.yolo.shiny_views import ShinyLayout
+from src.image.shiny_views import ShinyLayout
 
 
 def profile(dataset: Path, view: str, size: tuple[int, int]) -> np.ndarray:

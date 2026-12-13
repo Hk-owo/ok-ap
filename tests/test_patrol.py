@@ -234,11 +234,12 @@ class PatrolTest(unittest.TestCase):
 
         def observe(seconds, *ears):
             task.active_time.return_value = seconds
+            task.executor.method.frame_timestamp = seconds
             badges = [ShinyBadge(x - 8, y - 4, 12.5, 13.5, 0.9, True) for x, y in ears]
             # The same pair is also visible in the field.
             badges.extend(ShinyBadge(x, 411, 19, 21, 0.9, False) for x in (309, 353))
-            with patch("src.patrol.scheduler.special_kibo_badges", return_value=badges):
-                scheduler.observe(frame, locator.position)
+            with patch("src.image.kibo_hunt.special_kibo_badges", return_value=badges):
+                scheduler.observe(frame.copy(), locator.position)
             return task.progress.discoveries
 
         # R1124, two different bearings at radii 63.95 and 67.81 pixels.
@@ -247,6 +248,9 @@ class PatrolTest(unittest.TestCase):
         self.assertEqual(first.xz, self.plan.origin)
         self.assertNotEqual(first.bearing, second.bearing)
         self.assertEqual(discovery_markers((first, second), self.plan.area_id), {(first.xz, "sighting"): [1, 2]})
+        with patch.object(scheduler, "mark", wraps=scheduler.mark) as mark:
+            self.assertEqual(observe(1.2, (96, 36), (108, 52)), (first, second))
+            self.assertEqual(mark.call_count, 4)  # Two map pins and two confirmed field boxes.
         locator.position = self.x + 14, self.z
         self.assertEqual(observe(3, (108, 52), (96, 36)), (first, second))
         left, right = observe(4, (94, 55), (96, 36))
@@ -258,6 +262,44 @@ class PatrolTest(unittest.TestCase):
         self.assertEqual(right.xz, marker_position(locator, 94, 55)[0])
         task.screenshot.assert_called_once()
         self.assertIsNone(scheduler._shiny_evidence)
+
+    def test_nearby_field_badges_moving_together_remain_two_discoveries(self):
+        task = Mock(tr=str, paused=True)
+        scheduler = PatrolScheduler(task, self.plan)
+        scheduler._started = 0.0
+        scheduler.locator = MinimapLocator(self.plan.area, self.plan.origin)
+        frame = cv2.imread(str(FIXTURES / "kibo/shiny_separate_pair.png"))
+        assert frame is not None
+        # Both move 30 px per scan. The new left badge is closest to the old right badge.
+        for index in range(5):
+            task.active_time.return_value = task.executor.method.frame_timestamp = 1 + index * 0.2
+            scheduler.observe(np.roll(frame, 30 * index, axis=1), self.plan.origin)
+        self.assertEqual(len(scheduler.discoveries.items), 2)
+        self.assertTrue(all(item.source == "sighting" for item in scheduler.discoveries.items))
+
+    def test_only_confirmed_field_badges_are_registered_and_drawn(self):
+        task = Mock(tr=str, paused=True)
+        scheduler = PatrolScheduler(task, self.plan)
+        scheduler._started = 0.0
+        scheduler.locator = MinimapLocator(self.plan.area, self.plan.origin)
+        frame = np.zeros((540, 960, 3), np.uint8)
+        first, second = (ShinyBadge(x, 411, 19, 21, 0.99, False) for x in (309, 353))
+        with (
+            patch("src.image.kibo_hunt.special_kibo_badges", side_effect=[[first], [], [first, second]]),
+            patch("src.patrol.scheduler.draw_shiny_badges", return_value=frame) as draw,
+        ):
+            for seconds in (1.0, 1.2):
+                task.active_time.return_value = seconds
+                task.executor.method.frame_timestamp = seconds
+                scheduler.observe(frame.copy(), self.plan.origin)
+                self.assertFalse(scheduler.discoveries.items)
+                task.screenshot.assert_not_called()
+            task.active_time.return_value = 1.4
+            task.executor.method.frame_timestamp = 1.4
+            scheduler.observe(frame, self.plan.origin)
+            self.assertEqual(len(scheduler.discoveries.items), 1)
+            task.screenshot.assert_called_once()
+            draw.assert_called_once_with(frame, (first,))
 
     def test_actual_hud_terrain_and_badge_feed_the_same_discovery(self):
         plan = self.store.create("Forest", 100000, 1000003)

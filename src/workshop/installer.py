@@ -48,25 +48,31 @@ def _previous(state, item):
     )
 
 
-def _row(state, key, item):
-    path = store.destination(item["type"], key)
-    digest = _current(key, item)
-    revoked = store.revoked(state, item)
+def _version_row(state, item):
     return {
-        "id": key,
         "origin": item.get("origin"),
         "work_id": item["work_id"],
         "version_id": item["version_id"],
-        "type": item["type"],
         "version": item["manifest"]["version"],
+        "revoked": store.revoked(state, item),
+    }
+
+
+def _row(state, key, item):
+    path = store.destination(item["type"], key)
+    digest = _current(key, item)
+    version = _version_row(state, item)
+    return {
+        **version,
+        "id": key,
+        "type": item["type"],
         "name": item["manifest"]["name"],
         "manifest": item["manifest"],
         "directory": path.name,
         "path": path,
         "sha256": item["sha256"],
         "modified": digest != item["digest"],
-        "trusted": bool(digest and digest == item.get("trusted_digest") and not revoked),
-        "revoked": revoked,
+        "trusted": bool(digest and digest == item.get("trusted_digest") and not version["revoked"]),
         "can_rollback": _previous(state, item) is not None,
     }
 
@@ -74,6 +80,16 @@ def _row(state, key, item):
 def installed() -> list[dict]:
     with store.locked_state() as state:
         return [_row(state, key, item) for key, item in state["items"].items()]
+
+
+def installed_versions(origin: str) -> list[dict]:
+    """Read currently installed online versions without scanning package files or rollback history."""
+    with store.locked_state() as state:
+        return [
+            _version_row(state, item)
+            for item in state["items"].values()
+            if item.get("origin") == origin and item["work_id"] is not None
+        ]
 
 
 def inspect_installed(key: str) -> dict:

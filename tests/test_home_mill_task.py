@@ -73,7 +73,7 @@ class MillScreenTests(unittest.TestCase):
         grid = cv2.imread(str(ROOT / "ok_templates/home_buildings_idle.png"))
         assert grid is not None
         task.next_frame = Mock(return_value=grid)
-        task.executor.frame = None
+        task.executor.frame = grid
         task.loop = Mock(return_value=[None, grid])
         task.scroll_relative = Mock()
         task.ui_ensure = Mock()
@@ -85,7 +85,6 @@ class MillScreenTests(unittest.TestCase):
         task.run()
         task.scroll_relative.assert_not_called()
         self.assertEqual(task.wait_click_feature.call_args.args[0], FeatureList.home_building_manage)
-        self.assertEqual(task.wait_until.call_args.args[0], task.is_building_open)
         tile = task.click_box.call_args.args[0]
         self.assertEqual(tile.name, FeatureList.home_building_mill)
         self.assertEqual(tile.center(), (292, 525))
@@ -110,15 +109,29 @@ class MillScreenTests(unittest.TestCase):
         self.assertFalse(self.task._in_mill(grid))
         grid[:, 1500:] = 0
         self.task.executor.frame = grid
-        self.assertTrue(self.task.is_building_open())
+        self.assertTrue(self.task._in_mill(grid))
         self.assertFalse(self.task._in_mill(None))
 
     def test_open_waits_for_book_animation_before_allowing_another_click(self):
         frame = fixture("home_mill/ja_mill.jpg", 176, 144)
-        self.task.executor.frame = np.zeros_like(frame)
-        self.task.loop = Mock(return_value=[None, frame])
-        self.assertTrue(self.task.is_building_open())
-        self.task.click.assert_not_called()
+        task = self.task
+        task.executor.frame = cv2.imread(str(ROOT / "ok_templates/home_buildings_idle.png"))
+        frames = iter([np.zeros_like(frame), frame])
+
+        def next_frame():
+            task.executor.frame = next(frames)
+            return task.executor.frame
+
+        task.next_frame = next_frame
+        task.executor.exit_event.is_set.return_value = False
+        task.executor.wait_until_settle_time = 0
+        task.click_box = Mock()
+        task.process_building = Mock()
+        task.ui_ensure = Mock()
+        station = Box(270, 410, 60, 60)
+        task._visit_building(station)
+        task.click_box.assert_called_once_with(station, after_sleep=1)
+        task.process_building.assert_called_once_with()
 
     def test_other_building_pages_still_match_and_are_not_the_mill(self):
         for name, page in (
@@ -128,6 +141,32 @@ class MillScreenTests(unittest.TestCase):
             frame = cv2.imread(str(ROOT / f"ok_templates/screenshot_{name}.png"))
             self.assertTrue(self.task._ui_page_appear_in_frame(page, frame))
             self.assertFalse(self.task._in_mill(frame))
+
+    def test_queue_edge_distinguishes_building_details_from_overlays(self):
+        task = self.task
+        for name, visible in (
+            ("home_hatch_claim", True),
+            ("home_buildings_idle", False),
+            ("home_hatch_result", False),
+            ("screenshot_20261127_222930", True),
+        ):
+            with self.subTest(name=name):
+                frame = cv2.imread(str(ROOT / f"ok_templates/{name}.png"))
+                assert frame is not None
+                task.executor.method.height, task.executor.method.width = frame.shape[:2]
+                task.executor.frame = frame
+                task.wait_until = Mock(side_effect=lambda condition, **kw: self.assertEqual(bool(condition()), visible))
+                task.wait_building_open()
+
+    def test_mill_cleanup_does_not_leave_mail(self):
+        task = self.task
+        mail = cv2.imread(str(ROOT / "ok_templates/screenshot_20260925_123443.png"))
+        assert mail is not None
+        task.executor.frame = mail
+        task.next_frame = Mock(return_value=mail)
+        task.loop = Mock(return_value=[mail, mail])
+        task._leave_interrupted_mill()
+        task.send_key.assert_not_called()
 
     def test_ocr_isolates_title_from_category_and_stock_and_reads_abbreviated_cost(self):
         source = fixture("home_orders/ja_furnace.jpg", 60, 149)

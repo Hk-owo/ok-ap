@@ -10,7 +10,6 @@ import numpy as np
 MAP_SIZE = 256
 FIELD_SIZE = 960
 PAD_COLOR = 114
-RECT_STRIDE = 32
 
 
 @dataclass(frozen=True)
@@ -62,8 +61,3 @@ class ShinyLayout:
             return (x2 - x1) * sx / MAP_SIZE, (y2 - y1) * sy / MAP_SIZE, x1 * sx, y1 * sy
         w, h = self.field_size
         return 960 / w, 540 / h, 0.0, 0.0
-
-
-def rect_size(width: int, height: int) -> tuple[int, int]:
-    """Ultralytics rect=True, batch 1, minimum padding to the deployment stride."""
-    return width + (-width % RECT_STRIDE), height + (-height % RECT_STRIDE)
