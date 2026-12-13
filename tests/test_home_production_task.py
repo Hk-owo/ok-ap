@@ -48,11 +48,9 @@ from src.tasks.home_production.buildings import (
     ProductionBuildingTask,
     ProductionEntry,
     ProductionStatus,
-    RecipeNotFoundError,
 )
 from src.tasks.onetime.home_building_task import HomeBuildingTask
 from src.tasks.onetime.home_production_task import HomeProductionTask
-from tests import test_home_mill_task as mill_fixtures
 from tests import test_home_order_task as order_fixtures
 
 ORNAMENT = "spirit_horn_ornament"
@@ -611,33 +609,37 @@ class ProductionQueueTests(unittest.TestCase):
         task = self.building(WORKSHOP)
         frame = object()
         task._wait_queue = Mock(return_value=(frame, 0))
-        task._require_building = Mock()
-        task._find_claim = Mock(return_value=None)
+        task.wait_click_feature = Mock(return_value=False)
         task.box_of_screen = Mock()
-        task.loop = Mock(return_value=[])
-        task._words = Mock(return_value=[("05分48秒", 0.185, 0.569), ("等待中", 0.185, 0.661)])
-        task.click_box = Mock()
         self.assertEqual(task._make_room(), (None, False))
-        task._find_claim.assert_called_once_with(frame, task.box_of_screen.return_value)
-        task.click_box.assert_not_called()
+        task._wait_queue.assert_called_once_with("production queue slots")
+        task.wait_click_feature.assert_called_once_with(
+            FeatureList.home_hatch_collect,
+            box=task.box_of_screen.return_value,
+            time_out=2,
+            raise_if_not_found=False,
+            after_sleep=0,
+        )
 
     def test_one_click_confirms_multiple_finished_batches_collected_at_the_cooking_shop(self):
         task = self.building(COOKING_SHOP)
-        frames = [object() for _ in range(6)]
-        task.loop = Mock(side_effect=[frames[:2], frames[2:3], frames[3:]])
+        frames = [object() for _ in range(5)]
+        task.loop = Mock(side_effect=[frames[:2], frames[2:]])
         task._require_building = Mock()
         task._count_idle_slots = Mock(side_effect=[0, 0, 0, 2, 2])
-        claim = object()
-        task._find_claim = Mock(side_effect=[None, claim])
+        task.wait_click_feature = Mock(return_value=True)
         task.box_of_screen = Mock()
         task.sleep = Mock()
-        task.click_box = Mock()
         task._new_slot_quantity = Mock()
 
         self.assertEqual(task._make_room(), (frames[-1], True))
-        area = task.box_of_screen.return_value
-        self.assertEqual(task._find_claim.call_args_list, [call(frames[1], area), call(frames[2], area)])
-        task.click_box.assert_called_once_with(claim, after_sleep=0)
+        task.wait_click_feature.assert_called_once_with(
+            FeatureList.home_hatch_collect,
+            box=task.box_of_screen.return_value,
+            time_out=2,
+            raise_if_not_found=False,
+            after_sleep=0,
+        )
         task._new_slot_quantity.assert_not_called()
 
     def test_worker_tries_both_visible_buildings_when_the_first_is_busy(self):
@@ -756,20 +758,32 @@ class ProductionQueueTests(unittest.TestCase):
         self.assertIs(entry.status, ProductionStatus.READ_FAILED)
         self.assertTrue(entry.needs_batch)
 
-    def test_recipe_read_failure_is_retryable_but_a_missing_recipe_is_terminal(self):
-        task = self.worker
-        task._make_room = Mock(return_value=(object(), False))
-        for error, status, retry in (
-            (OrderReadError("Could not read recipe list"), ProductionStatus.READ_FAILED, True),
-            (RecipeNotFoundError("Recipe not found"), ProductionStatus.RECIPE_NOT_FOUND, False),
+    def test_missing_preferred_recipe_tab_is_retryable(self):
+        task = self.building(WORKBENCH)
+        product = "large_seeking_totem"
+        frame = object()
+        merchandise = ("商品", 0.370, 0.204)
+        exploration = ("冒险", 0.440, 0.204)
+        task._make_room = Mock(return_value=(frame, False))
+        task._on_product = Mock(return_value=False)
+        task._search_recipe_panel = Mock(return_value=None)
+        task._next_production_frame = Mock(return_value=frame)
+        task.click = Mock()
+        for labels, status, retry in (
+            ([merchandise], ProductionStatus.READ_FAILED, True),
+            ([merchandise, exploration], ProductionStatus.RECIPE_NOT_FOUND, False),
         ):
             with self.subTest(status=status):
-                entry = ProductionEntry(WORKSHOP, ORNAMENT, 2)
+                entry = ProductionEntry(WORKBENCH, product, 2)
                 task._entry = entry
-                task._open_product = Mock(side_effect=error)
+                task._words = Mock(return_value=labels)
                 self.assertIsNone(task.process_building())
                 self.assertIs(entry.status, status)
                 self.assertEqual(entry.needs_batch, retry)
+
+        task._words.return_value = [merchandise]
+        task._search_recipe_panel.return_value = frame
+        self.assertIs(task._open_product(frame, product), frame)
 
     def test_progress_counts_confirmed_quantities_and_stops_at_the_scheduled_goal(self):
         task = self.task
@@ -1026,21 +1040,6 @@ class ProductionScreenTest(unittest.TestCase):
         # ty: ignore[invalid-argument-type]  ok-script 3.0.23 运行时接收拆分模板配置。
         task.executor.feature_set = FeatureSet(debug=False, coco_json=None, **config["template_matching"])
         self.assertEqual(task._count_idle_slots(frame), QUEUE_SLOT_COUNT)
-
-    def test_collection_uses_finished_row_when_the_basket_is_missed(self):
-        task = self.building(MILL)
-        frame = mill_fixtures.fixture("home_mill/ja_mill.jpg", 176, 144)
-        task._wait_queue = Mock(side_effect=[(frame, 0), (frame, 2)])
-        task._require_building = Mock()
-        task._find_claim = Mock(return_value=None)
-        task.loop = Mock(return_value=[])
-        task.click_box = Mock()
-
-        self.assertEqual(task._make_room(), (frame, True))
-        task.click_box.assert_called_once()
-        x, y = task.click_box.call_args.args[0].center()
-        self.assertAlmostEqual(x, 253, delta=2)
-        self.assertAlmostEqual(y, 596, delta=2)
 
     def test_furnace_recipes_use_the_first_card_row_without_a_tab(self):
         task = self.building(FURNACE)

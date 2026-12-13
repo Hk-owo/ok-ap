@@ -3,12 +3,10 @@
 import re
 from dataclasses import dataclass
 from enum import Enum
-from itertools import chain
 
 import cv2
 from cv2.typing import MatLike
 from ok import WaitFailedException
-from ok.feature.Box import Box
 
 from src.core.base_game_task import BaseGameTask
 from src.data.feature_list import FeatureList
@@ -43,7 +41,6 @@ INGREDIENT_COUNTS = ((0.676, 0.373), (0.703, 0.469), (0.777, 0.496), (0.840, 0.4
 QUANTITY_ROW_Y = 0.762
 QUEUE_IDLE_BOX = (0.105, 0.510, 0.165, 0.866)
 QUEUE_CLAIM_BOX = (0.210, 0.490, 0.248, 0.883)
-QUEUE_STATUS_BOX = (0.149, 0.535, 0.237, 0.874)
 QUEUE_SLOT_COUNT = 4
 QUEUE_SLOT_CENTERS = tuple(0.540 + index * 0.092 for index in range(QUEUE_SLOT_COUNT))
 MAX_RECIPE_SCROLLS = 18
@@ -221,18 +218,8 @@ class ProductionBuildingTask(HomeBuildingTask):
             return frame, False
 
         area = self.box_of_screen(*QUEUE_CLAIM_BOX)
-        for current in chain((frame,), self.loop(2, raise_if_time_out=False)):
-            if current is None:
-                continue
-            self._require_building(current)
-            frame = current
-            if claim := self._find_claim(frame, area):
-                self.click_box(claim, after_sleep=0)
-                break
-        else:
-            if (completed_slot := self._completed_production_slot(frame)) is None:
-                return None, False
-            self.click_box(completed_slot)
+        if not self._wait_click_claim(area, after_sleep=0):
+            return None, False
         frame, available = self._wait_queue("a free slot after collection", lambda _frame, count: count > free)
         self.log_info(f"{self.building}: Collected production, free slots {free} -> {available}")
         return frame, True
@@ -522,6 +509,8 @@ class ProductionBuildingTask(HomeBuildingTask):
             self.click(*point, after_sleep=0.45)
             if (selected := self._search_recipe_panel(self._next_production_frame(), product, tabbed=True)) is not None:
                 return selected
+        if preferred is None and preferred_tab in RECIPE_TABS.get(self.building, ()):
+            raise OrderReadError(f"The required recipe tab could not be read: {preferred_tab}")
         raise RecipeNotFoundError(f"Recipe details could not be verified: {product}")
 
     def _quality_control(self, frame):
@@ -650,19 +639,6 @@ class ProductionBuildingTask(HomeBuildingTask):
             )
         )
 
-    def _find_claim(self, frame: MatLike, area: Box):
-        return self.find_one(FeatureList.home_hatch_collect, box=area, frame=frame)
-
-    def _completed_production_slot(self, frame):
-        for label, _, text_y in self._words(frame, QUEUE_STATUS_BOX):
-            if not self._production_match("queue_finished", label):
-                continue
-            for y in QUEUE_SLOT_CENTERS:
-                if abs(text_y - (y + 0.029)) < 0.019:
-                    # Clicking the product icon also collects the finished batch.
-                    return self.box_of_screen(0.112, y - 0.008, 0.152, y + 0.032)
-        return None
-
     def _new_slot_quantity(self, frame, index):
         y = QUEUE_SLOT_CENTERS[index]
         region = (0.150, y - 0.016, 0.208, y + 0.018)
@@ -676,8 +652,10 @@ class ProductionBuildingTask(HomeBuildingTask):
             if (
                 number is None
                 and (repeated := re.fullmatch(r"([1-9]\d{0,4})1\1", text))
-                and self._find_claim(
-                    frame, self.box_of_screen(QUEUE_CLAIM_BOX[0], y - 0.05, QUEUE_CLAIM_BOX[2], y + 0.04)
+                and self.find_one(
+                    FeatureList.home_hatch_collect,
+                    box=self.box_of_screen(QUEUE_CLAIM_BOX[0], y - 0.05, QUEUE_CLAIM_BOX[2], y + 0.04),
+                    frame=frame,
                 )
             ):
                 number = repeated[1], int(repeated[1])

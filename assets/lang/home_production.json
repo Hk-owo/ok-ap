@@ -1441,10 +1441,10 @@
   },
   "exploration_tools": {
     "zh_CN": {
-      "pattern": "(?:探索道具|探索工具|探索|冒险道具|工具)"
+      "pattern": "(?:探索道具|探索工具|探索|冒[险險](?:道具)?|工具)"
     },
     "zh_TW": {
-      "pattern": "(?:探索道具|探索工具|探索|冒险道具|工具)"
+      "pattern": "(?:探索道具|探索工具|探索|冒[险險](?:道具)?|工具)"
     },
     "en_US": {
       "pattern": "(?:explorationtools|explorationitems|tools|adventureitems)"
@@ -2737,26 +2737,6 @@
     },
     "es_ES": {
       "string": "Desayuno de trigo dorado y leche"
-    }
-  },
-  "queue_finished": {
-    "zh_CN": {
-      "pattern": "^制作完成[!！]?$"
-    },
-    "zh_TW": {
-      "pattern": "^制作完成[!！]?$"
-    },
-    "en_US": {
-      "pattern": "(?i)^(?:Complete|Completed|Done)[!！]?$"
-    },
-    "ja_JP": {
-      "pattern": "^(?:[制製]作完了|完成)[!！]?$"
-    },
-    "ko_KR": {
-      "pattern": "^(?:제작완료|완료)[!！]?$"
-    },
-    "es_ES": {
-      "pattern": "(?i)^(?:Completado|Listo)[!！]?$"
     }
   },
   "prefer_low_quality": {

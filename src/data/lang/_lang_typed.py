@@ -392,7 +392,7 @@ class HomeProductionModule(_LangModuleBaseT):
     """未开封的珍贵记忆"""
 
     exploration_tools: re.Pattern[str]
-    """(?:探索道具|探索工具|探索|冒险道具|工具)"""
+    """(?:探索道具|探索工具|探索|冒[险險](?:道具)?|工具)"""
 
     other_recipes: re.Pattern[str]
     """(?:道具|物品|其他|其它|材料|加工)"""
@@ -585,9 +585,6 @@ class HomeProductionModule(_LangModuleBaseT):
 
     wheat_milk_breakfast: str
     """金麦奶早餐"""
-
-    queue_finished: re.Pattern[str]
-    """^制作完成[!！]?$"""
 
     prefer_low_quality: re.Pattern[str]
     """(?:优先低品质食材|优先低星(?:级)?食材)"""
