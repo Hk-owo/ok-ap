@@ -32,6 +32,8 @@ class HomeBuildingTask(BaseGameTask):
     ROW_BOUNDARIES: Final = (0.20, 0.78)
     COLUMN_BOUNDARIES: Final = (0.08, 0.80)
     MAX_SCROLLS: Final = 5
+    PRODUCTION_QUEUE_BOX = (0.175, 0.65, 0.26, 0.81)
+    PRODUCTION_QUEUE_THRESHOLD = 0.8
     IDLE_SLOT_BOX = (0.105, 0.510, 0.165, 0.866)
     QUEUE_CAPACITY = 4
     MAX_BUILDINGS: int
@@ -45,11 +47,22 @@ class HomeBuildingTask(BaseGameTask):
         """
         self.wait_feature(
             FeatureList.home_production_queue,
-            box=self.box_of_screen(0.175, 0.65, 0.26, 0.81),
-            threshold=0.8,
+            box=self.box_of_screen(*self.PRODUCTION_QUEUE_BOX),
+            threshold=self.PRODUCTION_QUEUE_THRESHOLD,
             time_out=10,
             pre_action=pre_action,
             raise_if_not_found=True,
+        )
+
+    def _building_queue_visible(self, frame: MatLike) -> bool:
+        return (
+            self.find_one(
+                FeatureList.home_production_queue,
+                box=self.box_of_screen(*self.PRODUCTION_QUEUE_BOX),
+                threshold=self.PRODUCTION_QUEUE_THRESHOLD,
+                frame=frame,
+            )
+            is not None
         )
 
     def _count_idle_slots(self, frame: MatLike | None) -> int | None:

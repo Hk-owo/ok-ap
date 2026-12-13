@@ -906,6 +906,7 @@ class ProductionQueueTests(unittest.TestCase):
         task.next_frame = Mock(return_value=object())
         task._on_building = Mock(return_value=False)
         task._ui_page_appear_in_frame = Mock(return_value=False)
+        task._building_queue_visible = Mock(return_value=False)
         task._matches_building_detail = Mock(return_value=False)
         task._scroll_building_list = Mock()
         task.click_box = Mock()
@@ -1132,6 +1133,20 @@ class ProductionScreenTest(unittest.TestCase):
         task._return_to_building_list()
         task.send_key.assert_not_called()
         task.ui_ensure.assert_not_called()
+
+    def test_returns_from_detail_with_only_the_shared_queue_template(self):
+        task = self.building(WORKSHOP)
+        frame = order_fixtures.fixture_frame("ja_furnace.jpg", 60, 149)
+        task._next_production_frame = Mock(return_value=frame)
+        task._matches_building_detail = Mock(return_value=False)
+        task.send_key = Mock()
+        task.ui_ensure = Mock(return_value=True)
+
+        self.assertTrue(task._building_queue_visible(frame))
+        task._return_to_building_list()
+
+        task.send_key.assert_called_once_with("esc", after_sleep=0.6)
+        task.ui_ensure.assert_called_once_with(page_home_building)
 
     def test_furnace_recipes_use_the_first_card_row_without_a_tab(self):
         task = self.building(FURNACE)
