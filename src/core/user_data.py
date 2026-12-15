@@ -3,6 +3,10 @@
 from pathlib import Path
 
 USER_DATA = Path("user_data")
+HOME_DIR = USER_DATA / "home"
+HOME_PLANS = HOME_DIR / "plans"
+HOME_PLANNERS = HOME_DIR / "planners"
+HOME_PROGRESS = HOME_DIR / "progress"
 CHAR_DIR = USER_DATA / "char"
 COMBAT_DIR = USER_DATA / "combat"
 ROUTE_DIR = USER_DATA / "route"

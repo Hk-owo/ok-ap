@@ -86,6 +86,46 @@ class OrderBoard:
                 continue
             raise HomeReadError(f"Unknown tier {card.tier} order at {card.x}, {card.y}: {text!r}")
 
+    def planning_cards(self):
+        """Read advanced orders without triggering the legacy scan's automatic submissions."""
+        if not self.task.ui_ensure(page_home_order):
+            raise HomeReadError("Could not open the order board")
+        total = self._wait_count()
+        previous = None
+        for offset in range(0, total, 4):
+            if offset:
+                self.task.scroll_relative(0.665, 0.5, -15, after_sleep=0.22)
+            image, cards = self._row(offset // 4, min(4, total - offset), previous)
+            previous = cards[0].y
+            targets = [card for card in cards if card.tier > 1]
+            labels = recognize(self.task, [card.quantity(image) for card in targets]) if targets else []
+            for card, label in zip(targets, labels, strict=True):
+                amount = ratio(label)
+                if not amount or not (item := card.identify(image, amount[1])):
+                    raise HomeReadError("Cannot verify order identity")
+                yield total, card, Order(item, amount[1])
+
+    def submit_planned(self, tier, order):
+        """Recheck identity and quantity immediately before the single delivery click."""
+        for total, card, observed in self.planning_cards():
+            if not card.ready or card.tier != tier or observed != order:
+                continue
+            frame = self.task.next_frame()
+            if frame is None or not self.task._ui_page_appear_in_frame(page_home_order, frame):
+                raise HomeReadError("Order board changed")
+            image = reference_frame(frame)
+            for current in board_row(image):
+                if current.x != card.x or abs(current.y - card.y) > 3 or current.tier != tier or not current.ready:
+                    continue
+                amount = ratio(recognize(self.task, [current.quantity(image)])[0])
+                if not amount or amount[1] != order.quantity or current.identify(image, order.quantity) != order.item:
+                    return False
+                self.task.click(*current.button, after_sleep=0.8)
+                self._wait_count(total - 1)
+                return True
+            return False
+        return False
+
     def scan(
         self, *, ordinary=False, deliver_limit: int | None = None, on_submit: Callable[[int], None] | None = None
     ) -> BoardScan:

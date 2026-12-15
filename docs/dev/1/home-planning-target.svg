@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1060" height="1080" viewBox="0 0 1060 1080"><title>feat/home 家园目标架构 · 现有模块与拟议接入</title><defs><marker id="m0" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0L7 3.5L0 7Z" fill="#2959a0"/></marker><marker id="m1" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0L7 3.5L0 7Z" fill="#116455"/></marker><marker id="m2" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0L7 3.5L0 7Z" fill="#a14d16"/></marker></defs>
+<g font-family="Microsoft YaHei" text-anchor="middle">
+<rect x="0" y="0" width="1060" height="1080" rx="12" fill="#fff" stroke="none"/>
+<text x="208" y="43" font-size="26" fill="#18394b" font-weight="700">feat/home  ·  家园目标架构</text>
+<circle cx="638" cy="35" r="7" fill="#116455"/><text x="693" y="42" font-size="17" fill="#116455" font-weight="700">现有复用</text><circle cx="777" cy="35" r="7" fill="#a14d16"/><text x="832" y="42" font-size="17" fill="#a14d16" font-weight="700">迁移适配</text><circle cx="916" cy="35" r="7" fill="#2959a0"/><text x="971" y="42" font-size="17" fill="#2959a0" font-weight="700">拟新增</text>
+<rect x="22" y="70" width="1016" height="118" rx="12" fill="#f1f5f8" stroke="none"/>
+<text x="530" y="103" font-size="20" fill="#18394b" font-weight="700">任务入口   ·   src/tasks/onetime/   ·   保留配置、账号与进度展示</text>
+<text x="530" y="139" font-size="18" fill="#18394b" font-weight="400">HomeDailyTask    /    HomeHatchTask    /    HomeIncubateTask    /    SeedShopTask</text>
+<text x="530" y="168" font-size="17" fill="#18394b" font-weight="400">HomeOrderTask    /    HomeProductionTask    ·    本轮订单只读取一次</text>
+<path d="M530 188V232" fill="none" stroke="#a14d16" stroke-width="2.5" marker-end="url(#m2)"/><text x="650" y="216" font-size="16" fill="#a14d16" font-weight="400">接入本轮需求</text>
+<rect x="22" y="235" width="296" height="81" rx="12" fill="#e0f3ed" stroke="none"/><text x="170" y="267" font-size="20" fill="#116455" font-weight="700">HomeInventory.scan</text><text x="170" y="296" font-size="16" fill="#18394b" font-weight="400">reading.py  ·  src/image/home_*</text>
+<rect x="22" y="338" width="296" height="81" rx="12" fill="#e0f3ed" stroke="none"/><text x="170" y="370" font-size="20" fill="#116455" font-weight="700">src/data/home_*</text><text x="170" y="399" font-size="16" fill="#18394b" font-weight="400">物品、配方、建筑与订单索引</text>
+<rect x="355" y="235" width="350" height="81" rx="12" fill="#e6efff" stroke="none"/><text x="530" y="267" font-size="20" fill="#2959a0" font-weight="700">JSON 计划与规划器包</text><text x="530" y="296" font-size="16" fill="#18394b" font-weight="400">meta.py 整包装载 · 包内规则</text>
+<rect x="742" y="235" width="296" height="81" rx="12" fill="#e6efff" stroke="none"/><text x="890" y="267" font-size="20" fill="#2959a0" font-weight="700">长期需求进度文件</text><text x="890" y="296" font-size="16" fill="#18394b" font-weight="400">账号隔离 · 周期重置</text>
+<path d="M355 276H335V447H530V475" fill="none" stroke="#2959a0" stroke-width="2.5" marker-end="url(#m0)"/>
+<path d="M890 316V356" fill="none" stroke="#2959a0" stroke-width="2.5" marker-end="url(#m0)"/><path d="M979 359V319" fill="none" stroke="#2959a0" stroke-width="2.5" marker-end="url(#m0)"/>
+<rect x="742" y="359" width="296" height="81" rx="12" fill="#e6efff" stroke="none"/><text x="890" y="391" font-size="20" fill="#2959a0" font-weight="700">DemandManager</text><text x="890" y="420" font-size="16" fill="#18394b" font-weight="400">短期优先 · 独立结算</text>
+<path d="M830 440V455H681V476" fill="none" stroke="#2959a0" stroke-width="2.5" marker-end="url(#m0)"/>
+
+<path d="M22 276H10V503H21" fill="none" stroke="#116455" stroke-width="2.5" marker-end="url(#m1)"/><path d="M170 419V475" fill="none" stroke="#116455" stroke-width="2.5" marker-end="url(#m1)"/>
+<rect x="22" y="478" width="296" height="188" rx="12" fill="#e6efff" stroke="none"/>
+<text x="170" y="514" font-size="21" fill="#2959a0" font-weight="700">共享数据层</text>
+<text x="170" y="554" font-size="18" fill="#18394b" font-weight="400">HomeState · 运行期状态</text>
+<text x="170" y="590" font-size="18" fill="#18394b" font-weight="400">RecipeIndex · 派生生产链</text>
+<text x="170" y="633" font-size="16" fill="#2959a0" font-weight="400">每轮实查，不持久化库存</text>
+<path d="M318 566H362" fill="none" stroke="#2959a0" stroke-width="2.5" marker-end="url(#m0)"/>
+<rect x="365" y="478" width="407" height="188" rx="12" fill="#143e50" stroke="none"/>
+<text x="568" y="516" font-size="22" fill="#fff" font-weight="700">统一规划器  DefaultPlanner</text>
+<text x="568" y="550" font-size="17" fill="#c4e8ff" font-weight="400">整轮规划 · 事件插队 · 子类可覆盖</text>
+<rect x="383" y="569" width="371" height="77" rx="12" fill="#245669" stroke="none"/>
+<text x="568" y="599" font-size="17" fill="white" font-weight="700">生产规划  /  订单选单  /  其他家园决策</text>
+<text x="568" y="629" font-size="16" fill="#c6ebdf" font-weight="400">按需派生 · 背包现货与槽位约束</text>
+<rect x="807" y="478" width="231" height="81" rx="12" fill="#ffeddf" stroke="none"/><text x="922.5" y="510" font-size="20" fill="#a14d16" font-weight="700">QueueRunner</text><text x="922.5" y="539" font-size="16" fill="#18394b" font-weight="400">迁出排产决策后退役</text>
+<rect x="807" y="585" width="231" height="81" rx="12" fill="#ffeddf" stroke="none"/><text x="922.5" y="617" font-size="20" fill="#a14d16" font-weight="700">OrderProduction</text><text x="922.5" y="646" font-size="16" fill="#18394b" font-weight="400">迁出领取决策后退役</text>
+<path d="M807 519H775" fill="none" stroke="#a14d16" stroke-width="2.5" marker-end="url(#m2)"/><path d="M807 626H775" fill="none" stroke="#a14d16" stroke-width="2.5" marker-end="url(#m2)"/>
+<text x="173" y="694" font-size="16" fill="#2959a0" font-weight="400">快照与识别事件送入规划器</text>
+<path d="M568 666V719" fill="none" stroke="#2959a0" stroke-width="2.5" marker-end="url(#m0)"/>
+<rect x="365" y="722" width="407" height="81" rx="12" fill="#e6efff" stroke="none"/><text x="568.5" y="754" font-size="20" fill="#2959a0" font-weight="700">PlanValidator   →   ActionQueue</text><text x="568.5" y="783" font-size="16" fill="#18394b" font-weight="400">校验资源和依赖，按模块与行为逐项派发</text>
+<path d="M568 803V851" fill="none" stroke="#2959a0" stroke-width="2.5" marker-end="url(#m0)"/>
+<text x="680" y="834" font-size="16" fill="#2959a0" font-weight="400">建筑级动作</text>
+<path d="M955 854V692H1050V401H1041" fill="none" stroke="#a14d16" stroke-width="2.5" marker-end="url(#m2)"/>
+<text x="907" y="752" font-size="17" fill="#a14d16" font-weight="700">动作结果</text><text x="894" y="780" font-size="16" fill="#a14d16" font-weight="400">含实际入队量</text>
+<rect x="22" y="854" width="1016" height="204" rx="12" fill="#f1f5f8" stroke="none"/>
+<text x="530" y="887" font-size="21" fill="#18394b" font-weight="700">src/home/execution/  ·  后续迁入建筑级操作，封装固定流程</text>
+<rect x="40" y="905" width="288" height="81" rx="12" fill="#e0f3ed" stroke="none"/><text x="184" y="937" font-size="20" fill="#116455" font-weight="700">共用建筑生产模块</text><text x="184" y="966" font-size="16" fill="#18394b" font-weight="400">清单与订单共用开工、领取</text>
+<rect x="344" y="905" width="357" height="81" rx="12" fill="#e0f3ed" stroke="none"/><text x="522.5" y="937" font-size="20" fill="#116455" font-weight="700">订单与选料核验</text><text x="522.5" y="966" font-size="16" fill="#18394b" font-weight="400">orders/board.py · OrderWorkshop</text>
+<rect x="717" y="905" width="303" height="81" rx="12" fill="#e0f3ed" stroke="none"/><text x="868.5" y="937" font-size="20" fill="#116455" font-weight="700">收菜、孵化与补蛋</text><text x="868.5" y="966" font-size="16" fill="#18394b" font-weight="400">claim_home · HatchCollector 等</text>
+<text x="530" y="1030" font-size="17" fill="#18394b" font-weight="400">内部复用  BuildingNavigator  ·  ProductionPanel  ·  BaseGameTask（取帧、输入与计时）</text>
+</g></svg>

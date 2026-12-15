@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="590" viewBox="0 0 1080 590" role="img" aria-labelledby="title desc">
+  <title id="title">家园数据层与规划层的系统上下文</title>
+  <desc id="desc">基础识别与配方进入运行期数据层。规划层结合快照、识别事件和用户输入按建筑业务调用执行模块。动作结果只送回规划层。仅当期长期进度与相关待确认记录跨运行保存。</desc>
+  <defs>
+    <marker id="end" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#287269"/></marker>
+  </defs>
+  <rect width="1080" height="590" rx="12" fill="#f6f9fa"/>
+  <g font-family="Microsoft YaHei, PingFang SC, sans-serif" text-anchor="middle" fill="#183746" font-size="17">
+    <g fill="#fff" stroke="#b2c8cf" stroke-width="1.5">
+      <rect x="20" y="38" width="224" height="118" rx="8"/>
+      <rect x="836" y="38" width="224" height="118" rx="8"/>
+      <rect x="20" y="284" width="224" height="150" rx="8"/>
+      <rect x="836" y="284" width="224" height="150" rx="8"/>
+      <rect x="356" y="497" width="368" height="76" rx="8"/>
+    </g>
+    <g font-size="21" font-weight="bold">
+      <text x="132" y="78">底座基础识别</text>
+      <text x="948" y="78">配方资料</text>
+      <text x="132" y="330">用户方案</text>
+      <text x="948" y="330">建筑执行模块</text>
+      <text x="540" y="527">长期需求进度文件</text>
+    </g>
+    <text x="132" y="111">启动时检查背包</text>
+    <text x="132" y="136">运行中按需复查</text>
+    <text x="948" y="111">原料与产出数量</text>
+    <text x="948" y="136">可制作建筑</text>
+    <text x="132" y="367">JSON 需求计划</text>
+    <text x="132" y="395">规划器整包 · meta.py</text>
+    <text x="948" y="367">封装建筑固定流程</text>
+    <text x="948" y="395">确认实际完成数量</text>
+    <text x="540" y="555">按账号与周期 · 含派生与待确认记录</text>
+    <rect x="386" y="20" width="308" height="414" rx="12" fill="#123e49"/>
+    <g fill="#fff" font-size="22" font-weight="bold">
+      <text x="540" y="63">数据层</text>
+      <text x="540" y="293">规划层</text>
+    </g>
+    <g fill="#e0f4ef">
+      <text x="540" y="99">本轮共享状态 · 实时识别</text>
+      <text x="540" y="128">从配方派生生产链</text>
+      <path d="M540 151V183M540 222V254l-7-10h14l-7 10" stroke="#9ed8ce" fill="none" stroke-width="2"/>
+      <text x="540" y="209" fill="#9ed8ce">只读快照与识别事件</text>
+      <text x="540" y="331">短期优先 · 整轮规划</text>
+      <text x="540" y="363">队列校验 · 事件插队</text>
+      <text x="540" y="395">回执结算 · 未决需求暂停</text>
+    </g>
+    <g stroke="#287269" stroke-width="2.2" fill="none">
+      <path d="M244 97H383" marker-end="url(#end)"/><path d="M836 97H697" marker-end="url(#end)"/>
+      <path d="M244 359H383" marker-end="url(#end)"/><path d="M694 324H833" marker-end="url(#end)"/><path d="M836 395H697" marker-end="url(#end)"/>
+      <path d="M420 497V437" marker-end="url(#end)"/><path d="M660 434V494" marker-end="url(#end)"/>
+    </g>
+    <g fill="#1d625b">
+      <text x="315" y="82">观测结果</text><text x="765" y="82">导入</text>
+      <text x="315" y="344">导入与扩展</text><text x="765" y="309">建筑级动作</text>
+      <text x="765" y="380">动作结果</text>
+      <text x="479" y="472">同周期读取</text><text x="601" y="472">逐步写盘</text>
+    </g>
+  </g>
+</svg>
