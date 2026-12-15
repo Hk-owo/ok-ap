@@ -518,3 +518,39 @@ class HomeTests(TestCase):
         e.observe("wait")
         self.assertEqual(planner.on_event.call_count, 2)
         self.assertEqual(len(e.queue), 1)
+
+    def test_action_registry_contract(self):
+        from src.home.planning.registry import BUY_SEEDS, FARM_COLLECT, HATCH_INCUBATE, ActionRegistry
+
+        e = self.engine()
+        registry = ActionRegistry()
+        e.execute = registry
+        collect = Action(*FARM_COLLECT)
+        handler = Mock(return_value=ActionResult(collect.id, "SUCCESS", 1))
+        registry.register(*FARM_COLLECT, handler)
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            registry.register(*FARM_COLLECT, handler)
+        e.replace((collect,))
+        with self.assertRaisesRegex(ValueError, "shop.buy_seeds"):
+            e.apply(QueueChange("APPEND", (Action(*BUY_SEEDS),)))
+        self.assertEqual(e.queue, (collect,))
+        handler.assert_not_called()
+        e.dispatch()
+        handler.assert_called_once_with(collect)
+        with self.assertRaisesRegex(ValueError, "hatch.incubate"):
+            registry.resolve(Action(*HATCH_INCUBATE))
+
+    def test_registry_routes_by_module_and_behavior(self):
+        from src.home.planning.registry import HATCH_COLLECT, HATCH_INCUBATE, RANCH_COLLECT, ActionRegistry
+
+        registry = ActionRegistry()
+        handlers = {}
+        for key in (HATCH_COLLECT, HATCH_INCUBATE, RANCH_COLLECT):
+            handlers[key] = Mock()
+            registry.register(*key, handlers[key])
+        for key, handler in handlers.items():
+            self.assertIs(registry.resolve(Action(*key)), handler)
+        with self.assertRaises(ValueError):
+            registry(Action(*HATCH_COLLECT, params={"requires_stock": {}}))
+        for handler in handlers.values():
+            handler.assert_not_called()

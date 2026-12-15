@@ -377,3 +377,9 @@ class CustomPlanner(DefaultPlanner):
 - `RECIPES_BY_ID` 含 244 条普通配方记录。默认索引只接入产物确定、背包可核实、投料选择可控制的 64 个配方选项，覆盖 63 种产物。物品 ID 写为十进制字符串。含随机产物、品质选择和非背包投入的路线不自动安排。
 - `capacity` 以建筑字符串和配方选项 ID 组成的二元组为键，例如 `("workbench", "800001:0")`。只启用提供容量的建筑。每种建筑只访问首个匹配实例，读取稳定空槽数。已有四格队列识别不能推算建筑等级或单槽上限。
 - 实机验收重点包括订单识别与交付复核、库存跨页与零值、访问多个建筑、开工确认及中断恢复。未启用自动领取产物或旧调度器替换。
+
+### 8.5 动作注册接口
+
+`src.home.planning.registry.ActionRegistry` 按模块和行为精确匹配。每次运行可将注册表作为 `run_home` 的 `execute` 参数，原有可调用对象也可继续使用。注册表示例为 `registry.register(*FARM_COLLECT, handler)`，对应动作是 `Action(*FARM_COLLECT)`。处理函数接收一个 Action，返回同一动作 ID 的 ActionResult。回执由底座统一核对和结算。
+
+预留 `farm.collect`、`ranch.collect`、`hatch.collect`、`hatch.incubate` 和 `shop.buy_seeds`。注册表初始为空，业务方自行绑定所需动作，包括生产和交单。重复注册会报错。使用注册表时，队列变更先检查全部动作是否已注册，缺少绑定时保留原队列。声明动作名不会触发游戏操作。

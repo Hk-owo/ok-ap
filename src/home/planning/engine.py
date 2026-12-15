@@ -11,6 +11,7 @@ from .demand import Ledger
 from .events import EventEdges
 from .loader import planner_package, read_plans
 from .models import Context, Event, QueueChange, frozen
+from .registry import ActionRegistry
 from .validator import check_wait, checked_result, validate_queue
 
 log = logging.getLogger(__name__)
@@ -60,6 +61,9 @@ class Engine:
     def replace(self, actions):
         actions = tuple(actions)
         validate_queue(self.context(), actions, self.ledger.seen)
+        if isinstance(self.execute, ActionRegistry):
+            for action in actions:
+                self.execute.resolve(action)
         self.queue = actions
         self.wait = None
         if actions:
