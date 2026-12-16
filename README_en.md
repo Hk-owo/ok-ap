@@ -15,7 +15,7 @@
   <p>
     <img src="https://img.shields.io/badge/platform-Windows-blue" alt="Platform" />
     <img src="https://img.shields.io/badge/python-3.12-skyblue" alt="Python version" />
-    <img src="https://img.shields.io/badge/ok--script-3.0.23-orange" alt="ok-script version" />
+    <img src="https://img.shields.io/badge/ok--script-3.0.27-orange" alt="ok-script version" />
     <img src="https://img.shields.io/badge/license-AGPL--3.0-green" alt="License" />
   </p>
 
@@ -91,11 +91,12 @@ The default plan is built in. Each custom plan has its own folder under
 choose only trusted plans.
 
 Open **Workshop** or the
-[Workshop website](https://ok-ap-workshop.longersausage.com) to share routes and
-combat plans. Search by share code and install public works without signing in.
-Use GitHub to publish or interact. Each work includes executable Python.
-In **Installed → Manage → Review and trust**, inspect the source before
-authorizing each version. [Workshop guide in Chinese](docs/workshop.md)
+[Workshop website](https://ok-ap-workshop.longersausage.com) to share routes,
+patrols and combat plans. Search by share code and install public works without
+signing in. Use GitHub to publish or interact. Click **Install** or **Update**
+to verify and install the selected version in one step. Each work includes
+executable Python. You can view the source on the details page.
+[Workshop guide in Chinese](docs/workshop.md)
 
 `./user_data/` holds character templates, combat plans, routes, Workshop
 installations, per-account overrides, and daily reports created by this project.
@@ -107,14 +108,22 @@ diagnostic screenshots in `screenshots/` at the installation root.
 Installers and portable archives are available on
 [GitHub Releases](https://github.com/longer-sausage/ok-ap/releases).
 
-- **Mainland China**: Recommended to download `ok-ap-win32-China-setup-*.exe`
-  (bundled runtime environment, uses domestic mirror for faster
-  and more stable updates).
-- **Global**: Recommended to download `ok-ap-win32-Global-setup-*.exe` (bundled
-  runtime environment, uses GitHub update source).
-- **Portable**: Choose `ok-ap-win32-China-portable-*.7z` in mainland China
-  or `ok-ap-win32-Global-portable-*.7z` elsewhere. Both include Python and
-  dependencies. Extract the entire archive and double-click `ok-ap\ok-ap.cmd`.
+For a new installation, use the **HTTP installer**. It includes Python and
+dependencies and supports incremental updates in the app.
+
+| Region | Recommended installer | Update sources |
+| --- | --- | --- |
+| Mainland China | `ok-ap-win32-China-setup-*-http-update.exe` | MirrorChyan with a CDK, or GitHub |
+| Other regions | `ok-ap-win32-Global-setup-*-http-update.exe` | GitHub |
+
+For a portable copy, extract the entire `*-full-*.zip` for your region.
+Run `ok-ap\ok-ap.exe` or `ok-ap\ok-ap.cmd`. The portable version supports
+in-app updates. You can also close the app and run
+`ok-ap\ok-ap-updater.cmd`. The updater fetches `*-update.json` automatically.
+
+Existing Git installations continue to update from CNB (China) or GitHub
+(Global). To switch, back up `configs/` and `user_data/`, then install the
+`-http-update.exe` edition separately or extract a new archive into a fresh folder.
 
 > 💡 **Note**: Windows Defender may block the installer on first run — click
 > "More info" and select "Run anyway".
@@ -152,7 +161,9 @@ uv run python main_debug.py
 <!-- rumdl-enable MD013 -->
 
 On Windows x64, open **Game window** at the top left of ok-ap and select
-**Official Cloud Game**. Sign in and enter the game in the dedicated Edge window.
+**Official Cloud Game**. The default browser is Microsoft Edge. To use another
+Chromium-based browser, select it under **Settings → Cloud Gaming → Browser Executable**.
+Sign in and enter the game in the dedicated browser window.
 You can minimize it while tasks run.
 [Cloud setup and diagnostics (Chinese)](cloud/README.md)
 

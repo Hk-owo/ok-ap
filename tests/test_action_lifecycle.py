@@ -88,7 +88,15 @@ class FakeTask(BaseGameTask):
         self.now += timeout
 
     def wait_until(
-        self, condition, time_out=0, pre_action=None, post_action=None, settle_time=-1, raise_if_not_found=False
+        self,
+        condition,
+        time_out=0,
+        pre_action=None,
+        post_action=None,
+        settle_time=-1,
+        raise_if_not_found=False,
+        *,
+        refresh_frame=True,
     ):
         """简化 settle：条件成立后需连续两次成立（对应 settle_time > 0）。"""
         result = condition()

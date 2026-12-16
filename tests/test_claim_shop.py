@@ -33,7 +33,7 @@ def draw_button(frame, rect, face, ink, glyphs):
 class TestClaimShop(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        # ty: ignore[invalid-argument-type]  ok-script 3.0.23 FeatureSet.__init__ 漏标 str | None
+        # ty: ignore[invalid-argument-type]  ok-script 3.0.27 FeatureSet.__init__ 漏标 str | None
         cls.templates = FeatureSet(debug=False, coco_json=None, **config["template_matching"])
 
     def setUp(self):

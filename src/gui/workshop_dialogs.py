@@ -193,7 +193,7 @@ def read_archive(path, *, cover=None):
         data = stream.read(package.MAX_ARCHIVE + 1)
     if cover is not None:
         data = package.replace_cover(data, cover)
-    return data, package.inspect_package(data)
+    return data
 
 
 def _local_works(kind):
@@ -296,7 +296,7 @@ class LoginDialog(WorkshopDialog):
 class SourceDialog(WorkshopDialog):
     chunk_size = 64 * 1024
 
-    def __init__(self, page, info, trust=None):
+    def __init__(self, page, info):
         super().__init__(page, page.tr("查看源码"), 810)
         self.resize(810, 650)
         self.sources = info["sources"]
@@ -325,18 +325,7 @@ class SourceDialog(WorkshopDialog):
         self.body.addLayout(pages)
         self.files.currentTextChanged.connect(lambda: self._part(0))
         self._part(0)
-        if trust:
-            self.body.addWidget(
-                plain(self.tr("此作品会在本机执行 Python 代码。请检查源码，仅在信任作者和当前内容时授权。"))
-            )
-            row = QHBoxLayout()
-            row.addStretch()
-            row.addWidget(button(self.tr("取消"), self.reject))
-            row.addWidget(button(self.tr("信任此版本"), self.accept, primary=True))
-            self.body.addLayout(row)
-            self.accepted.connect(trust)
-        else:
-            self.body.addWidget(button(self.tr("关闭"), self.reject))
+        self.body.addWidget(button(self.tr("关闭"), self.reject))
 
     def _part(self, index):
         # Bound the size of each document Qt must lay out on the GUI thread.
@@ -526,9 +515,7 @@ class PublishDialog(WorkshopDialog):
                 image = client.cover(original)
                 if not image:
                     raise ValueError(unavailable)
-            if archive:
-                return read_archive(archive, cover=image)
-            data = package.build_package(folder, manifest, image)
+            data = read_archive(archive, cover=image) if archive else package.build_package(folder, manifest, image)
             return data, package.inspect_package(data)
 
         self.setEnabled(False)

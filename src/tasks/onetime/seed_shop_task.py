@@ -4,7 +4,6 @@ from contextlib import ExitStack
 
 from ok import WaitFailedException
 
-from src.core.account_override_mixin import AccountOverrideMixin
 from src.core.base_game_task import BaseGameTask
 from src.data.feature_list import FeatureList as F
 from src.data.page import page_claim_popup
@@ -28,9 +27,9 @@ SEEDS = {
 
 
 class SeedShopTask(BaseGameTask):
+    uses_home = True
     sub_task_config_name = "SeedShopTask"
     sub_task_default_config = dict.fromkeys(SEEDS, False)
-    _account_override_provider = None
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -43,17 +42,7 @@ class SeedShopTask(BaseGameTask):
         return bool(self._requested()) and super().should_ensure_main_on_start()
 
     def _requested(self):
-        config = self.config if self.config is not None else self.default_config
-        provider = self._account_override_provider
-        overrides = provider(self.sub_task_config_name) if provider is not None else None
-        requested = []
-        for name in SEEDS:
-            enabled = config.get(name, False)
-            if overrides and name in overrides:
-                enabled = AccountOverrideMixin._coerce_override_value(enabled, overrides[name])
-            if enabled is True:
-                requested.append(name)
-        return requested
+        return [name for name in SEEDS if self._sub_task_cfg(name) is True]
 
     def _click(self, target):
         if not target or not self.click(target):

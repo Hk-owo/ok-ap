@@ -54,6 +54,25 @@ class QueueTests(unittest.TestCase):
         self.queue.apply(resumed, Done(), self.now + 540)
         self.assertEqual(self.pick(9, self.a, Entry.RESUME).id, patrol.id)
 
+    def test_zero_grace_includes_the_due_second_but_not_the_next(self):
+        for delay, expected in ((0.001, True), (0.999, True), (1.0, False)):
+            with self.subTest(delay=delay):
+                rule = Schedule("once", "10:00", "2026-12-15", grace=0)
+                member = replace(self.b, schedule=rule)
+                queue = Scheduler(State(Plan((member,), offset=0)))
+                before = self.now - 0.001
+                self.assertIsNone(queue.select(before))
+                self.assertEqual(queue.next_at, self.now)
+                key = queue.select(self.now + delay)
+                if expected:
+                    self.assertEqual(key, member.id)
+                    run = queue.acquire(key, self.now + delay)
+                    queue.apply(run, Done(), self.now + delay)
+                else:
+                    self.assertIsNone(key)
+                    self.assertEqual(queue.state.history[member.id].result, "late")
+                self.assertIsNone(queue.select(self.now + delay))
+
     def test_missed_coalesced_and_fallback(self):
         rule = Schedule(mode="interval", day="2026-12-15", clock="10:00", interval=60, grace=20)
         member = replace(self.b, schedule=rule)

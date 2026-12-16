@@ -6,11 +6,12 @@ import os
 import threading
 import uuid
 from collections.abc import Callable, Mapping
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict
 
 from ok.util.file import ensure_dir_for_file, get_relative_path
+from PySide6.QtCore import QLockFile
 
 from src.core.user_data import ACCOUNT_OVERRIDES_FILE
 
@@ -111,6 +112,20 @@ def _load_store_json() -> tuple[dict[str, object], float]:
         backup_status = _backup_corrupt_store()
         raise RuntimeError(f"账号覆盖配置文件格式异常（顶层不是对象），{backup_status}")
     return data, current_mtime
+
+
+@contextmanager
+def _write_lock():
+    """Serialize registry ID allocation and read-modify-write across app instances."""
+    with _LOCK:
+        ensure_dir_for_file(_STORE_PATH)
+        lock = QLockFile(f"{_STORE_PATH}.lock")
+        if not lock.tryLock(1000):
+            raise BlockingIOError(_STORE_PATH)
+        try:
+            yield
+        finally:
+            lock.unlock()
 
 
 def _atomic_write_json(data: AccountOverridesStore) -> float:
@@ -252,11 +267,10 @@ def _find_account_id_by_username(
             if isinstance(aliases, list) and username in aliases:
                 alias_matches.append(account_id)
 
-    if exact_matches:
-        return sorted(exact_matches)[0]
-    if include_aliases and alias_matches:
-        return sorted(alias_matches)[0]
-    return ""
+    matches = exact_matches or alias_matches
+    if len(matches) > 1:
+        raise ValueError("Ambiguous account identifier")
+    return matches[0] if matches else ""
 
 
 def _generate_account_id(registry: Mapping[str, AccountRegistryEntry]) -> str:
@@ -318,7 +332,12 @@ def _normalize(data: object) -> AccountOverridesStore:
             if username:
                 account_id = _find_account_id_by_username(registry, username, include_aliases=True)
                 if not account_id:
-                    account_id = _ensure_registry_entry(registry, username)
+                    # A read-only load of a legacy name-keyed file must resolve to
+                    # the same ID on the next launch, before any edit is saved.
+                    legacy_id = "acc_" + uuid.uuid5(uuid.NAMESPACE_URL, "ok-ap/account/" + username).hex[:12]
+                    if legacy_id in registry:
+                        raise ValueError("Ambiguous legacy account identifier")
+                    account_id = _ensure_registry_entry(registry, username, account_id=legacy_id)
 
         if not account_id:
             continue
@@ -341,11 +360,12 @@ def _sync_account_list_text_on_data(
     new_entries, invalid_lines = _parse_account_list_text_internal(text)
 
     registry = normalized["account_registry"]
-    accounts = normalized["accounts"]
 
     reused_count = 0
     created_count = 0
-    assigned_ids: list[str] = []
+    # Removing a login from the roster does not invalidate an ID referenced
+    # by a saved plan, cooldown, terminal binding or restock rule.
+    new_entries = list({row["username"]: row for row in new_entries}.values())
 
     for entry in new_entries:
         username = entry.get("username", "")
@@ -358,12 +378,6 @@ def _sync_account_list_text_on_data(
             created_count += 1
 
         _ensure_registry_entry(registry, username, account_id=account_id)
-        assigned_ids.append(account_id)
-
-    keep_ids = set(assigned_ids) | set(accounts.keys())
-    for account_id in list(registry.keys()):
-        if account_id not in keep_ids and not accounts.get(account_id):
-            registry.pop(account_id, None)
 
     cleaned_lines = [entry.get("username", "") for entry in new_entries if entry.get("username", "")]
     normalized["account_list_text"] = "\n".join(cleaned_lines)
@@ -408,7 +422,7 @@ def save_overrides(data: AccountOverridesStore | Mapping[str, object]) -> Accoun
 
     normalized = _normalize(data)
 
-    with _LOCK:
+    with _write_lock():
         _migrate_legacy_overrides()
         _CACHE_MTIME = _atomic_write_json(normalized)
         _CACHE_DATA = normalized
@@ -420,7 +434,7 @@ def update_overrides(updater: Callable[[AccountOverridesStore], AccountOverrides
     global _CACHE_MTIME
     global _CACHE_DATA
 
-    with _LOCK:
+    with _write_lock():
         _migrate_legacy_overrides()
         if os.path.exists(_STORE_PATH):
             raw_current, current_mtime = _load_store_json()
@@ -480,35 +494,36 @@ def resolve_account_id(username: str, create_if_missing: bool = False) -> str:
     return result["account_id"]
 
 
+def account_key(account: str, data: AccountOverridesStore | None = None) -> str:
+    """Resolve a registered name or ID, retaining explicitly supplied local labels."""
+    key = account.strip()
+    if not key:
+        return ""
+    registry = (data if data is not None else load_overrides())["account_registry"]
+    uid = _find_account_id_by_username(registry, key)
+    if uid and uid != key and key in registry:
+        raise ValueError("Ambiguous account identifier")
+    return uid or key
+
+
+def account_label(key: str) -> str:
+    """Display registered names without storing them in a new queue snapshot."""
+    entry = load_overrides()["account_registry"].get(key) if key else None
+    return entry["username"] if entry else key
+
+
 def get_account_task_overrides(account: str, task_name: str, account_name: str = "") -> TaskOverrideMap:
     if not task_name:
         return {}
 
-    account_key = _clean_username(account)
+    identity = _clean_username(account)
     account_name = _clean_username(account_name)
-    if not account_key and not account_name:
+    if not identity and not account_name:
         return {}
 
     data = load_overrides()
-    accounts = data["accounts"]
-    registry = data["account_registry"]
-
-    resolved_key = ""
-    if account_key in registry or account_key in accounts:
-        resolved_key = account_key
-    if not resolved_key and account_key:
-        resolved_key = _find_account_id_by_username(registry, account_key)
-    if not resolved_key and account_name:
-        resolved_key = _find_account_id_by_username(registry, account_name)
-
-    if resolved_key and isinstance(accounts.get(resolved_key), dict):
-        return dict(accounts.get(resolved_key, {}).get(task_name, {}))
-
-    legacy_key = account_name or account_key
-    if legacy_key and isinstance(accounts.get(legacy_key), dict):
-        return dict(accounts.get(legacy_key, {}).get(task_name, {}))
-
-    return {}
+    resolved = account_key(identity or account_name, data)
+    return dict(data["accounts"].get(resolved, {}).get(task_name, {}))
 
 
 def _resolve_account_id_for_write(data: AccountOverridesStore, account: str) -> str:

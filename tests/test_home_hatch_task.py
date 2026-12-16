@@ -25,7 +25,7 @@ def _read(name):
 class HatchClaimTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        # ty: ignore[invalid-argument-type]  ok-script 3.0.23 允许拆分模板不传 COCO。
+        # ty: ignore[invalid-argument-type]  ok-script 3.0.27 允许拆分模板不传 COCO。
         cls.templates = FeatureSet(debug=False, coco_json=None, **config["template_matching"])
         cls.queue = cv2.resize(_read("ok_templates/home_hatch_claim.png"), (1280, 720))
         cls.result = cv2.resize(_read("ok_templates/home_hatch_result.png"), (1280, 720))

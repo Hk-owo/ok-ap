@@ -223,7 +223,7 @@ class Scheduler:
                     reason = None
                     if run or h.isolated:
                         reason = "overlap"
-                    elif now - slot > member.schedule.grace:
+                    elif member.schedule.is_late(now, slot):
                         reason = "late"
                     elif key in blocked and member.kind == "order":
                         reason = "pending"
@@ -339,7 +339,7 @@ class Scheduler:
         run.unsafe = False
         self.note(key, now, run.phase)
 
-    def fail(self, run, now, error, *, permanent=False):
+    def fail(self, run, now, error, *, permanent=False, retry=True):
         """Unsafe operations are never retried, even after a process restart."""
         state = self.state
         key = run.member_id
@@ -358,7 +358,7 @@ class Scheduler:
             elif member.pause_on_failure:
                 state.intent = "paused"
             return
-        if not permanent and run.attempts < member.retries:
+        if retry and not permanent and run.attempts < member.retries:
             run.due = now + min(300, 5 * 6**run.attempts)
             run.attempts += 1
             run.phase = "retry"

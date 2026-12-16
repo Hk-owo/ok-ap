@@ -46,7 +46,7 @@ def _imread(path: Path) -> np.ndarray:
 class TestCommissionButtons(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        # ty: ignore[invalid-argument-type]  ok-script 3.0.23 FeatureSet.__init__ 漏标 str | None
+        # ty: ignore[invalid-argument-type]  ok-script 3.0.27 FeatureSet.__init__ 漏标 str | None
         cls.templates = FeatureSet(debug=False, coco_json=None, **config["template_matching"])
         cls.auto_off = _imread(SCREENSHOTS / "screenshot_20260924_233956.png")
         cls.battle = _imread(SCREENSHOTS / "screenshot_20260924_235313.png")

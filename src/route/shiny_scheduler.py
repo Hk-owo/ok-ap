@@ -54,6 +54,7 @@ class ShinyRouteCombat(Combat):
 
 
 class ShinyScheduler(DefaultScheduler):
+    retry_blocked = True
     inspection_interval = 0.18
     max_start_attempts = 3
 

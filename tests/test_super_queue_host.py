@@ -3,7 +3,7 @@ import time
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Event
+from threading import Event, Thread
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock, patch
@@ -15,20 +15,27 @@ from PySide6.QtCore import QEvent, QPoint, Qt
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QApplication
 
+from src.account import store as accounts
 from src.config import config
 from src.core.base_game_task import BaseGameTask
 from src.data.home_orders import FOOD_PRIORITIES, ITEM_RECIPES
+from src.gui.account_config_tab import AccountConfigTab
 from src.gui.super_queue_tab import MemberDialog, SuperQueueTab
 from src.home.orders.board import BoardScan
 from src.home.planner import Order
 from src.home.terminal import Rule, TerminalStore
-from src.route.default_scheduler import DefaultScheduler
+from src.route.default_scheduler import DefaultScheduler, PointResult
+from src.route.navigation import RoutePathBlocked
 from src.super_queue.model import PRODUCTION, Member, Plan, Schedule
 from src.super_queue.scheduler import Defer, Done, Entry, Scheduler, State, Yield
 from src.super_queue.store import RuntimeStore, legacy_plans, load_plan, save_plan
+from src.tasks.account_session import home_session, switching_accounts
 from src.tasks.daily.daily_task_runner import DailyTaskRunner
 from src.tasks.onetime.daily_task import DailyTask
+from src.tasks.onetime.home_daily_task import HomeDailyTask
+from src.tasks.onetime.home_incubate_task import HomeIncubateTask
 from src.tasks.onetime.home_inventory_task import HomeProductionTask
+from src.tasks.onetime.seed_shop_task import SeedShopTask
 from src.tasks.onetime.super_queue_task import SuperQueueTask
 from src.tasks.queue_members import InvalidMember, MemberSession, ReviewRequired, registered
 
@@ -50,6 +57,10 @@ class QueueFixture(unittest.TestCase):
         self.root = Path(self.enterContext(TemporaryDirectory()))
         self.runtime = RuntimeStore(self.root / "runtime.json")
         self.home = TerminalStore(self.root / "home.json")
+        self.enterContext(patch.object(accounts, "_STORE_PATH", str(self.root / "accounts.json")))
+        self.enterContext(patch.object(accounts, "_LEGACY_STORE_PATH", str(self.root / "legacy.json")))
+        self.enterContext(patch.object(accounts, "_CACHE_MTIME", accounts._UNSET))
+        self.enterContext(patch.object(accounts, "_CACHE_DATA", accounts._new_store()))
         self.enterContext(patch("src.tasks.onetime.super_queue_task.terminal_store", self.home))
         self.enterContext(patch("src.gui.super_queue_tab.terminal_store", self.home))
         self.executor = Mock(current_task=None, current_job=None, exclusive_owner=None, paused=False, pause_start=None)
@@ -68,6 +79,236 @@ class QueueFixture(unittest.TestCase):
 
 
 class HostCase(QueueFixture):
+    def test_standalone_switch_uses_the_same_ledger_and_recovery_lock(self):
+        daily = DailyTask(self.executor, self.app)
+        daily.config = {**daily.default_config, "多账户模式": True, "账号列表": "a\na", "生成汇总文件": False}
+        daily.login_flow = Mock(return_value=True)
+        daily.ensure_main = Mock()
+        daily.home_daily.run = Mock()
+        daily.screenshot = Mock()
+        with (
+            patch("src.tasks.account_session.RuntimeStore", return_value=self.runtime),
+            patch("src.tasks.account_session.terminal_store", self.home),
+        ):
+            with self.home.edit() as state:
+                state.request(ITEM, 1)
+            with self.assertRaises(RuntimeError):
+                daily.run()
+            daily.login_flow.assert_not_called()
+            with self.home.edit() as state:
+                state.cancel_pending()
+            with self.runtime.claim(), self.assertRaises(BlockingIOError), switching_accounts(daily, None):
+                self.fail("the executor is busy")
+            daily.run()
+            daily.login_flow.assert_called_once_with("a")
+            daily.home_daily.run.assert_called_once()
+            self.assertEqual(daily.current_account_id, "")
+            self.assertTrue(self.home.read().account_review)
+            with self.home.edit(allow_review=True) as ledger:
+                ledger.rebind("")
+            self.assertFalse(self.home.read().account_review)
+            self.assertTrue(self.home.read().stale)
+
+    def test_selection_checks_both_the_list_and_the_collapsed_account_field(self):
+        task = DailyTask(self.executor, self.app)
+        task.find_one = Mock(return_value="switch")
+        task.wait_feature = Mock(return_value="login")
+        task.box_of_screen = Mock()
+        task.click_at_box = Mock()
+        task.wait_ocr = Mock(side_effect=[["a", "b"], ["a"], [], ["a"], ["selected"]])
+        self.assertFalse(task.login_flow("a.b"))
+        pattern = task.wait_ocr.call_args.kwargs["match"]
+        self.assertIsNone(pattern.search("axb"))
+        self.assertIsNone(pattern.search("a.b2"))
+        self.assertFalse(task.login_flow("a.b"))
+        self.assertNotIn("login", [args.args[0] for args in task.click_at_box.call_args_list])
+        self.assertTrue(task.login_flow("13800001111"))
+        self.assertTrue(task.wait_ocr.call_args.kwargs["match"].fullmatch("138****1111"))
+        task.click_at_box.assert_called_with("login")
+
+    def test_rescan_that_covers_board_demand_preserves_fresh_snapshot(self):
+        card = Order(ITEM, 1)
+        with self.home.edit() as ledger:
+            ledger.snapshot({})
+            ledger.order({ITEM: 1}, kiln=False, followup=[card])
+            ledger.stale = True
+        self.host._load(Plan())
+        with (
+            patch("src.home.scheduler.claim_home"),
+            patch("src.home.scheduler.HomeInventory.scan", return_value={ITEM: 1}),
+        ):
+            self.host._run_member(self.host.queue.acquire(PRODUCTION.id, time.time()))
+        state = self.home.read()
+        self.assertFalse(state.stale)
+        self.assertFalse(state.pending)
+        self.assertEqual(state.delivery_orders, [card])
+        self.assertEqual(self.host.queue.state.history[PRODUCTION.id].blocked_until, 0)
+
+    def test_unowned_nonempty_ledger_never_changes_owner_on_launch(self):
+        for content in ("stock", "pending", "equipment", "rules", "receipt"):
+            with self.subTest(content=content):
+                self.home.path.unlink(missing_ok=True)
+                with self.home.edit() as state:
+                    if content == "stock":
+                        state.snapshot({ITEM: 1})
+                    elif content == "pending":
+                        state.request(ITEM, 1)
+                    elif content == "equipment":
+                        state.request_equipment(50016, 1)
+                    elif content == "rules":
+                        state.rules[ITEM] = Rule(1, 1)
+                    else:
+                        state.receipts["owner"] = "old-operation"
+                before = self.home.path.read_bytes()
+                with self.assertRaises(ReviewRequired):
+                    self.host._load(Plan(account="other"))
+                self.assertEqual(self.home.path.read_bytes(), before)
+                self.assertIsNone(self.runtime.latest())
+
+    def test_registering_local_label_cannot_merge_conflicting_ledger_owners(self):
+        uid = accounts.resolve_account_id("first", create_if_missing=True)
+        with self.home.edit() as ledger:
+            ledger.account = "first"
+            ledger.rules[ITEM] = Rule(1, 2)
+            ledger.saved_rules[uid] = {ITEM: Rule(3, 4)}
+        before = self.home.path.read_bytes()
+        with self.assertRaises(ReviewRequired):
+            self.host._load(Plan(account="first"))
+        self.assertEqual(self.home.path.read_bytes(), before)
+        with self.home.edit() as ledger:
+            ledger.saved_rules.clear()
+        self.host._load(Plan(account="first"))
+        self.assertEqual(self.home.read().account, uid)
+        self.assertEqual(self.home.read().rules, {ITEM: Rule(1, 2)})
+
+    def test_nested_account_config_is_scoped_to_executor_and_row(self):
+        uid = accounts.resolve_account_id("first", create_if_missing=True)
+        accounts.set_account_task_overrides(uid, "HomeDailyTask", {"自动孵蛋": True, "自动买种子": False})
+        accounts.set_account_task_overrides(uid, "HomeIncubateTask", {"孵化带特殊标志的蛋": False})
+        accounts.set_account_task_overrides(uid, "SeedShopTask", {"红茄种子": False, "派派种子": True})
+        home = HomeDailyTask(self.executor, self.app)
+        incubator = HomeIncubateTask(self.executor, self.app)
+        shop = SeedShopTask(self.executor, self.app)
+        self.executor.onetime_tasks.extend([home, incubator, shop])
+        original = home.config = dict(home.default_config)
+        incubator.config = {"孵化带特殊标志的蛋": True}
+        shop.config = {"红茄种子": True}
+        home.ensure_main = Mock()
+        home.ui_ensure = Mock(return_value=True)
+        seen = []
+        outside = []
+
+        def incubate():
+            seen.append((incubator.current_account_id, incubator._include_special()))
+            viewer = Thread(
+                target=lambda: outside.append((home.config, incubator.current_account_id, incubator._include_special()))
+            )
+            viewer.start()
+            viewer.join()
+            accounts.set_account_task_overrides(uid, "SeedShopTask", {"红茄种子": True})
+
+        incubator.run = incubate
+        shop.run = lambda: seen.append((shop.current_account_id, shop._requested()))
+        m = Member("task", "src.tasks.onetime.home_daily_task.HomeDailyTask", options={"自动买种子": True})
+        self.host._load(Plan((m,), account="first", production=False))
+        self.assertEqual(self.home.read().account, uid)
+        with patch("src.tasks.onetime.home_daily_task.claim_home"):
+            self.host._run_member(self.host.queue.acquire(m.id, time.time()))
+        self.assertEqual(seen, [(uid, False), (uid, ["派派种子"])])
+        self.assertEqual(outside, [(original, "", True)])
+        self.assertIs(home.config, original)
+        self.assertEqual(shop._requested(), ["红茄种子"])
+        self.assertEqual(shop.current_account_id, "")
+
+    def test_multi_account_rounds_are_detached_and_fail_closed(self):
+        daily = DailyTask(self.executor, self.app)
+        self.executor.onetime_tasks.append(daily)
+        original = daily.config = {**daily.default_config, "账号列表": "a\nb\nc", "生成汇总文件": False}
+        for name, enabled in (("plan", False), ("a", False), ("b", True), ("c", True)):
+            accounts.set_account_task_overrides(
+                name, "DailyTask", {"家园每日": enabled, "每日收菜": False, "多账户模式": False}
+            )
+        with self.home.edit() as ledger:
+            ledger.account = accounts.account_key("plan")
+            ledger.snapshot({ITEM: 9})
+        daily.ensure_main = Mock()
+        daily.screenshot = Mock()
+        daily.login_flow = Mock(side_effect=[True, True, False])
+        seen = []
+        daily.home_daily.run = lambda: seen.append((daily.current_user, "home"))
+        daily.claim_daily.run = lambda: seen.append((daily.current_user, "claim"))
+        member = Member(
+            "task",
+            "src.tasks.onetime.daily_task.DailyTask",
+            options={"多账户模式": True, "多账户独立配置": True, "每日收菜": True},
+        )
+        plan = Plan((member,), account="plan")
+        self.host._load(plan)
+        with self.assertRaisesRegex(RuntimeError, "未能确认切换账号"):
+            ctx = MemberSession(self.host, self.host.queue, self.host.queue.acquire(member.id, time.time()))
+            ctx.task()
+        self.assertEqual(seen, [("a", "claim"), ("b", "home"), ("b", "claim")])
+        self.assertIs(daily.config, original)
+        self.assertEqual((daily.current_user, daily.current_account_id), ("", ""))
+        self.assertTrue(self.home.read().account_review)
+        self.assertTrue(self.home.read().stale)
+        self.assertTrue(self.runtime.hold.exists())
+        with self.assertRaises(ReviewRequired):
+            self.host._load(plan)
+        with self.assertRaises(RuntimeError), home_session(daily, self.home):
+            self.fail("must not enter the game")
+        with self.assertRaises(ValueError), self.home.edit():
+            self.fail("must not write while awaiting confirmation")
+
+    def test_materials_backoff_rescans_once_and_sees_acquired_items(self):
+        with self.home.edit() as ledger:
+            ledger.snapshot({})
+            ledger.request(350000, 1)
+        self.host._load(Plan())
+        queue = self.host.queue
+        with (
+            patch("src.home.scheduler.claim_home"),
+            patch("src.home.scheduler.HomeInventory.scan", return_value={350000: 1}) as scan,
+        ):
+            self.host._run_member(queue.acquire(PRODUCTION.id, time.time()))
+            scan.assert_not_called()
+            due = queue.state.history[PRODUCTION.id].blocked_until
+            self.assertIsNone(queue.select(due - 0.1, production=True))
+            self.assertEqual(queue.select(due, production=True), PRODUCTION.id)
+            self.host._run_member(queue.acquire(PRODUCTION.id, due))
+            scan.assert_called_once_with()
+        self.assertFalse(self.home.read().pending)
+        self.assertFalse(self.home.read().stale)
+
+    def test_blocked_route_never_replays_unconfirmed_point_action(self):
+        member = Member("route", "demo")
+        self.host._load(Plan((member,), production=False))
+        actions = []
+
+        class Demo(DefaultScheduler):
+            def begin_subroute(self, subroute, lap=1):
+                pass
+
+            def go_to_point(self, index, **kwargs):
+                if index == 1:
+                    raise RoutePathBlocked("blocked")
+
+            def on_point(self, index, lap):
+                actions.append(index)
+                return PointResult.NEXT
+
+        self.host.run_route = lambda route: Demo(self.host, route).run()
+        q = self.host.queue
+        with patch("src.tasks.onetime.super_queue_task.route_store") as store:
+            store.load.return_value = SimpleNamespace(directory=self.root, runnable=True, points=[1, 2])
+            self.host._run_member(q.acquire(member.id, time.time()))
+        self.assertEqual(actions, [0])
+        self.assertEqual(q.state.runs[member.id].phase, "review")
+        self.assertIsNone(q.select(time.time() + 300))
+        saved = self.runtime.read()
+        assert saved is not None
+        self.assertTrue(saved.unconfirmed)
+
     def test_hidden_entries_and_unarmed_launch(self):
         names = [n for _, n in config["onetime_tasks"]]
         self.assertEqual(names[8:10], ["SuperQueueTask", "HomeProductionTask"])
@@ -244,7 +485,6 @@ class HostCase(QueueFixture):
         self.host._load(Plan((member,), production=False, account="first"))
         q = self.host.queue
         with (
-            patch("src.tasks.queue_members.get_account_task_overrides", return_value={}),
             patch("src.tasks.onetime.daily_task.create_task_summary_report") as report,
         ):
             with patch.object(MemberSession, "should_yield", return_value=True):
@@ -426,6 +666,13 @@ class GuiCase(QueueFixture):
     def setUpClass(cls):
         cls.qt_app = QApplication.instance() or QApplication(["queue", "-platform", "offscreen"])
 
+    def close_tab(self, tab):
+        # CustomTab installs an application-wide touch filter. Destroy its owner
+        # while the Python wrapper and this test's executor are still alive.
+        tab.close()
+        tab.deleteLater()
+        self.qt_app.sendPostedEvents(tab, QEvent.Type.DeferredDelete)
+
     def setUp(self):
         super().setUp()
         with patch("ok.core.start_controller.Handler"):
@@ -437,10 +684,31 @@ class GuiCase(QueueFixture):
         self.tab.executor = self.executor
         self.tab.resize(920, 650)
         self.tab.show()
-        self.addCleanup(self.tab.close)
+        self.addCleanup(self.close_tab, self.tab)
         self.tab.set_plan(
             Plan((self.member, Member("order", str(ITEM)), Member("patrol", "missing", schedule=Schedule())))
         )
+
+    def test_account_editor_only_persists_changes_for_the_edited_account(self):
+        accounts.sync_account_list_text("first\nsecond")
+        daily = DailyTask(self.executor, self.app)
+        daily.config = dict(daily.default_config)
+        self.executor.onetime_tasks.append(daily)
+        tab = AccountConfigTab()
+        self.addCleanup(self.close_tab, tab)
+        tab.executor = self.executor
+        tab.sync_from_source()
+        self.assertIs(tab.current_task, daily)
+        tab.account_selector.setCurrentIndex(1)
+        self.assertEqual(accounts.list_accounts(), [])
+        config = tab.current_virtual_config
+        assert config is not None
+        self.assertNotIn("多账户模式", config)
+        config["委托每日"] = True
+        tab.account_selector.setCurrentIndex(0)
+        self.assertFalse(daily.config["委托每日"])
+        self.assertEqual(accounts.get_account_task_overrides("first", "DailyTask"), {})
+        self.assertTrue(accounts.get_account_task_overrides("second", "DailyTask")["委托每日"])
 
     def test_terminal_targets_include_game_priorities(self):
         choices = self.tab.choices("order")
@@ -516,7 +784,15 @@ class GuiCase(QueueFixture):
         self.assertEqual(changed.account, "second")
         self.assertFalse(changed.stock)
         self.assertTrue(changed.stale)
-        self.assertEqual(changed.rules, {ITEM: Rule(5, 10)})
+        self.assertEqual(changed.rules, {})
+        self.assertEqual(changed.saved_rules["first"], {ITEM: Rule(5, 10)})
+        # A local label may be registered while its rules are inactive.
+        uid = accounts.resolve_account_id("first", create_if_missing=True)
+        with patch("src.gui.super_queue_tab.Dialog.exec", return_value=True):
+            self.assertTrue(self.tab._rebind("first"))
+        self.assertEqual(self.home.read().account, uid)
+        self.assertFalse(self.home.read().saved_rules)
+        self.assertEqual(self.home.read().rules, {ITEM: Rule(5, 10)})
         self.assertTrue(self.runtime.hold.exists())
 
     def test_auto_resume_requires_running_intent_matching_device_and_no_hold(self):

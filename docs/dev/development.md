@@ -7,14 +7,15 @@
 Python 模块文件统一用 `snake_case.py`，`tests/` 中的测试文件用 `test_*.py`；
 类名保持 `PascalCase`。
 
-**框架版本锁定 `ok-script==3.0.23`**（`pyproject.toml` + `uv.lock` 为唯一来源）。
+**框架版本锁定 `ok-script==3.0.27`**（`pyproject.toml` + `uv.lock` 为唯一来源）。
 
 ### 目录职责
 
 | 目录 | 职责 |
 |------|------|
-| `main.py` / `main_debug.py` | 正式和调试入口。框架通过 `src/globals.py` 的 `my_app` 钩子安装项目补丁，CLI 共用此入口 |
-| `src/config.py` | ok-script 应用配置：窗口、OCR、模板匹配、任务与 Tab 注册 |
+| `main.py` / `main_debug.py` | 正式和调试入口。框架通过 `src/globals.py` 的 `my_app` 钩子安装其余启动补丁，CLI 共用此入口 |
+| `src/config.py` | 在框架初始化前安装窗口捕获和时间戳补丁，配置窗口、OCR、模板匹配、任务与 Tab |
+| `cloud/browser.py` | 云游戏专用浏览器会话，默认使用 Edge，支持指定 Chromium 内核浏览器。复用框架 WebRTC 取帧，在浏览器事件循环内启动和关闭项目的 Playwright 驱动 |
 | `src/core/base_game_task.py` | **任务基类**：暂停感知计时、临时睡眠检查、配置迁移、异常处理、配置分组 |
 | `src/core/base_mixin/runtime_mixin.py` | 通用能力库：分辨率映射、点击验证、YOLO 检测、画面稳定判定、键鼠 |
 | `src/core/base_mixin/map_mixin.py` | 区域地图与世界地图导航、玩家定位、传送和到达验证 |
@@ -25,6 +26,7 @@ Python 模块文件统一用 `snake_case.py`，`tests/` 中的测试文件用 `t
 | `src/core/gathering.py` | 自动收集和路线收集共用的 F 提示定位、选中行图标与名称检查 |
 | `src/core/user_data.py` | 角色模板、战斗方案、路线及其调度配置、路线方案、账号覆盖、按键映射和日常汇总的持久化路径 |
 | `src/core/local_meta.py` | 路线与战斗方案共用的静态名称读取、临时 Python 包加载和清理 |
+| `src/account/` | `store.py` 管理账号注册表与配置覆盖，`context.py` 生成账号快照，`override_mixin.py` 将快照绑定到当前执行的任务，`login.py` 负责游戏登录页的账号切换和核对 |
 | `src/char/` | 角色身份、专属动作 `BaseChar.do_perform()` 和切入条件 |
 | `src/combat/` | `meta.py` 提供默认战斗方案，`registry.py` 管理本地方案、选择与元数据校验。`Combat` 校验实机队伍，管理战斗生命周期和切人。`CombatState` 保存全队状态，`BaseScheduler` 定义调度接口，`DefaultScheduler` 决定默认行动和轮换，`TeamManager` 与 `CharFactory` 识别和实例化队员 |
 | `src/image/team_portraits.py` | 客户区队伍槽位、出战标记和角色头像提取与匹配 |
@@ -44,9 +46,9 @@ Python 模块文件统一用 `snake_case.py`，`tests/` 中的测试文件用 `t
 | `src/tasks/trigger/` | 触发式任务 |
 | `src/tasks/test/` | 调试/测试任务 |
 | `src/tasks/daily/` | 多步骤任务的编排（四态统计、失败标记、分账号轮次、汇总报告） |
-| `src/tasks/account/` | 账号作用域配置存储 |
+| `src/tasks/account_session.py` | 协调独立任务和超级队列的运行锁、切号前的待办检查、家园终端归属与切号后核对 |
 | `src/gui/` | 按键映射设置、账号配置、角色管理、战斗方案、家园终端、路线管理和创意工坊页。工坊的网络请求、打包和安装由后台线程处理，界面线程更新控件 |
-| `src/workshop/` | [创意工坊](../workshop.md)的包校验、地图预览、HTTP 客户端与发布签名验证、安装事务、回退和运行时信任记录 |
+| `src/workshop/` | [创意工坊](../workshop.md)的包校验、地图预览、HTTP 客户端与发布签名验证、安装事务、回退、撤销检查和运行时快照 |
 | `src/patches/` | 启动补丁。**是对框架内部实现的猴子补丁，升级 ok-script 前必须逐个复核** |
 | `src/data/feature_list.py` | 模板名枚举（**由标注自动生成**，代码里不要写裸字符串模板名） |
 | `src/data/home_buildings.py` | 家园建筑枚举、游戏 ID、模板索引和矿场预览图 |
@@ -93,7 +95,8 @@ Python 模块文件统一用 `snake_case.py`，`tests/` 中的测试文件用 `t
 拖拽使用左键并移动系统光标。失焦时中断后续拖拽，仍允许释放已经按下的键和鼠标按钮。
 路线、音游等调用 `send_key_down(..., activate=False)` 或被动转向时
 只核对焦点，失焦返回 `False`。
-输入恢复最小化窗口时会关闭该窗口原有的 WGC 会话，下次取帧重新建立。框架仍可能因最小化暂停任务。
+输入恢复最小化窗口时会重建该窗口的 WGC 会话。仅关闭旧会话会导致执行器的
+`connected()` 检查失败，无法继续取帧。框架仍可能因最小化暂停任务。
 
 本机仅提供 `WGC` 和 `BitBlt_RenderFull`，默认优先 WGC。`src/config.py` 在框架筛选后端前安装
 `src/patches/window_capture_patch.py`，升级 ok-script 时需复核两个入口。
@@ -394,7 +397,9 @@ uv run --locked python -m unittest discover -s tests -p "test_home*.py"
 
 `SuperQueueTask` 从 `user_data/patrol/<目录>/` 加载一条巡游。编辑器只读数据，首次创建时复制
 `src/patrol/default_meta.py`。每次运行重新加载该目录的 `meta.py`，支持同包相对导入。
-工坊版本从已核对信任的同一份临时副本加载代码和数据。需要长期保存的结果写到作品目录外。
+工坊版本加载前会核对安装登记和撤销状态。
+本地文件有改动时，客户端自动复查包结构和 Python 语法。
+代码和数据从同一份临时副本加载。需要长期保存的结果写到作品目录外。
 
 `patrol.json` 使用版本 1，支持单起点和多子路线两种兼容格式。
 单起点格式在顶层声明整数地图 ID `area`、传送点 ID `waypoint`、
@@ -612,7 +617,8 @@ META = {"name": "到点等待", "scheduler": WaitScheduler}
 `REJOIN` 在下一段重新定位，`STOP` 提前结束当前路线并交给队列处理下一项。
 
 只有允许重做前面途径点动作的类型才应开启 `retry_blocked = True`，
-受阻后会从当前路线的起点重试。
+受阻后会从当前子路线的起点重试。队列重试同样服从路线的重试判断。
+关闭重试时，自定义 `on_point` 调用前写入未确认标记，子路线完成后才清除。中途失败要核对动作结果，避免重复执行。
 用 `RouteStore.create(..., type_id=..., options=...)` 保存路线参数，
 用 `save_segment(..., options=...)` 保存终点参数。
 两者都是 JSON 对象，重录默认保留原参数。
@@ -790,6 +796,22 @@ OpenCV 定位单个清晰图标，在同一位置核对蓝紫主体、粉耳和�
 家园终端账本在 `home/terminal.json`。账号覆盖在
 `configs/account_scoped_overrides.json`，日常任务生成的汇总在 `reports/`。首次访问账号覆盖时，如果新文件尚未建立，
 存储层会迁入原先的 `./configs/account_scoped_overrides.json`。两个文件都存在时优先使用新文件，旧文件保留在原位。
+
+`account_key` 将已登记的账号名解析为稳定 ID，未登记的本机标签按原值处理。账号列表与注册表分开保存，
+删减列表不回收 ID。注册和修改覆盖时用进程内锁和 `QLockFile` 保护读取、合并和原子写入。
+换绑终端时同时核对当前账号和已保存规则的归属，多个标识指向同一账号时拒绝合并。
+
+`src/account/` 不依赖任务入口、家园、超级队列或 GUI。日常的 `AccountMixin` 在
+`switching_accounts` 保护下执行各轮，切号前先写入终端待核对标记。默认的 `login_flow`
+调用 `login_account(task, username)`，只有账号列表和选中栏都唯一匹配时才点击登录并返回成功。
+核对失败时停止后续轮次，保留终端待核对标记。
+
+`AccountScope` 在单账号成员开始或每次登录核对成功后读取一次覆盖表。配置优先级从高到低为
+队列行参数、账号覆盖、任务配置、默认值。多账号轮次从共同的任务配置和行参数出发，
+不继承方案账号或上一轮的覆盖。账号覆盖不能改写登录模式、账号列表和全局控制项。
+`use_account` 用 `ContextVar` 将配置视图绑定到执行中的任务，结束、异常、取消或让位都恢复上层视图。
+框架持有的配置对象和 GUI 线程始终保留原值。嵌套任务通过 `DailyFeature` 复用同一个账号快照，
+只读取自己的配置键。新任务应直接读取 `self.config`，无需替换 `get` 或向其他任务写入账号属性。
 
 ok-script 维护安装根目录的 `configs/`（任务参数和界面设置）、`logs/`、
 `screenshots/`、`ok_tasks/` 和 `ok_import/`。
@@ -1036,12 +1058,13 @@ META = {
   避免相邻 A/D 单键被游戏合成为紫色双键；重触发时保留至少 15 ms 抬起态。
   长度和短/长分类通过多帧确认，单帧背景粘连或身体缺失不能改写已确认的长按。
   演奏期间通过 `self.loop` 独占任务循环，定时等待可由停止事件打断。
-- `src/patches/capture_timestamp_patch.py`：
-  为 WGC 保留 `SystemRelativeTime`，100 ns 单位转为
-  与 `perf_counter` 一致的 QPC 秒数。时间戳在取帧锁内与返回画面配对，按调用线程保存，
-  避免截图预览覆盖任务正在使用的观测时间；取帧失败时清除旧时间戳。
-  补丁针对锁定的 ok-script 3.0.23，升级时复核截图生命周期；
-  其它截图方式使用截图耗时的中点估计，无法保证相同的时序精度。
+- `src/patches/capture_timestamp_patch.py` 在本机和子会话首次连接前将
+  `OK_WGC_BACKEND` 默认设为 `python`。在 `PythonWGCSession.convert_dx_frame`
+  读取 `SystemRelativeTime`，从 100 ns 单位换算为与 `perf_counter` 一致的 QPC 秒数。
+  `WindowsGraphicsCaptureMethod._do_get_frame` 在取帧锁内将时间戳与整帧配对，按调用线程保存。
+  预览线程、区域读取和 GPU 识别不覆盖任务整帧的观测时间，整帧取帧失败时清除旧时间戳。
+  显式设置 `native` 或 `auto` 时沿用框架选择。ok-script 3.0.27 的原生 WGC 未提供
+  帧时间戳，音游在此后端及其他无时间戳的后端使用截图耗时的中点估计。
 - 停用、暂停、失焦、退出、截图中断和异常均清理持键；清理直接调用交互层，避免框架
   `check_enabled()` 在停用后阻止 key-up。看门线程只负责终止输入，不截图也不按新键。
 - `tests/test_auto_rhythm_task.py` 覆盖真实截图、640×360 到 4K、超宽屏/竖屏/窗口比例、
@@ -1624,6 +1647,34 @@ uv run python main_debug.py    # Debug（更多日志、overlay、热重载）
   发布工作流在调用 PyAppify Action 前，
   自动生成包含 16 / 24 / 32 / 48 / 64 / 128 / 256 像素尺寸的 `icons/icon.ico`，
   供 Windows 启动器 EXE 和安装包使用。更换图标时只需更新 PNG。
+
+- 发布工作流按提交锁定 `pyappify-action v1.1.12`，`version` 指定启动器 `v2.0.1`，
+  `app_version` 指定本次应用的 tag。Python 客户端由 `pyproject.toml` 和 `uv.lock`
+  锁定为 `pyappify[standalone]==1.0.29`。升级时一起检查这三处版本。
+
+- 每个地区发布四个文件。传统 Git 安装包保留原文件名。
+  China 和 Global 的 Git 安装版分别通过 CNB 和 GitHub 更新。
+  `package_update: true` 生成的 `*-http-update.exe` 和 `*-full-*.zip`
+  共用各自地区的 `pyappify-package.json` 清单，支持应用内增量更新。
+  GitHub Releases 必须保留 Action 生成的完整 ZIP 文件名和不带版本号的 `*-update.json`。
+  更新器可通过 HTTP Range 从 ZIP 读取发生变化的文件，必要时回退到全量下载。
+  构建任务检查索引与 ZIP 的版本、地区、文件名、大小和 SHA-256，校验 ZIP 的启动入口、
+  更新脚本和清单。发布任务下载构建产物后再次核对全部文件的 SHA-256。
+
+- `pyappify.yml` 的 `profiles[].update.sources` 控制 HTTP 更新源。
+  China 支持 Mirror 酱和 GitHub，无 CDK 时可从 GitHub 下载。Global 只访问 GitHub。
+  `mirrorchyan_release.yml` 参照
+  [ok-ww 的上传工作流](https://github.com/ok-oldking/ok-wuthering-waves/blob/512112b7ca407f408ad379e3d9eaef0ea0d9d929/.github/workflows/mirrorchyan_uploading.yml)
+  向 `OK-AzurPromilia` 上传两份 China 资源。应用请求完整 ZIP 时不传 `os` 和 `arch`，
+  网页安装包使用 `os=win`、`arch=x64`。首次切换时请与 Mirror 酱确认同一 RID 的两种资源映射，
+  将网页的 Windows x64 下载指向 `stable-win-x64`。
+  原 `stable-any-any` 通道将由 EXE 改为 ZIP。
+  上传沿用仓库密钥 `MirrorChyanUploadToken`。
+
+- `main.py` 通过 `pyappify.is_package_install()` 识别 HTTP 安装版和可更新的免安装版。
+  从 CMD 启动时，若根目录缺少 EXE，客户端会校验清单中记录的启动器再恢复。
+  切换更新方式时请安装到独立目录，保留原有 `configs/` 和 `user_data/`，
+  避免在 Git 工作区覆盖解压。
 
 - 发版串行执行，使用 `queue: max` 保留最多 100 个等待任务，后来的 tag 不会替换已有的排队任务。
 

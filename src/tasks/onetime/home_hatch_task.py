@@ -6,6 +6,8 @@ from src.icons import Icons
 
 
 class HomeHatchTask(BaseGameTask):
+    uses_home = True
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.visible = False

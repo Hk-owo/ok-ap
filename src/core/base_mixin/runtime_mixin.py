@@ -1452,6 +1452,8 @@ class RuntimeMixin(TaskMixinBase):
         screenshot=False,
         settle_time=-1,
         lib="default",
+        fresh_region=False,
+        det=True,
         alt: bool = False,
     ):
         """
@@ -1479,6 +1481,8 @@ class RuntimeMixin(TaskMixinBase):
             screenshot: 是否截图。
             settle_time: 稳定等待时间。
             lib: OCR 引擎名称。
+            fresh_region: 未指定输入帧时单独获取最新识别区域。
+            det: 是否先检测文本框，单行 OnnxOCR 可关闭。
             alt: 是否使用 alt+click。
 
         Returns:
@@ -1504,6 +1508,8 @@ class RuntimeMixin(TaskMixinBase):
             screenshot=screenshot,
             settle_time=settle_time,
             lib=lib,
+            fresh_region=fresh_region,
+            det=det,
         )
         if recheck_time > 0:
             self.sleep(recheck_time)
@@ -1523,6 +1529,8 @@ class RuntimeMixin(TaskMixinBase):
                 log=log,
                 screenshot=screenshot,
                 lib=lib,
+                fresh_region=fresh_region,
+                det=det,
             )
 
         if result is not None:

@@ -272,6 +272,8 @@ class _WgcCaptureWorker:
             _fit_window_on_screen(hwnd)
             self._capture = self._create_capture()
             self._capture_hwnd = hwnd
+        # 替换 Agent.frame 后仍需刷新附属窗口，供框架合成登录等弹窗。
+        self._window.refresh_overlays()
         frame = self._capture.do_get_frame_wait(2)
         ts = getattr(self._capture, "frame_timestamp", None) if frame is not None else None
         return frame, ts
@@ -406,7 +408,7 @@ def install_agent_enhancements() -> None:
     input_cls.move_relative = move_relative
     input_cls.smooth_drag = smooth_drag
 
-    # 2. Server enhancements: single-thread MTA WGC worker, window_info metadata,
+    # 2. Server enhancements: single-thread STA WGC worker, window_info metadata,
     #    frame timestamps, smooth_drag, kill_game, restart.
     original_window_info = agent_server.Agent.window_info
     original_handle = agent_server.Agent.handle

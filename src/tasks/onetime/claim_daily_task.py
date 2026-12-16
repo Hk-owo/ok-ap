@@ -5,7 +5,6 @@ import logging
 import cv2
 from ok import Box, WaitFailedException
 
-from src.core.account_override_mixin import AccountOverrideMixin
 from src.core.base_game_task import BaseGameTask
 from src.data.feature_list import FeatureList
 from src.data.page import (
@@ -66,9 +65,6 @@ class ClaimDailyTask(BaseGameTask):
     }
     # 与 sub_task_default_config 同键的说明文案
     sub_task_config_description: dict = {}
-    # 运行时由 DailyFeature 注入：宿主的账号覆盖查询 fn(config_name) -> dict。
-    # 独立运行时为 None，参数直接读自身配置。
-    _account_override_provider = None
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -82,27 +78,6 @@ class ClaimDailyTask(BaseGameTask):
         """把参数声明注册进本任务的 default_config / config_description。"""
         self.default_config.update(self.sub_task_default_config)
         self.config_description.update(self.sub_task_config_description)
-
-    def _sub_task_cfg(self, key, default=None):
-        """子任务参数取值。业务代码读参数一律走本方法，不要直接 self.config。
-
-        解析顺序：
-        1. 多账号覆盖：由 DailyFeature 注入的宿主查询（内部已判断
-           任务运行中、多账户独立配置开启、已设置当前账号），命中时
-           以自身配置值为基准做类型校正；
-        2. 自身配置（框架已加载 configs/<任务名>.json），缺键回落默认值。
-        """
-        declared_default = self.sub_task_default_config.get(key, default)
-        provider = self._account_override_provider
-        if provider is not None:
-            try:
-                overrides = provider(self.sub_task_config_name) or {}
-            except Exception:
-                overrides = {}
-            if key in overrides:
-                base = self.config.get(key, declared_default)
-                return AccountOverrideMixin._coerce_override_value(base, overrides.get(key))
-        return self.config.get(key, declared_default)
 
     def _is_empty_mailbox(self, frame) -> bool:
         # 空列表中间有灰色信封和提示，底部整行是浅色空白。仅按钮缺失也可能是加载中。

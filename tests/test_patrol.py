@@ -70,7 +70,7 @@ class PatrolTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.store.folder(key)
 
-    def test_workshop_preview_trust_relative_import_and_changed_plan(self):
+    def test_workshop_preview_immediate_run_relative_import_and_changed_plan(self):
         self.plan = self.store.update(self.plan, start_height=-4.5)
         folder = self.plan.directory
         (folder / "meta.py").write_text(
@@ -92,17 +92,13 @@ class PatrolTest(unittest.TestCase):
         task = Mock()
         task._watch_frames.return_value = nullcontext()
         task.active_time.return_value = 1.0
-        with self.assertRaises(ValueError):
-            SuperQueueTask.run_patrol(task, row["path"])
-        task.record_options.assert_not_called()
-        installer.set_trust(row["id"], installer.inspect_installed(row["id"])["digest"])
         SuperQueueTask.run_patrol(task, row["path"])
         task.record_options.assert_called_once_with({"wait": 1})
         installed = self.store.load(row["directory"])
         self.assertEqual(installed.start_height, -4.5)
         self.store.update(installed, points=installed.points[::-1])
-        with self.assertRaises(ValueError):
-            SuperQueueTask.run_patrol(task, row["path"])
+        SuperQueueTask.run_patrol(task, row["path"])
+        self.assertEqual(task.record_options.call_args_list, [call({"wait": 1}), call({})])
         with self.assertRaises(ValueError):
             self.store.delete(installed)
         installer.uninstall(row["id"], preserve=True)

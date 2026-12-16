@@ -162,7 +162,7 @@ class TestStartLoginPagePatch(unittest.TestCase):
     def test_blocks_launched_game_until_real_page_login_appears(self):
         login_frame = _load_login_source_frame()
         splash_frame = np.zeros_like(login_frame)
-        # ty: ignore[invalid-argument-type]  ok-script 3.0.23 FeatureSet.__init__ 漏标 str | None
+        # ty: ignore[invalid-argument-type]  ok-script 3.0.27 FeatureSet.__init__ 漏标 str | None
         feature_set = FeatureSet(debug=False, coco_json=None, **config["template_matching"])
 
         show_login = threading.Event()
@@ -209,7 +209,7 @@ class TestStartLoginPagePatch(unittest.TestCase):
     def test_do_start_blocks_task_execution_until_page_login_appears(self):
         login_frame = _load_login_source_frame()
         splash_frame = np.zeros_like(login_frame)
-        # ty: ignore[invalid-argument-type]  ok-script 3.0.23 FeatureSet.__init__ 漏标 str | None
+        # ty: ignore[invalid-argument-type]  ok-script 3.0.27 FeatureSet.__init__ 漏标 str | None
         feature_set = FeatureSet(debug=False, coco_json=None, **config["template_matching"])
 
         show_login = threading.Event()
@@ -294,7 +294,7 @@ class TestStartLoginPagePatch(unittest.TestCase):
 
     def test_issue_231_confirms_update_and_waits_for_login_even_after_long_download(self):
         ocr = ONNXPaddleOcr(logger=logging.getLogger(__name__), use_angle_cls=False, use_npu=False, use_openvino=True)
-        # ty: ignore[invalid-argument-type]  ok-script 3.0.23 允许拆分模板不传 COCO。
+        # ty: ignore[invalid-argument-type]  ok-script 3.0.27 允许拆分模板不传 COCO。
         features = FeatureSet(debug=False, coco_json=None, **config["template_matching"])
         login = _load_login_source_frame()
         update = _update_frame()
@@ -359,7 +359,7 @@ class TestStartLoginPagePatch(unittest.TestCase):
         login = _load_login_source_frame()
         method = Mock()
         method.connected.return_value = True
-        # ty: ignore[invalid-argument-type]  ok-script 3.0.23 允许拆分模板不传 COCO。
+        # ty: ignore[invalid-argument-type]  ok-script 3.0.27 允许拆分模板不传 COCO。
         features = FeatureSet(debug=False, coco_json=None, **config["template_matching"])
         controller, dm, _, _ = self._build_controller_env(connected=False, capture_method=method, feature_set=features)
         clock = Mock()

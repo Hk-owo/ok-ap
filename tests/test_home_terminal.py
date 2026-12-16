@@ -265,6 +265,25 @@ class TerminalPlanningTests(unittest.TestCase):
         self.assertEqual(state.schedule().used, {BOARD: 5})
         self.assertEqual(state.stock[BOARD], 9)
 
+    def test_board_recompute_preserves_only_current_deficit_and_other_owners(self):
+        state = TerminalState()
+        state.snapshot({BRICK: 3})
+        state.request(BRICK, 2)
+        state.request(BRICK, 1, "rule")
+        state.queue_order("member", "op", BRICK, 2)
+        state.order({BRICK: 12}, kiln=True)
+        self.assertEqual(state.pending[-1].remaining, 4)
+        state.snapshot({BRICK: 4})
+        state.order({BRICK: 9}, kiln=False)
+        self.assertEqual(
+            [(r.source, r.remaining) for r in state.pending], [("manual", 1), ("rule", 1), ("queue", 2), ("board", 1)]
+        )
+        self.assertFalse(state.pending[-1].kiln)
+        state.order({}, kiln=False)
+        self.assertEqual([r.source for r in state.pending], ["manual", "rule", "queue"])
+        self.assertEqual(state.pending[-1].owner, "member")
+        self.assertEqual(state.receipts, {"member": "op"})
+
     def test_cancel_clears_requests_and_reservations_preserving_rules(self):
         state = TerminalState()
         state.snapshot({})
@@ -458,6 +477,9 @@ class RunnerTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.store = TerminalStore(Path(temp.name) / "state.json")
         self.task = Mock(config={}, tr=str)
+        self.enterContext(
+            patch("src.tasks.account_session.RuntimeStore", return_value=RuntimeStore(Path(temp.name) / "runtime.json"))
+        )
         self.task.loop.side_effect = lambda *a, **k: range(100)
         self.task.active_time.return_value = 1.0
         self.runner = TerminalRunner(self.task, self.store)
@@ -594,6 +616,15 @@ class RunnerTests(unittest.TestCase):
         board.scan.assert_called_once_with(ordinary=False, on_submit=ANY)
         self.assertFalse(self.store.read().stale)
         self.assertEqual(self.store.read().delivery, {BRICK: 70})
+
+    def test_empty_board_replaces_previous_production_request_before_start(self):
+        self.scan.return_value = Counter({BRICK: 69, STONE: 3})
+        self.runner.fulfil_orders([Order(BRICK, 70)], kiln=False, followup=True)
+        self.assertEqual(self.store.read().pending[0].remaining, 1)
+        self.runner.fulfil_orders([], kiln=False, followup=True)
+        self.runner.run()
+        self.assertFalse(self.store.read().unsettled)
+        self.assertFalse(self.started)
 
     def test_followup_reserves_full_accepted_cards_including_existing_stock(self):
         self.scan.return_value = Counter({BRICK: 69, STONE: 3})
@@ -942,7 +973,7 @@ class TerminalGuiTests(unittest.TestCase):
         with (
             patch.object(production, "ensure_main") as ensure,
             patch("src.home.scheduler.claim_home") as collect,
-            patch("src.tasks.onetime.home_inventory_task.RuntimeStore"),
+            patch("src.tasks.account_session.RuntimeStore", return_value=self.runtime),
         ):
             self.tab._launch(False)
             self.assertTrue(controller.is_task_pending(production))
@@ -1203,6 +1234,20 @@ class TerminalGuiTests(unittest.TestCase):
         found_group = {egrid.item(i).data(KEY) for i in range(egrid.count()) if not egrid.item(i).isHidden()}
         self.assertIn(GOLD_BLADE, found_group)
         self.assertTrue(all(EQUIPMENT_TARGETS_BY_ID[k].group_name == "金色武器" for k in found_group))
+
+    def test_account_change_cancels_open_dialog_and_preserves_new_owners_requests(self):
+        def change_owner():
+            with self.store.edit() as ledger:
+                ledger.rebind("other")
+                ledger.snapshot({WOOD: 60})
+                ledger.request(BOARD, 2)
+            self.tab._tick(force=True)
+            return True
+
+        with patch.object(Dialog, "exec", side_effect=change_owner):
+            self.tab._plan_dialog(BOARD, 1)
+        self.assertEqual([req.quantity for req in self.store.read().pending], [2])
+        self.assertEqual(self.store.read().account, "other")
 
     def test_equipment_edits_respect_active_production_and_recheck_after_dialog(self):
         self.inventory_task()

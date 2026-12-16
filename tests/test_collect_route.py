@@ -34,7 +34,7 @@ def prompt(name):
 class TestCollectRoute(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        # ty: ignore[invalid-argument-type]  ok-script 3.0.23 accepts None for split templates.
+        # ty: ignore[invalid-argument-type]  ok-script 3.0.27 accepts None for split templates.
         cls.templates = FeatureSet(debug=False, coco_json=None, **config["template_matching"])
         cls.flowers = prompt("two_flowers_ja.png")
         cls.empty = np.zeros_like(cls.flowers)

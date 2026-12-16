@@ -20,6 +20,7 @@ from PySide6.QtCore import QDate, QEvent, QSignalBlocker, Qt, QTime, QTimer
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
+    QCompleter,
     QDateEdit,
     QFormLayout,
     QHBoxLayout,
@@ -33,6 +34,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from src.account.store import account_key, account_label, get_account_list_text, parse_account_list_text
 from src.core.queue_plans import plan_names
 from src.core.user_data import QUEUE_PLANS_FILE
 from src.data.home_orders import BACKPACK_ITEMS, ITEM_RECIPES
@@ -45,6 +47,7 @@ from src.route.store import RouteStore, route_store
 from src.super_queue.model import PRODUCTION, Member, Plan, Schedule, new_id
 from src.super_queue.scheduler import Scheduler, State
 from src.super_queue.store import RuntimeStore, legacy_plans, load_plan, save_plan
+from src.tasks.account_session import resolve_ledger_accounts
 from src.tasks.onetime.super_queue_task import SuperQueueTask
 from src.tasks.queue_members import registered, task_options
 
@@ -509,7 +512,9 @@ class SuperQueueTab(CustomTab):
         dialog.body.addLayout(form)
         production = _check(self.tr("随队制作"), plan.production)
         threshold = _number(plan.threshold)
-        account = QLineEdit(plan.account)
+        account = QLineEdit(account_label(plan.account))
+        names = [entry["username"] for entry in parse_account_list_text(get_account_list_text())]
+        account.setCompleter(QCompleter(names, account))
         rebind = _check(self.tr("同时重新绑定家园终端"), False)
         offset = _number(plan.offset or 0, -720, 840)
         local = _check(self.tr("跟随系统时区"), plan.offset is None)
@@ -535,7 +540,7 @@ class SuperQueueTab(CustomTab):
                     plan,
                     production=production.isChecked(),
                     threshold=threshold.value(),
-                    account=account.text().strip(),
+                    account=account_key(account.text()),
                     offset=None if local.isChecked() else offset.value(),
                     failure_limit=limit.value(),
                     isolate_seconds=delay.value(),
@@ -566,15 +571,17 @@ class SuperQueueTab(CustomTab):
 
     def _rebind(self, account):
         self._require_idle()
-        old = terminal_store.read().account
-        if old == account:
+        account = account_key(account)
+        ledger = terminal_store.read()
+        old = ledger.account
+        if old == account and not ledger.account_review:
             return True
         dialog = Dialog(
             self,
             self.tr("重新绑定家园终端"),
             self.tr(
-                "请确认已切换账号。终端绑定将从「{old}」改为「{new}」，保留补货规则，清除旧库存记录。请重新盘点。"
-            ).format(old=old or self.tr("当前账号"), new=account or self.tr("当前账号")),
+                "请确认游戏账号。家园终端将从「{old}」切换到「{new}」。各账号使用独立补货规则，切换后请重新盘点。"
+            ).format(old=account_label(old) or self.tr("当前账号"), new=account_label(account) or self.tr("当前账号")),
             ok_text=self.tr("确认"),
             cancel_text=self.tr("取消"),
             danger=True,
@@ -589,9 +596,13 @@ class SuperQueueTab(CustomTab):
             state = self.runtime.latest()
             if state and state.runs:
                 raise ValueError(self.tr("请先恢复或结束上次运行的待办。"))
-            with terminal_store.edit() as current:
-                if current.account != old:
+            with terminal_store.edit(allow_review=True) as current:
+                if current != ledger:
                     raise ValueError(self.tr("运行记录已变化，请重新核对。"))
+                try:
+                    resolve_ledger_accounts(current)
+                except ValueError as exc:
+                    raise ValueError(self.tr("请核对账号与家园终端的归属。")) from exc
                 try:
                     current.rebind(account)
                 except ValueError as exc:
@@ -698,7 +709,7 @@ class SuperQueueTab(CustomTab):
                 if s := m.schedule:
                     mode = f"{self.modes[s.mode]} · {s.clock}"
                     latest, due = s.window(now, plan.offset)
-                    if latest and now - latest <= s.grace and (not h or h.last_slot < latest):
+                    if latest is not None and not s.is_late(now, latest) and (not h or h.last_slot < latest):
                         due = latest
                 if run:
                     due = run.due if run.phase in ("retry", "waiting") else None
@@ -834,6 +845,7 @@ class SuperQueueTab(CustomTab):
         if not self.executor or self._launching or self._alive():
             return
         plan = plan or self.plan
+        plan = replace(plan, account=account_key(plan.account))
         if trial:
             plan = replace(
                 plan, production=False, auto_resume=False, members=tuple(m for m in plan.members if not m.schedule)
@@ -845,6 +857,8 @@ class SuperQueueTab(CustomTab):
             old = self.runtime.latest()
             if old and old.unconfirmed:
                 raise ValueError(self.tr("操作结果未确认，请先在「运行与恢复」中核对并结束该次执行。"))
+            if old and old.runs:
+                old.plan = replace(old.plan, account=account_key(old.plan.account))
             if not trial and old and old.runs and old.plan.revision != plan.revision:
                 raise ValueError(self.tr("请先恢复或结束上次运行的待办。"))
         t = self.host = self.get_task(SuperQueueTask)

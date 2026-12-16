@@ -435,7 +435,9 @@ class TestChildSessionAgentEnhancements(unittest.TestCase):
                 closed += 1
                 thread_ids.append(threading.get_ident())
 
-        win = SimpleNamespace(hwnd=777)
+        win = SimpleNamespace(
+            hwnd=777, refresh_overlays=Mock(side_effect=lambda: thread_ids.append(threading.get_ident()))
+        )
         worker = child_session_agent._WgcCaptureWorker(win, capture_factory=_FakeWgc)
         results = []
 
@@ -455,6 +457,7 @@ class TestChildSessionAgentEnhancements(unittest.TestCase):
         self.assertEqual(results[1][1], 321.5)
         self.assertEqual(created, 2)  # initial + recovery rebuild
         self.assertEqual(closed, 2)  # recovery close + final close
+        self.assertEqual(win.refresh_overlays.call_count, 3)  # includes the failed frame
         # Every create, capture, and close executed on the exact same dedicated worker thread.
         self.assertEqual(len(set(thread_ids)), 1)
         self.assertNotEqual(thread_ids[0], threading.get_ident())
@@ -649,14 +652,23 @@ class TestChildSessionHostPatch(unittest.TestCase):
             Any,
             SimpleNamespace(
                 _startup_guard=guard_mock,
+                _disposed=False,
+                _stopping=True,
+                view=SimpleNamespace(is_connected=True),
                 _logged_in=False,
                 _start_agent_launcher=Mock(),
                 refresh=Mock(),
             ),
         )
         ChildSessionTab._on_login_complete(fake_tab)
+        guard_mock.on_login_complete.assert_not_called()
+        self.assertFalse(fake_tab._logged_in)
+        fake_tab._stopping = False
+        with patch.object(win_api, "termservice_pid", return_value=42):
+            ChildSessionTab._on_login_complete(fake_tab)
         guard_mock.on_login_complete.assert_called_once_with()
         self.assertTrue(fake_tab._logged_in)
+        self.assertEqual(fake_tab._termservice_pid, 42)
 
         # 2. Existing DeviceManager migrated to GameChildSessionInteraction.
         self.assertIs(device_manager_module.ChildSessionInteraction, cs.GameChildSessionInteraction)
@@ -711,12 +723,6 @@ class TestChildSessionHostPatch(unittest.TestCase):
         self.stack.enter_context(patch.object(og, "start_controller", SimpleNamespace(starting=False), create=True))
         self.stack.enter_context(patch.object(og, "global_config", Mock(get_config=lambda *a: {}), create=True))
 
-        # Patch original _apply_status before install so we don't need Qt widgets.
-        def fake_orig_apply_status(tab, status):
-            info = status.get("agent")
-            tab._agent_ready = bool(info and info.get("elevated"))
-
-        self.stack.enter_context(patch.object(ChildSessionTab, "_apply_status", fake_orig_apply_status))
         child_session_patch.install_child_session_patch()
 
         client = _FakeChildClient()
@@ -743,16 +749,30 @@ class TestChildSessionHostPatch(unittest.TestCase):
             )
             tab = cast(
                 Any,
-                SimpleNamespace(
+                Mock(
                     _disposed=False,
-                    _agent_ready=False,
+                    _starting=False,
+                    _stopping=False,
+                    _launch_generation=2,
+                    _agent_ready=True,
+                    _auto_launched_session=None,
+                    _agent_launch_error=None,
+                    _status={},
+                    settings={"elevate": True},
                     view=SimpleNamespace(is_connected=True),
                     device_manager=dm,
                     app_config={"child_session": {"resolution": (1920, 1080)}},
                     windows_config={"exe": ["AzurPromiliaJP.exe"], "hwnd_class": "UnityWndClass"},
                 ),
             )
-            status = {"session": 6, "agent": {"elevated": True, "exists": False}}
+            tab._agent_launch_is_current = ChildSessionTab._agent_launch_is_current.__get__(tab)
+            status = {"generation": 2, "session": 6, "agent": {"elevated": True, "exists": False}}
+            ChildSessionTab._apply_status(tab, {**status, "generation": 1})
+            self.assertIsNone(tab._auto_launched_session)
+            tab._stopping = True
+            ChildSessionTab._apply_status(tab, status)
+            self.assertIsNone(tab._auto_launched_session)
+            tab._stopping = False
             ChildSessionTab._apply_status(tab, status)
             self.assertTrue(launched.wait(timeout=3.0))
             launch_calls = [(cmd, kw) for cmd, kw in client.calls if cmd == "launch"]

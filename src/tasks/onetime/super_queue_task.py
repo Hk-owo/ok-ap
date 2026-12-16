@@ -8,6 +8,7 @@ from queue import SimpleQueue
 
 from ok import FinishedException, TaskDisabledException
 
+from src.account.store import account_key
 from src.core.base_mixin.map_mixin import MapLockedError, MapUnavailableError, WaypointLockedError
 from src.core.game_window import capture_manual_frame
 from src.core.local_meta import local_package
@@ -26,6 +27,7 @@ from src.route.task import BaseRouteTask
 from src.super_queue.model import PRODUCTION, Plan
 from src.super_queue.scheduler import Defer, Done, Entry, Scheduler, State, Yield
 from src.super_queue.store import RuntimeStore
+from src.tasks.account_session import resolve_ledger_accounts
 from src.tasks.queue_members import InvalidMember, MemberSession, ReviewRequired, folder_revision, registered
 
 
@@ -191,38 +193,41 @@ class SuperQueueTask(BaseRouteTask):
         preferred = manager.config.get("preferred", "")
         return str(preferred or "")
 
+    @property
+    def home_store(self):
+        return terminal_store
+
+    def _member_tasks(self):
+        if not any(m.kind == "task" for m in self.queue.members.values()):
+            return {}
+        registered_tasks = registered(self.executor)
+        return {m.id: registered_tasks.get(m.target) for m in self.queue.members.values() if m.kind == "task"}
+
+    def _uses_home(self, tasks):
+        return (
+            self.production
+            or any(m.kind == "order" for m in self.queue.members.values())
+            or any(getattr(task, "uses_home", False) for task in tasks.values())
+        )
+
     def _check_home(self):
         state = self.queue.state
         if not self.production and not any(m.kind in ("task", "order") for m in self.queue.members.values()):
             return False
-        ledger = terminal_store.read()
-        if (
-            ledger.account
-            and ledger.account != state.plan.account
-            and (
-                self.production
-                or any(
-                    m.kind == "order" or ".home_" in m.target or m.target.endswith(".DailyTask")
-                    for m in self.queue.members.values()
-                )
-            )
-        ):
+        ledger = self.home_store.read()
+        tasks = self._member_tasks()
+        if ledger.account_review or (self._uses_home(tasks) and ledger.account != state.plan.account):
             raise ReviewRequired(self.tr("请核对账号与家园终端的归属。"))
-        # Other tasks can collect, spend or switch accounts. Never do that during reconciliation.
-        self.blocked = {
-            m.id
-            for m in self.queue.members.values()
-            if m.kind == "task"
-            and (
+        # Capabilities belong to registered tasks, not module names or translated labels.
+        self.blocked = set()
+        for key, task in tasks.items():
+            m = self.queue.members[key]
+            if (
                 ((ledger.running or ledger.uncertain) and not m.target.endswith(".TestScreenshotTask"))
-                or (self.production and ledger.deliver_after and m.target.endswith(".HomeOrderTask"))
-                or (
-                    m.target.endswith(".DailyTask")
-                    and (ledger.delivery or ledger.pending or ledger.equip_requests)
-                    and self._multi_account(m)
-                )
-            )
-        }
+                or (self.production and ledger.deliver_after and getattr(task, "submits_home_orders", False))
+                or ((ledger.unsettled or state.runs.keys() - {m.id}) and self._multi_account(m, task))
+            ):
+                self.blocked.add(m.id)
         if ledger.uncertain or (ledger.running and not ledger.slots):
             self.blocked.add(PRODUCTION.id)
             if self.production:
@@ -240,14 +245,19 @@ class SuperQueueTask(BaseRouteTask):
                         self.queue.note(req.owner, time.time(), "pending")
         return bool(ledger.pending or ledger.slots or ledger.deliver_after)
 
-    def _multi_account(self, member):
-        task = registered(self.executor).get(member.target)
-        return member.options.get("多账户模式", task and task.config and task.config.get("多账户模式", False))
+    @staticmethod
+    def _multi_account(member, task):
+        if task is None or not getattr(task, "support_multi_account", False):
+            return False
+        return member.options.get("多账户模式", (task.config or task.default_config).get("多账户模式", False))
 
     def _load(self, plan):
         if self.trial and plan.production:
             plan = replace(plan, production=False)
+        plan = replace(plan, account=account_key(plan.account))
         previous = self.runtime.latest()
+        if previous:
+            previous.plan = replace(previous.plan, account=account_key(previous.plan.account))
         if previous and previous.unconfirmed:
             raise ReviewRequired(self.tr("操作结果未确认，请先在「运行与恢复」中核对并结束该次执行。"))
         if self.trial:
@@ -264,15 +274,19 @@ class SuperQueueTask(BaseRouteTask):
         self._queue = Scheduler(state)
         self.production = plan.production
         self.queue.recover(time.time())
-        if self.production or any(
-            m.kind == "order" or (m.kind == "task" and ".home_" in m.target) for m in self.queue.members.values()
-        ):
-            ledger = terminal_store.read()
+        ledger = self.home_store.read()
+        if ledger.account_review:
+            raise ReviewRequired(self.tr("请核对账号与家园终端的归属。"))
+        if self._uses_home(self._member_tasks()):
             if ledger.account != plan.account:
-                if ledger.account or not plan.account:
-                    raise ReviewRequired(self.tr("请核对账号与家园终端的归属。"))
-                with terminal_store.edit() as current:
-                    current.account = plan.account
+                try:
+                    with self.home_store.edit(account=ledger.account) as current:
+                        resolve_ledger_accounts(current)
+                        if current.account != plan.account:
+                            current.bind_empty(plan.account)
+                        ledger = current
+                except ValueError as exc:
+                    raise ReviewRequired(self.tr("请核对账号与家园终端的归属。")) from exc
             if ledger.slots and not ledger.uncertain:
                 self.queue.recover_production(time.time(), ledger.next_check, [r.id for r in ledger.slots])
         state.intent = "running"
@@ -395,6 +409,7 @@ class SuperQueueTask(BaseRouteTask):
                     run,
                     time.time(),
                     exc,
+                    retry=ctx.retry_allowed,
                     permanent=isinstance(exc, (InvalidMember, FileNotFoundError, MapLockedError, WaypointLockedError)),
                 )
             finally:
@@ -481,6 +496,14 @@ class SuperQueueTask(BaseRouteTask):
             wake=ctx.entry == Entry.WAKE,
         )
         if visit.blocked or (not visit.progressed and not visit.check_at and state.deliver_after):
+            # Gathering and harvest can change the backpack without updating the ledger.
+            # Recheck once after backoff, unless another member already supplied a fresh scan.
+            with terminal_store.edit() as current:
+                if current.deliver_after and not current.stale and current.delivery <= current.stock:
+                    # The new scan satisfied the reservation. Leave it valid for the board visit.
+                    return Done()
+                if not current.running and not current.uncertain:
+                    current.stale = True
             ctx.queue.state.history[PRODUCTION.id].blocked_until = time.time() + 60
             return Done("materials")
         if visit.check_at:

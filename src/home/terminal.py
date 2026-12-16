@@ -101,25 +101,49 @@ class TerminalState:
     receipts: dict[str, str] = field(default_factory=dict)
     issued: list[int] = field(default_factory=list)
     account: str = ""
+    account_review: bool = False
+    saved_rules: dict[str, dict[int, Rule]] = field(default_factory=dict)
     deliver_after: int = 0
     delivery_orders: list[Order] = field(default_factory=list)
     equip_stock: dict[int, int] = field(default_factory=dict)
     equip_requests: list[EquipRequest] = field(default_factory=list)
 
-    def rebind(self, account):
-        if account == self.account:
-            return
-        if (
+    @property
+    def unsettled(self):
+        return bool(
             self.pending
             or self.running
             or self.slots
             or self.uncertain
             or self.delivery
+            or self.delivery_orders
             or self.deliver_after
             or self.equip_requests
-        ):
-            raise ValueError("Unsettled home requests")
+        )
+
+    def bind_empty(self, account):
+        """Only a pristine ledger may acquire an owner without confirmation."""
+        if self != TerminalState() or not account:
+            raise ValueError("Home ledger already in use")
         self.account = account
+
+    def begin_switch(self):
+        if self.unsettled:
+            raise ValueError("Unsettled home requests")
+        self.account_review = True
+        self.stale = True
+
+    def rebind(self, account):
+        if account == self.account and not self.account_review:
+            return
+        if self.unsettled:
+            raise ValueError("Unsettled home requests")
+        if self.account != account:
+            if self.rules:
+                self.saved_rules[self.account] = self.rules
+            self.rules = self.saved_rules.pop(account, {})
+        self.account = account
+        self.account_review = False
         self.updated = 0
         self.stale = True
         self.stock.clear()
@@ -255,6 +279,11 @@ class TerminalState:
         """Reserve the board's full demand but issue only the uncovered quantities."""
         if any(key not in BACKPACK_ITEMS for key in targets):
             raise ValueError("Invalid delivery item")
+        if self.running or self.uncertain or self.slots:
+            raise ValueError("Reconcile active batches before replacing board orders")
+        # A successful full scan supersedes the previous board, including an empty scan.
+        # Completed amounts are already reflected in stock. Other requests retain FIFO order.
+        self.requests = [req for req in self.pending if req.source != "board"]
         self.delivery = Counter(targets)
         self.delivery_orders = list(followup)
         self.deliver_after = len(self.delivery_orders)
@@ -359,6 +388,11 @@ class TerminalStore:
                 receipts=data.get("receipts", {}),
                 issued=data.get("issued", []),
                 account=data.get("account", ""),
+                account_review=data.get("account_review", False),
+                saved_rules={
+                    owner: {int(key): Rule(**value) for key, value in rules.items()}
+                    for owner, rules in data.get("saved_rules", {}).items()
+                },
                 deliver_after=data.get("deliver_after", 0),
                 delivery_orders=[Order(**row) for row in data.get("delivery_orders", [])],
                 equip_stock=equip_stock,
@@ -388,6 +422,9 @@ class TerminalStore:
                 or (state.delivery_orders and reserved != state.delivery)
                 or ("delivery_orders" in data and state.deliver_after not in (0, len(state.delivery_orders)))
                 or not isinstance(state.account, str)
+                or type(state.account_review) is not bool
+                or state.account in state.saved_rules
+                or (state.account_review and state.unsettled)
                 or len({row.id for row in state.slots}) != len(state.slots)
                 or any(
                     not isinstance(row.id, str) or not row.id or row.baseline != state.updated for row in state.slots
@@ -425,7 +462,8 @@ class TerminalStore:
                     or not _valid_amount(v.quantity)
                     or type(v.enabled) is not bool
                     or type(v.kiln) is not bool
-                    for k, v in state.rules.items()
+                    for rules in (state.rules, *state.saved_rules.values())
+                    for k, v in rules.items()
                 )
                 or any(
                     r.item not in TERMINAL_RECIPES
@@ -496,14 +534,20 @@ class TerminalStore:
             lock.unlock()
 
     @contextmanager
-    def edit(self):
+    def edit(self, *, allow_review=False, account=None):
         with self._lock, self._write_lock():
             state = self.read()
+            if (state.account_review and not allow_review) or (account is not None and state.account != account):
+                raise ValueError("Home account confirmation required")
             yield state
             self.path.parent.mkdir(exist_ok=True, parents=True)
             data = {
                 "version": 2,
                 "account": state.account,
+                "account_review": state.account_review,
+                "saved_rules": {
+                    owner: {k: asdict(v) for k, v in rules.items()} for owner, rules in state.saved_rules.items()
+                },
                 "receipts": state.receipts,
                 "issued": state.issued,
                 "slots": [asdict(row) for row in state.slots],

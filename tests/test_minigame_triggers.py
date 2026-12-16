@@ -52,7 +52,7 @@ class TestMinigameTriggers(unittest.TestCase):
         frame = cv2.imread(str(TREASURE_FRAME))
         self.assertIsNotNone(frame)
         assert frame is not None
-        # ty: ignore[invalid-argument-type]  ok-script 3.0.23 FeatureSet.__init__ 漏标 str | None
+        # ty: ignore[invalid-argument-type]  ok-script 3.0.27 FeatureSet.__init__ 漏标 str | None
         self.executor.feature_set = FeatureSet(debug=False, coco_json=None, **config["template_matching"])
         self.executor.device_manager.supported_ratio = 16 / 9
         self.executor.method.height, self.executor.method.width = frame.shape[:2]

@@ -6,7 +6,6 @@ from typing import ClassVar
 from ok import CannotFindException, find_boxes_by_name
 
 from src.combat import Combat
-from src.core.account_override_mixin import AccountOverrideMixin
 from src.core.base_game_task import BaseGameTask
 from src.core.detector.ocr_detector import OcrDetector, restore_ocr_slash
 from src.data.feature_list import FeatureList
@@ -138,9 +137,6 @@ class CommissionDailyTask(BaseGameTask):
             },
         },
     }
-    # 运行时由 DailyFeature 注入：宿主的账号覆盖查询 fn(config_name) -> dict。
-    # 独立运行时为 None，参数直接读自身配置。
-    _account_override_provider = None
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -161,27 +157,6 @@ class CommissionDailyTask(BaseGameTask):
         if not hasattr(self, "config_type") or self.config_type is None:
             self.config_type = {}
         self.config_type.update(self.sub_task_config_type)
-
-    def _sub_task_cfg(self, key, default=None):
-        """子任务参数取值。业务代码读参数一律走本方法，不要直接 self.config。
-
-        解析顺序：
-        1. 多账号覆盖：由 DailyFeature 注入的宿主查询（内部已判断
-           任务运行中、多账户独立配置开启、已设置当前账号），命中时
-           以自身配置值为基准做类型校正；
-        2. 自身配置（框架已加载 configs/<任务名>.json），缺键回落默认值。
-        """
-        declared_default = self.sub_task_default_config.get(key, default)
-        provider = self._account_override_provider
-        if provider is not None:
-            try:
-                overrides = provider(self.sub_task_config_name) or {}
-            except Exception:
-                overrides = {}
-            if key in overrides:
-                base = self.config.get(key, declared_default)
-                return AccountOverrideMixin._coerce_override_value(base, overrides.get(key))
-        return self.config.get(key, declared_default)
 
     @property
     def commission_name(self):

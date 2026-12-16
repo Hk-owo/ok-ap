@@ -48,11 +48,10 @@ class WorkshopClientTest(unittest.TestCase):
         return f"http://127.0.0.1:{server.server_port}"
 
     def setUp(self):
-        self.enterContext(
-            patch.dict(
-                os.environ, OK_AP_WORKSHOP_PUBLIC_KEY="", OK_AP_WORKSHOP_MIRROR="", NO_PROXY="127.0.0.1,localhost"
-            )
-        )
+        # Restoring the real Windows environment with patch.dict drops empty GIT_CONFIG_VALUE_* entries.
+        self.env = os.environ.copy()
+        self.env.update(OK_AP_WORKSHOP_PUBLIC_KEY="", OK_AP_WORKSHOP_MIRROR="", NO_PROXY="127.0.0.1,localhost")
+        self.enterContext(patch.object(os, "environ", self.env))
         self.folder = Path(self.enterContext(TemporaryDirectory()))
         self.requests = []
         self.file_requests = []
@@ -198,7 +197,7 @@ class WorkshopClientTest(unittest.TestCase):
             return 200, self.data, {"X-Workshop-Release": json.dumps(self.release)}
 
         client = WorkshopClient(self.server(serve), self.folder)
-        with patch.dict(os.environ, OK_AP_WORKSHOP_PUBLIC_KEY=encode(self.key.public_key().public_bytes_raw())):
+        with patch.dict(self.env, OK_AP_WORKSHOP_PUBLIC_KEY=encode(self.key.public_key().public_bytes_raw())):
             self.assertEqual(client.download(7, 3)[0], self.data)
             self.assertEqual(calls, ["/api/v1/works/7/download?version_id=3&format=zip"])
             self.data = b"wrong! release"
@@ -264,7 +263,7 @@ class WorkshopClientTest(unittest.TestCase):
 
         fallback = self.server(mirror)
         unavailable = self.server(lambda *_: (503, {"error": "offline"}))
-        with patch.dict(os.environ, OK_AP_WORKSHOP_MIRROR=fallback):
+        with patch.dict(self.env, OK_AP_WORKSHOP_MIRROR=fallback):
             client = WorkshopClient(unavailable, self.folder)
         client.save_login("demo")
         self.assertEqual(client.get("/works"), {"items": []})

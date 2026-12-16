@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from ok import TaskDisabledException
 
-from src.core.account_override_mixin import AccountOverrideMixin
 from src.core.base_game_task import BaseGameTask
 from src.data.feature_list import FeatureList
 from src.data.page import page_home, page_main
@@ -19,6 +18,8 @@ class HomeDailyTask(BaseGameTask):
 
     独立运行；也可由 ``DailyFeature`` 包装后接入一键日常（日常不继承本类）。
     """
+
+    uses_home = True
 
     # ── 子任务参数（供 DailyFeature 接入日常时复用） ──
     # 账号覆盖存储挂的任务名；参数配置文件即 configs/<sub_task_config_name>.json，
@@ -39,9 +40,6 @@ class HomeDailyTask(BaseGameTask):
         "自动买种子": "在「自动买种子」任务中勾选种子。每种买到当日上限，未勾选时跳过。",
         "自动添加种子": "进入耕作小屋，在种子仓库点击一键添加。",
     }
-    # 运行时由 DailyFeature 注入：宿主的账号覆盖查询 fn(config_name) -> dict。
-    # 独立运行时为 None，参数直接读自身配置。
-    _account_override_provider = None
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -55,27 +53,6 @@ class HomeDailyTask(BaseGameTask):
         """把参数声明注册进本任务的 default_config / config_description。"""
         self.default_config.update(self.sub_task_default_config)
         self.config_description.update(self.sub_task_config_description)
-
-    def _sub_task_cfg(self, key, default=None):
-        """子任务参数取值。业务代码读参数一律走本方法，不要直接 self.config。
-
-        解析顺序：
-        1. 多账号覆盖：由 DailyFeature 注入的宿主查询（内部已判断
-           任务运行中、多账户独立配置开启、已设置当前账号），命中时
-           以自身配置值为基准做类型校正；
-        2. 自身配置（框架已加载 configs/<任务名>.json），缺键回落默认值。
-        """
-        declared_default = self.sub_task_default_config.get(key, default)
-        provider = self._account_override_provider
-        if provider is not None:
-            try:
-                overrides = provider(self.sub_task_config_name) or {}
-            except Exception:
-                overrides = {}
-            if key in overrides:
-                base = self.config.get(key, declared_default)
-                return AccountOverrideMixin._coerce_override_value(base, overrides.get(key))
-        return self.config.get(key, declared_default)
 
     def _add_seeds(self) -> None:
         """家园中枢 → 耕作小屋 → 种子管理 → 种子仓库 → 一键添加。"""

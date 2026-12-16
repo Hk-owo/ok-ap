@@ -377,7 +377,7 @@ class ProductionPanelTests(unittest.TestCase):
 class ProductionScreenTest(unittest.TestCase):
     def setUp(self):
         executor = screen_executor()
-        # ty: ignore[invalid-argument-type]  ok-script 3.0.23 运行时接收拆分模板配置。
+        # ty: ignore[invalid-argument-type]  ok-script 3.0.27 运行时接收拆分模板配置。
         executor.feature_set = FeatureSet(debug=False, coco_json=None, **config["template_matching"])
         self.task = HomeOrderTask(executor, Mock())
         self.task.lang = get_lang_accessor("zh_CN")

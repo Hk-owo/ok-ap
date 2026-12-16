@@ -300,6 +300,13 @@ class HomeTerminalTab(CustomTab):
             self.pages.setEnabled(False)
             self.refresh.setEnabled(False)
             return
+        if state.account_review:
+            self.state = state
+            self.pages.setEnabled(False)
+            self.continue_button.setEnabled(False)
+            self.refresh.setEnabled(False)
+            self.message.setText(self.tr("请在超级队列的队列设置中确认账号并重新绑定家园终端。"))
+            return
         if was_production and was_stopped and any(r.needs_review for r in state.equip_requests):
             self.message.setText(self.tr("请先在游戏中核对锻造队列，再点击「制作」确认。"))
         elif was_stopped and not stopped_error:
@@ -564,6 +571,7 @@ class HomeTerminalTab(CustomTab):
                 self._equip_dialog(key)
 
     def _equip_dialog(self, key):
+        account = self.state.account
         if isinstance(self._updating, HomeProductionTask):
             self.message.setText(self.tr("请先停止正在运行的任务。"))
             return
@@ -647,7 +655,7 @@ class HomeTerminalTab(CustomTab):
                 self.message.setText(self.tr("请先停止正在运行的任务。"))
                 return
             # The dialog can outlive a whole production run, including in another instance.
-            with RuntimeStore().claim(), self.store.edit() as state:
+            with RuntimeStore().claim(), self.store.edit(account=account) as state:
                 current = next((r for r in state.equip_requests if r.item == key), None)
                 if current != existing:
                     self.message.setText(self.tr("运行记录已变化，请重新核对。"))
@@ -687,6 +695,7 @@ class HomeTerminalTab(CustomTab):
             self.rules.setCellWidget(self.rules.rowCount() - 1, 5, edit)
 
     def _rule_dialog(self, key=None):
+        account = self.state.account
         rule = self.state.rules.get(key, Rule(10, 10))
         dialog = Dialog(
             self,
@@ -737,12 +746,12 @@ class HomeTerminalTab(CustomTab):
         _restore_default_cursors(dialog)
         try:
             if dialog.exec():
-                with self.store.edit() as state:
+                with self.store.edit(account=account) as state:
                     state.rules[key or choices.currentData()] = Rule(
                         int(threshold.value()), int(quantity.value()), enabled.isChecked(), kiln.isChecked()
                     )
             elif dialog.choice == "delete":
-                with self.store.edit() as state:
+                with self.store.edit(account=account) as state:
                     state.rules.pop(key, None)
             self._tick()
         except (OSError, ValueError) as error:
@@ -851,12 +860,12 @@ class HomeTerminalTab(CustomTab):
         accepted = dialog.exec()
         dialog.deleteLater()
         if accepted:
-            self._submit(key, quantity, plan, kiln)
+            self._submit(key, quantity, plan, kiln, account=state.account)
         return dialog.choice == "back"
 
-    def _submit(self, key, quantity, plan, kiln=False):
+    def _submit(self, key, quantity, plan, kiln=False, *, account=None):
         try:
-            with self.store.edit() as state:
+            with self.store.edit(account=self.state.account if account is None else account) as state:
                 if (
                     not state.updated
                     or state.stale
@@ -875,6 +884,7 @@ class HomeTerminalTab(CustomTab):
         self._tick(force=True)
 
     def _cancel(self):
+        account = self.state.account
         if self._busy or (
             self.executor
             and (
@@ -896,7 +906,7 @@ class HomeTerminalTab(CustomTab):
         _restore_default_cursors(dialog)
         try:
             if dialog.exec():
-                with RuntimeStore().claim(), self.store.edit() as state:
+                with RuntimeStore().claim(), self.store.edit(account=account) as state:
                     state.cancel_pending()
                 self._tick(force=True)
         except (ValueError, OSError) as error:
@@ -921,6 +931,7 @@ class HomeTerminalTab(CustomTab):
         return True
 
     def _review_forge(self):
+        account = self.state.account
         pending = [r for r in self.store.read().equip_requests if r.needs_review]
         if not pending:
             return True
@@ -936,7 +947,7 @@ class HomeTerminalTab(CustomTab):
         try:
             if not dialog.exec() or not self._ready():
                 return False
-            with RuntimeStore().claim(), self.store.edit() as state:
+            with RuntimeStore().claim(), self.store.edit(account=account) as state:
                 current = [r for r in state.equip_requests if r.needs_review]
                 if current != pending:
                     self.message.setText(self.tr("运行记录已变化，请重新核对。"))
@@ -956,6 +967,10 @@ class HomeTerminalTab(CustomTab):
             return
         task = self.get_task(HomeInventoryTask if refresh else HomeProductionTask)
         try:
+            current = self.store.read()
+            if current.account_review or current.account != self.state.account:
+                self.message.setText(self.tr("请核对账号与家园终端的归属。"))
+                return
             if refresh:
                 if (
                     self.executor.current_job
@@ -972,6 +987,7 @@ class HomeTerminalTab(CustomTab):
                 return
             self._track_update(task)
             if not self._active(task):
+                task.requested_account = current.account
                 start_task(task, self)
             self._page(self.tabs.current_key())
             self.timer.start()

@@ -51,6 +51,10 @@ class Schedule:
         ):
             raise ValueError("Invalid recurrence")
 
+    def is_late(self, now: float, slot: float) -> bool:
+        """The configured tolerance is in whole seconds, including the due second."""
+        return math.floor(now - slot) > self.grace
+
     def window(self, now: float, offset: int | None = None) -> tuple[float | None, float | None]:
         """Latest due occurrence and next one. Never enumerate missed intervals."""
         zone = timezone(timedelta(minutes=offset)) if offset is not None else None

@@ -32,6 +32,7 @@ class DailyTask(AccountMixin, BaseGameTask):
 
     # 允许「多账户独立配置」按账号覆盖本任务的参数
     support_multi_account = True
+    uses_home = True
 
     # 这些是全账号共用的开关，按账号覆盖没有意义
     account_config_blacklist = {

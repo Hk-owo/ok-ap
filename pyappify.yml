@@ -13,10 +13,21 @@ profiles:
     pip_args: "--no-deps"
     use_pythonw: true
     show_add_defender: true
-    
+    # The client uses the full ZIP channel. win/x64 is reserved for the web installer.
+    update:
+      sources:
+        - type: mirrorchyan
+          rid: "OK-AzurPromilia"
+        - type: github
+          repo: "longer-sausage/ok-ap"
+
   - name: "Global"
     git_url: "https://github.com/AliceJump/ok-ap-update.git"
     main_script: "main.py"
     requirements: "requirements.txt"
     pip_args: "--no-deps"
+    update:
+      sources:
+        - type: github
+          repo: "longer-sausage/ok-ap"
 

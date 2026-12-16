@@ -64,6 +64,10 @@ class DefaultScheduler(BaseScheduler):
                         moving_segment = index
                         self.go_to_point(index, rejoin=action is PointResult.REJOIN)
                         moving_segment = None
+                        if ctx and not self.retry_blocked and type(self).on_point is not DefaultScheduler.on_point:
+                            # No point-level receipt exists. A crash or a later obstruction
+                            # must not replay this hook before the next subroute boundary.
+                            ctx.before_action()
                         action = self.on_point(index, 1)
                         if ctx:
                             ctx.progress()
@@ -73,7 +77,11 @@ class DefaultScheduler(BaseScheduler):
                     # RoutePause is also a request to hand control back to the player.
                     raise
                 except Exception as exc:
-                    if ctx or not self._retry_route(exc, moving_segment, retried):
+                    if ctx:
+                        # The queue owns the retry budget and delay, the route decides safety.
+                        ctx.retry_allowed = self._retry_route(exc, moving_segment, retried)
+                        raise
+                    if not self._retry_route(exc, moving_segment, retried):
                         raise
                     continue
                 break

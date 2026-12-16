@@ -7,6 +7,7 @@ from typing import Literal, TypedDict, overload
 import numpy as np
 from ok import BaseTask, CannotFindException, TaskDisabledException, TriggerTask, WaitFailedException
 
+from src.account.override_mixin import AccountOverrideMixin
 from src.config import config as app_config
 from src.core.base_mixin.framework_override_mixin import FrameworkOverrideMixin
 from src.core.base_mixin.map_mixin import MapMixin
@@ -67,7 +68,7 @@ def _round_ratio(value):
         return value
 
 
-class BaseGameTask(RuntimeMixin, UIMixin, MapMixin, FrameworkOverrideMixin, BaseTask):
+class BaseGameTask(AccountOverrideMixin, RuntimeMixin, UIMixin, MapMixin, FrameworkOverrideMixin, BaseTask):
     """游戏自动化任务基类，提供通用的交互和识别功能。
 
     新项目从本类派生一次性任务；触发式任务继承
@@ -75,9 +76,9 @@ class BaseGameTask(RuntimeMixin, UIMixin, MapMixin, FrameworkOverrideMixin, Base
     """
 
     previous_trigger_config: str | None = None
+    support_multi_account = False
     ensure_main_on_start: bool = True
     start_ensure_main_timeout: float = 90.0
-    config: dict[str, TaskConfigValue]
     default_config: dict[str, TaskConfigValue]
     config_type: dict[str, ConfigTypeSpec]
 
@@ -99,8 +100,6 @@ class BaseGameTask(RuntimeMixin, UIMixin, MapMixin, FrameworkOverrideMixin, Base
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.current_user = ""  # 记录当前用户
-        self.support_multi_account = False  # 是否支持多账号执行逻辑
         self.default_config_group = {}  # 配置项分组信息，格式为 { "分组名称": ["配置项1", "配置项2"] }
         self.box = ScreenPosition(self)  # 屏幕位置辅助对象，提供top/bottom/left/right等边界
 
@@ -193,37 +192,54 @@ class BaseGameTask(RuntimeMixin, UIMixin, MapMixin, FrameworkOverrideMixin, Base
         return super().unpause()
 
     def wait_until(
-        self, condition, time_out=0, pre_action=None, post_action=None, settle_time=-1, raise_if_not_found=False
+        self,
+        condition,
+        time_out=0,
+        pre_action=None,
+        post_action=None,
+        settle_time=-1,
+        raise_if_not_found=False,
+        *,
+        refresh_frame=True,
     ):
         """Framework wait_until variant whose timeout freezes while paused."""
         self.executor.reset_scene()
-        start = self.active_time()
         if time_out == 0:
             time_out = self.executor.wait_scene_timeout
-        settled = None
 
-        while not self.executor.exit_event.is_set():
+        def check_once():
+            if self.executor.exit_event.is_set():
+                return None
+            # pre_action 必须在取帧前执行。区域 OCR 自行取帧，避免再截一次全屏。
             if pre_action is not None:
                 pre_action()
-            self.next_frame()
-            result = condition()
+            if refresh_frame:
+                self.next_frame()
+            else:
+                self.executor.reset_scene()
+            return condition()
+
+        for _ in self.loop(time_out=time_out, yield_frame=False, raise_if_time_out=False):
+            result = check_once()
             if result:
                 if settle_time == -1:
                     settle_time = self.executor.wait_until_settle_time
                 if settle_time <= 0:
                     return result
-                now = self.active_time()
-                if settled is None:
-                    settled = now
-                elif now - settled > settle_time:
+                # 与框架一致，限时内命中后允许完成稳定确认。中途失效则回到原等待时限。
+                for _ in self.loop(time_out=settle_time, yield_frame=False, raise_if_time_out=False):
+                    result = check_once()
+                    if not result:
+                        break
+                else:
                     return result
-                continue
 
-            settled = None
+            if self.executor.exit_event.is_set():
+                break
             if post_action is not None:
                 post_action()
-            if self.active_time() - start > time_out:
-                break
+            if not refresh_frame and not self.executor.can_capture():
+                self.executor._wait_for_activity(0.05)
 
         if raise_if_not_found:
             raise WaitFailedException()

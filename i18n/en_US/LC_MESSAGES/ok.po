@@ -1095,14 +1095,6 @@ msgstr ""
 "There was a problem connecting to the Workshop. Check your network or proxy "
 "settings."
 
-msgid "此作品会在本机执行 Python 代码。请检查源码，仅在信任作者和当前内容时授权。"
-msgstr ""
-"This work runs Python code on your computer. Review the source and approve "
-"only if you trust the author and this exact content."
-
-msgid "信任此版本"
-msgstr "Trust this version"
-
 msgid "关闭"
 msgstr "Close"
 
@@ -1158,11 +1150,6 @@ msgstr ""
 "Local files will be deleted. If this combat plan is selected, the built-in "
 "plan will be restored."
 
-msgid "将替换当前文件。安装后需重新查看源码并信任。"
-msgstr ""
-"This replaces the current files. Review and trust the new contents after "
-"installation."
-
 msgid "导入 ZIP"
 msgstr "Import ZIP"
 
@@ -1202,12 +1189,6 @@ msgstr "Search"
 msgid "退出登录"
 msgstr "Sign out"
 
-msgid "已信任"
-msgstr "Trusted"
-
-msgid "未信任"
-msgstr "Untrusted"
-
 msgid "本地已修改"
 msgstr "Modified locally"
 
@@ -1216,14 +1197,6 @@ msgstr "Manage"
 
 msgid "本地修改将备份到 user_data/workshop/backups。"
 msgstr "Local changes will be backed up to user_data/workshop/backups."
-
-msgid "安装完成。请在管理中查看源码，确认可信后再运行。"
-msgstr ""
-"Installed. Open Manage to review the source and confirm trust before "
-"running."
-
-msgid "取消信任"
-msgstr "Revoke trust"
 
 msgid "管理已安装"
 msgstr "Manage installed"
@@ -1244,9 +1217,6 @@ msgid "离线包将独立安装，无法同步更新和撤销状态。"
 msgstr ""
 "Offline packages install separately and cannot sync updates or revocations."
 
-msgid "查看并信任"
-msgstr "Review and trust"
-
 msgid "第 {page} 页，共 {total} 项"
 msgstr "Page {page} · {total} items"
 
@@ -1256,23 +1226,14 @@ msgstr "Update available"
 msgid "更新"
 msgstr "Update"
 
-msgid "请在「创意工坊」的已安装列表中查看源码并信任此版本。"
-msgstr ""
-"Open Installed in the Workshop to review the source and trust this version."
-
 msgid "此版本已被撤销，请在「创意工坊」中更换版本。"
 msgstr "This version was revoked. Choose another in the Workshop."
 
 msgid "作品正在使用，请结束运行后重试。"
 msgstr "This work is in use. Stop it and try again."
 
-msgid "作品文件已更改，请重新查看源码后再确认信任。"
-msgstr ""
-"The files have changed. Review the source again before confirming trust."
-
-msgid "存在本地修改，请先确认保留备份。"
-msgstr ""
-"There are local changes. Confirm that you want to keep a backup first."
+msgid "作品文件已更改，请刷新后重试。"
+msgstr "The files have changed. Refresh and try again."
 
 msgid "请通过「创意工坊」导入此作品包后再使用。"
 msgstr "Import this package through the Workshop before using it."
@@ -3158,11 +3119,11 @@ msgstr "Also link the Home Terminal to this account"
 msgid "重新绑定家园终端"
 msgstr "Change the Home Terminal account"
 
-msgid "请确认已切换账号。终端绑定将从「{old}」改为「{new}」，保留补货规则，清除旧库存记录。请重新盘点。"
+msgid "请确认游戏账号。家园终端将从「{old}」切换到「{new}」。各账号使用独立补货规则，切换后请重新盘点。"
 msgstr ""
-"Confirm that you switched accounts. The terminal will switch from “{old}” to"
-" “{new}”. Restock rules will be kept and old inventory records cleared. Scan"
-" your inventory again."
+"Confirm the game account. The Home Terminal will switch from “{old}” to "
+"“{new}”. Each account has its own restock rules. Scan the inventory again "
+"after switching."
 
 msgid "请先完成或取消家园待办再重新绑定。"
 msgstr "Complete or cancel pending home requests before changing accounts."
@@ -3915,3 +3876,38 @@ msgstr "The last forging batch may have started. Check the forging queue in the 
 
 msgid "已核对"
 msgstr "I’ve checked"
+
+msgid "请在超级队列的队列设置中确认账号并重新绑定家园终端。"
+msgstr ""
+"Confirm the account and rebind the Home Terminal in Super Queue settings."
+
+msgid "未能确认切换账号，已停止日常任务。"
+msgstr "Could not verify the account switch. Daily tasks stopped."
+
+msgid "请返回游戏登录页，等待切换账号。"
+msgstr "Return to the game login screen and wait for the account switch."
+
+msgid "保存当前账号的完整任务配置快照。任务默认值变化不会影响已保存账号。"
+msgstr ""
+"Save a full snapshot of task settings for this account. Changes to task "
+"defaults will not affect saved accounts."
+
+#: cloud/launcher.py
+msgid "云游戏"
+msgstr "Cloud Gaming"
+
+#: cloud/launcher.py
+msgid "所选程序将以 ok-ap 的权限运行。请只选择可信的 Chromium 内核浏览器。"
+msgstr "The selected program will run with the same permissions as ok-ap. Choose only a trusted Chromium-based browser."
+
+#: cloud/browser.py
+msgid "浏览器路径不存在：{path}"
+msgstr "Browser executable not found at {path}"
+
+#: cloud/launcher.py
+msgid "浏览器路径"
+msgstr "Browser Executable"
+
+#: cloud/launcher.py
+msgid "留空则使用 Microsoft Edge"
+msgstr "Leave empty to use Microsoft Edge"
