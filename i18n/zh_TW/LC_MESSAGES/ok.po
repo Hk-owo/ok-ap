@@ -5698,3 +5698,39 @@ msgstr "_鑰匙消失逾時（秒）"
 #: src/tasks/trigger/treasure_unlock_task.py
 msgid "_单次运行时长上限(秒)"
 msgstr "_單次執行時間上限（秒）"
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "自动源千代活动"
+msgstr "自動源千代活動"
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "自动参加狩猎盛典，完成修行、游历和出征，领取结局与任务奖励。"
+msgstr "自動參加狩獵盛典，完成修行、遊歷和出征，領取結局與任務獎勵。"
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "已解锁结局"
+msgstr "已解鎖結局"
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "源千代活动奖励已全部领取。"
+msgstr "源千代活動獎勵已全部領取。"
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "源千代活动画面未能确认，已停止操作。"
+msgstr "源千代活動畫面未能確認，已停止操作。"
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "本轮结局评分"
+msgstr "本輪結局評分"
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "心眼开放倒计时"
+msgstr "心眼開放倒數"
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "心眼尚未开放，当前可领取的活动奖励已领完。开放后请再次运行。"
+msgstr "心眼尚未開放，目前可領取的活動獎勵已領完。開放後請再次執行。"
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "试炼结算后仍有未完成的奖励，请核对试炼记录。"
+msgstr "試煉結算後仍有未完成的獎勵，請核對試煉紀錄。"

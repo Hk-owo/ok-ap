@@ -5733,3 +5733,39 @@ msgstr "_鍵を見失った場合のタイムアウト（秒）"
 #: src/tasks/trigger/treasure_unlock_task.py
 msgid "_单次运行时长上限(秒)"
 msgstr "_1回の実行時間の上限（秒）"
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "自动源千代活动"
+msgstr "源千代イベント自動攻略"
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "自动参加狩猎盛典，完成修行、游历和出征，领取结局与任务奖励。"
+msgstr "狩猟の祭典に参加し、修行・遊歴・出撃を自動で進め、エンディングとクエストの報酬を受け取ります。"
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "已解锁结局"
+msgstr "解放済みエンディング"
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "源千代活动奖励已全部领取。"
+msgstr "源千代イベントの報酬をすべて受け取りました。"
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "源千代活动画面未能确认，已停止操作。"
+msgstr "源千代イベントの画面を確認できなかったため、操作を停止しました。"
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "本轮结局评分"
+msgstr "今回のエンディングスコア"
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "心眼开放倒计时"
+msgstr "心眼の解放まで"
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "心眼尚未开放，当前可领取的活动奖励已领完。开放后请再次运行。"
+msgstr "心眼はまだ解放されていません。現在受け取れる報酬はすべて受け取りました。解放後にもう一度実行してください。"
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "试炼结算后仍有未完成的奖励，请核对试炼记录。"
+msgstr "試練の終了後も未達成の報酬があります。試練の記録を確認してください。"

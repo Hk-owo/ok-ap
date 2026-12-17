@@ -3864,3 +3864,39 @@ msgstr "Browser Executable"
 #: cloud/launcher.py
 msgid "留空则使用 Microsoft Edge"
 msgstr "Leave empty to use Microsoft Edge"
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "自动源千代活动"
+msgstr "Auto Minamoto Chiyo Event"
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "自动参加狩猎盛典，完成修行、游历和出征，领取结局与任务奖励。"
+msgstr "Enter the Hunting Festival, train, travel, fight and claim ending and quest rewards."
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "已解锁结局"
+msgstr "Endings unlocked"
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "源千代活动奖励已全部领取。"
+msgstr "All Minamoto Chiyo event rewards claimed."
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "源千代活动画面未能确认，已停止操作。"
+msgstr "Stopped because the Minamoto Chiyo event screen could not be verified."
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "本轮结局评分"
+msgstr "Ending score this run"
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "心眼开放倒计时"
+msgstr "Time until Mind’s Eye unlocks"
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "心眼尚未开放，当前可领取的活动奖励已领完。开放后请再次运行。"
+msgstr "All currently available rewards have been claimed. Run again when Mind’s Eye unlocks."
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "试炼结算后仍有未完成的奖励，请核对试炼记录。"
+msgstr "Some rewards are still missing after the trial. Check the trial record."

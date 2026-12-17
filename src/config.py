@@ -203,6 +203,7 @@ config: AppConfig = {
         ["src.tasks.onetime.super_queue_task", "SuperQueueTask"],
         ["src.tasks.onetime.home_inventory_task", "HomeProductionTask"],
         ["src.tasks.onetime.home_inventory_task", "HomeInventoryTask"],
+        ["src.tasks.onetime.chiyo_task", "ChiyoTask"],
         ["src.tasks.test.test_screenshot_task", "TestScreenshotTask"],
         ["src.tasks.test.test_interaction_task", "TestInteractionTask"],
         ["src.tasks.test.test_treasure_band_task", "TestTreasureBandTask"],

@@ -3921,3 +3921,39 @@ msgstr "Ruta del navegador"
 #: cloud/launcher.py
 msgid "留空则使用 Microsoft Edge"
 msgstr "Déjalo vacío para usar Microsoft Edge"
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "自动源千代活动"
+msgstr "Evento automático de Minamoto Chiyo"
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "自动参加狩猎盛典，完成修行、游历和出征，领取结局与任务奖励。"
+msgstr "Participa en el festival de caza, entrena, viaja, combate y recoge las recompensas de los finales y las misiones."
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "已解锁结局"
+msgstr "Finales desbloqueados"
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "源千代活动奖励已全部领取。"
+msgstr "Se han recogido todas las recompensas del evento de Minamoto Chiyo."
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "源千代活动画面未能确认，已停止操作。"
+msgstr "Se detuvo la tarea porque no se pudo verificar la pantalla del evento de Minamoto Chiyo."
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "本轮结局评分"
+msgstr "Puntuación del final de esta partida"
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "心眼开放倒计时"
+msgstr "Tiempo hasta desbloquear Ojo mental"
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "心眼尚未开放，当前可领取的活动奖励已领完。开放后请再次运行。"
+msgstr "Ya has recogido todas las recompensas disponibles. Vuelve a ejecutar la tarea cuando se desbloquee Ojo mental."
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "试炼结算后仍有未完成的奖励，请核对试炼记录。"
+msgstr "Quedan recompensas pendientes tras la prueba. Revisa el registro de la prueba."

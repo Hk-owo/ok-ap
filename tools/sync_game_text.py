@@ -199,6 +199,18 @@ def ocr_examples(game: GameText, stages, maps):
         40000,
     )
     return {
+        "chiyo": {
+            "event": [text("game_events", 60002)],
+            "quest_prompt": [word("gameevents_cul_task_unlock_tips")],
+            # 台服旧版尚无序章任务，使用该服活动标题中同样显示的「狩獵盛典」。
+            "opening": [text("task", 900001) if 900001 in game.index("task") else text("game_events", 60002)],
+            "activity_menu": [text("ui_top_bar", 2, "backTxt")],
+            "skip_scene": [word("ui_plot_skip"), word("ui_repeat_skip")],
+            "leave_map": [word("ui_cul_events_tips")],
+            "claim": [word("ui_cul_101010_trail_desc_22")],
+            "milestone_complete": [word("Cul104001_pageScenarioTravel_cul104001_1069")],
+            "claimed": [word("ui_novicetask_alreadyreceived")],
+        },
         "cloud_route": {"takeoff": [hints[13]], "altitude": [hints[14], hints[15]]},
         "commission": {
             **{key: [stages[name]] for key, name in cards.items()},
@@ -300,8 +312,9 @@ def sync_text(cn: GameText, game: GameText, *, write: bool):
     fixture = fixture_path(game.server)
     names, stages, maps = game_names(cn, game)
     examples = ocr_examples(game, stages, maps)
-    # 更换用尽的卡片和检查资源完整性时都不能自动确认。
+    # 放弃当前修行、更换用尽的卡片和检查资源完整性时都不能自动确认。
     exclusions = {
+        "chiyo": {"quest_prompt": [game.word("ui_cul_restart")], "claim": [game.word("ui_novicetask_alreadyreceived")]},
         "home_production": {"hatch_card_prompt": [game.word("ui_eggSelectCard_tip_text_1")]},
         "login": {"resource_update": [game.word("notice_res_check_content")]},
     }
