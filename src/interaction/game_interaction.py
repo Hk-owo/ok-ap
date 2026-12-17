@@ -1,10 +1,12 @@
 """本机游戏输入。发送前核对前台窗口，失焦后仍允许释放已按下的键和鼠标按钮。"""
 
 import ctypes
+import logging
 import time
 from functools import wraps
 from threading import RLock
 
+import pywintypes
 import win32api
 import win32con
 import win32gui
@@ -150,7 +152,10 @@ class GameInteraction(PostMessageInteraction):
             point, self._restore_position = self._restore_position, None
             time.sleep(0.1)
             if win32gui.GetForegroundWindow() == self.hwnd_window.hwnd:
-                win32api.SetCursorPos(point)
+                try:
+                    win32api.SetCursorPos(point)
+                except pywintypes.error:
+                    logging.getLogger(__name__).debug("Failed to restore cursor to %s", point, exc_info=True)
 
     @_serialized_input
     def mouse_up(self, key="left", name=None):

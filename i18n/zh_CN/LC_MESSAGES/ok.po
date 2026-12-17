@@ -6013,3 +6013,39 @@ msgstr "基于上次库存与建筑记录的模拟排程，不含实时订单与
 
 msgid "可单独启动，也可用计划预留后的剩余材料和空槽并行加产。优先选择稀缺材料收益高的商品，不自动出售。"
 msgstr "可单独启动，也可用计划预留后的剩余材料和空槽并行加产。优先选择稀缺材料收益高的商品，不自动出售。"
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "自动源千代活动"
+msgstr "自动源千代活动"
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "自动参加狩猎盛典，完成修行、游历和出征，领取结局与任务奖励。"
+msgstr "自动参加狩猎盛典，完成修行、游历和出征，领取结局与任务奖励。"
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "已解锁结局"
+msgstr "已解锁结局"
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "源千代活动奖励已全部领取。"
+msgstr "源千代活动奖励已全部领取。"
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "源千代活动画面未能确认，已停止操作。"
+msgstr "源千代活动画面未能确认，已停止操作。"
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "本轮结局评分"
+msgstr "本轮结局评分"
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "心眼开放倒计时"
+msgstr "心眼开放倒计时"
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "心眼尚未开放，当前可领取的活动奖励已领完。开放后请再次运行。"
+msgstr "心眼尚未开放，当前可领取的活动奖励已领完。开放后请再次运行。"
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "试炼结算后仍有未完成的奖励，请核对试炼记录。"
+msgstr "试炼结算后仍有未完成的奖励，请核对试炼记录。"

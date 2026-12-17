@@ -19,6 +19,37 @@ else:
     _LangModuleBaseT = object
 
 
+class ChiyoModule(_LangModuleBaseT):
+    """chiyo — OCR 语言节点（值取自 zh_CN）"""
+
+    event: re.Pattern[str]
+    """刃鸣|狩猎盛典"""
+
+    quest_prompt: re.Pattern[str]
+    """解锁活动|完成任务|立即前往"""
+
+    opening: re.Pattern[str]
+    """开幕.{0,3}狩猎|狩猎盛典"""
+
+    activity_menu: re.Pattern[str]
+    """活动"""
+
+    skip_scene: re.Pattern[str]
+    """跳过|略过"""
+
+    leave_map: re.Pattern[str]
+    """行动力|游历"""
+
+    claim: re.Pattern[str]
+    """^\\s*领[取収]\\s*$"""
+
+    milestone_complete: re.Pattern[str]
+    """已完成|已领取"""
+
+    claimed: re.Pattern[str]
+    """已领取"""
+
+
 class CloudRouteModule(_LangModuleBaseT):
     """cloud_route — OCR 语言节点（值取自 zh_CN）"""
 
@@ -368,6 +399,7 @@ class SkipDialogModule(_LangModuleBaseT):
 class _LangAccessorTyped:
     """self.lang 的类型化声明（仅类型提示，运行时由 __getattr__ 动态加载）"""
 
+    chiyo: ChiyoModule
     cloud_route: CloudRouteModule
     commission: CommissionModule
     example: ExampleModule
