@@ -129,10 +129,31 @@ def checked_result(action, result):
             or (result.status == "PARTIAL" and action.behavior == "produce" and 0 < n < expected)
             or (result.status in ("FAILED", "UNKNOWN") and n == 0)
         ):
-            if result.unit_rate is not None:
-                _, rate = result.unit_rate
-                if type(rate) not in (int, float) or not isfinite(rate) or rate <= 0:
-                    return replace(result, unit_rate=None)
+            unit_rate = result.unit_rate
+            if unit_rate is not None and not (
+                isinstance(unit_rate, tuple)
+                and len(unit_rate) == 2
+                and isinstance(unit_rate[0], str)
+                and unit_rate[0]
+                and type(unit_rate[1]) in (int, float)
+                and isfinite(unit_rate[1])
+                and unit_rate[1] > 0
+            ):
+                unit_rate = None
+            slots = result.observed_free_slots
+            if slots is not None and not (
+                isinstance(slots, tuple)
+                and len(slots) == 3
+                and isinstance(slots[0], str)
+                and slots[0]
+                and type(slots[1]) is int
+                and slots[1] >= 0
+                and type(slots[2]) is int
+                and slots[2] >= 0
+            ):
+                slots = None
+            if unit_rate is not result.unit_rate or slots is not result.observed_free_slots:
+                return replace(result, unit_rate=unit_rate, observed_free_slots=slots)
             return result
     return ActionResult(action.id, "UNKNOWN", reason="unverified receipt")
 
