@@ -34,7 +34,7 @@ _CLAIM_FEATURES = (
 _CLAIM_RESULT_TIMEOUT = 5.0
 
 
-def claim_home(task):
+def claim_home(task, *, features=_CLAIM_FEATURES):
     """收获结果出现后才记为完成，徽标残留不能触发重复收获。"""
     frame = task.next_frame()
     if not _find_levelup_popup(task, frame):
@@ -46,10 +46,11 @@ def claim_home(task):
             raise TaskDisabledException()
 
     completed = set()
+    confirmed = False
     pending = None
     retry_at = 0.0
     home_since = None
-    for frame in task.loop(10 + len(_CLAIM_FEATURES) * _CLAIM_RESULT_TIMEOUT):
+    for frame in task.loop(10 + len(features) * _CLAIM_RESULT_TIMEOUT):
         if frame is None:
             home_since = None
             continue
@@ -57,6 +58,7 @@ def claim_home(task):
             task.click(task.safe_box)
         elif close := task.find_one(FeatureList.home_claim_cross, frame=frame):
             if pending is not None:
+                confirmed = True
                 completed.add(pending)
                 pending = None
             task.click(close)
@@ -75,7 +77,7 @@ def claim_home(task):
                     retry_at = now + 1
                 if pending is not None:
                     continue
-            for feature in _CLAIM_FEATURES:
+            for feature in features:
                 if feature not in completed and (target := task.find_one(feature, frame=frame)):
                     task.click(target)
                     pending = feature
@@ -84,7 +86,7 @@ def claim_home(task):
                     break
             else:
                 if elapsed >= 1:
-                    return
+                    return confirmed
             continue
         home_since = None
         task.sleep(0.1)

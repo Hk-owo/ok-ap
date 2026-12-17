@@ -3,7 +3,7 @@
 import unittest
 from functools import cache
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import cv2
 import numpy as np
@@ -68,6 +68,60 @@ def render(frame, sprite):
     patch = frame[356:468, 242:366]
     patch[:] = rgba[:, :, :3] * alpha + (95, 193, 145) * (1 - alpha)
     return patch
+
+
+class BuildingOverlapTest(unittest.TestCase):
+    @staticmethod
+    def grid(rows, shift=0, progress=0):
+        frame = np.zeros((1080, 1920, 3), np.uint8)
+        for row, key in enumerate(rows):
+            y = 145 + 307 * row + shift
+            for col, x in enumerate((241, 588, 935, 1282)):
+                frame[y + 6 : y + 118, x : x + 124] = (40 * key, 40 * col, 100)
+                frame[y + 20 : y + 83, x + 10 * key : x + 10 * key + 28] = 240
+                frame[y + 135 : y + 158, x : x + 124] = progress
+        return frame
+
+    def test_building_row_overlap(self):
+        from src.image.home_buildings import building_row_overlap
+
+        prev = self.grid((0, 1, 2))
+        for moved in range(4):
+            for shift in (-50, -33, -4, 0, 4, 33, 50):
+                with self.subTest(moved=moved, shift=shift):
+                    curr = self.grid(range(moved, moved + 3), shift, 255)
+                    self.assertEqual(building_row_overlap(prev, curr), 3 - moved)
+                    self.assertEqual(building_row_overlap(prev, cv2.resize(curr, (1280, 720))), 3 - moved)
+        for moved in range(4):
+            curr = self.grid(range(moved, moved + 3), -33, 255)
+            curr[118:230, 241:365] = np.random.default_rng(123).integers(256, size=(112, 124, 3), dtype=np.uint8)
+            self.assertEqual(building_row_overlap(prev, curr), 3 - moved)
+        for bad in (None, Mock(), np.zeros((0, 0, 3), np.uint8), np.zeros((2, 2), np.uint8)):
+            self.assertEqual(building_row_overlap(prev, bad), 0)
+            self.assertEqual(building_row_overlap(bad, prev), 0)
+
+    def test_building_row_overlap_real_screenshots(self):
+        from src.image.home_buildings import building_row_overlap
+
+        a = read(ROOT / "ok_templates/home_buildings_idle.png")
+        b = read(ROOT / "ok_templates/home_hatch_list.png")
+        c = read(ROOT / "ok_templates/screenshot_20261127_221128.png")
+        d = read(ROOT / "ok_templates/screenshot_20261213_010652.png")
+
+        self.assertEqual(building_row_overlap(a, a), 3)
+        for x, y in ((a, b), (a, c), (b, c), (c, d)):
+            with self.subTest(pair=f"{x.shape}->{y.shape}"):
+                self.assertEqual(building_row_overlap(x, y), 0)
+
+        for shift, expected in ((33, 3), (307 + 33, 2), (2 * 307 - 33, 1)):
+            with self.subTest(shift=shift, expected=expected):
+                shifted = np.zeros_like(a)
+                shifted[:-shift] = a[shift:]
+                self.assertEqual(building_row_overlap(a, shifted), expected)
+                # Corrupt one card in row 0 to simulate animated flames/sparks.
+                noisy = shifted.copy()
+                noisy[118:230, 241:365] = np.random.default_rng(42).integers(256, size=(112, 124, 3), dtype=np.uint8)
+                self.assertEqual(building_row_overlap(a, noisy), expected)
 
 
 class BuildingRecognitionTest(unittest.TestCase):
