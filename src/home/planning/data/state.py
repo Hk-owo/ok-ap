@@ -24,6 +24,22 @@ class HomeSnapshot:
     buildings: Mapping[str, int] = MappingProxyType({})
 
 
+def _validate_facts(stock, slots, capacity, buildings, occupied=()):
+    for name, ids in slots.items():
+        if ids is None or isinstance(ids, str):
+            raise MissingFacts(f"invalid slots: {name}")
+        slots[name] = tuple(slot for slot in ids if slot not in occupied)
+    ids = [s for group in slots.values() for s in group]
+    if len(set(ids)) != len(ids) or any(not isinstance(s, str) or not s for s in ids):
+        raise MissingFacts("ambiguous free slot")
+    if any(type(n) is not int or n < 0 for n in stock.values()) or any(
+        type(n) is not int or n < 1 for n in capacity.values()
+    ):
+        raise MissingFacts("invalid stock or capacity")
+    if any(type(n) is not int or n < 0 for n in buildings.values()):
+        raise MissingFacts("invalid building count")
+
+
 class HomeState:
     def __init__(self, account, reader):
         self.account = account
@@ -44,8 +60,9 @@ class HomeState:
             raise RuntimeError("home account changed")
         stock = dict(data["stock"])
         capacity = dict(data["capacity"])
-        slots = {name: tuple(ids) for name, ids in data["slots"].items()}
+        slots = dict(data["slots"])
         buildings = dict(data.get("buildings", {}))
+        _validate_facts(stock, slots, capacity, buildings)
         unavailable = frozenset(data.get("unavailable", ()))
         self._current = HomeSnapshot(
             self.account,
@@ -59,7 +76,7 @@ class HomeState:
         )
         return self._current
 
-    def update_building_slots(self, building: str, instance: int, free_count: int) -> HomeSnapshot:
+    def update_building_slots(self, building: str, instance: int, free_count: int, *, occupied=()) -> HomeSnapshot:
         """Update known free slots for one building instance from executor observation."""
         old = self.snapshot()
         slots = {name: list(ids) for name, ids in old.slots.items()}
@@ -69,11 +86,12 @@ class HomeState:
         if free_count <= 0:
             slots[building] = other_instances
         else:
-            existing_inst = [s for s in current if s.startswith(prefix)]
+            occupied = set(occupied)
+            existing_inst = [s for s in current if s.startswith(prefix) and s not in occupied]
             if len(existing_inst) > free_count:
                 existing_inst = existing_inst[:free_count]
             elif len(existing_inst) < free_count:
-                existing_set = set(existing_inst)
+                existing_set = set(existing_inst) | occupied
                 idx = 0
                 while len(existing_inst) < free_count:
                     cand = f"{prefix}{idx}"
@@ -164,19 +182,7 @@ class HomeState:
         stock, capacity = merged("stock"), merged("capacity")
         slots = dict(old.slots) if old and scope == "inventory" else merged("slots")
         buildings = merged("buildings")
-        for name, ids in slots.items():
-            if ids is None or isinstance(ids, str):
-                raise MissingFacts(f"invalid slots: {name}")
-            slots[name] = tuple(slot for slot in ids if slot not in occupied)
-        ids = [s for group in slots.values() for s in group]
-        if len(set(ids)) != len(ids) or any(not isinstance(s, str) or not s for s in ids):
-            raise MissingFacts("ambiguous free slot")
-        if any(type(n) is not int or n < 0 for n in stock.values()) or any(
-            type(n) is not int or n < 1 for n in capacity.values()
-        ):
-            raise MissingFacts("invalid stock or capacity")
-        if any(type(n) is not int or n < 0 for n in buildings.values()):
-            raise MissingFacts("invalid building count")
+        _validate_facts(stock, slots, capacity, buildings, occupied)
         unavailable = frozenset(data.get("unavailable", old.unavailable if old and scope is not None else ()))
         facts = (stock, slots, capacity, unavailable, buildings)
         verified = old and old.cached and scope in (None, "inventory", "planning") and bool(data.get("stock"))
@@ -190,6 +196,7 @@ class HomeState:
             MappingProxyType(slots),
             MappingProxyType(capacity),
             unavailable,
+            cached=bool(old and old.cached and not verified),
             buildings=MappingProxyType(buildings),
         )
         return self._current

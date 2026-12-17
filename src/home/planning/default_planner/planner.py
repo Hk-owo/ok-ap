@@ -366,7 +366,7 @@ class DefaultPlanner:
         snap = context.snapshot
         slot_limits = plan_input.slot_limits
         limit_fn = getattr(slot_limits, "limit", None)
-        if slot_limits is not None and getattr(slot_limits, "session", None) and callable(limit_fn):
+        if slot_limits is not None and callable(limit_fn):
             caps = {
                 (b, rid): min(n, int(limit_fn(b, context.recipes.recipes[rid].item, n)))
                 for (b, rid), n in snap.capacity.items()
@@ -414,7 +414,10 @@ class DefaultPlanner:
                 record["paused"]
                 or not record["remaining"]
                 or d.id in plan_input.skipped
-                or d.item not in context.recipes.products
+                or (
+                    d.item not in context.recipes.products
+                    and (d.scope != "order" or stock[d.item] < record["remaining"])
+                )
             ):
                 continue
             capped_rem = tier_caps.get(d.id)
@@ -559,7 +562,7 @@ class DefaultPlanner:
         def rank(d):
             costs = ctx.recipes.recipes[d.recipe_id].inputs
             scarcity = sum(n / max(1, available[k]) for k, n in costs.items())
-            return d.unit_price / scarcity, d.unit_price, d.grade
+            return (d.unit_price / scarcity if scarcity > 0 else float("inf")), d.unit_price, d.grade
 
         batches = []
         for d in sorted(offers, key=rank, reverse=True):
@@ -568,13 +571,17 @@ class DefaultPlanner:
                 continue
             recipe = ctx.recipes.recipes[d.recipe_id]
             cap = snap.capacity.get((building, d.recipe_id), 0)
-            left = min(
-                record["remaining"], budget // d.unit_price, *(available[k] // n for k, n in recipe.inputs.items())
+            cap_runs = cap // recipe.output
+            runs = min(
+                record["remaining"] // recipe.output,
+                budget // (d.unit_price * recipe.output),
+                *(available[k] // n for k, n in recipe.inputs.items()),
             )
             for _ in range(room):
-                n = min(left, cap)
-                if n <= 0:
+                batch_runs = min(runs, cap_runs)
+                if batch_runs <= 0:
                     break
+                n = batch_runs * recipe.output
                 machine = max(slots, key=lambda name: slots[name])
                 params: dict[str, object] = {
                     "item": d.item,
@@ -589,7 +596,7 @@ class DefaultPlanner:
                 room -= 1
                 available.subtract(recipe.costs(n))
                 budget -= d.unit_price * n
-                left -= n
+                runs -= batch_runs
         return tuple(batches)
 
     def _balance_same_tier_caps(self, context, demands_sorted, stock, skipped):

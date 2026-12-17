@@ -1,6 +1,7 @@
 """Validate complete queue replacements on private balances before publishing them."""
 
 from collections import Counter
+from dataclasses import replace
 from math import isfinite
 
 from ..data.state import MissingFacts
@@ -15,6 +16,14 @@ def validate_queue(ctx, queue, seen):
     free = {b: set(names) for b, names in snapshot.slots.items()}
     capacity = Counter(slot.partition(":")[0] for names in free.values() for slot in names)
     remaining = {b: len(names) for b, names in free.items()}
+    queue = tuple(queue)
+    for a in queue:
+        if isinstance(a, Action) and a.behavior == "produce" and "slot" in a.params:
+            slot = a.params["slot"]
+            if slot not in free.get(a.module, ()):
+                raise ValueError("invalid slot or capacity")
+            free[a.module].remove(slot)
+            capacity[slot.partition(":")[0]] -= 1
     assigned = Counter()
     for a in queue:
         if not isinstance(a, Action) or not a.id or a.id in seen or a.id in ids:
@@ -51,16 +60,13 @@ def validate_queue(ctx, queue, seen):
                 if type(instance) is not int or instance < 0 or (count is not None and instance >= count):
                     raise ValueError("invalid building instance")
                 prefix = f"{a.module}#{instance}"
-                capacity[prefix] -= 1
-                if capacity[prefix] < 0:
-                    raise ValueError("invalid instance capacity")
-                if "slot" in p and not p["slot"].startswith(prefix + ":"):
-                    raise ValueError("slot belongs to another instance")
-            if "slot" in p:
-                slot = p["slot"]
-                if slot not in free[a.module]:
-                    raise ValueError("invalid slot or capacity")
-                free[a.module].remove(slot)
+                if "slot" in p:
+                    if not p["slot"].startswith(prefix + ":"):
+                        raise ValueError("slot belongs to another instance")
+                else:
+                    capacity[prefix] -= 1
+                    if capacity[prefix] < 0:
+                        raise ValueError("invalid instance capacity")
             costs = recipe.costs(n)
         else:
             if a.module != "orders" or len(a.shares) != 1:
@@ -123,6 +129,10 @@ def checked_result(action, result):
             or (result.status == "PARTIAL" and action.behavior == "produce" and 0 < n < expected)
             or (result.status in ("FAILED", "UNKNOWN") and n == 0)
         ):
+            if result.unit_rate is not None:
+                _, rate = result.unit_rate
+                if type(rate) not in (int, float) or not isfinite(rate) or rate <= 0:
+                    return replace(result, unit_rate=None)
             return result
     return ActionResult(action.id, "UNKNOWN", reason="unverified receipt")
 

@@ -54,11 +54,14 @@ def _count(value, minimum=0):
 
 
 def _groups(options):
-    """Connected components of slots sharing inventory or goal balances."""
+    """Connected components of slots sharing inventory, goal balances or machines."""
     owners = defaultdict(set)
     keys = defaultdict(set)
     for slot, choices in options.items():
         for batch, _ in choices:
+            if batch.machine:
+                owners["machine", batch.machine].add(slot)
+                keys[slot].add(("machine", batch.machine))
             for kind, amounts in enumerate((batch.costs, batch.shares)):
                 for key in amounts:
                     owners[kind, key].add(slot)
