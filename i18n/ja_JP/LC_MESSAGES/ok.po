@@ -5733,3 +5733,318 @@ msgstr "_鍵を見失った場合のタイムアウト（秒）"
 #: src/tasks/trigger/treasure_unlock_task.py
 msgid "_单次运行时长上限(秒)"
 msgstr "_1回の実行時間の上限（秒）"
+
+msgid "一次性"
+msgstr "今回のみ"
+
+msgid "交付订单"
+msgstr "注文を納品"
+
+msgid "仅显示可推演的排程"
+msgstr "予測できる工程のみ表示"
+
+msgid "优先级"
+msgstr "優先度"
+
+msgid "全选搜索结果"
+msgstr "検索結果をすべて選択"
+
+msgid "剩余未完成"
+msgstr "残り"
+
+msgid "加产预计售价 {amount}/{limit}"
+msgstr "追加売上見込み {amount}/{limit}"
+
+msgid "单槽上限"
+msgstr "スロットごとの上限"
+
+msgid "含排队中的数量"
+msgstr "待機分を含む"
+
+msgid "启动失败：{error}"
+msgstr "起動失敗：{error}"
+
+msgid "周一"
+msgstr "月"
+
+msgid "周三"
+msgstr "水"
+
+msgid "周二"
+msgstr "火"
+
+msgid "周五"
+msgstr "金"
+
+msgid "周六"
+msgstr "土"
+
+msgid "周四"
+msgstr "木"
+
+msgid "周日"
+msgstr "日"
+
+msgid "填 0 清除该物品的记录，重新学习。"
+msgstr "0 でこのアイテムの記録を消去し、再学習します。"
+
+msgid "家园日常"
+msgstr "ホーム日課"
+
+msgid "家园智能规划"
+msgstr "ホーム自動計画"
+
+msgid "尚未启动"
+msgstr "未開始"
+
+msgid "尚未运行"
+msgstr "未実行"
+
+msgid "已关闭"
+msgstr "オフ"
+
+msgid "已删除计划：{id}"
+msgstr "計画を削除しました：{id}"
+
+msgid "已取消"
+msgstr "キャンセル済み"
+
+msgid "已完成 / 目标"
+msgstr "完了 / 目標"
+
+msgid "已投产"
+msgstr "生産開始済み"
+
+msgid "已排队"
+msgstr "待機中"
+
+msgid "已提交并行规划任务（完成后自动刷新进度）。"
+msgstr "並列計画を開始しました。終了時に進捗が更新されます。"
+
+msgid "已选物品"
+msgstr "選択したアイテム"
+
+msgid "待条件满足"
+msgstr "条件待ち"
+
+msgid "执行步骤"
+msgstr "手順"
+
+msgid "执行进度"
+msgstr "実行状況"
+
+msgid "批量添加计划"
+msgstr "計画を一括追加"
+
+msgid "插入动作"
+msgstr "操作を追加"
+
+msgid "收取生产成品"
+msgstr "完成品を受け取る"
+
+msgid "收牧场"
+msgstr "牧場の生産物を回収"
+
+msgid "收菜"
+msgstr "収穫"
+
+msgid "收蛋"
+msgstr "孵化済みの仲間を受け取る"
+
+msgid "时间 / 说明"
+msgstr "時刻 / 詳細"
+
+msgid "智能规划"
+msgstr "自動計画"
+
+msgid "暂停/待核对"
+msgstr "一時停止 / 要確認"
+
+msgid "最终目标"
+msgstr "最終目標"
+
+msgid "未下发"
+msgstr "未指示"
+
+msgid "未开始"
+msgstr "未開始"
+
+msgid "未找到家园智能规划任务实例。"
+msgstr "ホーム計画タスクが見つかりません。"
+
+msgid "本轮已结束"
+msgstr "今回の実行は終了しました"
+
+msgid "本轮未完成"
+msgstr "今回未完了"
+
+msgid "权重"
+msgstr "重み"
+
+msgid "正在加产绿箭头商品"
+msgstr "緑の矢印の商品を追加生産中"
+
+msgid "正在启动"
+msgstr "起動中"
+
+msgid "正在执行"
+msgstr "実行中"
+
+msgid "正在扫描背包"
+msgstr "バッグを確認中"
+
+msgid "正在收取家园产物"
+msgstr "ホームの生産物を回収中"
+
+msgid "正在核对库存和建筑空位"
+msgstr "在庫と施設の空き枠を確認中"
+
+msgid "正在计算生产计划"
+msgstr "生産計画を計算中"
+
+msgid "正在读取订单"
+msgstr "注文を確認中"
+
+msgid "正在调度"
+msgstr "割り当て中"
+
+msgid "没有待执行的计划。"
+msgstr "実行する計画がありません。"
+
+msgid "没有待执行的请求"
+msgstr "未処理の依頼なし"
+
+msgid "清空选择"
+msgstr "選択を解除"
+
+msgid "物品单槽上限"
+msgstr "アイテム別のスロット上限"
+
+msgid "等待原料或空位"
+msgstr "素材または空き枠待ち"
+
+msgid "等待生产完成"
+msgstr "生産完了待ち"
+
+msgid "等待空档"
+msgstr "空き時間待ち"
+
+msgid "统一数量"
+msgstr "数量を一括設定"
+
+msgid "继续运行"
+msgstr "再開"
+
+msgid "绿箭头商品加产"
+msgstr "緑矢印商品の追加生産"
+
+msgid "自动"
+msgstr "自動"
+
+msgid "自动交付订单"
+msgstr "注文を自動納品"
+
+msgid "计划列表"
+msgstr "計画一覧"
+
+msgid "计划类型"
+msgstr "計画の種類"
+
+msgid "设置计划"
+msgstr "計画を設定"
+
+msgid "请从家园智能规划页面启动。"
+msgstr "ホーム計画画面から開始してください。"
+
+msgid "请先选中一条计划。"
+msgstr "計画を選択してください。"
+
+msgid "运行中断"
+msgstr "実行中断"
+
+msgid "进行中"
+msgstr "進行中"
+
+msgid "部分投产"
+msgstr "一部生産開始"
+
+msgid "重置时间"
+msgstr "リセット時間"
+
+msgid "重置星期"
+msgstr "リセット曜日"
+
+msgid "重置规则"
+msgstr "リセット条件"
+
+msgid "预计可收取"
+msgstr "受取可能の見込み"
+
+msgid "预计售价上限"
+msgstr "売上見込み上限"
+
+msgid "预计完成"
+msgstr "完了予定"
+
+msgid "预计排程"
+msgstr "生産予定"
+
+msgid "额外售价上限"
+msgstr "追加売上上限"
+
+msgid "默认单槽上限"
+msgstr "スロット上限の初期値"
+
+msgid "智能规划会补制中间品，确认收取后更新进度。"
+msgstr "スマート計画では中間素材も製作し、受け取りを確認してから進捗を更新します。"
+
+msgid "暂无最新库存，可先加入目标，启动时检查材料。"
+msgstr "最新の在庫情報がありません。先に目標を追加できます。開始時に素材を確認します。"
+
+msgid "周期计划"
+msgstr "定期計画"
+
+msgid "已启用"
+msgstr "有効にしました"
+
+msgid "已停用"
+msgstr "無効にしました"
+
+msgid "计划不存在"
+msgstr "計画が見つかりません"
+
+msgid "预览排程"
+msgstr "スケジュールをプレビュー"
+
+msgid "在家园内并行排产、自动交付高阶订单与穿插家园日常；高价绿箭头商品达标后自动加产。"
+msgstr "ホームで並行生産し、上級注文を自動納品しながら日課を進めます。目標達成後は緑の矢印が付いた高額商品を自動で増産します。"
+
+msgid "智能规划设置"
+msgstr "スマート計画の設定"
+
+msgid "排产设置"
+msgstr "生産設定"
+
+msgid "添加计划"
+msgstr "計画を追加"
+
+msgid "重置本组设置"
+msgstr "このグループをリセット"
+
+msgid "已保存 {count} 项 · 更新于 {time}"
+msgstr "保存済み {count} 件 · 更新 {time}"
+
+msgid "等待间隙穿插"
+msgstr "待ち時間に実行"
+
+msgid "设置"
+msgstr "設定"
+
+msgid "启动规划"
+msgstr "計画を開始"
+
+msgid "基于上次库存与建筑记录的模拟排程，不含实时订单与绿箭头价格。"
+msgstr "前回の在庫と建物の記録に基づく予測です。現在の注文と緑の矢印の価格は含みません。"
+
+msgid "可单独启动，也可用计划预留后的剩余材料和空槽并行加产。优先选择稀缺材料收益高的商品，不自动出售。"
+msgstr "単独でも、計画で確保した分を除く余剰素材と空き枠を使って並行でも生産できます。希少素材あたりの収益が高い商品を優先し、自動売却はしません。"

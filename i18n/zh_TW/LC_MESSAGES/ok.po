@@ -5698,3 +5698,318 @@ msgstr "_鑰匙消失逾時（秒）"
 #: src/tasks/trigger/treasure_unlock_task.py
 msgid "_单次运行时长上限(秒)"
 msgstr "_單次執行時間上限（秒）"
+
+msgid "一次性"
+msgstr "一次性"
+
+msgid "交付订单"
+msgstr "交付訂單"
+
+msgid "仅显示可推演的排程"
+msgstr "僅顯示可推演的排程"
+
+msgid "优先级"
+msgstr "優先順序"
+
+msgid "全选搜索结果"
+msgstr "全選搜尋結果"
+
+msgid "剩余未完成"
+msgstr "剩餘未完成"
+
+msgid "加产预计售价 {amount}/{limit}"
+msgstr "加產預計售價 {amount}/{limit}"
+
+msgid "单槽上限"
+msgstr "單一欄位上限"
+
+msgid "含排队中的数量"
+msgstr "含排隊中的數量"
+
+msgid "启动失败：{error}"
+msgstr "啟動失敗：{error}"
+
+msgid "周一"
+msgstr "週一"
+
+msgid "周三"
+msgstr "週三"
+
+msgid "周二"
+msgstr "週二"
+
+msgid "周五"
+msgstr "週五"
+
+msgid "周六"
+msgstr "週六"
+
+msgid "周四"
+msgstr "週四"
+
+msgid "周日"
+msgstr "週日"
+
+msgid "填 0 清除该物品的记录，重新学习。"
+msgstr "填 0 清除此物品的記錄，重新學習。"
+
+msgid "家园日常"
+msgstr "家園日常"
+
+msgid "家园智能规划"
+msgstr "家園智慧規劃"
+
+msgid "尚未启动"
+msgstr "尚未啟動"
+
+msgid "尚未运行"
+msgstr "尚未執行"
+
+msgid "已关闭"
+msgstr "已關閉"
+
+msgid "已删除计划：{id}"
+msgstr "已刪除計畫：{id}"
+
+msgid "已取消"
+msgstr "已取消"
+
+msgid "已完成 / 目标"
+msgstr "已完成 / 目標"
+
+msgid "已投产"
+msgstr "已投產"
+
+msgid "已排队"
+msgstr "已排隊"
+
+msgid "已提交并行规划任务（完成后自动刷新进度）。"
+msgstr "已提交平行規劃任務（完成後自動更新進度）。"
+
+msgid "已选物品"
+msgstr "已選物品"
+
+msgid "待条件满足"
+msgstr "待條件滿足"
+
+msgid "执行步骤"
+msgstr "執行步驟"
+
+msgid "执行进度"
+msgstr "執行進度"
+
+msgid "批量添加计划"
+msgstr "批量新增計畫"
+
+msgid "插入动作"
+msgstr "插入動作"
+
+msgid "收取生产成品"
+msgstr "收取生產成品"
+
+msgid "收牧场"
+msgstr "收取牧場產物"
+
+msgid "收菜"
+msgstr "收菜"
+
+msgid "收蛋"
+msgstr "收蛋"
+
+msgid "时间 / 说明"
+msgstr "時間 / 說明"
+
+msgid "智能规划"
+msgstr "智慧規劃"
+
+msgid "暂停/待核对"
+msgstr "暫停/待核對"
+
+msgid "最终目标"
+msgstr "最終目標"
+
+msgid "未下发"
+msgstr "未下發"
+
+msgid "未开始"
+msgstr "未開始"
+
+msgid "未找到家园智能规划任务实例。"
+msgstr "找不到家園智慧規劃任務。"
+
+msgid "本轮已结束"
+msgstr "本輪已結束"
+
+msgid "本轮未完成"
+msgstr "本輪未完成"
+
+msgid "权重"
+msgstr "權重"
+
+msgid "正在加产绿箭头商品"
+msgstr "正在加產綠箭頭商品"
+
+msgid "正在启动"
+msgstr "正在啟動"
+
+msgid "正在执行"
+msgstr "正在執行"
+
+msgid "正在扫描背包"
+msgstr "正在掃描背包"
+
+msgid "正在收取家园产物"
+msgstr "正在收取家園產物"
+
+msgid "正在核对库存和建筑空位"
+msgstr "正在核對庫存與建築空位"
+
+msgid "正在计算生产计划"
+msgstr "正在計算生產計畫"
+
+msgid "正在读取订单"
+msgstr "正在讀取訂單"
+
+msgid "正在调度"
+msgstr "正在排程"
+
+msgid "没有待执行的计划。"
+msgstr "沒有待執行的計畫。"
+
+msgid "没有待执行的请求"
+msgstr "沒有待執行的請求"
+
+msgid "清空选择"
+msgstr "清除選取"
+
+msgid "物品单槽上限"
+msgstr "物品單槽上限"
+
+msgid "等待原料或空位"
+msgstr "等待原料或空位"
+
+msgid "等待生产完成"
+msgstr "等待生產完成"
+
+msgid "等待空档"
+msgstr "等待空檔"
+
+msgid "统一数量"
+msgstr "統一數量"
+
+msgid "继续运行"
+msgstr "繼續執行"
+
+msgid "绿箭头商品加产"
+msgstr "綠箭頭商品加產"
+
+msgid "自动"
+msgstr "自動"
+
+msgid "自动交付订单"
+msgstr "自動交付訂單"
+
+msgid "计划列表"
+msgstr "計畫清單"
+
+msgid "计划类型"
+msgstr "計畫類型"
+
+msgid "设置计划"
+msgstr "設定計畫"
+
+msgid "请从家园智能规划页面启动。"
+msgstr "請從家園智慧規劃頁面啟動。"
+
+msgid "请先选中一条计划。"
+msgstr "請先選取一項計畫。"
+
+msgid "运行中断"
+msgstr "執行中斷"
+
+msgid "进行中"
+msgstr "進行中"
+
+msgid "部分投产"
+msgstr "部分投產"
+
+msgid "重置时间"
+msgstr "重設時間"
+
+msgid "重置星期"
+msgstr "重設星期"
+
+msgid "重置规则"
+msgstr "重設規則"
+
+msgid "预计可收取"
+msgstr "預計可收取"
+
+msgid "预计售价上限"
+msgstr "預計售價上限"
+
+msgid "预计完成"
+msgstr "預計完成"
+
+msgid "预计排程"
+msgstr "預計排程"
+
+msgid "额外售价上限"
+msgstr "額外售價上限"
+
+msgid "默认单槽上限"
+msgstr "預設單槽上限"
+
+msgid "智能规划会补制中间品，确认收取后更新进度。"
+msgstr "智慧規劃會補製中間品，確認領取後更新進度。"
+
+msgid "暂无最新库存，可先加入目标，启动时检查材料。"
+msgstr "暫無最新庫存，可先加入目標，啟動時檢查材料。"
+
+msgid "周期计划"
+msgstr "週期計畫"
+
+msgid "已启用"
+msgstr "已啟用"
+
+msgid "已停用"
+msgstr "已停用"
+
+msgid "计划不存在"
+msgstr "計畫不存在"
+
+msgid "预览排程"
+msgstr "預覽排程"
+
+msgid "在家园内并行排产、自动交付高阶订单与穿插家园日常；高价绿箭头商品达标后自动加产。"
+msgstr "在家園內並行排產、自動交付高階訂單並穿插家園日常。達標後自動增產高價綠箭頭商品。"
+
+msgid "智能规划设置"
+msgstr "智慧規劃設定"
+
+msgid "排产设置"
+msgstr "排產設定"
+
+msgid "添加计划"
+msgstr "新增計畫"
+
+msgid "重置本组设置"
+msgstr "重設本組設定"
+
+msgid "已保存 {count} 项 · 更新于 {time}"
+msgstr "已儲存 {count} 項 · 更新於 {time}"
+
+msgid "等待间隙穿插"
+msgstr "等待期間執行"
+
+msgid "设置"
+msgstr "設定"
+
+msgid "启动规划"
+msgstr "啟動規劃"
+
+msgid "基于上次库存与建筑记录的模拟排程，不含实时订单与绿箭头价格。"
+msgstr "依上次庫存與建築紀錄模擬排程，不含即時訂單與綠箭頭價格。"
+
+msgid "可单独启动，也可用计划预留后的剩余材料和空槽并行加产。优先选择稀缺材料收益高的商品，不自动出售。"
+msgstr "可單獨啟動，也可用計畫預留後的剩餘材料和空槽並行加產。優先選擇稀缺材料收益高的商品，不自動出售。"

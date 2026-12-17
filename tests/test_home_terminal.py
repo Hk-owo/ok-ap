@@ -34,7 +34,7 @@ from src.data.home_forging import (
 )
 from src.data.home_orders import BACKPACK_ITEMS, FOOD_PRIORITIES, ITEM_RECIPES, TERMINAL_RECIPES, output_ids
 from src.gui.home_item_grid import KEY, item_icon, matches_item
-from src.gui.home_terminal_tab import HomeTerminalTab
+from src.gui.home_terminal_tab import HomeTerminalTab, Label
 from src.home.forge import ForgeRunner, ForgeRunResult, ForgeStatus
 from src.home.orders.board import BoardScan
 from src.home.planner import Batch, Order, plan_items
@@ -56,6 +56,7 @@ from src.super_queue.model import Member, Plan
 from src.super_queue.scheduler import Scheduler, State
 from src.tasks.onetime.home_inventory_task import HomeInventoryTask, HomeProductionTask
 from src.tasks.onetime.home_order_task import HomeOrderTask
+from src.tasks.onetime.home_planner_task import HomePlannerTask
 from src.tasks.queue_members import MemberSession
 
 WOOD, BOARD, CARVING = 300000, 350000, 1200001
@@ -921,6 +922,39 @@ class TerminalGuiTests(unittest.TestCase):
         self.executor.current_task = object()
         controller.handler.post.call_args.args[0]()
 
+    def test_terminal_planner_launch_and_exclusion(self):
+        _, controller = self.inventory_task()
+        planner = HomePlannerTask(self.executor, og.app)
+        planner.config = {}
+        self.executor.onetime_tasks.append(planner)
+        with self.store.edit() as state:
+            state.request(BOARD, 2)
+        self.tab._tick(force=True)
+        self.tab.tabs.set_current("home_planner")
+        self.assertIn(("terminal", str(BOARD)), self.tab.planner._row_refs)
+        self.tab.tabs.set_current("inventory")
+        self.tab.continue_button.click()
+        self.assertEqual(planner.pending_plan, "terminal")
+        self.assertEqual(self.tab.tabs.current_key(), "home_planner")
+        self.assertIs(self.tab.planner.stack.currentWidget(), self.tab.planner.steps)
+        self.queue_pending_task(controller)
+        self.assertTrue(self.tab._orders_locked())
+        controller.cancel_task(planner)
+        planner.disable()
+        self.executor.current_task = None
+        planner._paused = True
+        self.tab._tick()
+        self.assertFalse(self.tab.add_rule.isEnabled())
+        self.assertFalse(self.tab.cancel_button.isEnabled())
+        self.assertFalse(self.tab.continue_button.isEnabled())
+        self.assertTrue(self.tab.pages.isEnabled())
+        with patch.object(self.tab, "_choose_quantity") as choose:
+            self.tab._choose(self.tab.grid.item(0))
+            choose.assert_not_called()
+        planner._paused = False
+        self.tab._tick()
+        self.assertTrue(self.tab.continue_button.isEnabled())
+
     def test_update_button_queues_registered_task_once_and_stops_pending_launch(self):
         task, controller = self.inventory_task()
         self.assertIn([HomeInventoryTask.__module__, HomeInventoryTask.__name__], config["onetime_tasks"])
@@ -980,7 +1014,16 @@ class TerminalGuiTests(unittest.TestCase):
     def test_registered_editor_grid_and_pinyin(self):
         self.assertIn(["src.gui.home_terminal_tab", "HomeTerminalTab"], config["custom_tabs"])
         self.assertIn("HomeProductionTask", [task[1] for task in config["onetime_tasks"]])
-        self.assertEqual(self.tab.tabs.keys(), ["inventory", "equipment", "details", "rules"])
+        self.assertEqual(
+            self.tab.tabs.keys(),
+            [
+                "inventory",
+                "equipment",
+                "details",
+                "rules",
+                "home_planner",
+            ],
+        )
         self.assertEqual(
             [self.tab.tabs.item(k).text() for k in ("inventory", "equipment", "details", "rules")],
             ["道具", "装备", "制作详情", "请求管理"],
@@ -1059,83 +1102,88 @@ class TerminalGuiTests(unittest.TestCase):
         self.assertEqual(self.tab.details.item(0, 4).text(), "订单预留 3")
         self.assertIn("未全部确认交付", self.tab.caption.text())
 
-    def test_two_step_confirmation_and_cancel(self):
-        item = next(
-            self.tab.grid.item(i) for i in range(self.tab.grid.count()) if self.tab.grid.item(i).data(KEY) == BOARD
-        )
-        opened = []
+    def test_final_targets_use_one_dialog_and_keep_inventory_open(self):
+        with self.store.edit() as state:
+            state.snapshot({WOOD: 60, STONE: 100})
+        self.tab._tick(force=True)
 
         def choose(dialog):
-            opened.append(dialog.title_label.text())
-            self.assertFalse(self.store.read().requests)
-            if len(opened) == 1:
-                next(button for button in dialog.findChildren(Button) if button.text() == "+10").click()
+            next(button for button in dialog.findChildren(Button) if button.text() == "+10").click()
             return True
 
+        with patch.object(Dialog, "exec", return_value=False):
+            self.tab._choose_quantity(BOARD, 1, False)
+        self.assertFalse(self.store.read().requests)
         with (
-            patch.object(Dialog, "exec", autospec=True, side_effect=[True, False]),
+            patch.object(Dialog, "exec", autospec=True, side_effect=choose) as dialogs,
             patch.object(self.tab, "_launch") as launch,
         ):
-            self.tab._choose(item)
+            self.tab._choose_quantity(BOARD, 1, False)
+            self.tab._choose_quantity(BRICK, 1, True)
+            self.assertEqual(dialogs.call_count, 2)
             launch.assert_not_called()
-        with (
-            patch.object(Dialog, "exec", autospec=True, side_effect=choose),
-            patch.object(self.tab, "_ready", return_value=True),
-            patch.object(self.tab, "_launch") as launch,
-        ):
-            self.tab._choose(item)
-            self.assertEqual(len(opened), 2)
-            self.assertEqual(self.store.read().pending[0].quantity, 11)
-            launch.assert_not_called()
-            self.assertEqual(self.tab.tabs.current_key(), "details")
-            self.assertEqual(self.tab.history.rowCount(), 1)
+        self.assertEqual(
+            [(r.item, r.quantity, r.kiln) for r in self.store.read().pending], [(BOARD, 11, False), (BRICK, 11, True)]
+        )
+        self.assertEqual(self.tab.tabs.current_key(), "inventory")
+        self.assertEqual(self.tab.history.rowCount(), 2)
 
-    def test_missing_inputs_block_confirmation_and_recheck_after_stock_change(self):
-        def reject(dialog):
+    def test_material_preview_blocks_missing_target(self):
+        def accept(dialog):
             self.assertFalse(dialog.ok_button.isEnabled())
-            return False
+            self.assertTrue(any("缺少" in label.text() for label in dialog.findChildren(Label)))
+            return True
 
-        with patch.object(Dialog, "exec", autospec=True, side_effect=reject):
-            self.tab._plan_dialog(BRICK, 1)
-        plan = self.tab.state.preview(BOARD, 2)
-        with self.store.edit() as state:
-            state.snapshot({WOOD: 3})
-        with patch.object(self.tab, "_ready", return_value=True), patch.object(self.tab, "_launch") as launch:
-            self.tab._submit(BOARD, 2, plan)
-            launch.assert_not_called()
-        self.assertFalse(self.store.read().requests)
+        with patch.object(Dialog, "exec", autospec=True, side_effect=accept):
+            self.tab._choose_quantity(BRICK, 1, False)
+        self.assertFalse(self.store.read().pending)
 
-    def test_stale_inventory_returns_to_review_without_submitting(self):
-        task, controller = self.inventory_task()
+    def test_once_dialog_reenables_confirmation_at_stock_limit(self):
+        def choose(dialog):
+            self.assertFalse(dialog.ok_button.isEnabled())
+            next(button for button in dialog.findChildren(Button) if button.text() == "-1").click()
+            self.assertTrue(dialog.ok_button.isEnabled())
+            return True
+
+        with patch.object(Dialog, "exec", autospec=True, side_effect=choose):
+            self.tab._choose_quantity(BOARD, 21, False)
+        self.assertEqual(self.store.read().pending[0].quantity, 20)
+
+    def test_once_limit_accounts_for_pending_requests(self):
+        self.tab._submit(BOARD, 19)
+        self.tab._submit(BOARD, 2)
+        self.tab._submit(BOARD, 1)
+        self.assertEqual([r.quantity for r in self.store.read().pending], [19, 1])
+
+    def test_once_rechecks_stock_after_dialog(self):
+        def accept(dialog):
+            self.assertTrue(dialog.ok_button.isEnabled())
+            with self.store.edit() as state:
+                state.snapshot({WOOD: 59})
+            return True
+
+        with patch.object(Dialog, "exec", autospec=True, side_effect=accept):
+            self.tab._choose_quantity(BOARD, 20, False)
+        self.assertFalse(self.store.read().pending)
+
+    def test_stale_inventory_blocks_target_without_forcing_scan(self):
         with self.store.edit() as state:
             state.stale = True
         self.tab._tick()
-        with patch.object(Dialog, "exec", return_value=True), patch.object(TerminalState, "preview") as preview:
-            self.tab._plan_dialog(BOARD, 6, True)
-        preview.assert_not_called()
-        self.assertTrue(controller.is_task_pending(task))
-        self.queue_pending_task(controller)
         with (
-            patch("src.home.scheduler.claim_home") as collect,
-            patch("src.home.scheduler.HomeInventory.scan", return_value=Counter({WOOD: 18})) as scan,
+            patch.object(Dialog, "exec", return_value=True),
+            patch.object(TerminalState, "preview") as preview,
+            patch.object(self.tab, "_launch") as launch,
         ):
-            task.run()
-            task.disable()
-            collect.assert_called_once_with(task)
-            scan.assert_called_once_with()
-        with patch.object(self.tab, "_plan_dialog", return_value=False) as review:
-            self.tab._tick()
-            review.assert_called_once_with(BOARD, 6, True)
-        self.assertEqual(self.tab.state.stock, {WOOD: 18})
-        self.assertFalse(self.store.read().requests)
+            self.tab._choose_quantity(BOARD, 6, True)
+            preview.assert_not_called()
+            launch.assert_not_called()
+        self.assertFalse(self.store.read().pending)
 
-    def test_failed_update_does_not_reopen_the_plan(self):
+    def test_failed_update_keeps_pending_targets(self):
         task, controller = self.inventory_task()
-        with self.store.edit() as state:
-            state.stale = True
-        self.tab._tick()
-        with patch.object(Dialog, "exec", return_value=True):
-            self.tab._plan_dialog(BOARD, 1)
+        self.tab._submit(BOARD, 1)
+        self.tab._launch(True)
         self.queue_pending_task(controller)
         with (
             patch("src.home.scheduler.claim_home", side_effect=HomeReadError("no inventory")),
@@ -1144,12 +1192,9 @@ class TerminalGuiTests(unittest.TestCase):
             task.run()
         task.disable()
         task.info_set("Error", "no inventory")
-        with patch.object(self.tab, "_plan_dialog") as review:
-            self.tab._tick()
-            review.assert_not_called()
+        self.tab._tick()
         self.assertEqual(self.tab.message.text(), "no inventory")
-        self.assertTrue(self.tab.refresh.isVisible())
-        self.assertFalse(self.store.read().requests)
+        self.assertEqual(self.store.read().pending[0].quantity, 1)
 
     def test_add_edit_disable_and_delete_rule(self):
         def create(dialog):
@@ -1236,7 +1281,7 @@ class TerminalGuiTests(unittest.TestCase):
             return True
 
         with patch.object(Dialog, "exec", side_effect=change_owner):
-            self.tab._plan_dialog(BOARD, 1)
+            self.tab._choose_quantity(BOARD, 1, False)
         self.assertEqual([req.quantity for req in self.store.read().pending], [2])
         self.assertEqual(self.store.read().account, "other")
 

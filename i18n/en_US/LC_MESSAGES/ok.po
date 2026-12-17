@@ -1528,7 +1528,9 @@ msgstr "Keep the original cover"
 
 #: src/gui/workshop_dialogs.py
 msgid "无法读取原封面。请重试、选择新封面或清除封面。"
-msgstr "Could not load the original cover. Try again, choose a new cover, or clear it."
+msgstr ""
+"Could not load the original cover. Try again, choose a new cover, or clear "
+"it."
 
 #: src/gui/workshop_dialogs.py
 msgid "可选。路线和巡游默认生成地图预览。"
@@ -3021,7 +3023,9 @@ msgid "运行中"
 msgstr "Running"
 
 msgid "重新启动会保留定时记录和冷却时间。运行中编辑的方案下次启动时生效。"
-msgstr "Scheduled runs and cooldowns are remembered across restarts. Plan changes take effect on the next start."
+msgstr ""
+"Scheduled runs and cooldowns are remembered across restarts. Plan changes "
+"take effect on the next start."
 
 msgid "上次开始 {time}"
 msgstr "Last started {time}"
@@ -3104,10 +3108,14 @@ msgid "优先低品质食材"
 msgstr "Low quality first"
 
 msgid "由游戏按优先级选料，成品不限星级，各星级合计入包。"
-msgstr "The game selects ingredients by priority. All star ratings count toward this request."
+msgstr ""
+"The game selects ingredients by priority. All star ratings count toward this"
+" request."
 
 msgid "优先使用同星食材，必要时精确混星。仅在预览星级符合要求且无升星概率时开工。"
-msgstr "Prefers matching stars and mixes grades when needed. Production starts only if the preview shows the requested stars with no chance of an upgrade."
+msgstr ""
+"Prefers matching stars and mixes grades when needed. Production starts only "
+"if the preview shows the requested stars with no chance of an upgrade."
 
 msgid "锻造铺"
 msgstr "Forge"
@@ -3664,19 +3672,27 @@ msgid "目标数量"
 msgstr "Target quantity"
 
 msgid "扫描背包装备页的目标部位，未达目标数量时在家园锻造铺自动排产并收取。"
-msgstr "Count the target equipment slot in the backpack and forge waves in the homestead forge until reaching the target quantity."
+msgstr ""
+"Count the target equipment slot in the backpack and forge waves in the "
+"homestead forge until reaching the target quantity."
 
 msgid "按部位与套装或品质选择目标装备，自动按优先级选用常规原料配方，不消耗织造图谱。"
-msgstr "Choose the target equipment by slot and set or rarity; automatically selects prioritized regular-material recipes without consuming weaving blueprints."
+msgstr ""
+"Choose the target equipment by slot and set or rarity; automatically selects"
+" prioritized regular-material recipes without consuming weaving blueprints."
 
 msgid "背包中该目标装备需达到的总件数；已有数量达标即停，不足时按波次排产、收取并重数。"
-msgstr "Total copies of the target equipment to hold in the backpack; stops immediately if already met, otherwise queues, claims, and recounts in waves."
+msgstr ""
+"Total copies of the target equipment to hold in the backpack; stops "
+"immediately if already met, otherwise queues, claims, and recounts in waves."
 
 msgid "请选择有效的目标装备。"
 msgstr "Please select a valid target equipment piece."
 
 msgid "目标数量无效，请输入 {min_qty} 至 {max_qty} 之间的整数。"
-msgstr "Invalid target quantity. Please enter an integer between {min_qty} and {max_qty}."
+msgstr ""
+"Invalid target quantity. Please enter an integer between {min_qty} and "
+"{max_qty}."
 
 msgid "当前数量"
 msgstr "Current"
@@ -3784,7 +3800,9 @@ msgid "已入包 {done} / {quantity}"
 msgstr "Received {done} / {quantity}"
 
 msgid "在开工盘点的起始件数基础上新增制作，新入包满设定件数即停，不消耗织造图谱。"
-msgstr "Crafts additional pieces above the baseline counted at start and stops once received, without spending Weaving Patterns."
+msgstr ""
+"Crafts additional pieces above the baseline counted at start and stops once "
+"received, without spending Weaving Patterns."
 
 msgid "配方"
 msgstr "Recipe"
@@ -3817,10 +3835,14 @@ msgid "部分请求原料不足或未解锁，已保留请求。"
 msgstr "Some requests lack materials or unlocked recipes and remain queued."
 
 msgid "道具按背包净增量确认；装备在开工盘点的起始件数基础上按新增入包件数核销。"
-msgstr "Items use net backpack gains; equipment counts new pieces received above the baseline counted at start."
+msgstr ""
+"Items use net backpack gains; equipment counts new pieces received above the"
+" baseline counted at start."
 
 msgid "装备在开工盘点的起始件数基础上按新增入包件数核销。双击装备行可修改数量或删除。"
-msgstr "Equipment counts new pieces received above the starting baseline. Double-click an equipment row to edit or remove."
+msgstr ""
+"Equipment counts new pieces received above the starting baseline. Double-"
+"click an equipment row to edit or remove."
 
 msgid "还没有制作请求。请在道具或装备页选择目标。"
 msgstr "No requests yet. Choose an item or equipment piece to craft."
@@ -3829,7 +3851,9 @@ msgid "请先在游戏中核对锻造队列，再点击「制作」确认。"
 msgstr "Check the forging queue in the game, then click “Craft” to confirm."
 
 msgid "上次锻造未能确认开工。请核对游戏中的锻造队列，确认后将收取并重新盘点装备。"
-msgstr "The last forging batch may have started. Check the forging queue in the game. After you confirm, the task will collect and recount your equipment."
+msgstr ""
+"The last forging batch may have started. Check the forging queue in the "
+"game. After you confirm, the task will collect and recount your equipment."
 
 msgid "已核对"
 msgstr "I’ve checked"
@@ -3851,7 +3875,9 @@ msgstr "Cloud Gaming"
 
 #: cloud/launcher.py
 msgid "所选程序将以 ok-ap 的权限运行。请只选择可信的 Chromium 内核浏览器。"
-msgstr "The selected program will run with the same permissions as ok-ap. Choose only a trusted Chromium-based browser."
+msgstr ""
+"The selected program will run with the same permissions as ok-ap. Choose "
+"only a trusted Chromium-based browser."
 
 #: cloud/browser.py
 msgid "浏览器路径不存在：{path}"
@@ -3864,3 +3890,336 @@ msgstr "Browser Executable"
 #: cloud/launcher.py
 msgid "留空则使用 Microsoft Edge"
 msgstr "Leave empty to use Microsoft Edge"
+
+msgid "一次性"
+msgstr ""
+"OnceOne-time plans apply to this run only. Automatic seed purchases use the "
+"remaining daily allowance for each selected seed."
+
+msgid "交付订单"
+msgstr "Deliver order"
+
+msgid "仅显示可推演的排程"
+msgstr "Only predictable steps are shown"
+
+msgid "优先级"
+msgstr "Priority"
+
+msgid "全选搜索结果"
+msgstr "Select all results"
+
+msgid "剩余未完成"
+msgstr "Remaining"
+
+msgid "加产预计售价 {amount}/{limit}"
+msgstr "Estimated extra sales {amount}/{limit}"
+
+msgid "单槽上限"
+msgstr "Limit per slot"
+
+msgid "含排队中的数量"
+msgstr "Includes queued units"
+
+msgid "启动失败：{error}"
+msgstr "Failed to start: {error}"
+
+msgid "周一"
+msgstr "Mon"
+
+msgid "周三"
+msgstr "Wed"
+
+msgid "周二"
+msgstr "Tue"
+
+msgid "周五"
+msgstr "Fri"
+
+msgid "周六"
+msgstr "Sat"
+
+msgid "周四"
+msgstr "Thu"
+
+msgid "周日"
+msgstr "Sun"
+
+msgid "填 0 清除该物品的记录，重新学习。"
+msgstr "Enter 0 to clear this item’s history and learn again."
+
+msgid "家园日常"
+msgstr "Daily chores"
+
+msgid "家园智能规划"
+msgstr "Smart Home Planner"
+
+msgid "尚未启动"
+msgstr "Not started"
+
+msgid "尚未运行"
+msgstr "Not run yet"
+
+msgid "已关闭"
+msgstr "Off"
+
+msgid "已删除计划：{id}"
+msgstr "Deleted plan: {id}"
+
+msgid "已取消"
+msgstr "Cancelled"
+
+msgid "已完成 / 目标"
+msgstr "Completed / Target"
+
+msgid "已投产"
+msgstr "Production started"
+
+msgid "已排队"
+msgstr "Queued"
+
+msgid "已提交并行规划任务（完成后自动刷新进度）。"
+msgstr "Parallel planning submitted. Progress will refresh when finished."
+
+msgid "已选物品"
+msgstr "Selected items"
+
+msgid "待条件满足"
+msgstr "Pending prerequisites"
+
+msgid "执行步骤"
+msgstr "Step"
+
+msgid "执行进度"
+msgstr "Run progress"
+
+msgid "批量添加计划"
+msgstr "Add plans in bulk"
+
+msgid "插入动作"
+msgstr "Queue action"
+
+msgid "收取生产成品"
+msgstr "Collect finished products"
+
+msgid "收牧场"
+msgstr "Collect ranch products"
+
+msgid "收菜"
+msgstr "Harvest"
+
+msgid "收蛋"
+msgstr "Collect hatchlings"
+
+msgid "时间 / 说明"
+msgstr "Time / details"
+
+msgid "智能规划"
+msgstr "Planner"
+
+msgid "暂停/待核对"
+msgstr "Paused / Review"
+
+msgid "最终目标"
+msgstr "Final target"
+
+msgid "未下发"
+msgstr "Not dispatched"
+
+msgid "未开始"
+msgstr "Not started"
+
+msgid "未找到家园智能规划任务实例。"
+msgstr "Home planner task unavailable."
+
+msgid "本轮已结束"
+msgstr "Run ended"
+
+msgid "本轮未完成"
+msgstr "Unfinished this run"
+
+msgid "权重"
+msgstr "Weight"
+
+msgid "正在加产绿箭头商品"
+msgstr "Producing green-arrow goods"
+
+msgid "正在启动"
+msgstr "Starting"
+
+msgid "正在执行"
+msgstr "In progress"
+
+msgid "正在扫描背包"
+msgstr "Scanning backpack"
+
+msgid "正在收取家园产物"
+msgstr "Collecting home products"
+
+msgid "正在核对库存和建筑空位"
+msgstr "Checking stock and building slots"
+
+msgid "正在计算生产计划"
+msgstr "Planning production"
+
+msgid "正在读取订单"
+msgstr "Reading orders"
+
+msgid "正在调度"
+msgstr "Scheduling"
+
+msgid "没有待执行的计划。"
+msgstr "No pending plans."
+
+msgid "没有待执行的请求"
+msgstr "No pending requests"
+
+msgid "清空选择"
+msgstr "Clear selection"
+
+msgid "物品单槽上限"
+msgstr "Slot limits by item"
+
+msgid "等待原料或空位"
+msgstr "Waiting for materials or slots"
+
+msgid "等待生产完成"
+msgstr "Waiting for production"
+
+msgid "等待空档"
+msgstr "Waiting for a gap"
+
+msgid "统一数量"
+msgstr "Apply to all"
+
+msgid "继续运行"
+msgstr "Resume"
+
+msgid "绿箭头商品加产"
+msgstr "Extra green-arrow goods"
+
+msgid "自动"
+msgstr "Automatic"
+
+msgid "自动交付订单"
+msgstr "Auto-deliver orders"
+
+msgid "自动孵化"
+msgstr "Collect hatchlings"
+
+msgid "计划列表"
+msgstr ""
+"Plan listAfter the plan, use spare materials for higher-priced goods first. "
+"No automatic selling."
+
+msgid "计划类型"
+msgstr "Plan type"
+
+msgid "设置计划"
+msgstr "Configure plan"
+
+msgid "请从家园智能规划页面启动。"
+msgstr "Start from the Home Planner page."
+
+msgid "请先选中一条计划。"
+msgstr "Select a plan first."
+
+msgid "运行中断"
+msgstr "Run interrupted"
+
+msgid "进行中"
+msgstr "In progress"
+
+msgid "部分投产"
+msgstr "Partially started"
+
+msgid "重置时间"
+msgstr "Reset time"
+
+msgid "重置星期"
+msgstr "Reset day"
+
+msgid "重置规则"
+msgstr "Reset schedule"
+
+msgid "预计可收取"
+msgstr "Expected ready"
+
+msgid "预计售价上限"
+msgstr "Sales value cap"
+
+msgid "预计完成"
+msgstr "Estimated finish"
+
+msgid "预计排程"
+msgstr "Forecast"
+
+msgid "额外售价上限"
+msgstr "Extra sale value limit"
+
+msgid "默认单槽上限"
+msgstr "Default slot limit"
+
+msgid "智能规划会补制中间品，确认收取后更新进度。"
+msgstr ""
+"Smart planning crafts intermediate items and updates progress after "
+"collection is confirmed."
+
+msgid "暂无最新库存，可先加入目标，启动时检查材料。"
+msgstr ""
+"Inventory is out of date. Add the target now and materials will be checked "
+"at startup."
+
+msgid "周期计划"
+msgstr "Recurring plans"
+
+msgid "已启用"
+msgstr "Enabled"
+
+msgid "已停用"
+msgstr "Disabled"
+
+msgid "计划不存在"
+msgstr "Plan not found"
+
+msgid "预览排程"
+msgstr "Preview schedule"
+
+msgid "在家园内并行排产、自动交付高阶订单与穿插家园日常；高价绿箭头商品达标后自动加产。"
+msgstr ""
+"Schedule parallel production, deliver high-tier orders automatically and fit"
+" in daily home tasks. Once goals are met, produce extra high-value goods "
+"marked with a green arrow."
+
+msgid "智能规划设置"
+msgstr "Smart planning settings"
+
+msgid "排产设置"
+msgstr "Production settings"
+
+msgid "添加计划"
+msgstr "Add plan"
+
+msgid "重置本组设置"
+msgstr "Reset group"
+
+msgid "已保存 {count} 项 · 更新于 {time}"
+msgstr "{count} saved · Updated {time}"
+
+msgid "等待间隙穿插"
+msgstr "Tasks during downtime"
+
+msgid "设置"
+msgstr "Settings"
+
+msgid "启动规划"
+msgstr "Start planning"
+
+msgid "基于上次库存与建筑记录的模拟排程，不含实时订单与绿箭头价格。"
+msgstr ""
+"Based on the last inventory and building records. Live orders and green "
+"arrow prices are excluded."
+
+msgid "可单独启动，也可用计划预留后的剩余材料和空槽并行加产。优先选择稀缺材料收益高的商品，不自动出售。"
+msgstr ""
+"Run alone or alongside plans using unreserved materials and slots. "
+"Prioritizes goods that earn more per scarce material. No automatic sales."
