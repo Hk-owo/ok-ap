@@ -699,9 +699,16 @@ class Engine:
             return False
         action, future = entry
         try:
-            if any(
-                (a.module, a.behavior, a.params) == (action.module, action.behavior, action.params) for a in self.queue
-            ):
+            key = action.module, action.behavior
+            if key == PRODUCTION_COLLECT and self.ready_to_collect:
+                action = replace(action, params={**action.params, "expect_output": True})
+
+            def request_params(candidate):
+                if key == PRODUCTION_COLLECT:
+                    return {k: v for k, v in candidate.params.items() if k != "expect_output"}
+                return candidate.params
+
+            if any((a.module, a.behavior) == key and request_params(a) == request_params(action) for a in self.queue):
                 future.set_result(ActionResult(action.id, "FAILED", reason="already scheduled"))
                 return True
             daily = self.run_state.daily
