@@ -189,6 +189,52 @@ def building_grid_clear(frame) -> bool:
     return bool(gap.size and margin.size and abs(gap.mean() - margin.mean()) < 5 and gap.std() < 5)
 
 
+def building_row_overlap(prev_frame, curr_frame) -> int:
+    """Match the previous grid's bottom rows to the current grid's top rows."""
+    from src.image.home_items import reference_frame
+
+    for frame in (prev_frame, curr_frame):
+        if (
+            not isinstance(frame, np.ndarray)
+            or frame.ndim != 3
+            or frame.shape[2] not in (3, 4)
+            or frame.shape[0] < _HEIGHT
+            or frame.shape[1] < _WIDTH
+            or frame.dtype != np.uint8
+        ):
+            return 0
+
+    # Search a common scroll offset across every row. Pool colors before
+    # matching so sparks and one-pixel resampling shifts have little weight.
+    margin = 56
+
+    def icons(frame, padding):
+        ref = reference_frame(frame)
+        rows = []
+        for row in range(3):
+            y = 151 + row * _ROW_PITCH
+            cards = [ref[y - padding : y + _HEIGHT + padding, x : x + _WIDTH] for x in _COLUMNS]
+            strip = np.vstack(cards)
+            small = cv2.resize(strip, (_WIDTH // 4, len(strip) // 2), interpolation=cv2.INTER_AREA)
+            rows.append(small.reshape(len(_COLUMNS), -1, _WIDTH // 4, 3))
+        return np.asarray(rows, dtype=np.int16)
+
+    prev = icons(prev_frame, 0)
+    curr = icons(curr_frame, margin)
+    for count in (3, 2, 1):
+        for offset in range(margin + 1):
+            aligned = curr[:count, :, offset : offset + _HEIGHT // 2]
+            errors = np.abs(prev[-count:] - aligned).mean(axis=(2, 3, 4))
+            # At most one animated card per row may disagree. Reject a
+            # candidate if the other three only match a blank background.
+            matches = errors < 8
+            if (matches.sum(axis=1) >= 3).all():
+                visible = prev[-count:].max(axis=(2, 3, 4)) > 0
+                if (matches & visible).any(axis=1).all():
+                    return count
+    return 0
+
+
 def find_building_cards(frame, building: HomeBuilding) -> dict[tuple[int, int], Box]:
     """Find candidate cards in every visible row. Identical sprites need a detail check."""
     cells: dict[tuple[int, int], Box] = {}

@@ -62,6 +62,7 @@ class EquipRequest:
     in_flight: int = 0
     recipe: str = ""
     status: str = ""
+    kiln: bool = False
 
     @property
     def remaining(self) -> int:
@@ -179,7 +180,7 @@ class TerminalState:
             raise ValueError("Invalid crafting request")
         self.requests.append(Request(item, quantity, source, kiln=kiln))
 
-    def request_equipment(self, item: int, quantity: int) -> None:
+    def request_equipment(self, item: int, quantity: int, *, kiln: bool = False) -> None:
         if (
             type(item) is not int
             or item not in EQUIPMENT_TARGETS_BY_ID
@@ -193,6 +194,7 @@ class TerminalState:
                 if req.needs_review:
                     raise ValueError("Unconfirmed forge batch")
                 req.quantity = quantity
+                req.kiln = bool(kiln)
                 if req.done >= quantity:
                     req.done = 0
                     req.baseline = None
@@ -209,6 +211,7 @@ class TerminalState:
                 baseline=None,
                 current=known if known is not None else 0,
                 checked=known is not None,
+                kiln=bool(kiln),
             )
         )
 
@@ -376,7 +379,11 @@ class TerminalStore:
                 raise ValueError("Invalid terminal data")
             try:
                 equip_stock = {int(k): v for k, v in raw_equip_stock.items()}
-                equip_requests = [EquipRequest(**r) for r in raw_equip_requests if isinstance(r, dict)]
+                equip_requests = [
+                    EquipRequest(**{**r, "kiln": bool(r.get("kiln", False))})
+                    for r in raw_equip_requests
+                    if isinstance(r, dict)
+                ]
             except (TypeError, ValueError) as error:
                 raise ValueError("Invalid terminal data") from error
             if len(equip_requests) != len(raw_equip_requests) or len(equip_stock) != len(raw_equip_stock):

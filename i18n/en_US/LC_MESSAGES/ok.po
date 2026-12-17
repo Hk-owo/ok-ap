@@ -3911,3 +3911,352 @@ msgstr "Browser Executable"
 #: cloud/launcher.py
 msgid "留空则使用 Microsoft Edge"
 msgstr "Leave empty to use Microsoft Edge"
+
+msgid "一次性"
+msgstr "Once"
+
+msgid "一次性计划仅本次启动有效。勾选自动买种子后，按每日剩余额度购买选中的种子。"
+msgstr ""
+"One-time plans apply to this run only. Automatic seed purchases use the "
+"remaining daily allowance for each selected seed."
+
+msgid "交付订单"
+msgstr "Deliver order"
+
+msgid "仅显示可推演的排程"
+msgstr "Only predictable steps are shown"
+
+msgid "优先级"
+msgstr "Priority"
+
+msgid "全选搜索结果"
+msgstr "Select all results"
+
+msgid "删除选中"
+msgstr "Delete selected"
+
+msgid "剩余未完成"
+msgstr "Remaining"
+
+msgid "加产预计售价 {amount}/{limit}"
+msgstr "Estimated extra sales {amount}/{limit}"
+
+msgid "单槽上限"
+msgstr "Limit per slot"
+
+msgid "含排队中的数量"
+msgstr "Includes queued units"
+
+msgid "启动失败：{error}"
+msgstr "Failed to start: {error}"
+
+msgid "启动并行规划"
+msgstr "Start planner"
+
+msgid "周一"
+msgstr "Mon"
+
+msgid "周三"
+msgstr "Wed"
+
+msgid "周二"
+msgstr "Tue"
+
+msgid "周五"
+msgstr "Fri"
+
+msgid "周六"
+msgstr "Sat"
+
+msgid "周四"
+msgstr "Thu"
+
+msgid "周日"
+msgstr "Sun"
+
+msgid "填 0 清除该物品的记录，重新学习。"
+msgstr "Enter 0 to clear this item’s history and learn again."
+
+msgid "家园日常"
+msgstr "Daily chores"
+
+msgid "家园智能规划"
+msgstr "Smart Home Planner"
+
+msgid "尚未启动"
+msgstr "Not started"
+
+msgid "尚未运行"
+msgstr "Not run yet"
+
+msgid "已保存计划 {count} 项 · 进度更新于 {time}"
+msgstr "Saved plans: {count} · Progress updated at {time}"
+
+msgid "已关闭"
+msgstr "Off"
+
+msgid "已删除计划：{id}"
+msgstr "Deleted plan: {id}"
+
+msgid "已取消"
+msgstr "Cancelled"
+
+msgid "已完成 / 目标"
+msgstr "Completed / Target"
+
+msgid "已投产"
+msgstr "Production started"
+
+msgid "已排队"
+msgstr "Queued"
+
+msgid "已提交并行规划任务（完成后自动刷新进度）。"
+msgstr "Parallel planning submitted. Progress will refresh when finished."
+
+msgid "已核实入包"
+msgstr "Confirmed in backpack"
+
+msgid "已选物品"
+msgstr "Selected items"
+
+msgid "待条件满足"
+msgstr "Pending prerequisites"
+
+msgid "执行步骤"
+msgstr "Step"
+
+msgid "执行进度"
+msgstr "Run progress"
+
+msgid "批量添加计划"
+msgstr "Add plans in bulk"
+
+msgid "插入动作"
+msgstr "Queue action"
+
+msgid "收取生产成品"
+msgstr "Collect finished products"
+
+msgid "收牧场"
+msgstr "Collect ranch products"
+
+msgid "收菜"
+msgstr "Harvest"
+
+msgid "收蛋"
+msgstr "Collect hatchlings"
+
+msgid "时间 / 说明"
+msgstr "Time / details"
+
+msgid "智能规划"
+msgstr "Planner"
+
+msgid "暂停/待核对"
+msgstr "Paused / Review"
+
+msgid "最终目标"
+msgstr "Final target"
+
+msgid "未下发"
+msgstr "Not dispatched"
+
+msgid "未开始"
+msgstr "Not started"
+
+msgid "未找到家园智能规划任务实例。"
+msgstr "Home planner task unavailable."
+
+msgid "本轮已结束"
+msgstr "Run ended"
+
+msgid "本轮未完成"
+msgstr "Unfinished this run"
+
+msgid "权重"
+msgstr "Weight"
+
+msgid "正在加产绿箭头商品"
+msgstr "Producing green-arrow goods"
+
+msgid "正在启动"
+msgstr "Starting"
+
+msgid "正在执行"
+msgstr "In progress"
+
+msgid "正在扫描背包"
+msgstr "Scanning backpack"
+
+msgid "正在收取家园产物"
+msgstr "Collecting home products"
+
+msgid "正在核对库存和建筑空位"
+msgstr "Checking stock and building slots"
+
+msgid "正在计算生产计划"
+msgstr "Planning production"
+
+msgid "正在读取订单"
+msgstr "Reading orders"
+
+msgid "正在调度"
+msgstr "Scheduling"
+
+msgid "没有待执行的计划。"
+msgstr "No pending plans."
+
+msgid "没有待执行的请求"
+msgstr "No pending requests"
+
+msgid "清空选择"
+msgstr "Clear selection"
+
+msgid "物品单槽上限"
+msgstr "Slot limits by item"
+
+msgid "生产设置"
+msgstr "Production settings"
+
+msgid "种子采购"
+msgstr "Seed shop"
+
+msgid "等待原料或空位"
+msgstr "Waiting for materials or slots"
+
+msgid "等待生产完成"
+msgstr "Waiting for production"
+
+msgid "等待空档"
+msgstr "Waiting for a gap"
+
+msgid "统一数量"
+msgstr "Apply to all"
+
+msgid "继续运行"
+msgstr "Resume"
+
+msgid "绿箭头商品加产"
+msgstr "Extra green-arrow goods"
+
+msgid "自动"
+msgstr "Automatic"
+
+msgid "自动交付订单"
+msgstr "Auto-deliver orders"
+
+msgid "自动孵化"
+msgstr "Collect hatchlings"
+
+msgid "计划列表"
+msgstr "Plan list"
+
+msgid "计划完成后使用剩余材料加产，优先高价商品，不自动出售。"
+msgstr ""
+"After the plan, use spare materials for higher-priced goods first. No "
+"automatic selling."
+
+msgid "计划类型"
+msgstr "Plan type"
+
+msgid "设置计划"
+msgstr "Configure plan"
+
+msgid "请从家园智能规划页面启动。"
+msgstr "Start from the Home Planner page."
+
+msgid "请先选中一条计划。"
+msgstr "Select a plan first."
+
+msgid "运行中断"
+msgstr "Run interrupted"
+
+msgid "进行中"
+msgstr "In progress"
+
+msgid "部分投产"
+msgstr "Partially started"
+
+msgid "重置时间"
+msgstr "Reset time"
+
+msgid "重置星期"
+msgstr "Reset day"
+
+msgid "重置本页设置"
+msgstr "Reset this page"
+
+msgid "重置规则"
+msgstr "Reset schedule"
+
+msgid "预计可收取"
+msgstr "Expected ready"
+
+msgid "预计售价上限"
+msgstr "Sales value cap"
+
+msgid "预计完成"
+msgstr "Estimated finish"
+
+msgid "预计排程"
+msgstr "Forecast"
+
+msgid "额外售价上限"
+msgstr "Extra sale value limit"
+
+msgid "默认单槽上限"
+msgstr "Default slot limit"
+
+msgid "智能规划会补制中间品，确认收取后更新进度。"
+msgstr "Smart planning crafts intermediate items and updates progress after collection is confirmed."
+
+msgid "暂无最新库存，可先加入目标，启动时检查材料。"
+msgstr "Inventory is out of date. Add the target now and materials will be checked at startup."
+
+msgid "周期计划"
+msgstr "Recurring plans"
+
+msgid "已启用"
+msgstr "Enabled"
+
+msgid "已停用"
+msgstr "Disabled"
+
+msgid "计划不存在"
+msgstr "Plan not found"
+
+msgid "预览排程"
+msgstr "Preview schedule"
+
+msgid "在家园内并行排产、自动交付高阶订单与穿插家园日常；高价绿箭头商品达标后自动加产。"
+msgstr "Schedule parallel production, deliver high-tier orders automatically and fit in daily home tasks. Once goals are met, produce extra high-value goods marked with a green arrow."
+
+msgid "智能规划设置"
+msgstr "Smart planning settings"
+
+msgid "排产设置"
+msgstr "Production settings"
+
+msgid "添加计划"
+msgstr "Add plan"
+
+msgid "重置本组设置"
+msgstr "Reset group"
+
+msgid "已保存 {count} 项 · 更新于 {time}"
+msgstr "{count} saved · Updated {time}"
+
+msgid "等待间隙穿插"
+msgstr "Tasks during downtime"
+
+msgid "设置"
+msgstr "Settings"
+
+msgid "启动规划"
+msgstr "Start planning"
+
+msgid "基于上次库存与建筑记录的模拟排程，不含实时订单与绿箭头价格。"
+msgstr "Based on the last inventory and building records. Live orders and green arrow prices are excluded."
+
+msgid "可单独启动，或在计划完成后用剩余材料加产。优先选择稀缺材料收益高的商品，不自动出售。"
+msgstr "Run alone or use spare materials after the plan finishes. Prioritizes goods that earn more per scarce material. No automatic sales."

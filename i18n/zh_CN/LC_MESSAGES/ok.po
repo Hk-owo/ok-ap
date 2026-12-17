@@ -3750,3 +3750,348 @@ msgstr "浏览器路径"
 #: cloud/launcher.py
 msgid "留空则使用 Microsoft Edge"
 msgstr "留空则使用 Microsoft Edge"
+
+msgid "一次性"
+msgstr "一次性"
+
+msgid "一次性计划仅本次启动有效。勾选自动买种子后，按每日剩余额度购买选中的种子。"
+msgstr "一次性计划仅本次启动有效。勾选自动买种子后，按每日剩余额度购买选中的种子。"
+
+msgid "交付订单"
+msgstr "交付订单"
+
+msgid "仅显示可推演的排程"
+msgstr "仅显示可推演的排程"
+
+msgid "优先级"
+msgstr "优先级"
+
+msgid "全选搜索结果"
+msgstr "全选搜索结果"
+
+msgid "删除选中"
+msgstr "删除选中"
+
+msgid "剩余未完成"
+msgstr "剩余未完成"
+
+msgid "加产预计售价 {amount}/{limit}"
+msgstr "加产预计售价 {amount}/{limit}"
+
+msgid "单槽上限"
+msgstr "单槽上限"
+
+msgid "含排队中的数量"
+msgstr "含排队中的数量"
+
+msgid "启动失败：{error}"
+msgstr "启动失败：{error}"
+
+msgid "启动并行规划"
+msgstr "启动并行规划"
+
+msgid "周一"
+msgstr "周一"
+
+msgid "周三"
+msgstr "周三"
+
+msgid "周二"
+msgstr "周二"
+
+msgid "周五"
+msgstr "周五"
+
+msgid "周六"
+msgstr "周六"
+
+msgid "周四"
+msgstr "周四"
+
+msgid "周日"
+msgstr "周日"
+
+msgid "填 0 清除该物品的记录，重新学习。"
+msgstr "填 0 清除该物品的记录，重新学习。"
+
+msgid "家园日常"
+msgstr "家园日常"
+
+msgid "家园智能规划"
+msgstr "家园智能规划"
+
+msgid "尚未启动"
+msgstr "尚未启动"
+
+msgid "尚未运行"
+msgstr "尚未运行"
+
+msgid "已保存计划 {count} 项 · 进度更新于 {time}"
+msgstr "已保存计划 {count} 项 · 进度更新于 {time}"
+
+msgid "已关闭"
+msgstr "已关闭"
+
+msgid "已删除计划：{id}"
+msgstr "已删除计划：{id}"
+
+msgid "已取消"
+msgstr "已取消"
+
+msgid "已完成 / 目标"
+msgstr "已完成 / 目标"
+
+msgid "已投产"
+msgstr "已投产"
+
+msgid "已排队"
+msgstr "已排队"
+
+msgid "已提交并行规划任务（完成后自动刷新进度）。"
+msgstr "已提交并行规划任务（完成后自动刷新进度）。"
+
+msgid "已核实入包"
+msgstr "已核实入包"
+
+msgid "已选物品"
+msgstr "已选物品"
+
+msgid "待条件满足"
+msgstr "待条件满足"
+
+msgid "执行步骤"
+msgstr "执行步骤"
+
+msgid "执行进度"
+msgstr "执行进度"
+
+msgid "批量添加计划"
+msgstr "批量添加计划"
+
+msgid "插入动作"
+msgstr "插入动作"
+
+msgid "收取生产成品"
+msgstr "收取生产成品"
+
+msgid "收牧场"
+msgstr "收牧场"
+
+msgid "收菜"
+msgstr "收菜"
+
+msgid "收蛋"
+msgstr "收蛋"
+
+msgid "时间 / 说明"
+msgstr "时间 / 说明"
+
+msgid "智能规划"
+msgstr "智能规划"
+
+msgid "暂停/待核对"
+msgstr "暂停/待核对"
+
+msgid "最终目标"
+msgstr "最终目标"
+
+msgid "未下发"
+msgstr "未下发"
+
+msgid "未开始"
+msgstr "未开始"
+
+msgid "未找到家园智能规划任务实例。"
+msgstr "未找到家园智能规划任务实例。"
+
+msgid "本轮已结束"
+msgstr "本轮已结束"
+
+msgid "本轮未完成"
+msgstr "本轮未完成"
+
+msgid "权重"
+msgstr "权重"
+
+msgid "正在加产绿箭头商品"
+msgstr "正在加产绿箭头商品"
+
+msgid "正在启动"
+msgstr "正在启动"
+
+msgid "正在执行"
+msgstr "正在执行"
+
+msgid "正在扫描背包"
+msgstr "正在扫描背包"
+
+msgid "正在收取家园产物"
+msgstr "正在收取家园产物"
+
+msgid "正在核对库存和建筑空位"
+msgstr "正在核对库存和建筑空位"
+
+msgid "正在计算生产计划"
+msgstr "正在计算生产计划"
+
+msgid "正在读取订单"
+msgstr "正在读取订单"
+
+msgid "正在调度"
+msgstr "正在调度"
+
+msgid "没有待执行的计划。"
+msgstr "没有待执行的计划。"
+
+msgid "没有待执行的请求"
+msgstr "没有待执行的请求"
+
+msgid "清空选择"
+msgstr "清空选择"
+
+msgid "物品单槽上限"
+msgstr "物品单槽上限"
+
+msgid "生产设置"
+msgstr "生产设置"
+
+msgid "种子采购"
+msgstr "种子采购"
+
+msgid "等待原料或空位"
+msgstr "等待原料或空位"
+
+msgid "等待生产完成"
+msgstr "等待生产完成"
+
+msgid "等待空档"
+msgstr "等待空档"
+
+msgid "统一数量"
+msgstr "统一数量"
+
+msgid "继续运行"
+msgstr "继续运行"
+
+msgid "绿箭头商品加产"
+msgstr "绿箭头商品加产"
+
+msgid "自动"
+msgstr "自动"
+
+msgid "自动交付订单"
+msgstr "自动交付订单"
+
+msgid "自动孵化"
+msgstr "自动孵化"
+
+msgid "计划列表"
+msgstr "计划列表"
+
+msgid "计划完成后使用剩余材料加产，优先高价商品，不自动出售。"
+msgstr "计划完成后使用剩余材料加产，优先高价商品，不自动出售。"
+
+msgid "计划类型"
+msgstr "计划类型"
+
+msgid "设置计划"
+msgstr "设置计划"
+
+msgid "请从家园智能规划页面启动。"
+msgstr "请从家园智能规划页面启动。"
+
+msgid "请先选中一条计划。"
+msgstr "请先选中一条计划。"
+
+msgid "运行中断"
+msgstr "运行中断"
+
+msgid "进行中"
+msgstr "进行中"
+
+msgid "部分投产"
+msgstr "部分投产"
+
+msgid "重置时间"
+msgstr "重置时间"
+
+msgid "重置星期"
+msgstr "重置星期"
+
+msgid "重置本页设置"
+msgstr "重置本页设置"
+
+msgid "重置规则"
+msgstr "重置规则"
+
+msgid "预计可收取"
+msgstr "预计可收取"
+
+msgid "预计售价上限"
+msgstr "预计售价上限"
+
+msgid "预计完成"
+msgstr "预计完成"
+
+msgid "预计排程"
+msgstr "预计排程"
+
+msgid "额外售价上限"
+msgstr "额外售价上限"
+
+msgid "默认单槽上限"
+msgstr "默认单槽上限"
+
+msgid "智能规划会补制中间品，确认收取后更新进度。"
+msgstr "智能规划会补制中间品，确认收取后更新进度。"
+
+msgid "暂无最新库存，可先加入目标，启动时检查材料。"
+msgstr "暂无最新库存，可先加入目标，启动时检查材料。"
+
+msgid "周期计划"
+msgstr "周期计划"
+
+msgid "已启用"
+msgstr "已启用"
+
+msgid "已停用"
+msgstr "已停用"
+
+msgid "计划不存在"
+msgstr "计划不存在"
+
+msgid "预览排程"
+msgstr "预览排程"
+
+msgid "在家园内并行排产、自动交付高阶订单与穿插家园日常；高价绿箭头商品达标后自动加产。"
+msgstr "在家园内并行排产、自动交付高阶订单与穿插家园日常；高价绿箭头商品达标后自动加产。"
+
+msgid "智能规划设置"
+msgstr "智能规划设置"
+
+msgid "排产设置"
+msgstr "排产设置"
+
+msgid "添加计划"
+msgstr "添加计划"
+
+msgid "重置本组设置"
+msgstr "重置本组设置"
+
+msgid "已保存 {count} 项 · 更新于 {time}"
+msgstr "已保存 {count} 项 · 更新于 {time}"
+
+msgid "等待间隙穿插"
+msgstr "等待间隙穿插"
+
+msgid "设置"
+msgstr "设置"
+
+msgid "启动规划"
+msgstr "启动规划"
+
+msgid "基于上次库存与建筑记录的模拟排程，不含实时订单与绿箭头价格。"
+msgstr "基于上次库存与建筑记录的模拟排程，不含实时订单与绿箭头价格。"
+
+msgid "可单独启动，或在计划完成后用剩余材料加产。优先选择稀缺材料收益高的商品，不自动出售。"
+msgstr "可单独启动，或在计划完成后用剩余材料加产。优先选择稀缺材料收益高的商品，不自动出售。"

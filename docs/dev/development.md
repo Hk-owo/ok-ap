@@ -39,6 +39,7 @@ Python 模块文件统一用 `snake_case.py`，`tests/` 中的测试文件用 `t
 | `src/yolo/` | YOLO 模型注册（`models.py`）与 OpenVINO 推理 |
 | `src/tasks/onetime/` | 一次性任务 |
 | `src/home/` | [家园操作与调度](home_refactor.md)。收菜、孵化、背包、建筑导航、生产面板、库存快照、物品规划、批次调度、装备锻造和共用 OCR。每次运行由宿主任务提供取帧、输入和活跃时间 |
+| `src/home/planning/` | 智能规划的配方和状态、默认规划器、运行时与建筑执行接口。超级队列保留原调度入口 |
 | `src/home/orders/` | 订单看板识别、需求读取和交单确认 |
 | `src/super_queue/` | [超级队列](super_queue.md)的方案、日历、调度状态和持久化。游戏调用与任务配置隔离放在 `src/tasks/` |
 | `src/route/` | 路线与运行方案存储、分段录制、导航回放、每条路线的配置加载与调度器（刷闪、收集） |

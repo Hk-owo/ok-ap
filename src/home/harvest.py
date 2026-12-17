@@ -33,8 +33,8 @@ _CLAIM_FEATURES = (
 _CLAIM_RESULT_TIMEOUT = 5.0
 
 
-def claim_home(task):
-    """Claim both harvest spots once using the caller’s active clock."""
+def claim_home(task, *, features=_CLAIM_FEATURES):
+    """Claim each selected harvest spot once using the caller’s active clock."""
     frame = task.next_frame()
     if not _find_levelup_popup(task, frame):
         # 建筑管理列表不在页面导航中，收菜前先退出列表。
@@ -45,9 +45,10 @@ def claim_home(task):
             raise TaskDisabledException()
 
     attempted = set()
+    confirmed = False
     waiting_for_result = False
     home_since = None
-    for frame in task.loop(10 + len(_CLAIM_FEATURES) * _CLAIM_RESULT_TIMEOUT):
+    for frame in task.loop(10 + len(features) * _CLAIM_RESULT_TIMEOUT):
         if frame is None:
             home_since = None
             continue
@@ -55,6 +56,7 @@ def claim_home(task):
         if _find_levelup_popup(task, frame):
             task.click(task.safe_box)
         elif close := task.find_one(FeatureList.home_claim_cross, frame=frame):
+            confirmed |= waiting_for_result
             task.click(close)
             waiting_for_result = False
         elif not task.find_one(FeatureList.home_kibo_manage, frame=frame):
@@ -69,7 +71,7 @@ def claim_home(task):
             if waiting_for_result and home_elapsed < _CLAIM_RESULT_TIMEOUT:
                 continue
 
-            for feature in _CLAIM_FEATURES:
+            for feature in features:
                 if feature in attempted:
                     continue
                 if target := task.find_one(feature, frame=frame):
@@ -79,7 +81,7 @@ def claim_home(task):
                     break
             else:
                 if home_elapsed >= 1:
-                    return
+                    return confirmed
                 continue
 
         task.sleep(0.1)

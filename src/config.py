@@ -208,6 +208,7 @@ config: AppConfig = {
         ["src.tasks.onetime.seed_shop_task", "SeedShopTask"],
         ["src.tasks.onetime.super_queue_task", "SuperQueueTask"],
         ["src.tasks.onetime.home_inventory_task", "HomeProductionTask"],
+        ["src.tasks.onetime.home_planner_task", "HomePlannerTask"],
         ["src.tasks.onetime.home_inventory_task", "HomeInventoryTask"],
         ["src.tasks.test.test_screenshot_task", "TestScreenshotTask"],
         ["src.tasks.test.test_interaction_task", "TestInteractionTask"],

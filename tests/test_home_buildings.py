@@ -3,7 +3,7 @@
 import unittest
 from functools import cache
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import cv2
 import numpy as np
@@ -68,6 +68,37 @@ def render(frame, sprite):
     patch = frame[356:468, 242:366]
     patch[:] = rgba[:, :, :3] * alpha + (95, 193, 145) * (1 - alpha)
     return patch
+
+
+class BuildingOverlapTest(unittest.TestCase):
+    @staticmethod
+    def grid(rows, shift=0, progress=0):
+        frame = np.zeros((1080, 1920, 3), np.uint8)
+        for row, key in enumerate(rows):
+            y = 145 + 307 * row + shift
+            for col, x in enumerate((241, 588, 935, 1282)):
+                frame[y + 6 : y + 118, x : x + 124] = (40 * key, 40 * col, 100)
+                frame[y + 20 : y + 83, x + 10 * key : x + 10 * key + 28] = 240
+                frame[y + 135 : y + 158, x : x + 124] = progress
+        return frame
+
+    def test_building_row_overlap(self):
+        from src.image.home_buildings import building_row_overlap
+
+        prev = self.grid((0, 1, 2))
+        for moved in range(4):
+            for shift in (-50, -33, -4, 0, 4, 33, 50):
+                with self.subTest(moved=moved, shift=shift):
+                    curr = self.grid(range(moved, moved + 3), shift, 255)
+                    self.assertEqual(building_row_overlap(prev, curr), 3 - moved)
+                    self.assertEqual(building_row_overlap(prev, cv2.resize(curr, (1280, 720))), 3 - moved)
+        for moved in range(4):
+            curr = self.grid(range(moved, moved + 3), -33, 255)
+            curr[118:230, 241:365] = np.random.default_rng(123).integers(256, size=(112, 124, 3), dtype=np.uint8)
+            self.assertEqual(building_row_overlap(prev, curr), 3 - moved)
+        for bad in (None, Mock(), np.zeros((0, 0, 3), np.uint8), np.zeros((2, 2), np.uint8)):
+            self.assertEqual(building_row_overlap(prev, bad), 0)
+            self.assertEqual(building_row_overlap(bad, prev), 0)
 
 
 class BuildingRecognitionTest(unittest.TestCase):

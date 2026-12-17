@@ -3772,3 +3772,348 @@ msgstr "브라우저 경로"
 #: cloud/launcher.py
 msgid "留空则使用 Microsoft Edge"
 msgstr "비워 두면 Microsoft Edge를 사용합니다"
+
+msgid "一次性"
+msgstr "일회성"
+
+msgid "一次性计划仅本次启动有效。勾选自动买种子后，按每日剩余额度购买选中的种子。"
+msgstr "일회성 계획은 이번 실행에만 적용됩니다. 씨앗 자동 구매를 켜면 선택한 씨앗을 오늘 남은 한도까지 구매합니다."
+
+msgid "交付订单"
+msgstr "주문 납품"
+
+msgid "仅显示可推演的排程"
+msgstr "예측 가능한 일정만 표시"
+
+msgid "优先级"
+msgstr "우선순위"
+
+msgid "全选搜索结果"
+msgstr "검색 결과 전체 선택"
+
+msgid "删除选中"
+msgstr "선택 삭제"
+
+msgid "剩余未完成"
+msgstr "남은 수량"
+
+msgid "加产预计售价 {amount}/{limit}"
+msgstr "예상 추가 판매액 {amount}/{limit}"
+
+msgid "单槽上限"
+msgstr "슬롯당 한도"
+
+msgid "含排队中的数量"
+msgstr "대기 수량 포함"
+
+msgid "启动失败：{error}"
+msgstr "시작 실패: {error}"
+
+msgid "启动并行规划"
+msgstr "계획 시작"
+
+msgid "周一"
+msgstr "월"
+
+msgid "周三"
+msgstr "수"
+
+msgid "周二"
+msgstr "화"
+
+msgid "周五"
+msgstr "금"
+
+msgid "周六"
+msgstr "토"
+
+msgid "周四"
+msgstr "목"
+
+msgid "周日"
+msgstr "일"
+
+msgid "填 0 清除该物品的记录，重新学习。"
+msgstr "0을 입력하면 이 아이템의 기록을 지우고 다시 학습합니다."
+
+msgid "家园日常"
+msgstr "홈 일과"
+
+msgid "家园智能规划"
+msgstr "홈 자동 계획"
+
+msgid "尚未启动"
+msgstr "시작 전"
+
+msgid "尚未运行"
+msgstr "실행 전"
+
+msgid "已保存计划 {count} 项 · 进度更新于 {time}"
+msgstr "저장된 계획 {count}개 · 진행 상황 업데이트 {time}"
+
+msgid "已关闭"
+msgstr "꺼짐"
+
+msgid "已删除计划：{id}"
+msgstr "삭제된 계획: {id}"
+
+msgid "已取消"
+msgstr "취소됨"
+
+msgid "已完成 / 目标"
+msgstr "완료 / 목표"
+
+msgid "已投产"
+msgstr "생산 시작됨"
+
+msgid "已排队"
+msgstr "대기 중"
+
+msgid "已提交并行规划任务（完成后自动刷新进度）。"
+msgstr "병렬 계획이 제출되었습니다. 완료 시 진행 상황이 갱신됩니다."
+
+msgid "已核实入包"
+msgstr "가방 입고 확인"
+
+msgid "已选物品"
+msgstr "선택한 아이템"
+
+msgid "待条件满足"
+msgstr "조건 대기"
+
+msgid "执行步骤"
+msgstr "단계"
+
+msgid "执行进度"
+msgstr "실행 진행 상황"
+
+msgid "批量添加计划"
+msgstr "계획 일괄 추가"
+
+msgid "插入动作"
+msgstr "작업 추가"
+
+msgid "收取生产成品"
+msgstr "완성품 수령"
+
+msgid "收牧场"
+msgstr "목장 생산물 수령"
+
+msgid "收菜"
+msgstr "수확"
+
+msgid "收蛋"
+msgstr "부화한 동료 수령"
+
+msgid "时间 / 说明"
+msgstr "시간 / 설명"
+
+msgid "智能规划"
+msgstr "자동 계획"
+
+msgid "暂停/待核对"
+msgstr "일시 정지 / 확인 필요"
+
+msgid "最终目标"
+msgstr "최종 목표"
+
+msgid "未下发"
+msgstr "지시 전"
+
+msgid "未开始"
+msgstr "시작 전"
+
+msgid "未找到家园智能规划任务实例。"
+msgstr "홈 계획 작업을 찾을 수 없습니다."
+
+msgid "本轮已结束"
+msgstr "이번 실행 종료"
+
+msgid "本轮未完成"
+msgstr "이번 실행 미완료"
+
+msgid "权重"
+msgstr "가중치"
+
+msgid "正在加产绿箭头商品"
+msgstr "초록색 화살표 상품 추가 생산 중"
+
+msgid "正在启动"
+msgstr "시작 중"
+
+msgid "正在执行"
+msgstr "실행 중"
+
+msgid "正在扫描背包"
+msgstr "가방 확인 중"
+
+msgid "正在收取家园产物"
+msgstr "홈 생산물 수령 중"
+
+msgid "正在核对库存和建筑空位"
+msgstr "재고와 건물 빈 슬롯 확인 중"
+
+msgid "正在计算生产计划"
+msgstr "생산 계획 계산 중"
+
+msgid "正在读取订单"
+msgstr "주문 확인 중"
+
+msgid "正在调度"
+msgstr "일정 조정 중"
+
+msgid "没有待执行的计划。"
+msgstr "실행할 계획이 없습니다."
+
+msgid "没有待执行的请求"
+msgstr "대기 중인 요청 없음"
+
+msgid "清空选择"
+msgstr "선택 해제"
+
+msgid "物品单槽上限"
+msgstr "아이템별 슬롯 한도"
+
+msgid "生产设置"
+msgstr "생산 설정"
+
+msgid "种子采购"
+msgstr "씨앗 구매"
+
+msgid "等待原料或空位"
+msgstr "재료 또는 빈 슬롯 대기 중"
+
+msgid "等待生产完成"
+msgstr "생산 완료 대기 중"
+
+msgid "等待空档"
+msgstr "여유 시간 대기 중"
+
+msgid "统一数量"
+msgstr "수량 일괄 설정"
+
+msgid "继续运行"
+msgstr "계속하기"
+
+msgid "绿箭头商品加产"
+msgstr "초록색 화살표 상품 추가 생산"
+
+msgid "自动"
+msgstr "자동"
+
+msgid "自动交付订单"
+msgstr "주문 자동 납품"
+
+msgid "自动孵化"
+msgstr "부화한 동료 수령"
+
+msgid "计划列表"
+msgstr "계획 목록"
+
+msgid "计划完成后使用剩余材料加产，优先高价商品，不自动出售。"
+msgstr "계획 완료 후 남은 재료로 고가 상품부터 생산합니다. 자동 판매하지 않습니다."
+
+msgid "计划类型"
+msgstr "계획 유형"
+
+msgid "设置计划"
+msgstr "계획 설정"
+
+msgid "请从家园智能规划页面启动。"
+msgstr "홈 계획 화면에서 시작하세요."
+
+msgid "请先选中一条计划。"
+msgstr "계획을 먼저 선택하세요."
+
+msgid "运行中断"
+msgstr "실행 중단"
+
+msgid "进行中"
+msgstr "진행 중"
+
+msgid "部分投产"
+msgstr "일부 생산 시작"
+
+msgid "重置时间"
+msgstr "초기화 시간"
+
+msgid "重置星期"
+msgstr "초기화 요일"
+
+msgid "重置本页设置"
+msgstr "이 페이지 초기화"
+
+msgid "重置规则"
+msgstr "초기화 규칙"
+
+msgid "预计可收取"
+msgstr "수령 가능 예상"
+
+msgid "预计售价上限"
+msgstr "예상 판매액 한도"
+
+msgid "预计完成"
+msgstr "완료 예정"
+
+msgid "预计排程"
+msgstr "예상 일정"
+
+msgid "额外售价上限"
+msgstr "추가 판매액 한도"
+
+msgid "默认单槽上限"
+msgstr "기본 슬롯 한도"
+
+msgid "智能规划会补制中间品，确认收取后更新进度。"
+msgstr "스마트 계획은 중간 재료도 제작하고 수령을 확인한 후 진행 상황을 업데이트합니다."
+
+msgid "暂无最新库存，可先加入目标，启动时检查材料。"
+msgstr "최신 재고 정보가 없습니다. 먼저 목표를 추가하면 시작할 때 재료를 확인합니다."
+
+msgid "周期计划"
+msgstr "정기 계획"
+
+msgid "已启用"
+msgstr "활성화됨"
+
+msgid "已停用"
+msgstr "비활성화됨"
+
+msgid "计划不存在"
+msgstr "계획을 찾을 수 없습니다"
+
+msgid "预览排程"
+msgstr "일정 미리 보기"
+
+msgid "在家园内并行排产、自动交付高阶订单与穿插家园日常；高价绿箭头商品达标后自动加产。"
+msgstr "홈에서 병렬 생산과 고급 주문 자동 납품을 진행하며 일일 작업을 병행합니다. 목표 달성 후 초록색 화살표가 표시된 고가 상품을 자동으로 추가 생산합니다."
+
+msgid "智能规划设置"
+msgstr "스마트 계획 설정"
+
+msgid "排产设置"
+msgstr "생산 설정"
+
+msgid "添加计划"
+msgstr "계획 추가"
+
+msgid "重置本组设置"
+msgstr "그룹 초기화"
+
+msgid "已保存 {count} 项 · 更新于 {time}"
+msgstr "{count}개 저장됨 · 업데이트 {time}"
+
+msgid "等待间隙穿插"
+msgstr "대기 중 실행할 작업"
+
+msgid "设置"
+msgstr "설정"
+
+msgid "启动规划"
+msgstr "계획 시작"
+
+msgid "基于上次库存与建筑记录的模拟排程，不含实时订单与绿箭头价格。"
+msgstr "최근 재고 및 건물 기록을 바탕으로 한 예상 일정입니다. 실시간 주문과 초록색 화살표 가격은 제외됩니다."
+
+msgid "可单独启动，或在计划完成后用剩余材料加产。优先选择稀缺材料收益高的商品，不自动出售。"
+msgstr "단독으로 실행하거나 계획 완료 후 남은 재료로 추가 생산합니다. 희소 재료당 판매 가치가 높은 상품을 우선하며 자동으로 판매하지 않습니다."
