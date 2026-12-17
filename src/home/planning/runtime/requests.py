@@ -30,6 +30,14 @@ class ActionRequests:
             existing = self._active.get(key)
             if existing is not None and not existing.done():
                 return existing
+            if existing is not None:
+                kept = deque()
+                for action, pending in self._pending:
+                    if pending.cancelled():
+                        pending.set_running_or_notify_cancel()
+                    elif not pending.done():
+                        kept.append((action, pending))
+                self._pending = kept
             future = Future()
             self._active[key] = future
             self._pending.append((Action(module, behavior), future))
@@ -52,4 +60,5 @@ class ActionRequests:
             self._closed = True
             pending, self._pending = self._pending, deque()
         for _, future in pending:
-            future.cancel()
+            if future.cancel():
+                future.set_running_or_notify_cancel()

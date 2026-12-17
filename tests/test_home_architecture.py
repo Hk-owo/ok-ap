@@ -44,13 +44,17 @@ class HomeDependencyTests(unittest.TestCase):
     def test_planning_layer_boundaries_and_super_queue_isolation(self):
         planning = HOME / "planning"
         for sub in ("default_planner", "runtime"):
-            for path in (planning / sub).glob("*.py"):
+            for path in (planning / sub).rglob("*.py"):
                 for name in imports(path):
                     with self.subTest(path=str(path.relative_to(SRC)), dependency=name):
                         self.assertFalse(
                             name == "src.home.planning.execution" or name.startswith("src.home.planning.execution."),
                             f"{sub} must not depend on execution: {name}",
                         )
+        for path in planning.rglob("*.py"):
+            for name in imports(path):
+                with self.subTest(path=str(path.relative_to(SRC)), dependency=name):
+                    self.assertFalse(name == "src.super_queue" or name.startswith("src.super_queue."))
         for path in [HOME / "scheduler.py", *(SRC / "super_queue").rglob("*.py")]:
             for name in imports(path):
                 with self.subTest(path=str(path.relative_to(SRC)), dependency=name):

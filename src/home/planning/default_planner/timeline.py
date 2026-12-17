@@ -180,8 +180,9 @@ class Timeline:
                 tuple((k, value) for k, value in plan_input.rates.items() if k.split("#")[0] in buildings),
             )
             old = self.parts.get(key)
-            # Truncated projections are stable until a relevant fact changes.
             if old and old.facts == facts:
+                if any(row.start < ctx.now for row in old.rows):
+                    old.rows, old.incomplete = _project(planner, local, plan_input, old.actions, deadline)
                 parts[key] = old
                 continue
             actions, meta = planner._round(local, plan_input)
