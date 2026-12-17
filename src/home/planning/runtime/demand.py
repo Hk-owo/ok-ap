@@ -15,6 +15,17 @@ from src.core.user_data import HOME_PROGRESS
 
 from .models import Demand, MerchandiseDemand, frozen
 
+PROGRESS_FILE_NAME = "_gui_progress.json"
+SLOT_LIMITS_FILE_NAME = "slot_limits.json"
+RESERVED_PLANS = {Path(name).stem.casefold() for name in (PROGRESS_FILE_NAME, SLOT_LIMITS_FILE_NAME)}
+
+
+def safe_plan_id(value):
+    key = safe_id(value)
+    if key.casefold() in RESERVED_PLANS:
+        raise ValueError(f"reserved plan id: {key}")
+    return key
+
 
 def safe_id(value):
     if not isinstance(value, str) or not re.fullmatch(r"[\w-]+", value) or Path(value).is_reserved():
@@ -74,7 +85,7 @@ def validate(d, now):
 
 def load_plan(path, items=None):
     data = json.loads(Path(path).read_text(encoding="utf-8-sig"))
-    plan = safe_id(data["plan_id"])
+    plan = safe_plan_id(data["plan_id"])
     demands = {}
     for i, row in enumerate(data["demands"]):
         try:
@@ -160,11 +171,13 @@ class Ledger:
         self.inflight = {}
         self.failed = False
         for plan, demands in plans.items():
-            path = self.folder / (safe_id(plan) + ".json")
+            path = self.folder / (safe_plan_id(plan) + ".json")
             if path.is_symlink():
                 raise ValueError("progress link")
             doc: dict | None = None
             for d in demands:
+                if not d.enabled:
+                    continue
                 validate(d, now)
                 if d.id in self.demands:
                     raise ValueError(f"duplicate demand {d.id}")
@@ -228,7 +241,7 @@ class Ledger:
         ts = now or datetime.now()
         added = []
         for d in demands:
-            if d.id in self.demands:
+            if not d.enabled or d.id in self.demands:
                 continue
             if d.scope != "short_term" and not isinstance(d, MerchandiseDemand):
                 raise ValueError("unsupported ephemeral demand")

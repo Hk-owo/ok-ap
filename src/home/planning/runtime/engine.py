@@ -161,6 +161,20 @@ class Engine:
         if actions:
             self.empty = False
 
+    def _occupied_slots(self):
+        return {row[-1] for row in (*self.completions, *self.ready_to_collect) if row[-1]}
+
+    def _reopen_losses(self, previous_stock, stock):
+        if self.completions or self.ready_to_collect or self.ledger.inflight:
+            return
+        # Reopen only paths affected by confirmed external losses.
+        # A consumed parent also invalidates its upstream coverage.
+        lost = {k for k, n in stock.items() if n < previous_stock.get(k, 0)}
+        for d in self.ledger.demands.values():
+            rec = self.ledger.records[d.id]
+            if d.scope != "long_term" and not rec["paused"] and rec["remaining"]:
+                rec["derived"][:] = [entry for entry in rec["derived"] if lost.isdisjoint(entry["path"][1::2])]
+
     def replan(self, initial=False, *, refresh=True, full=False, scope="planning"):
         self.report(("inventory" if scope == "inventory" else "scanning") if refresh else "planning")
         start = perf_counter()
@@ -173,22 +187,13 @@ class Engine:
                 else:
                     # Facility scans report nominal slots. A finished batch still
                     # holds its slot until collection has been confirmed.
-                    occupied = {row[-1] for row in self.completions if row[-1]}
-                    occupied.update(row[-1] for row in self.ready_to_collect if row[-1])
+                    occupied = self._occupied_slots()
                     if initial or full or attempt:
                         snap = self.state.refresh_all(occupied=occupied)
                     else:
                         snap = self.state.refresh_partial(scope, occupied=occupied)
-                if rescanning and not (self.completions or self.ready_to_collect or self.ledger.inflight):
-                    # Reopen only paths affected by confirmed external losses.
-                    # A consumed parent also invalidates its upstream coverage.
-                    lost = {k for k, n in snap.stock.items() if n < previous_stock.get(k, 0)}
-                    for d in self.ledger.demands.values():
-                        rec = self.ledger.records[d.id]
-                        if d.scope != "long_term" and not rec["paused"] and rec["remaining"]:
-                            rec["derived"][:] = [
-                                entry for entry in rec["derived"] if lost.isdisjoint(entry["path"][1::2])
-                            ]
+                if rescanning:
+                    self._reopen_losses(previous_stock, snap.stock)
                 self.report("planning")
                 out = self.planner.plan(self._plan_input())
                 rs = self.run_state
@@ -672,9 +677,15 @@ class Engine:
 
     def observe(self, scope):
         try:
-            snap = self.state.refresh_partial(scope)
+            previous_stock = self.state.snapshot().stock
         except MissingFacts:
-            snap = self.state.refresh_all()
+            previous_stock = {}
+        occupied = self._occupied_slots()
+        try:
+            snap = self.state.refresh_partial(scope, occupied=occupied)
+        except MissingFacts:
+            snap = self.state.refresh_all(occupied=occupied)
+        self._reopen_losses(previous_stock, snap.stock)
         if snap.version != self.observed:
             self.observed = snap.version
             self.notify("DATA_CHANGED", payload={"scope": scope})
@@ -713,10 +724,10 @@ class Engine:
             self.monitor.before_action(action)
         if self.before_action:
             self.before_action(action)
-        self.ledger.begin(action)
-        self.queue = self.queue[1:]
         self.report("executing", action)
         start = self.timer()
+        self.ledger.begin(action)
+        self.queue = self.queue[1:]
         try:
             handler = self.execute
             if isinstance(handler, Mapping):
@@ -740,7 +751,7 @@ class Engine:
         if result.observed_free_slots is not None:
             b_name, inst_idx, free_count = result.observed_free_slots
             previous = self.state.snapshot().slots
-            updated = self.state.update_building_slots(b_name, inst_idx, free_count)
+            updated = self.state.update_building_slots(b_name, inst_idx, free_count, occupied=self._occupied_slots())
             if previous != updated.slots:
                 queued_on_inst = sum(
                     1
@@ -751,6 +762,7 @@ class Engine:
             self.observed = updated.version
         if hasattr(self.planner, "timeline"):
             self.planner.timeline.confirm(action, result, self.clock())
+            self.run_state.timeline_rows = self.planner.timeline.rows
         if result.status == "SUCCESS":
             self.run_state.rechecked_after_empty = False
             DefaultPlanner.record_duration(self.run_state.timings, action, elapsed)

@@ -10,7 +10,16 @@ from uuid import uuid4
 
 from src.core.user_data import HOME_PLANS, HOME_PROGRESS
 
-from .demand import atomic_write, load_plan, safe_id, validate
+from .demand import (
+    PROGRESS_FILE_NAME,
+    RESERVED_PLANS,
+    SLOT_LIMITS_FILE_NAME,
+    atomic_write,
+    load_plan,
+    safe_id,
+    safe_plan_id,
+    validate,
+)
 from .models import Demand
 
 _plan_lock = RLock()
@@ -18,7 +27,6 @@ PLAN_ONCE = "once"
 PLAN_DAILY = "daily"
 PLAN_WEEKLY = "weekly"
 MANAGED_PLANS = (PLAN_ONCE, PLAN_DAILY, PLAN_WEEKLY)
-PROGRESS_FILE_NAME = "_gui_progress.json"
 
 
 @dataclass(frozen=True)
@@ -43,10 +51,10 @@ class PlanStore:
         self.progress_root = Path(progress_root)
 
     def slot_limits(self, account):
-        return SlotLimits(self._progress_path(account).with_name("slot_limits.json"))
+        return SlotLimits(self._progress_path(account).with_name(SLOT_LIMITS_FILE_NAME))
 
     def _plan_path(self, plan_id: str) -> Path:
-        key = safe_id(plan_id)
+        key = safe_plan_id(plan_id)
         path = self.plans_root / f"{key}.json"
         if not path.resolve().is_relative_to(self.plans_root.resolve()):
             raise ValueError(f"invalid plan path: {plan_id}")
@@ -83,7 +91,7 @@ class PlanStore:
         ids = list(MANAGED_PLANS)
         if self.plans_root.exists():
             for path in sorted(self.plans_root.glob("*.json")):
-                if path.stem not in ids:
+                if path.stem not in ids and path.stem.casefold() not in RESERVED_PLANS:
                     ids.append(path.stem)
         return ids
 
@@ -185,7 +193,9 @@ class PlanStore:
             for row in doc["demands"]:
                 if row["id"] != entry.demand_id:
                     continue
-                if entry.plan_id != PLAN_ONCE and quantity != entry.quantity:
+                if row.get("item") != entry.item or row.get("scope") != entry.scope:
+                    raise ValueError("stale plan entry")
+                if row.get("scope") != "short_term" and quantity != row["quantity"]:
                     raise ValueError("cannot change a recurring target with active progress")
                 validate(
                     Demand(entry.demand_id, entry.item, quantity, entry.scope, priority, weight, entry.reset),
@@ -232,6 +242,8 @@ class PlanStore:
         self, account: str, ledger, *, now: datetime | None = None, timings=None, buildings=None, rates=None
     ) -> Path:
         """Persist a post-run progress snapshot for the GUI. Called only after a run settles."""
+        if getattr(ledger, "account", account) != account:
+            raise ValueError("account mismatch")
         stamp = (now or datetime.now()).isoformat(timespec="seconds")
         existing = self.read_progress(account)
         demands = {key: rec for key, rec in existing.get("demands", {}).items() if rec.get("cycle_id")}
