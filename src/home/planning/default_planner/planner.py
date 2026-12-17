@@ -361,7 +361,7 @@ class DefaultPlanner:
         """Stateless convenience entry returning only the executable action queue."""
         return self.plan(PlanInput(context)).actions
 
-    def plan(self, plan_input: PlanInput) -> PlanOutput:
+    def _apply_slot_limits(self, plan_input: PlanInput) -> PlanInput:
         context = plan_input.context
         snap = context.snapshot
         slot_limits = plan_input.slot_limits
@@ -372,7 +372,12 @@ class DefaultPlanner:
                 for (b, rid), n in snap.capacity.items()
             }
             snap = replace(snap, capacity=caps)
-            context = replace(context, snapshot=snap)
+            return replace(plan_input, context=replace(context, snapshot=snap))
+        return plan_input
+
+    def plan(self, plan_input: PlanInput) -> PlanOutput:
+        plan_input = self._apply_slot_limits(plan_input)
+        context = plan_input.context
         if context.now is not None and context.demands and not plan_input.probe_only:
             return self.timeline.plan(self, context, plan_input)
         actions, meta = self._round(context, plan_input, preview=plan_input.probe_only)
@@ -386,7 +391,7 @@ class DefaultPlanner:
         )
 
     def retime(self, plan_input: PlanInput, machine: str) -> tuple[Estimate, ...]:
-        return self.timeline.retime(self, plan_input, machine)
+        return self.timeline.retime(self, self._apply_slot_limits(plan_input), machine)
 
     def _round(self, context: Context, plan_input: PlanInput, *, preview: bool = False):
         snap = context.snapshot
