@@ -10,17 +10,22 @@ from src.data.home_orders import CRAFTS_BY_BUILDING
 from src.home.inventory import HomeInventory
 from src.home.production import (
     MAX_RECIPE_SCROLLS,
-    RECIPE_TAB_BOX,
-    RECIPE_TAB_FEATURES,
     InsufficientMaterials,
 )
 from src.home.reading import recognize
 from src.image.home_items import crop
-from src.image.home_recipes import RECIPE_GRID, find_recipe_cards
+from src.image.home_recipes import (
+    RECIPE_GRID,
+    active_recipe_tab,
+    find_recipe_cards,
+    recipe_tab_pos,
+    visible_recipe_tabs,
+)
 
 from ..runtime.models import MerchandiseDemand
 
 SHOP = HomeBuilding.WORKSHOP
+MERCHANDISE_TAB = 1008
 
 
 def marked(frame, card):
@@ -59,27 +64,41 @@ def price(task, frame):
 
 def offers(panel, recipes):
     task = panel.task
-    frame = panel.next_frame()
-    hit = task.find_one(RECIPE_TAB_FEATURES["merchandise"], box=task.box_of_screen(*RECIPE_TAB_BOX), frame=frame)
-    if not hit:
+    retry_at = 0.0
+    for frame in task.loop(6, raise_if_time_out=False):
+        if frame is None or not panel.on_building(frame):
+            continue
+        active = active_recipe_tab(frame, SHOP)
+        if active == MERCHANDISE_TAB:
+            break
+        if active is None or task.active_time() < retry_at:
+            continue
+        tabs = visible_recipe_tabs(frame, SHOP)
+        if tabs and MERCHANDISE_TAB in tabs:
+            task.click(*recipe_tab_pos(len(tabs), tabs.index(MERCHANDISE_TAB)))
+            retry_at = task.active_time() + 0.45
+    else:
         return
-    x, y = hit.center()
-    task.click(x / frame.shape[1], y / frame.shape[0], after_sleep=0.45)
-    task.scroll_relative(0.46, 0.49, 90, after_sleep=0.35)
+
+    for current in panel._scroll_views(
+        RECIPE_GRID, lambda: task.scroll_relative(0.46, 0.49, 90, after_sleep=0.35), MAX_RECIPE_SCROLLS
+    ):
+        if active_recipe_tab(current, SHOP) != MERCHANDISE_TAB:
+            return
     seen = set()
     for frame in panel._scroll_views(
         RECIPE_GRID, lambda: task.scroll_relative(0.46, 0.49, -18, after_sleep=0.35), MAX_RECIPE_SCROLLS
     ):
-        panel._require_building(frame)
+        if active_recipe_tab(frame, SHOP) != MERCHANDISE_TAB:
+            return
         for recipe in recipes:
             if recipe.recipe_id in seen:
                 continue
             cards = find_recipe_cards(frame, recipe, SHOP)
             if not cards or not marked(frame, cards[0]):
                 continue
-            task.click_box(cards[0], after_sleep=0.35)
-            selected = panel.next_frame()
-            if not panel.on_recipe(selected, recipe):
+            selected = panel._select_visible_recipe(frame, recipe)
+            if selected is None:
                 continue
             seen.add(recipe.recipe_id)
             unit = price(task, selected)
@@ -155,7 +174,7 @@ def candidates(stock):
     return [
         r
         for r in CRAFTS_BY_BUILDING[SHOP].values()
-        if r.tab_id == 1008
+        if r.tab_id == MERCHANDISE_TAB
         and len(r.products) == 1
         and r.products[0].count == 1
         and r.ingredients
