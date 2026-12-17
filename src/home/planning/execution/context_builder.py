@@ -63,7 +63,7 @@ def plan_sources(state, index, store, config, *, terminal_only=False, consume_on
         return plans, ()
     ids = [key.strip() for key in str(config.get("计划列表") or "").split(",") if key.strip()]
     for key in dict.fromkeys(ids or store.list_plan_ids()):
-        entries = store.take_once() if consume_once and key == PLAN_ONCE else store.load_entries(key)
+        entries = store.load_entries(key)
         selected = tuple(
             Demand(e.demand_id, e.item, e.quantity, e.scope, e.priority, e.weight, e.reset, e.allow_kiln)
             for e in entries
@@ -74,6 +74,9 @@ def plan_sources(state, index, store, config, *, terminal_only=False, consume_on
                 raise ValueError("reserved plan id: terminal")
             plans[key] = selected
     rules = tuple((k, r) for k, r in state.rules.items() if r.enabled and str(k) in index.products)
+    if consume_once and PLAN_ONCE in plans:
+        for demand in plans[PLAN_ONCE]:
+            store.remove_demand(PLAN_ONCE, demand.id)
     return plans, rules
 
 

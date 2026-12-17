@@ -43,7 +43,10 @@ class TerminalSession:
         self.index = index
         self.inventory = HomeInventory(task)
         self.received = Counter()
-        self.targets = {d.id for d in terminal_demands(state, index)}
+        positions = {id(req): i for i, req in enumerate(state.requests)}
+        self.targets = {
+            f"term_{i}_{req.item}": positions[id(req)] for i, req in enumerate(state.pending) if eligible(req, index)
+        }
         self.ingredients = {}
 
     @contextmanager
@@ -51,7 +54,12 @@ class TerminalSession:
         with self.store.edit() as current:
             if current != self.state:
                 raise RuntimeError(self.task.tr("运行记录已变化，请重新核对。"))
+            # Keep launch IDs stable across store reloads and completed row removal.
+            original = current.requests
             yield current
+        if original is not current.requests:
+            positions = {id(req): i for i, req in enumerate(current.requests)}
+            self.targets = {key: positions[id(original[i])] for key, i in self.targets.items() if original[i].remaining}
         self.state = current
 
     def scan(self):
@@ -64,6 +72,9 @@ class TerminalSession:
             state.snapshot(counts)
             credits = before - state.running
             self.received.update(credits)
+            for request in requests:
+                if queue_owned(request):
+                    credits.pop(request.item, None)
             # Stock gains on tracked ingredients never settle manual requests.
             for item, quantity in self.ingredients.values():
                 credits[item] = max(0, credits[item] - quantity)
@@ -103,7 +114,7 @@ class TerminalSession:
             state.uncertain[item] += amount
 
     def started(self, item, amount, costs=None, action=None):
-        target = 0
+        targets = Counter()
         tracked = amount if action is None else 0
         if action is not None:
             left = amount
@@ -112,7 +123,7 @@ class TerminalSession:
                 if share.path:  # Includes the production leg of board orders.
                     tracked += quantity
                 elif share.demand in self.targets:
-                    target += quantity
+                    targets[share.demand] += quantity
                 left -= quantity
         with self.edit() as state:
             state.uncertain -= Counter({item: amount})
@@ -120,11 +131,10 @@ class TerminalSession:
             state.stale = True
             if tracked:
                 state.running[item] += tracked
-            for request in state.pending:
-                if request.item == item and eligible(request, self.index):
-                    credit = min(request.remaining, target)
-                    request.done += credit
-                    target -= credit
+            for demand, quantity in targets.items():
+                request = state.requests[self.targets[demand]]
+                if request.item == item:
+                    request.done += min(request.remaining, quantity)
             state.requests = state.pending
         if tracked and action is not None:
             self.ingredients[action.id] = (item, tracked)

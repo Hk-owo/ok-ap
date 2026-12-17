@@ -92,6 +92,8 @@ def submit_planned_order(board, tier, order) -> bool:
                     continue
                 amount = ratio(recognize(board.task, [current.quantity(image)])[0])
                 if not amount or amount[1] != order.quantity or current.identify(image, order.quantity) != order.item:
+                    if submitted:
+                        break
                     return False
                 board.task.click(*current.button, after_sleep=0)
                 submitted = True
