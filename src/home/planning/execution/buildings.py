@@ -4,11 +4,14 @@ from collections import Counter
 from contextlib import contextmanager
 from itertools import product
 
+from ok import WaitFailedException
+
 from src.data.home_orders import BACKPACK_ITEMS, ITEM_RECIPES
 from src.data.home_recipes import RECIPES_BY_ID
+from src.home.buildings import BUILDING_GRID
 from src.home.planner import PARTICLES
 from src.home.workshop import Workshop
-from src.image.stability import hamming_distance
+from src.image.stability import hamming_distance, perceptual_hash
 
 from ..data.recipes import Recipe, RecipeIndex
 from ..data.state import MissingFacts
@@ -28,9 +31,22 @@ SCAN_MAX_PAGES = 16
 
 
 def _scroll_down(nav) -> bool:
-    before = nav._grid_hash()
-    nav.task.scroll_relative(0.5, 0.5, SCAN_SCROLL_TICKS, after_sleep=0.2)
-    return hamming_distance(before, nav._grid_hash()) <= 3
+    grid = nav.task.box_of_screen(*BUILDING_GRID)
+    before = None
+    attempts = 0
+    for frame in nav.task.loop(6, raise_if_time_out=False):
+        if not nav.list_ready(frame):
+            continue
+        current = perceptual_hash(grid.crop_frame(frame))
+        if before is None:
+            before = current
+        elif hamming_distance(before, current) > 3:
+            return False
+        elif attempts >= 3:
+            return True
+        nav.task.scroll_relative(0.5, 0.5, SCAN_SCROLL_TICKS, after_sleep=0.2)
+        attempts += 1
+    raise WaitFailedException("Missing building grid after scrolling")
 
 
 def catalog():
@@ -171,7 +187,7 @@ class HomeReader:
                 _, free = panel.read_queue("planning free slots")
                 if type(free) is not int or free < 0:
                     raise MissingFacts(f"invalid slot count: {name}")
-                slots_out[name] = tuple(f"{name}:{i}" for i in range(free))
+                slots_out[name] = tuple(f"{name}#0:{i}" for i in range(free))
                 counts_out[name] = 1
                 particles = self._read_particles(panel, name, particle_recipes, particles)
         return slots_out, counts_out, particles

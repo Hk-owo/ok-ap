@@ -185,7 +185,6 @@ class ProductionExecutor:
         match = re.fullmatch(r"(\d{1,2})[^\d:]*", label)
         if match and 1 <= int(match[1]) <= seconds:
             rate = int(match[1]) / seconds
-            self.display_rates[machine] = rate
             self.task.log_info(f"Home unit time: {machine} {match[1]}s / {seconds}s")
             return (machine, rate)
         return None
@@ -216,6 +215,8 @@ class ProductionExecutor:
         else:
             panel_ctx = self.panel(action.module)
         track = not action.best_effort or any(s.path for s in action.shares)
+        actual = None
+        observed_free = None
         unit_rate = None
         try:
             with panel_ctx as panel:
@@ -269,7 +270,9 @@ class ProductionExecutor:
         except BatchUnconfirmed as exc:
             return ActionResult(action.id, "UNKNOWN", reason=str(exc))
         except _PRE_CLICK_ERRORS as exc:
-            return ActionResult(action.id, "FAILED", reason=str(exc))
+            if actual is None:
+                return ActionResult(action.id, "FAILED", reason=str(exc))
+            self.task.log_warning(f"Home production confirmed but panel close failed: {exc}")
 
         confirmed = actual * recipe.output
         if self.terminal is not None and track and 0 < confirmed <= requested:
@@ -277,6 +280,9 @@ class ProductionExecutor:
         self.task.log_info(
             f"Home production: {action.module} #{(instance or 0) + 1} · {native.name} · {confirmed}/{requested}"
         )
+        if unit_rate is not None and 0 < confirmed <= requested:
+            machine, rate = unit_rate
+            self.display_rates[machine] = rate
         if confirmed == requested:
             return ActionResult(action.id, "SUCCESS", confirmed, unit_rate=unit_rate, observed_free_slots=observed_free)
         if 0 < confirmed < requested:
