@@ -13,7 +13,7 @@ from tempfile import NamedTemporaryFile
 
 from src.core.user_data import HOME_PROGRESS
 
-from .models import Demand, MerchandiseDemand, frozen
+from .models import Demand, MerchandiseDemand, Share, frozen
 
 PROGRESS_FILE_NAME = "_gui_progress.json"
 SLOT_LIMITS_FILE_NAME = "slot_limits.json"
@@ -196,16 +196,53 @@ class Ledger:
                         check_record(rec)
                     self.files[plan] = (path, doc)
                     self.seen.add(doc.get("last_settled_action_id"))
-                    for pending in doc["pending"]:
-                        self.seen.add(pending["id"])
-                        for s in pending["shares"]:
-                            rec = doc["demands"][s["demand"]]
-                            if rec["cycle_id"] == s["cycle_id"]:
-                                rec["paused"] = True
                 self.owners[d.id] = plan
                 if d.id in doc["demands"]:
                     self.records[d.id] = doc["demands"][d.id]
+        repaired = self._recover_pending()
         self.reset(now, persist=not preview)
+        if repaired and not preview:
+            self.save(repaired)
+
+    def _recover_pending(self):
+        # A sibling plan may have committed the same action before a crash.
+        settled = {}
+        for _, doc in self.files.values():
+            receipts = doc.get("settled", {})
+            if not isinstance(receipts, dict):
+                raise ValueError("invalid settlement receipts")
+            for key, count in receipts.items():
+                if not isinstance(key, str) or not key or type(count) is not int or count < 0:
+                    raise ValueError("invalid settlement receipt")
+                settled[key] = count
+
+        repaired = set()
+        for plan, (_, doc) in self.files.items():
+            unresolved = []
+            for pending in doc["pending"]:
+                key = pending["id"]
+                self.seen.add(key)
+                confirmed = settled.get(key)
+                for s in pending["shares"]:
+                    rec = doc["demands"][s["demand"]]
+                    if rec["cycle_id"] != s["cycle_id"]:
+                        continue
+                    if confirmed is None:
+                        rec["paused"] = True
+                        continue
+                    n = max(0, min(s["quantity"], confirmed - s["offset"]))
+                    share = Share(s["demand"], s["quantity"], tuple(s["path"]), s["target"], s["covered"])
+                    self.credit(rec, share, n)
+                    demand = self.demands.get(share.demand)
+                    if n and not share.path and (demand is None or demand.scope != "order"):
+                        doc["collect_on_start"] = True
+                if confirmed is None:
+                    unresolved.append(pending)
+                else:
+                    doc["last_settled_action_id"] = key
+                    repaired.add(plan)
+            doc["pending"] = unresolved
+        return repaired
 
     def reset(self, now, *, persist=True):
         changed = []
@@ -337,5 +374,10 @@ class Ledger:
             if result.status != "UNKNOWN":
                 doc["pending"] = [p for p in doc["pending"] if p["id"] != action.id]
                 doc["last_settled_action_id"] = action.id
+                if len(plans) > 1:
+                    settled = doc.setdefault("settled", {})
+                    settled[action.id] = result.confirmed
+                    while len(settled) > 20:
+                        del settled[next(iter(settled))]
         self.save(plans)
         return True

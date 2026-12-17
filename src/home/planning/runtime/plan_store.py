@@ -178,12 +178,12 @@ class PlanStore:
             return entries
 
     def take_once(self) -> list[PlanEntry]:
-        """Move the selected launch's entire one-shot list into memory."""
+        """Move the selected launch's enabled one-shot entries into memory."""
         with _plan_lock:
-            entries = self.load_entries(PLAN_ONCE)
+            entries = [entry for entry in self.load_entries(PLAN_ONCE) if entry.enabled]
             if entries:
                 doc = self._read_raw(PLAN_ONCE)
-                doc["demands"] = []
+                doc["demands"] = [r for r in doc.get("demands", ()) if not r.get("enabled", True)]
                 atomic_write(self._plan_path(PLAN_ONCE), doc)
             return entries
 
