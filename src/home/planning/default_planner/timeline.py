@@ -130,7 +130,7 @@ def _project(planner, ctx, plan_input, actions, deadline):
             # unless the same demand still needs capacity.
             required = not action.shares or any(s.path or scopes[s.demand] == "order" for s in action.shares)
             remaining = {
-                s.demand for s in action.shares if scopes[s.demand] != "long_term" and records[s.demand]["remaining"]
+                s.demand for s in action.shares if scopes[s.demand] == "short_term" and records[s.demand]["remaining"]
             }
             if not required and (action.best_effort or not remaining):
                 optional_due[machine] = end
@@ -139,10 +139,6 @@ def _project(planner, ctx, plan_input, actions, deadline):
                     reuse[action.id] = remaining
                 pending.append((end, action.id, recipe.item, n, building, slot))
         pending = [p for p in pending if p[1] not in reuse or any(records[k]["remaining"] for k in reuse[p[1]])]
-        if not pending and not any(
-            d.scope not in ("long_term", "extra") and records[d.id]["remaining"] for d in ctx.demands
-        ):
-            return tuple(rows), False
         if not pending:
             return tuple(rows), False
         if perf_counter() >= deadline or len(rows) >= 512:
