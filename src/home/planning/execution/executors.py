@@ -3,7 +3,7 @@
 from ok import TaskDisabledException, WaitFailedException
 
 from src.data.feature_list import FeatureList
-from src.data.page import PageNotFoundError, page_home, page_home_order
+from src.data.page import PageNotFoundError, page_home_order
 from src.home.harvest import claim_home
 from src.home.hatch import HatchClaimFailed
 from src.home.planner import Order
@@ -14,14 +14,6 @@ from src.image.home_order_board import board_row
 
 from ..runtime.models import Action, ActionResult, Demand
 from ..runtime.registry import FARM_ADD_SEEDS, HATCH_COLLECT, HATCH_INCUBATE, RANCH_COLLECT
-
-
-def ensure_building_list(nav):
-    # Menu and inventory icons can resemble building detail sprites.
-    frame = nav.task.next_frame()
-    if not nav.list_visible(frame) and not nav.queue_visible(frame) and not nav.task.ui_ensure(page_home):
-        raise WaitFailedException("Could not reach home")
-    nav.ensure_list()
 
 
 def claim_production_buildings(task) -> bool:

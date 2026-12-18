@@ -4,9 +4,12 @@ from collections import Counter
 from contextlib import contextmanager
 from itertools import product
 
+from ok import WaitFailedException
+
 from src.data.home_orders import BACKPACK_ITEMS, ITEM_RECIPES
 from src.data.home_recipes import RECIPES_BY_ID
 from src.home.planner import PARTICLES
+from src.home.reading import HomeReadError
 from src.home.workshop import Workshop
 
 from ..data.recipes import Recipe, RecipeIndex
@@ -20,8 +23,8 @@ from ..runtime.registry import (
     PRODUCTION_COLLECT,
     RANCH_COLLECT,
 )
-from .executors import DailyExecutor, HatchExecutor, OrderExecutor, RanchExecutor, ensure_building_list
-from .production_executor import POSITION_TOLERANCE, ProductionExecutor, scroll_buildings
+from .executors import DailyExecutor, HatchExecutor, OrderExecutor, RanchExecutor
+from .production_executor import POSITION_TOLERANCE, SCAN_SCROLL_TICKS, ProductionExecutor
 
 SCAN_MAX_PAGES = 16
 
@@ -117,7 +120,7 @@ class HomeReader:
             self.production.positions.clear()
         if names and self.panel is None:
             nav = BuildingNavigator(self.task)
-            ensure_building_list(nav)
+            nav.ensure_list()
             nav.seek(nav.MAX_SCROLLS + 1, 0)
             positions = {}
             slots: dict[str, list[str]] = {name: [] for name in names}
@@ -126,7 +129,7 @@ class HomeReader:
             scroll_y = 0.0
             seen: dict[tuple[str, int], list[float]] = {}
             for page in range(SCAN_MAX_PAGES):
-                if page and scroll_buildings(nav):
+                if page and nav.scroll(down=True, ticks=SCAN_SCROLL_TICKS):
                     break
                 frame = nav.list_frame()
                 dy = building_scroll_offset(prev_frame, frame) if prev_frame is not None else 0.0
@@ -155,8 +158,13 @@ class HomeReader:
                             try:
                                 panel = ProductionPanel(nav, building)
                                 particles = self._read_particles(panel, name, particle_recipes, particles)
-                            finally:
-                                nav.close()
+                            except (HomeReadError, WaitFailedException, TimeoutError) as exc:
+                                try:
+                                    nav.close()
+                                except (WaitFailedException, TimeoutError) as cleanup:
+                                    exc.add_note(f"Returning from {name} failed: {cleanup}")
+                                raise
+                            nav.close()
                             frame = nav.list_frame()
                 prev_frame = frame
             self.production.positions = positions
@@ -190,7 +198,7 @@ class HomeReader:
             if name not in names:
                 names.append(name)
             limits[name, rid] = limit
-            if str(PARTICLES) in recipe.inputs:
+            if include_particles and str(PARTICLES) in recipe.inputs:
                 particle_recipes.setdefault(name, rid)
         slots, building_counts, particles = self.scan_buildings(names, particle_recipes=particle_recipes)
         result = {

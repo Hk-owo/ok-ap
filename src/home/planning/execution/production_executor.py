@@ -8,25 +8,23 @@ from ok import TaskDisabledException, WaitFailedException
 
 from src.data.home_buildings import HomeBuilding
 from src.data.home_recipes import RECIPES_BY_ID
-from src.data.page import PageNotFoundError, page_home
+from src.data.page import PageNotFoundError
 from src.home import workshop
-from src.home.buildings import BUILDING_GRID
 from src.home.planner import Batch
 from src.home.production import BatchUnconfirmed, InsufficientMaterials, RecipeNotFoundError
 from src.home.reading import HomeReadError
 from src.home.workshop import Running
 from src.image.home_buildings import _ROW_PITCH
-from src.image.stability import hamming_distance, perceptual_hash
 
 from ..data.state import MissingFacts
 from ..runtime.models import Action, ActionResult
 from ..runtime.registry import HATCH_COLLECT, HATCH_INCUBATE, PRODUCTION_COLLECT
-from .executors import claim_production_buildings, ensure_building_list
+from .executors import claim_production_buildings
 from .merchandise import offer_matches
 from .production import ProductionVisits
 
 POSITION_TOLERANCE = _ROW_PITCH * 0.45
-SCAN_SCROLL_TICKS = -9
+SCAN_SCROLL_TICKS = 9
 _PRE_CLICK_ERRORS = (
     InsufficientMaterials,
     RecipeNotFoundError,
@@ -35,25 +33,6 @@ _PRE_CLICK_ERRORS = (
     PageNotFoundError,
     MissingFacts,
 )
-
-
-def scroll_buildings(nav) -> bool:
-    grid = nav.task.box_of_screen(*BUILDING_GRID)
-    before = None
-    attempts = 0
-    for frame in nav.task.loop(6, raise_if_time_out=False):
-        if not nav.list_ready(frame):
-            continue
-        current = perceptual_hash(grid.crop_frame(frame))
-        if before is None:
-            before = current
-        elif hamming_distance(before, current) > 3:
-            return False
-        elif attempts >= 3:
-            return True
-        nav.task.scroll_relative(0.5, 0.5, SCAN_SCROLL_TICKS, after_sleep=0.2)
-        attempts += 1
-    raise WaitFailedException("Missing building grid after scrolling")
 
 
 class ProductionExecutor:
@@ -91,19 +70,8 @@ class ProductionExecutor:
         nav = self.list_nav
         if nav is None:
             return
-        sent = False
-        for frame in self.task.loop(time_out=6, raise_if_time_out=False):
-            if frame is None:
-                continue
-            if nav.list_visible(frame):
-                if not sent and nav.list_ready(frame):
-                    self.task.send_key("esc", after_sleep=0)
-                    sent = True
-                continue
-            if self.task._ui_page_appear_in_frame(page_home, frame):
-                self.list_nav = None
-                return
-        raise WaitFailedException("Building Management did not return to the home overview")
+        nav.leave_list()
+        self.list_nav = None
 
     def before_action(self, action):
         if self.active_visit is not None:
@@ -148,12 +116,12 @@ class ProductionExecutor:
         self.close_visit()
         nav = ProductionVisits(self.task).nav
         building = HomeBuilding(name)
-        ensure_building_list(nav)
+        nav.ensure_list()
         self.list_nav = nav
         page, column, cy = self.positions[key]
         nav.seek(nav.MAX_SCROLLS + 1, 0)
         for _ in range(page):
-            if scroll_buildings(nav):
+            if nav.scroll(down=True, ticks=SCAN_SCROLL_TICKS):
                 raise MissingFacts(f"building page unavailable: {name} #{instance}")
         frame = nav.list_frame()
         candidates = [box for (_, col), box in nav.cards(building, frame).items() if col == column]
@@ -184,6 +152,7 @@ class ProductionExecutor:
                 yield panel
             return
         visits = ProductionVisits(self.task)
+        self.list_nav = visits.nav
         seen = 0
         for panel, error in visits.locations(HomeBuilding(name)):
             if error is not None:
