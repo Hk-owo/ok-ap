@@ -257,6 +257,8 @@ class Expansion:
         return None
 
     def _batch_prefix(self, path, missing, output):
+        if self.d.scope == "order":
+            return
         # Reduce the root quantity by x so that missing - x * scale
         # becomes a whole intermediate batch, accounting for stock already used.
         scale = Fraction(1)
