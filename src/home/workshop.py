@@ -15,7 +15,6 @@ from src.home.production import (
 from src.home.reading import HomeReadError, ratio, recognize
 from src.image.home_items import detail_area, item_score, reference_frame
 from src.image.home_recipes import ingredient_grade, material_choice_info, product_grade
-from src.image.stability import hamming_distance, perceptual_hash
 
 MATERIAL_CENTERS = ((1298, 361), (1349, 466), (1492, 495), (1612, 484))
 
@@ -68,36 +67,70 @@ class Workshop:
             result.append((int(pair[0]), x))
         return result
 
-    def _particle_options(self, recipe, required):
-        frame = self._picker(recipe)
-        first = self._particle_page(frame, (625, 772, 920, 1068, 1215))
-        if max(first)[0] >= required:
-            return first, []
-        # Wheel events don't move this horizontal list. One column overlaps.
-        last = self._particle_page(self._scroll_options(frame), (692, 840, 987, 1134, 1282))
-        if first[-1][0] != last[0][0]:
-            raise HomeReadError("Particle list did not reach its end")
-        return first, last[1:]
+    @staticmethod
+    def _options_aligned(frame, columns):
+        # 数量条两侧是纸面。检查五张完整卡片，避免把弹窗淡入或滑动中的图标变化当作到达末页。
+        band = reference_frame(frame)[478:482, :, :3]
+        return all(
+            band[:, x - 48 : x + 48].mean() < 160
+            and band[:, x - 69 : x - 63].mean() > 175
+            and band[:, x + 63 : x + 69].mean() > 175
+            for x in columns
+        )
 
-    def _scroll_options(self, first):
-        def icons(frame):
-            return perceptual_hash(reference_frame(frame)[380:462, 560:1330])
-
-        baseline = icons(first)
-        for frame in self.task.loop(5, raise_if_time_out=False):
-            if frame is None or not material_choice_info(frame):
+    def _read_options(self, *, last=False, particles=True):
+        columns = (692, 840, 987, 1134, 1282) if last else (625, 772, 920, 1068, 1215)
+        retry_at = 0.0
+        aligned_since = None
+        error = None
+        for frame in self.task.loop(8, raise_if_time_out=False):
+            if frame is None or self.task.is_loading_screen(frame) or not material_choice_info(frame):
+                aligned_since = None
                 continue
-            if hamming_distance(baseline, icons(frame)) > 3:
-                return frame
-            self.task.swipe(
-                round(0.626 * self.task.width),
-                round(0.407 * self.task.height),
-                round(0.274 * self.task.width),
-                round(0.407 * self.task.height),
-                450,
-            )
-            self.task.sleep(0.4)
-        raise HomeReadError("Material list did not move")
+            now = self.task.active_time()
+            if self._options_aligned(frame, columns):
+                if aligned_since is None:
+                    aligned_since = now
+                if now - aligned_since < 0.15:
+                    continue
+                if not particles:
+                    return frame
+                try:
+                    return self._particle_page(frame, columns)
+                except HomeReadError as exc:
+                    error = exc
+                    continue
+            aligned_since = None
+            if last and now >= retry_at and self._options_aligned(frame, (625, 772, 920, 1068, 1215)):
+                self.task.swipe(
+                    round(0.626 * self.task.width),
+                    round(0.407 * self.task.height),
+                    round(0.274 * self.task.width),
+                    round(0.407 * self.task.height),
+                    duration=0.45,
+                    after_sleep=0,
+                )
+                retry_at = self.task.active_time() + 0.6
+        if error is not None:
+            raise error
+        raise HomeReadError("Material list did not settle on the expected page")
+
+    def _particle_options(self, recipe, required):
+        self._picker(recipe)
+        try:
+            first = self._read_options()
+            if max(first)[0] >= required:
+                return first, []
+            last = self._read_options(last=True)
+            if first[-1][0] != last[0][0]:
+                raise HomeReadError("Particle list did not reach its end")
+            return first, last[1:]
+        except HomeReadError as exc:
+            try:
+                apply_material_choice(self.panel, recipe)
+            except HomeReadError as cleanup:
+                exc.add_note(f"Closing material picker failed: {cleanup}")
+            raise
 
     def particle_stock(self, recipe, required):
         self.panel.open_recipe(self.panel.next_frame(), recipe)
@@ -137,7 +170,7 @@ class Workshop:
         picker = self._picker(recipe, index)
         for page, columns in enumerate(((625, 772, 920, 1068, 1215), (692, 840, 987, 1134, 1282))):
             if page:
-                picker = self._scroll_options(picker)
+                picker = self._read_options(last=True, particles=False)
             for x in columns:
                 if item_score(detail_area(picker, (x, 420, 102)), BACKPACK_ITEMS[key].icon) >= 0.7:
                     self._select(x, recipe, BACKPACK_ITEMS[key].icon)

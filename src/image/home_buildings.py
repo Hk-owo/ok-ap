@@ -179,6 +179,16 @@ def _matches(frame, building, left, top, right, bottom):
         peaks[max(0, y - _SIZE[1]) : y + _SIZE[1]] = 0
 
 
+def building_grid_sample(grid: np.ndarray) -> np.ndarray:
+    gray = cv2.cvtColor(grid, cv2.COLOR_BGR2GRAY)
+    return cv2.resize(gray, (360, 200), interpolation=cv2.INTER_AREA)
+
+
+def building_grid_moved(before: np.ndarray, current: np.ndarray) -> bool:
+    """Ignore local animation and reward bubbles that can flip a whole-grid hash."""
+    return bool(np.count_nonzero(cv2.absdiff(before, current) > 28) > current.size * 0.04)
+
+
 def building_grid_clear(frame) -> bool:
     """The tab reappears before the book has faded out of the gap between columns 2 and 3."""
     h, w = frame.shape[:2]
