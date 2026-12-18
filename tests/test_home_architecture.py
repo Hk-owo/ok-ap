@@ -264,3 +264,56 @@ class PlannerRuntimeTests(unittest.TestCase):
             trial = replace(ctx, snapshot=snap, recipes=recipes, progress={"d": dict(ctx.progress["d"], remaining=111)})
             result = Expansion(trial, self.demand).feasible({"ore": stock, "raw": 1})
             self.assertEqual(sum(s.quantity for r, s, _ in result[1] if r.id == "r"), 64 + stock)
+
+    def test_merchandise_spills_over_to_workbench(self):
+        ctx = self.engine(self.ledger(), Mock()).context()
+        recipes = RecipeIndex([Recipe("r_cork", "cork", {"wood": 1}, ("workshop", "workbench"), 1)])
+        from collections import Counter
+
+        from src.home.planning.runtime.models import MerchandiseDemand
+
+        extra = MerchandiseDemand(
+            "extra", "cork", 20, scope="extra", recipe_id="r_cork", unit_price=10, grade=1, budget=200
+        )
+        snap = replace(
+            ctx.snapshot,
+            stock={"wood": 50},
+            slots={"workshop": ("workshop#0:0",), "workbench": ("workbench#0:0",)},
+            capacity={("workshop", "r_cork"): 10, ("workbench", "r_cork"): 10},
+        )
+        trial = replace(
+            ctx,
+            snapshot=snap,
+            recipes=recipes,
+            demands=(extra,),
+            progress={"extra": {"remaining": 20, "completed": 0}},
+        )
+        actions = DefaultPlanner._merchandise(trial, set(), (), Counter({"wood": 50}), Counter())
+        self.assertEqual([a.module for a in actions], ["workshop", "workbench"])
+        self.assertEqual([a.params["quantity"] for a in actions], [10, 10])
+
+    def test_merchandise_skips_workbench_for_workshop_only_recipe(self):
+        ctx = self.engine(self.ledger(), Mock()).context()
+        recipes = RecipeIndex([Recipe("r_glass", "glass", {"sand": 1}, ("workshop",), 1)])
+        from collections import Counter
+
+        from src.home.planning.runtime.models import MerchandiseDemand
+
+        extra = MerchandiseDemand(
+            "extra", "glass", 10, scope="extra", recipe_id="r_glass", unit_price=10, grade=1, budget=200
+        )
+        snap = replace(
+            ctx.snapshot,
+            stock={"sand": 50},
+            slots={"workbench": ("workbench#0:0",)},
+            capacity={("workbench", "r_glass"): 10},
+        )
+        trial = replace(
+            ctx,
+            snapshot=snap,
+            recipes=recipes,
+            demands=(extra,),
+            progress={"extra": {"remaining": 10, "completed": 0}},
+        )
+        actions = DefaultPlanner._merchandise(trial, set(), (), Counter({"sand": 50}), Counter())
+        self.assertEqual(actions, ())
