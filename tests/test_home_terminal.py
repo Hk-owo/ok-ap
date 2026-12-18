@@ -696,6 +696,36 @@ class RunnerTests(unittest.TestCase):
         self.scan.assert_not_called()
         self.assertEqual(self.started, [(BOARD, 1)])
 
+    def test_only_matching_ready_batch_can_report_zero(self):
+        panel = Mock()
+        worker = Workshop(panel)
+        running = Running(Batch(BOARD, 3, ()), 0, 0)
+        panel.task.loop.return_value = [object(), None, object(), object()]
+        panel.on_building.return_value = True
+        panel.slot_progress.return_value = None
+        panel.count_idle_slots.return_value = 4
+        for badge, quantity in ((False, None), (True, 2)):
+            panel.task.find_one.return_value = badge
+            panel.slot_quantity.return_value = quantity
+            with self.assertRaises(HomeReadError):
+                worker.remaining(running)
+        panel.slot_quantity.side_effect = [2, None, 3]
+        self.assertEqual(worker.remaining(running), 0)
+        panel.slot_progress.return_value = ("1", 3)
+        self.assertEqual(worker.remaining(running), 2)
+
+    def test_unverified_wave_keeps_baseline_and_slots(self):
+        with self.store.edit() as state:
+            state.snapshot({WOOD: 3})
+            state.request(BOARD, 1)
+        self.runner.advance(threshold=0)
+        before = self.store.read()
+        self.worker.remaining.side_effect = HomeReadError("empty slot")
+        with self.assertRaises(HomeReadError):
+            self.runner.advance(should_yield=lambda: False)
+        self.scan.assert_not_called()
+        self.assertEqual(self.store.read(), before)
+
     def test_slot_match_requires_same_product_and_quantity_in_every_slot(self):
         panel = Mock()
         worker = Workshop(panel)

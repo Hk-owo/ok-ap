@@ -75,8 +75,7 @@ def plan_sources(state, index, store, config, *, terminal_only=False, consume_on
             plans[key] = selected
     rules = tuple((k, r) for k, r in state.rules.items() if r.enabled and str(k) in index.products)
     if consume_once and PLAN_ONCE in plans:
-        for demand in plans[PLAN_ONCE]:
-            store.remove_demand(PLAN_ONCE, demand.id)
+        store.take_once({demand.id for demand in plans[PLAN_ONCE]})
     return plans, rules
 
 

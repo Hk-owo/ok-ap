@@ -71,6 +71,8 @@ class PlanStore:
         if not path.exists():
             return []
         key, demands = load_plan(path)
+        if key != path.stem:
+            raise ValueError(f"plan_id {key} does not match {path.name}")
         return [
             PlanEntry(
                 plan_id=key,
@@ -177,13 +179,18 @@ class PlanStore:
             atomic_write(self._plan_path(plan_id), doc)
             return entries
 
-    def take_once(self) -> list[PlanEntry]:
+    def take_once(self, ids: set[str] | None = None) -> list[PlanEntry]:
         """Move the selected launch's enabled one-shot entries into memory."""
         with _plan_lock:
-            entries = [entry for entry in self.load_entries(PLAN_ONCE) if entry.enabled]
+            entries = [
+                entry
+                for entry in self.load_entries(PLAN_ONCE)
+                if entry.enabled and (ids is None or entry.demand_id in ids)
+            ]
             if entries:
                 doc = self._read_raw(PLAN_ONCE)
-                doc["demands"] = [r for r in doc.get("demands", ()) if not r.get("enabled", True)]
+                taken = {entry.demand_id for entry in entries}
+                doc["demands"] = [r for r in doc.get("demands", ()) if r["id"] not in taken]
                 atomic_write(self._plan_path(PLAN_ONCE), doc)
             return entries
 
@@ -321,6 +328,7 @@ class SlotLimits:
                 if confirmed <= previous:
                     return
                 self.data["observed"].pop(key, None)
+                self.session.pop(key, None)
             else:
                 self.session[key] = confirmed
                 self.data["observed"][key] = [confirmed, min(2, hits + 1) if previous == confirmed else 1]

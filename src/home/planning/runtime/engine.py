@@ -403,10 +403,10 @@ class Engine:
                 self.slot_limits.observe(action.module, recipe.item, action.params["quantity"], result.confirmed)
         key = action.module, action.behavior
         if key in DefaultPlanner.estimates:
-            rs.daily.pop(key, None)
             if result.status != "SUCCESS":
                 rs.visit_error = f"{action.module}.{action.behavior}: {result.reason or result.status}"
                 return QueueChange("STOP", reason=rs.visit_error)
+            rs.daily.pop(key, None)
             return QueueChange("KEEP")
         if result.status == "UNKNOWN":
             return QueueChange("STOP", reason=result.reason or "action not confirmed")
@@ -546,6 +546,7 @@ class Engine:
                 self.monitor.on_collected(self.ready_ids, stock_delta)
             self.ready_ids.clear()
             self.ready_to_collect.clear()
+            self.run_state.pending_collection = False
             updated = self.state.apply_cached_update(stock_delta=stock_delta, release_slots=release_slots)
             self.observed = updated.version
 
@@ -866,8 +867,17 @@ class Engine:
                     self.notify("QUEUE_EMPTY")
             self.report("finished", reason=self.stop_reason)
         finally:
-            if self.requests is not None:
-                self.requests.close()
-            self.done = True
-            self.queue = ()
-            self.wait = None
+            try:
+                if self.monitor is not None:
+                    self.monitor.leave()
+            except Exception:
+                log.exception("Failed to leave production panel")
+            try:
+                if self.requests is not None:
+                    self.requests.close()
+            except Exception:
+                log.exception("Failed to close action requests")
+            finally:
+                self.done = True
+                self.queue = ()
+                self.wait = None

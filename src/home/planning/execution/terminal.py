@@ -47,7 +47,7 @@ class TerminalSession:
         self.targets = {
             f"term_{i}_{req.item}": positions[id(req)] for i, req in enumerate(state.pending) if eligible(req, index)
         }
-        self.ingredients = {}
+        self.ingredients = state.ingredients.copy()
 
     @contextmanager
     def edit(self):
@@ -70,39 +70,32 @@ class TerminalSession:
             requests = state.requests
             state.requests = []
             state.snapshot(counts)
-            credits = before - state.running
-            self.received.update(credits)
-            for request in requests:
-                if queue_owned(request):
-                    credits.pop(request.item, None)
-            # Stock gains on tracked ingredients never settle manual requests.
-            for item, quantity in self.ingredients.values():
-                credits[item] = max(0, credits[item] - quantity)
-            for request in requests:
-                if eligible(request, self.index):
-                    amount = min(request.remaining, credits[request.item])
-                    request.done += amount
-                    credits[request.item] -= amount
+            # Manual targets settle at enqueue. Legacy running rows have no
+            # request identity, so inventory gains cannot settle them either.
+            self.received.update(before - state.running)
             state.requests = [r for r in requests if r.remaining]
         return counts
 
     def collected(self, ids, outputs):
         """Credit collected inventory without settling requests a second time."""
-        tracked = Counter()
-        for key in ids:
-            if key in self.ingredients:
-                item, amount = self.ingredients.pop(key)
-                tracked[item] += amount
         with self.edit() as state:
             credits = Counter({int(k): n for k, n in outputs.items()})
-            # A mixed batch may also contain final goods already settled at start.
-            # Do not add an ingredient twice if a bag scan already found it.
-            received = tracked & state.running & credits
-            state.running -= received
-            credits -= tracked - received
+            for key in ids:
+                if key not in self.ingredients:
+                    continue
+                item, original = self.ingredients[key]
+                _, outstanding = state.ingredients.pop(key, (item, 0))
+                # A scan may already have received part or all of this batch.
+                credits[item] = max(0, credits[item] - (original - outstanding))
+                state.running -= Counter({item: outstanding})
+                if outstanding:
+                    state.slots.clear()
+                    state.next_check = 0
             self.received.update(credits)
-            state.stock.update(credits)
+            state.stock.update(+credits)
             state.stale = True
+        for key in ids:
+            self.ingredients.pop(key, None)
 
     def invalidate(self, _quantity=None):
         with self.edit() as state:
@@ -130,7 +123,11 @@ class TerminalSession:
             state.stock -= Counter({int(k): n for k, n in (costs or {}).items() if int(k) > 0})
             state.stale = True
             if tracked:
+                state.slots.clear()
+                state.next_check = 0
                 state.running[item] += tracked
+                if action is not None:
+                    state.ingredients[action.id] = (item, tracked)
             for demand, quantity in targets.items():
                 request = state.requests[self.targets[demand]]
                 if request.item == item:

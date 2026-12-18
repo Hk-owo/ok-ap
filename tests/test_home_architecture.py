@@ -3,6 +3,7 @@
 import ast
 import json
 import unittest
+from dataclasses import replace
 from datetime import datetime
 from importlib.util import resolve_name
 from pathlib import Path
@@ -11,10 +12,12 @@ from unittest.mock import Mock
 
 from src.home.planning.data.recipes import Recipe, RecipeIndex
 from src.home.planning.data.state import HomeState
-from src.home.planning.default_planner.planner import DefaultPlanner
+from src.home.planning.default_planner.planner import DefaultPlanner, Expansion
 from src.home.planning.runtime.demand import Ledger
 from src.home.planning.runtime.engine import Engine
 from src.home.planning.runtime.models import Action, ActionResult, Demand, Share
+from src.home.planning.runtime.plan_store import PlanStore, SlotLimits
+from src.home.planning.runtime.progress import RunProgress
 from src.home.planning.runtime.validator import validate_queue
 
 SRC = Path(__file__).resolve().parents[1] / "src"
@@ -176,3 +179,61 @@ class PlannerRuntimeTests(unittest.TestCase):
         self.assertEqual(actions, ["produce", "collect", "produce"])
         self.assertEqual(ledger.records["d"]["remaining"], 0)
         self.assertFalse(engine.ready_to_collect or engine.slot_reuse or engine.completions)
+
+    def test_unconfirmed_daily_visit_is_not_spent(self):
+        from src.home.planning.runtime.registry import RANCH_COLLECT
+
+        engine = self.engine(self.ledger(), Mock())
+        action = Action(*RANCH_COLLECT, {})
+        engine.run_state.daily[RANCH_COLLECT] = action
+        engine._on_action_result(engine.context(), action, ActionResult(action.id, "UNKNOWN"))
+        self.assertIn(RANCH_COLLECT, engine.run_state.daily)
+
+    def test_cleanup_after_exception(self):
+        engine = self.engine(self.ledger(), Mock())
+        engine.monitor = Mock()
+        engine.requests = Mock()
+        engine.monitor.leave.side_effect = TimeoutError()
+        engine.stopped = Mock(side_effect=ValueError("original"))
+        engine.queue = (self.action,)
+        with self.assertLogs(level="ERROR"), self.assertRaisesRegex(ValueError, "original"):
+            engine.run(None)
+        engine.requests.close.assert_called_once()
+        self.assertTrue(engine.done)
+        self.assertFalse(engine.queue or engine.wait)
+
+    def test_plan_identity_and_limits(self):
+        (self.root / "a.json").write_text(json.dumps({"plan_id": "b", "demands": []}))
+        with self.assertRaisesRegex(ValueError, "plan_id"):
+            PlanStore(self.root).load_entries("a")
+        limits = SlotLimits(self.root / "limits.json")
+        for manual in (0, 9):
+            limits.set_manual("bar", manual)
+            limits.observe("forge", "bar", 6, 3)
+            limits.observe("forge", "bar", 6, 6)
+            self.assertEqual(limits.limit("forge", "bar", 10), manual or 10)
+
+    def test_finished_and_manual_collection(self):
+        engine = self.engine(self.ledger(), Mock())
+        engine.queue = (self.action,)
+        progress = RunProgress()
+        progress.publish(engine, "running")
+        self.assertTrue(progress.view.planned)
+        progress.publish(engine, "finished")
+        self.assertFalse(progress.view.planned)
+        engine.ready_to_collect.append(("bar", 1, "forge", None))
+        engine.run_state.pending_collection = True
+        action = engine._collect_action()
+        engine.schedule_completion(action, ActionResult(action.id, "SUCCESS"))
+        self.assertFalse(engine.run_state.pending_collection)
+
+    def test_large_intermediate_batch(self):
+        ctx = self.engine(self.ledger(), Mock()).context()
+        recipes = RecipeIndex(
+            [Recipe("r", "bar", {"ore": 1}, ("forge",)), Recipe("mine", "ore", {"raw": 1}, ("forge",), 64)]
+        )
+        snap = replace(ctx.snapshot, capacity={("forge", "mine"): 64, ("forge", "r"): 128})
+        for stock in (0, 3):
+            trial = replace(ctx, snapshot=snap, recipes=recipes, progress={"d": dict(ctx.progress["d"], remaining=111)})
+            result = Expansion(trial, self.demand).feasible({"ore": stock, "raw": 1})
+            self.assertEqual(sum(s.quantity for r, s, _ in result[1] if r.id == "r"), 64 + stock)

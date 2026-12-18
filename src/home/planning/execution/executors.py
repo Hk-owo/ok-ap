@@ -24,14 +24,14 @@ def ensure_building_list(nav):
     nav.ensure_list()
 
 
-def claim_production_buildings(task) -> bool:
+def claim_production_buildings(task) -> bool | None:
     """Claim only production-building outputs on page_home without touching the ranch."""
     return claim_home(task, features=(FeatureList.home_building_claim,))
 
 
-def claim_ranch(task) -> None:
+def claim_ranch(task) -> bool | None:
     """Claim only ranch outputs on page_home without touching production buildings."""
-    claim_home(task, features=(FeatureList.home_ranch_claim,))
+    return claim_home(task, features=(FeatureList.home_ranch_claim,))
 
 
 def claim_building_finished(panel):
@@ -184,10 +184,11 @@ class RanchExecutor:
         if (action.module, action.behavior) != RANCH_COLLECT:
             raise ValueError(f"unsupported ranch action: {action.module}.{action.behavior}")
         try:
-            (self.claim or claim_ranch)(self.task)
+            if (self.claim or claim_ranch)(self.task) is None:
+                return ActionResult(action.id, "UNKNOWN", reason="ranch collection not confirmed")
         except TaskDisabledException:
             raise
-        except (HomeReadError, WaitFailedException, PageNotFoundError) as exc:
+        except (HomeReadError, WaitFailedException, PageNotFoundError, TimeoutError) as exc:
             return ActionResult(action.id, "UNKNOWN", reason=str(exc))
         return ActionResult(action.id, "SUCCESS", 1)
 
