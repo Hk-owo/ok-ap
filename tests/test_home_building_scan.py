@@ -20,13 +20,6 @@ def card(y):
 class BuildingScanTest(unittest.TestCase):
     def setUp(self):
         self.task = Mock()
-        for module in ("buildings", "production_executor"):
-            self.enterContext(
-                patch(
-                    f"src.home.planning.execution.{module}.scroll_buildings",
-                    side_effect=lambda nav: nav.scroll(down=True, ticks=9),
-                )
-            )
         self.production = ProductionExecutor(self.task, {}, {})
         self.reader = HomeReader(self.task, {}, {}, self.production)
 
@@ -74,6 +67,23 @@ class BuildingScanTest(unittest.TestCase):
             {("mill", 0): (0, 0, 820), ("mill", 1): (1, 1, 513), ("mill", 2): (2, 0, 820)},
         )
         self.assertEqual(nav.scroll.call_args_list, [call(down=True, ticks=9)] * 3)
+
+    def test_particle_timeout_discards_old_and_partial_positions(self):
+        self.production.positions["mill", 0] = (2, 1, 206)
+        error = TimeoutError("particle picker")
+        with (
+            patch("src.home.buildings.BuildingNavigator") as navigator,
+            patch.object(self.reader, "_read_particles", side_effect=error),
+        ):
+            nav = navigator.return_value
+            nav.list_frame.return_value.shape = (1080, 1920, 3)
+            nav.cards.return_value = {(1, 2): card(480)}
+            nav.close.side_effect = TimeoutError("list")
+            with self.assertRaises(TimeoutError) as caught:
+                self.reader.scan_buildings(["elemental_kiln"], particle_recipes={"elemental_kiln": "1"})
+        self.assertIs(caught.exception, error)
+        nav.close.assert_called_once()
+        self.assertFalse(self.production.positions)
 
     def test_indexed_visit_stops_at_early_boundary(self):
         self.production.positions["mill", 1] = (2, 1, 206)
