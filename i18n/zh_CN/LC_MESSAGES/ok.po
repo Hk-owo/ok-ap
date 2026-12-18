@@ -5822,9 +5822,6 @@ msgstr "时间 / 说明"
 msgid "智能规划"
 msgstr "智能规划"
 
-msgid "暂停/待核对"
-msgstr "暂停/待核对"
-
 msgid "最终目标"
 msgstr "最终目标"
 

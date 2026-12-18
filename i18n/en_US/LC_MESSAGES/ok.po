@@ -4016,9 +4016,6 @@ msgstr "Time / details"
 msgid "智能规划"
 msgstr "Planner"
 
-msgid "暂停/待核对"
-msgstr "Paused / Review"
-
 msgid "最终目标"
 msgstr "Final target"
 

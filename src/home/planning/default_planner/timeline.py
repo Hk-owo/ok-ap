@@ -130,8 +130,7 @@ def _project(planner, ctx, plan_input, actions, deadline):
             else:
                 pending.append((end, action.id, recipe.item, n, building, slot))
         if not pending and not any(
-            d.scope not in ("long_term", "extra") and records[d.id]["remaining"] and not records[d.id]["paused"]
-            for d in ctx.demands
+            d.scope not in ("long_term", "extra") and records[d.id]["remaining"] for d in ctx.demands
         ):
             return tuple(rows), False
         if not pending or perf_counter() >= deadline or len(rows) >= 512:

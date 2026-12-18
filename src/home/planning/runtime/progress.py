@@ -57,7 +57,7 @@ class RunProgress:
         rs = engine.run_state
         daily = tuple(step(a) for a in rs.daily.values() if a.id not in queued)
         remaining = tuple(
-            (d.item, rec["remaining"], rec["paused"])
+            (d.item, rec["remaining"])
             for d in engine.ledger.demands.values()
             if d.scope != "extra" and (rec := engine.ledger.records[d.id])["remaining"]
         )

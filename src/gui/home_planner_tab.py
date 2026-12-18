@@ -534,10 +534,10 @@ class StepsPage(QWidget):
                 add(step, "等待空档", "、".join(step.action.params.get("seeds", ())))
         for item, count, target in view.shortages:
             rows.append((tr("原材料不足"), f"{_item_display(item)} ×{count}", _item_display(target), tr("待条件满足")))
-        for item, count, blocked in view.remaining:
+        for item, count in view.remaining:
             rows.append(
                 (
-                    tr("待核对" if blocked else "未下发"),
+                    tr("未下发"),
                     "—",
                     f"{_item_display(item)} ×{count}",
                     tr("本轮未完成" if view.phase == "finished" else "含排队中的数量"),
@@ -822,9 +822,7 @@ class PlansPage(QWidget):
             rec = progress.get(entry.demand_id)
             completed = rec["completed"] if rec else 0
             remaining = rec["remaining"] if rec else entry.quantity
-            if rec and rec.get("paused"):
-                state_text = "暂停/待核对"
-            elif remaining == 0:
+            if remaining == 0:
                 state_text = "已完成"
             elif completed > 0:
                 state_text = "进行中"

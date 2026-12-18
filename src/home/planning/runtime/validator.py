@@ -8,26 +8,25 @@ from ..data.state import MissingFacts
 from .models import Action, ActionResult
 
 
+def available_slot(action, slots):
+    instance = action.params.get("instance", 0)
+    prefix = f"{action.module}#{instance}:"
+    return next((s for s in slots if s.startswith(prefix) or (instance == 0 and "#" not in s)), None)
+
+
 def validate_queue(ctx, queue, seen):
     snapshot = ctx.snapshot
     stock = Counter({k: max(0, v - ctx.reserve.get(k, 0)) for k, v in snapshot.stock.items()})
     demands = {d.id: d for d in ctx.demands}
     ids = set()
-    free = {b: set(names) for b, names in snapshot.slots.items()}
-    capacity = Counter(slot.partition(":")[0] for names in free.values() for slot in names)
-    remaining = {b: len(names) for b, names in free.items()}
+    free = {b: list(names) for b, names in snapshot.slots.items()}
     queue = tuple(queue)
-    for a in queue:
-        if isinstance(a, Action) and a.behavior == "produce" and "slot" in a.params:
-            slot = a.params["slot"]
-            if slot not in free.get(a.module, ()):
-                raise ValueError("invalid slot or capacity")
-            free[a.module].remove(slot)
-            capacity[slot.partition(":")[0]] -= 1
     assigned = Counter()
     for a in queue:
         if not isinstance(a, Action) or not a.id or a.id in seen or a.id in ids:
             raise ValueError("invalid or reused action")
+        if "slot" in a.params:
+            raise ValueError("explicit slot selection is unsupported")
         if a.blocked or "requires_slot" in a.params:
             raise ValueError("blocked action cannot enter executable queue")
         ids.add(a.id)
@@ -51,22 +50,14 @@ def validate_queue(ctx, queue, seen):
                 raise ValueError("forbidden recipe")
             if a.module not in snapshot.slots or (a.module, recipe.id) not in snapshot.capacity:
                 raise MissingFacts("unknown capacity")
-            remaining[a.module] -= 1
-            if n > snapshot.capacity[a.module, recipe.id] or remaining[a.module] < 0:
-                raise ValueError("invalid slot or capacity")
-            if "instance" in p:
-                instance = p["instance"]
-                count = snapshot.buildings.get(a.module)
-                if type(instance) is not int or instance < 0 or (count is not None and instance >= count):
-                    raise ValueError("invalid building instance")
-                prefix = f"{a.module}#{instance}"
-                if "slot" in p:
-                    if not p["slot"].startswith(prefix + ":"):
-                        raise ValueError("slot belongs to another instance")
-                else:
-                    capacity[prefix] -= 1
-                    if capacity[prefix] < 0:
-                        raise ValueError("invalid instance capacity")
+            instance = p.get("instance", 0)
+            count = snapshot.buildings.get(a.module)
+            if type(instance) is not int or instance < 0 or (count is not None and instance >= count):
+                raise ValueError("invalid building instance")
+            slot = available_slot(a, free[a.module])
+            if slot is None or n > snapshot.capacity[a.module, recipe.id]:
+                raise ValueError("invalid instance capacity")
+            free[a.module].remove(slot)
             costs = recipe.costs(n)
         else:
             if a.module != "orders" or len(a.shares) != 1:
@@ -81,8 +72,8 @@ def validate_queue(ctx, queue, seen):
         for s in a.shares:
             d = demands[s.demand]
             r = ctx.progress[d.id]
-            if r["paused"] or type(s.quantity) is not int or s.quantity <= 0:
-                raise ValueError("paused or invalid allocation")
+            if type(s.quantity) is not int or s.quantity <= 0:
+                raise ValueError("invalid allocation")
             key = (d.id, s.path)
             assigned[key] += s.quantity
             limit = r["remaining"]

@@ -4080,9 +4080,6 @@ msgstr "Hora / Detalles"
 msgid "智能规划"
 msgstr "Planificador"
 
-msgid "暂停/待核对"
-msgstr "Pausado / Revisar"
-
 msgid "最终目标"
 msgstr "Objetivo final"
 

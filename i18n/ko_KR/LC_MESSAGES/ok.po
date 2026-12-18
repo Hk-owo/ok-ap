@@ -3865,9 +3865,6 @@ msgstr "시간 / 설명"
 msgid "智能规划"
 msgstr "자동 계획"
 
-msgid "暂停/待核对"
-msgstr "일시 정지 / 확인 필요"
-
 msgid "最终目标"
 msgstr "최종 목표"
 

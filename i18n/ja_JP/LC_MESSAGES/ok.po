@@ -5857,9 +5857,6 @@ msgstr "時刻 / 詳細"
 msgid "智能规划"
 msgstr "自動計画"
 
-msgid "暂停/待核对"
-msgstr "一時停止 / 要確認"
-
 msgid "最终目标"
 msgstr "最終目標"
 

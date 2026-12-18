@@ -38,6 +38,7 @@ from src.gui.home_terminal_tab import HomeTerminalTab, Label
 from src.home.forge import ForgeRunner, ForgeRunResult, ForgeStatus
 from src.home.orders.board import BoardScan
 from src.home.planner import Batch, Order, plan_items
+from src.home.planning.runtime.progress import RunProgress, RunView
 from src.home.production import BatchUnconfirmed
 from src.home.reading import HomeReadError
 from src.home.scheduler import TerminalRunner
@@ -921,6 +922,23 @@ class TerminalGuiTests(unittest.TestCase):
         # A running trigger lets the controller enqueue without accessing a real device.
         self.executor.current_task = object()
         controller.handler.post.call_args.args[0]()
+
+    def test_remaining_demand_survives_task_pause_and_resume(self):
+        task = SimpleNamespace(progress=RunProgress(), paused=False)
+        task.progress.view = RunView("scheduled", remaining=((str(BOARD), 2),))
+        steps = self.tab.planner.steps
+        steps.render_task(task)
+        title = steps.headline.text()
+        self.assertEqual(steps.table.rowCount(), 1)
+        self.assertIn("×2", steps.table.item(0, 2).text())
+        label = steps.table.item(0, 0).text()
+        task.paused = True
+        steps.render_task(task)
+        self.assertNotEqual(steps.headline.text(), title)
+        self.assertEqual(steps.table.item(0, 0).text(), label)
+        task.paused = False
+        steps.render_task(task)
+        self.assertEqual(steps.headline.text(), title)
 
     def test_terminal_planner_launch_and_exclusion(self):
         _, controller = self.inventory_task()
