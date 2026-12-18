@@ -94,7 +94,9 @@ class BuildingOverlapTest(unittest.TestCase):
                 curr = self.grid(range(moved, moved + 3), shift, 255)
                 for frame in (curr, cv2.resize(curr, (1280, 720))):
                     with self.subTest(dy=dy, size=frame.shape):
-                        self.assertAlmostEqual(building_scroll_offset(prev, frame), dy, delta=1)
+                        measured = building_scroll_offset(prev, frame)
+                        assert measured is not None
+                        self.assertAlmostEqual(measured, dy, delta=1)
         self.assertIsNone(building_scroll_offset(prev, self.grid((3, 4, 5))))
         for bad in (None, Mock(), np.zeros_like(prev), np.zeros((0, 0, 3), np.uint8), np.zeros((2, 2), np.uint8)):
             self.assertIsNone(building_scroll_offset(prev, bad))
@@ -132,11 +134,15 @@ class BuildingOverlapTest(unittest.TestCase):
             with self.subTest(shift=shift):
                 shifted = np.zeros_like(a)
                 shifted[:-shift] = a[shift:]
-                self.assertAlmostEqual(building_scroll_offset(a, shifted), expected, delta=1)
+                measured = building_scroll_offset(a, shifted)
+                assert measured is not None
+                self.assertAlmostEqual(measured, expected, delta=1)
                 # Corrupt one card in row 0 to simulate animated flames/sparks.
                 noisy = shifted.copy()
                 noisy[118:230, 241:365] = np.random.default_rng(42).integers(256, size=(112, 124, 3), dtype=np.uint8)
-                self.assertAlmostEqual(building_scroll_offset(a, noisy), expected, delta=1)
+                measured = building_scroll_offset(a, noisy)
+                assert measured is not None
+                self.assertAlmostEqual(measured, expected, delta=1)
 
 
 class BuildingRecognitionTest(unittest.TestCase):
