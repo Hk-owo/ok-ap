@@ -3,6 +3,7 @@
 from dataclasses import dataclass, replace
 
 from src.data.feature_list import FeatureList
+from src.data.home_buildings import ITEM_DIR
 from src.data.home_orders import BACKPACK_ITEMS, FOOD_PRIORITIES, output_ids
 from src.home.planner import PARTICLES, Batch
 from src.home.production import (
@@ -17,6 +18,8 @@ from src.image.home_items import detail_area, item_score, reference_frame
 from src.image.home_recipes import ingredient_grade, material_choice_info, product_grade
 from src.image.stability import hamming_distance, perceptual_hash
 
+FIRST_COLUMNS = (625, 772, 920, 1068, 1215)
+LAST_COLUMNS = (692, 840, 987, 1134, 1282)
 MATERIAL_CENTERS = ((1298, 361), (1349, 466), (1492, 495), (1612, 484))
 
 
@@ -68,16 +71,90 @@ class Workshop:
             result.append((int(pair[0]), x))
         return result
 
+    @staticmethod
+    def _options_aligned(frame, columns):
+        # Require dark quantity bars and exposed paper on both sides of every card.
+        band = reference_frame(frame)[478:482, :, :3]
+        return all(
+            band[:, x - 48 : x + 48].mean() < 160
+            and band[:, x - 69 : x - 63].mean() > 175
+            and band[:, x + 63 : x + 69].mean() > 175
+            for x in columns
+        )
+
+    def _particle_layout(self, frame, options, columns):
+        # The final two currencies have no assets. Anchor their positions to 704-706.
+        page = options[:5] if columns == FIRST_COLUMNS else options[-5:]
+        return self._options_aligned(frame, columns) and all(
+            item_score(detail_area(frame, (x, 420, 102)), ITEM_DIR / option.item.icon) >= 0.62
+            for x, option in zip(columns, page, strict=True)
+            if option.item.icon
+        )
+
+    def _read_options(self, options, first=None):
+        retry_at = 0.0
+        previous = None
+        since = 0.0
+        for frame in self.task.loop(8, raise_if_time_out=False):
+            if frame is None or self.task.is_loading_screen(frame) or not material_choice_info(frame):
+                previous = None
+                continue
+            now = self.task.active_time()
+            if first is not None and self._particle_layout(frame, options, LAST_COLUMNS):
+                columns = LAST_COLUMNS
+            elif self._particle_layout(frame, options, FIRST_COLUMNS):
+                columns = FIRST_COLUMNS
+            else:
+                previous = None
+                continue
+            try:
+                page = self._particle_page(frame, columns)
+            except HomeReadError:
+                previous = None
+                continue
+            if previous != page:
+                previous, since = page, now
+                continue
+            if now - since < 0.15:
+                continue
+            if first is None:
+                return page
+            if columns == LAST_COLUMNS:
+                if first[-1][0] != page[0][0]:
+                    raise HomeReadError("Particle overlap changed")
+                return page[1:]
+            if page != first or now < retry_at:
+                continue
+            try:
+                self.task.swipe(
+                    round(0.626 * self.task.width),
+                    round(0.407 * self.task.height),
+                    round(0.274 * self.task.width),
+                    round(0.407 * self.task.height),
+                    duration=0.45,
+                    after_sleep=0,
+                )
+            except BaseException:
+                self.task.mouse_up()
+                raise
+            previous = None
+            retry_at = self.task.active_time() + 0.6
+        raise HomeReadError("Particle list did not settle on the expected page")
+
+    def _open_particles(self, recipe):
+        index, options = next(
+            (i, slot.options) for i, slot in enumerate(recipe.ingredients) if slot.options[0].item.item_type == 10
+        )
+        if len(options) != 9 or not all(option.item.icon for option in options[:7]):
+            raise HomeReadError("Unknown particle layout")
+        self._picker(recipe, index)
+        return options
+
     def _particle_options(self, recipe, required):
-        frame = self._picker(recipe)
-        first = self._particle_page(frame, (625, 772, 920, 1068, 1215))
-        if max(first)[0] >= required:
-            return first, []
-        # Wheel events don't move this horizontal list. One column overlaps.
-        last = self._particle_page(self._scroll_options(frame), (692, 840, 987, 1134, 1282))
-        if first[-1][0] != last[0][0]:
-            raise HomeReadError("Particle list did not reach its end")
-        return first, last[1:]
+        options = self._open_particles(recipe)
+        first = self._read_options(options)
+        last = [] if max(first)[0] >= required else self._read_options(options, first)
+        return first, last
 
     def _scroll_options(self, first):
         def icons(frame):
@@ -110,10 +187,15 @@ class Workshop:
         quantity, x = max(first + last)
         if last and (quantity, x) in first:
             apply_material_choice(self.panel, job.recipe)
-            self._picker(job.recipe)
+            if self._read_options(self._open_particles(job.recipe)) != first:
+                raise HomeReadError("Particle list changed on reopen")
         if not quantity:
             raise HomeReadError("No elemental particles left")
-        self._select(x, job.recipe)
+        columns = LAST_COLUMNS if (quantity, x) in last else FIRST_COLUMNS
+        options = next(slot.options for slot in job.recipe.ingredients if slot.options[0].item.item_type == 10)
+        apply_material_choice(
+            self.panel, job.recipe, x, valid=lambda frame, _: self._particle_layout(frame, options, columns)
+        )
         return min(job.quantity, quantity)
 
     def _choose_grade(self, job, grade, priority, ingredients):

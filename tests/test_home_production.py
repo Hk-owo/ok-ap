@@ -8,12 +8,13 @@ from ok.feature.Box import Box
 from ok.feature.FeatureSet import FeatureSet
 
 from src.config import config
-from src.data.home_buildings import HomeBuilding
+from src.data.home_buildings import ITEM_DIR, HomeBuilding
 from src.data.home_recipes import HOME_RECIPES, RECIPES_BY_BUILDING
 from src.data.lang import get_lang_accessor
 from src.data.page import PageNotFoundError
 from src.home.buildings import BuildingNavigator
 from src.home.production import (
+    CRAFTS_BY_BUILDING,
     QUALITY_SWITCH,
     QUEUE_CAPACITY,
     BatchUnconfirmed,
@@ -21,6 +22,8 @@ from src.home.production import (
     RecipeNotFoundError,
 )
 from src.home.reading import HomeReadError
+from src.home.workshop import Workshop
+from src.image.home_items import item_texture
 from src.image.home_recipes import recipe_tab_pos
 from src.tasks.onetime.home_order_task import HomeOrderTask
 from tests.test_home_fixtures import fixture_frame, screen_executor
@@ -610,3 +613,121 @@ class ProductionScreenTest(unittest.TestCase):
         self.task.click.assert_called_once_with(*recipe_tab_pos(4, 2), after_sleep=0.45)
         self.task.click_box.assert_called_once()
         self.task.scroll_relative.assert_not_called()
+
+
+class ParticlePickerTests(unittest.TestCase):
+    def setUp(self):
+        self.recipe = CRAFTS_BY_BUILDING[HomeBuilding.ELEMENTAL_KILN][303001]
+        self.options = self.recipe.ingredients[1].options
+        self.assertEqual([o.item.item_id for o in self.options], list(range(700, 709)))
+        panel = Mock()
+        self.task = panel.task
+        self.worker = Workshop(panel)
+        self.task.width, self.task.height = 1920, 1080
+        self.task.active_time.side_effect = iter(range(100))
+        self.task.is_loading_screen.return_value = False
+        self.picker = self.enterContext(patch.object(self.worker, "_picker"))
+        self.close = self.enterContext(patch("src.home.workshop.apply_material_choice"))
+        self.dialog = self.enterContext(patch("src.home.workshop.material_choice_info", return_value=(1, 1)))
+        self.ocr = self.enterContext(patch("src.home.workshop.recognize"))
+        self.ocr.side_effect = lambda _, crops: [f"{int(c[0, 0, 0])}/1" for c in crops]
+        self.first = self.page(0, (625, 772, 920, 1068, 1215))
+        self.last = self.page(4, (692, 840, 987, 1134, 1282))
+
+    def page(self, start, columns):
+        frame = np.full((1080, 1920, 3), 240, np.uint8)
+        for i, x in enumerate(columns, start):
+            frame[477:502, x - 51 : x + 51] = i + 1
+            icon = self.options[i].item.icon
+            if icon:
+                frame[369:471, x - 51 : x + 51] = cv2.resize(item_texture(ITEM_DIR / icon), (102, 102))[:, :, :3]
+        return frame
+
+    def stock(self, *pages, required=6):
+        self.task.loop.side_effect = pages
+        return self.worker.particle_stock(self.recipe, required)
+
+    def test_first_sufficient(self):
+        self.assertEqual(self.stock([self.first] * 2, required=5), 15)
+        self.picker.assert_called_once_with(self.recipe, 1)
+        self.task.swipe.assert_not_called()
+
+    def test_swallowed_drag_delay_and_overlap(self):
+        # 700..708 have 1..9 units. Count 704 (5) once.
+        moving = np.roll(self.last, 30, axis=1)
+        self.assertEqual(
+            self.stock([self.first] * 2, [self.first] * 4 + [None, moving, self.last, moving, self.last, self.last]), 45
+        )
+        self.assertEqual(self.task.swipe.call_count, 2)
+        self.assertEqual(self.task.swipe.call_args.kwargs["duration"], 0.45)
+
+    def test_already_at_end(self):
+        self.assertEqual(self.stock([self.first] * 2, [self.last] * 2), 45)
+        self.task.swipe.assert_not_called()
+
+    def test_unknown_first_or_partial_end(self):
+        flicker = self.first.copy()
+        flicker[380:462] = 0
+        for frames in (
+            [self.last] * 2,
+            [flicker] * 2,
+            [np.roll(self.first, 30, axis=1)] * 2,
+            [self.first, None, self.first],
+        ):
+            with self.assertRaises(HomeReadError):
+                self.stock(frames)
+        with self.assertRaises(HomeReadError):
+            self.stock([self.first] * 2, [self.last, None, self.last])
+        self.task.swipe.assert_not_called()
+
+    def test_wrong_overlap_icon_or_count(self):
+        wrong = self.last.copy()
+        wrong[369:471, 641:743] = self.first[369:471, 574:676]
+        self.last[477:502, 641:743] = 6
+        for frame in (wrong, self.last):
+            with self.assertRaises(HomeReadError):
+                self.stock([self.first] * 2, [frame] * 2)
+        self.task.swipe.assert_not_called()
+
+    def test_closed_or_loading(self):
+        self.dialog.side_effect = [True, True, None, None]
+        with self.assertRaises(HomeReadError):
+            self.stock([self.first] * 2, [self.first] * 2)
+        self.task.is_loading_screen.return_value = True
+        with self.assertRaises(HomeReadError):
+            self.stock([self.first] * 2)
+        self.task.swipe.assert_not_called()
+        self.close.assert_not_called()
+
+    def test_cancel_releases(self):
+        self.task.swipe.side_effect = TaskDisabledException
+        with self.assertRaises(TaskDisabledException):
+            self.stock([self.first] * 2, [self.first] * 2)
+        self.task.mouse_up.assert_called_once_with()
+
+    def test_unreadable_count_is_unknown(self):
+        self.ocr.side_effect = None
+        self.ocr.return_value = ["0/1"] * 4 + ["?"]
+        with self.assertRaises(HomeReadError):
+            self.stock([self.first] * 3)
+        self.task.swipe.assert_not_called()
+
+    def test_select_708_on_last_page(self):
+        self.task.loop.side_effect = [[self.first] * 2, [self.last] * 2]
+        self.assertEqual(self.worker._choose_particles(Mock(recipe=self.recipe, quantity=10)), 9)
+        self.assertEqual(self.close.call_args.args[-1], 1282)
+        valid = self.close.call_args.kwargs["valid"]
+        self.assertFalse(valid(self.first, 1282))
+        self.assertTrue(valid(self.last, 1282))
+
+    def test_reopen_to_select_700(self):
+        self.first[477:502, 574:676] = 12
+        self.task.loop.side_effect = [[self.first] * 2, [self.last] * 2, [self.first] * 2]
+        self.assertEqual(self.worker._choose_particles(Mock(recipe=self.recipe, quantity=13)), 12)
+        self.assertEqual(self.close.call_args.args[-1], 625)
+        self.assertEqual(self.picker.call_count, 2)
+
+    def test_swallowed_until_timeout(self):
+        with self.assertRaises(HomeReadError):
+            self.stock([self.first] * 2, [self.first] * 4)
+        self.assertEqual(self.task.swipe.call_count, 2)
