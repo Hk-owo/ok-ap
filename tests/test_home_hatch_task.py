@@ -9,7 +9,7 @@ from ok.feature.FeatureSet import FeatureSet
 
 from src.config import config
 from src.data.feature_list import FeatureList
-from src.data.page import page_home, page_main
+from src.data.page import page_main
 from src.home.hatch import HatchClaimFailed, HatchCollector
 from src.tasks.onetime.home_hatch_task import HomeHatchTask
 
@@ -68,7 +68,7 @@ class HatchClaimTests(unittest.TestCase):
     def test_visits_station_once_across_book_animation_and_returns_to_main(self):
         home = cv2.resize(_read("ok_templates/screenshot_20261127_220754.png"), (1280, 720))
         self.replay(
-            home,
+            None,
             home,
             self.grid,
             self.grid,
@@ -90,10 +90,10 @@ class HatchClaimTests(unittest.TestCase):
         self.assertEqual(
             self.actions, [(2, FeatureList.home_building_manage), (5, "hatch_station"), (8, "esc"), (10, "esc")]
         )
-        self.assertEqual(task.ui_ensure.call_args_list, [call(page_home), call(page_main)])
+        self.assertEqual(task.ui_ensure.call_args_list, [call(page_main)])
 
     def test_missing_grid_after_exit_does_not_repeat_escape_or_start_navigation(self):
-        self.replay(None, *([self.transition] * 4))
+        self.replay(None, *([self.transition] * 20))
         self.task.ui_ensure = Mock()
         with self.assertRaises(WaitFailedException):
             self.collector.nav.close()
@@ -256,6 +256,7 @@ class HatchClaimTests(unittest.TestCase):
 class HomeHatchTaskTest(unittest.TestCase):
     def test_one_frame_finds_repeated_stations_and_preserves_empty_cells(self):
         task = HomeHatchTask(Mock(), Mock(tr=str))
+        task._ui_page_appear_in_frame = Mock(return_value=False)
         task.find_one = Mock(return_value=Box(0, 0, 10, 10))
         frame = _read("ok_templates/home_hatch_list.png")
         # Repeat the actual occupied hatchery cell at whole grid offsets.

@@ -7,9 +7,12 @@ from unittest.mock import Mock, patch
 
 import cv2
 import numpy as np
+from ok import WaitFailedException
 
 from src.data.home_buildings import HomeBuilding
 from src.data.home_recipes import RECIPES_BY_BUILDING
+from src.data.page import page_home, page_main, page_menu
+from src.home.buildings import BuildingNavigator
 from src.image.home_buildings import building_grid_clear, find_building_cards, matches_building_detail
 from tools.game_cdn import GameResources
 from tools.home.buildings import BuildingCatalog
@@ -68,6 +71,51 @@ def render(frame, sprite):
     patch = frame[356:468, 242:366]
     patch[:] = rgba[:, :, :3] * alpha + (95, 193, 145) * (1 - alpha)
     return patch
+
+
+class BuildingScrollTest(unittest.TestCase):
+    def scroll(self, frames):
+        task = Mock()
+        task.loop.return_value = frames
+        task.is_loading_screen.side_effect = lambda f: f == "loading"
+        task.box_of_screen.return_value.crop_frame.side_effect = lambda f: f
+        nav = BuildingNavigator(task)
+        task.active_time.side_effect = (i * 0.25 for i in range(100))
+        self.task = task
+        with (
+            patch.object(nav, "list_ready", side_effect=lambda f: f != "unknown"),
+            patch("src.home.buildings.building_grid_sample", side_effect=lambda f: np.full((10, 10), f, np.uint8)),
+        ):
+            return nav.scroll(down=True, ticks=9)
+
+    def test_retry_then_wait_for_settled_grid(self):
+        self.assertFalse(self.scroll([0, 0, 0, 0, 0, 100, 255, 255]))
+        self.assertEqual(self.task.scroll_relative.call_count, 3)
+        self.task.scroll_relative.assert_called_with(0.5, 0.5, -9, after_sleep=0)
+
+    def test_animated_first_page_then_downward_scan(self):
+        frame = read(ROOT / "ok_templates/home_buildings_idle.png")
+        animated = frame.copy()
+        animated[240:350, 255:365] = 0
+        animated[530:650, 955:1065] = 255
+        moved = np.roll(frame, -307, axis=0)
+        task = Mock()
+        task.is_loading_screen.return_value = False
+        task.active_time.side_effect = (i * 0.25 for i in range(100))
+        task.loop.side_effect = [[frame, animated] * 4, [animated, moved, moved]]
+        task.box_of_screen.return_value.crop_frame.side_effect = lambda f: f[131:939, 169:1535]
+        nav = BuildingNavigator(task)
+        with patch.object(nav, "list_ready", return_value=True):
+            nav.seek(nav.MAX_SCROLLS + 1, 0)
+            self.assertFalse(nav.scroll(down=True, ticks=9))
+        self.assertEqual([c.args[2] for c in task.scroll_relative.call_args_list], [100, 100, 100, -9])
+
+    def test_boundary_and_missing_grid(self):
+        self.assertTrue(self.scroll([0] * 8))
+        self.assertEqual(self.task.scroll_relative.call_count, 3)
+        with self.assertRaises(WaitFailedException):
+            self.scroll([0, 100, None, "loading", "unknown", 100])
+        self.task.scroll_relative.assert_called_once()
 
 
 class BuildingOverlapTest(unittest.TestCase):
@@ -256,3 +304,57 @@ class BuildingRecognitionTest(unittest.TestCase):
                 self.assertFalse(find_building_cards(frame, building))
                 self.assertFalse(matches_building_detail(None, building))
                 self.assertFalse(find_building_cards(None, building))
+
+
+class BuildingNavigationTests(unittest.TestCase):
+    def setUp(self):
+        self.task = Mock()
+        self.task.is_loading_screen.side_effect = lambda frame: frame == "loading"
+        self.task._ui_page_appear_in_frame.side_effect = lambda page, frame: page is frame
+        self.task.active_time.side_effect = iter(range(30))
+        self.nav = BuildingNavigator(self.task)
+        self.nav._list_marker = Mock(side_effect=lambda frame: frame in ("grid", "fade"))
+        self.nav._queue_marker = Mock(return_value=True)
+        self.enterContext(patch("src.home.buildings.building_grid_clear", side_effect=lambda frame: frame == "grid"))
+        self.enterContext(
+            patch("src.home.buildings.matches_building_detail", side_effect=lambda frame, _: frame == "detail")
+        )
+
+    def test_outer_pages_override_all_building_markers(self):
+        self.nav._list_marker = Mock(return_value=True)
+        self.nav._detail_marker = Mock(return_value=True)
+        for frame in (None, "loading", page_menu, page_main, page_home):
+            self.assertFalse(self.nav.queue_visible(frame))
+            self.assertFalse(self.nav.list_visible(frame))
+            self.assertFalse(self.nav._detail_visible(frame))
+        self.nav._list_marker.assert_not_called()
+        self.nav._detail_marker.assert_not_called()
+
+    def test_inventory_exit_and_fading_list_never_receive_escape(self):
+        self.assertFalse(self.nav._detail_visible("transition"))
+        self.task.loop.return_value = [page_menu, None, "loading", "transition", page_home, "fade", "fade", "grid"]
+        self.nav.ensure_list()
+        self.task.ui_ensure.assert_called_once_with(page_home, time_out=10)
+        self.task.click_box.assert_called_once()
+        self.task.send_key.assert_not_called()
+
+    def test_close_recovers_from_main_after_lost_inputs(self):
+        self.task.loop.return_value = ["detail"] * 3 + [page_main, page_home, "grid"]
+        self.nav.close()
+        self.assertEqual(self.task.send_key.call_count, 3)
+        self.task.ui_ensure.assert_called_once_with(page_home, time_out=10)
+        self.task.click_box.assert_called_once()
+
+    def test_leave_retries_only_on_ready_grid(self):
+        self.task.loop.return_value = ["grid", "grid", "fade", "transition", "grid", page_home]
+        self.nav.leave_list()
+        self.assertEqual(self.task.send_key.call_count, 3)
+        self.task.click_box.assert_not_called()
+
+    def test_unknown_frames_time_out_without_input(self):
+        self.task.loop.return_value = [None, "loading", "transition", "fade"]
+        with self.assertRaises(WaitFailedException):
+            self.nav.ensure_list()
+        self.task.send_key.assert_not_called()
+        self.task.ui_ensure.assert_not_called()
+        self.task.click_box.assert_not_called()
