@@ -36,8 +36,9 @@ def components(ctx):
     for demand in ctx.demands:
         items, buildings = set(), set()
         if demand.scope == "extra":
-            items = {demand.item, *ctx.recipes.recipes[demand.recipe_id].inputs}
-            buildings.add("workshop")
+            recipe = ctx.recipes.recipes[demand.recipe_id]
+            items = {demand.item, *recipe.inputs}
+            buildings.update(b for b in recipe.buildings if b in ("workshop", "workbench"))
         pending = [] if items else [demand.item]
         while pending:
             item = pending.pop()
