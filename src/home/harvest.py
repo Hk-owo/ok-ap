@@ -34,7 +34,7 @@ _CLAIM_FEATURES = (
 _CLAIM_RESULT_TIMEOUT = 5.0
 
 
-def claim_home(task, *, features=_CLAIM_FEATURES):
+def claim_home(task, *, features=_CLAIM_FEATURES) -> bool | None:
     """收获结果出现后才记为完成，徽标残留不能触发重复收获。"""
     frame = task.next_frame()
     if not _find_levelup_popup(task, frame):
@@ -46,6 +46,8 @@ def claim_home(task, *, features=_CLAIM_FEATURES):
             raise TaskDisabledException()
 
     completed = set()
+    # False means an empty visit. None means at least one unconfirmed click.
+    unconfirmed = False
     confirmed = False
     pending = None
     retry_at = 0.0
@@ -70,6 +72,7 @@ def claim_home(task, *, features=_CLAIM_FEATURES):
             if pending is not None:
                 if elapsed >= _CLAIM_RESULT_TIMEOUT:
                     # 个别位置没有可领物品，但徽标仍然存在。保留另一个位置的领取机会。
+                    unconfirmed = True
                     completed.add(pending)
                     pending = None
                 elif elapsed >= 0.5 and now >= retry_at and (target := task.find_one(pending, frame=frame)):
@@ -86,7 +89,7 @@ def claim_home(task, *, features=_CLAIM_FEATURES):
                     break
             else:
                 if elapsed >= 1:
-                    return confirmed
+                    return None if unconfirmed else confirmed
             continue
         home_since = None
         task.sleep(0.1)

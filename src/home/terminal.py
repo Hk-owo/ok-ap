@@ -107,6 +107,8 @@ class TerminalState:
     equip_stock: dict[int, int] = field(default_factory=dict)
     equip_requests: list[EquipRequest] = field(default_factory=list)
 
+    ingredients: dict[str, tuple[int, int]] = field(default_factory=dict)
+
     @property
     def unsettled(self):
         return bool(
@@ -234,6 +236,15 @@ class TerminalState:
                     credits[key] += received
                 if not active[key]:
                     del active[key]
+            if active is self.running:
+                # Planner ingredients are inventory only, even after a handoff.
+                for key, (item, quantity) in list(self.ingredients.items()):
+                    used = min(quantity, credits[item])
+                    credits[item] -= used
+                    if used == quantity:
+                        del self.ingredients[key]
+                    elif used:
+                        self.ingredients[key] = (item, quantity - used)
         if not verified_only:
             credits.update(gains)
         # Attribute each unit to at most one request, in confirmation order.
@@ -327,6 +338,7 @@ class TerminalState:
         self.requests.clear()
         self.equip_requests.clear()
         self.running.clear()
+        self.ingredients.clear()
         self.uncertain.clear()
         self.delivery.clear()
         self.delivery_orders.clear()
@@ -502,6 +514,24 @@ class TerminalStore:
                 )
             ):
                 raise ValueError("Invalid terminal data")
+            ingredients = data.get("ingredients", {})
+            if not isinstance(ingredients, dict):
+                raise ValueError("Invalid ingredient records")
+            totals = Counter()
+            for key, pair in ingredients.items():
+                if (
+                    not key
+                    or not isinstance(pair, list)
+                    or len(pair) != 2
+                    or type(pair[0]) is not int
+                    or not _valid_amount(pair[1])
+                ):
+                    raise ValueError("Invalid ingredient batch")
+                item, quantity = pair
+                totals[item] += quantity
+                if totals[item] > state.running[item]:
+                    raise ValueError("Ingredient count exceeds running quantity")
+                state.ingredients[key] = (item, quantity)
             # Older files also stored completed requests. Drop them after validation.
             state.requests = state.pending
             if not state.delivery_orders:
@@ -547,6 +577,7 @@ class TerminalStore:
                 "stock": state.stock,
                 "delta": state.delta,
                 "running": state.running,
+                "ingredients": state.ingredients,
                 "uncertain": state.uncertain,
                 "delivery": state.delivery,
                 "equip_stock": state.equip_stock,
