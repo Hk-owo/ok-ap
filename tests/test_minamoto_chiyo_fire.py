@@ -10,9 +10,8 @@ FIXTURES = Path(__file__).parent / "fixtures" / "minamoto_chiyo_fire"
 COMBAT_FIXTURES = Path(__file__).parent / "fixtures" / "combat"
 KIBO_FIXTURES = Path(__file__).parent / "fixtures" / "kibo"
 
-# 实机裁图来自 2560x1440 游戏客户区的 [980:1240, 1430:1650]，按 0/1/2/3/5/6 层纵向拼接。
-# 当前实机样本尚未包含 4 层组合帧。
-_REAL_COUNTS = (0, 1, 2, 3, 5, 6)
+# 实机裁图来自 2560x1440 游戏客户区的 [980:1240, 1430:1650]，按 0/1/2/3/4/5/6 层纵向拼接。
+_REAL_COUNTS = (0, 1, 2, 3, 4, 5, 6)
 _PATCH_X = 1430
 _PATCH_Y = 980
 
@@ -37,7 +36,7 @@ def _load_real_slot_crops() -> tuple[np.ndarray, np.ndarray]:
     patches = np.vsplit(sheet, len(_REAL_COUNTS))
     # 0 层第 0 槽中心在 2560x1440 裁图内约 (126, 49)，6 层第 0 槽中心约 (138, 52)。
     empty_patch = cv2.resize(patches[0][30:70, 106:146], (30, 30), interpolation=cv2.INTER_AREA)
-    filled_patch = cv2.resize(patches[5][32:72, 118:158], (30, 30), interpolation=cv2.INTER_AREA)
+    filled_patch = cv2.resize(patches[6][32:72, 118:158], (30, 30), interpolation=cv2.INTER_AREA)
     return empty_patch, filled_patch
 
 
@@ -61,7 +60,7 @@ def _paste_synthetic_arc(
 
 
 class TestMinamotoChiyoFireRealSamples(unittest.TestCase):
-    """基于实机客户区裁图的回归测试（覆盖 0/1/2/3/5/6 层，4 层待补充实机样本）。"""
+    """基于实机客户区裁图的回归测试（覆盖 0～6 全部层数）。"""
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -149,7 +148,7 @@ class TestMinamotoChiyoFireRealSamples(unittest.TestCase):
 
 
 class TestMinamotoChiyoFireBoundaries(unittest.TestCase):
-    """算法边界测试（含非连续前缀、模糊槽位、平移、异常输入及用单槽切片拼装的 4 层结构验证）。"""
+    """算法边界测试（异常输入、非连续前缀、模糊槽位、弧形平移与多弧分歧）。"""
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -192,8 +191,8 @@ class TestMinamotoChiyoFireBoundaries(unittest.TestCase):
         empty_pts = [(int(pt[0]), int(pt[1])) for pt in empty]
         self.assertIsNone(_match_slot_arc(filled, empty_pts))
 
-    def test_synthetic_four_stack_and_position_shift(self) -> None:
-        # 仅用于验证对称单槽算法的纯边界行为，不等价于 4 层实机整帧验证。
+    def test_synthetic_position_shift(self) -> None:
+        # 验证 ROI 内不同位置平移下仍可正确识别。
         for anchor_x, anchor_y in ((1140, 750), (1170, 775), (1210, 800)):
             with self.subTest(anchor=(anchor_x, anchor_y)):
                 frame = _paste_synthetic_arc(
