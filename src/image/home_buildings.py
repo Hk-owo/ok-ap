@@ -189,6 +189,59 @@ def building_grid_clear(frame) -> bool:
     return bool(gap.size and margin.size and abs(gap.mean() - margin.mean()) < 5 and gap.std() < 5)
 
 
+def building_scroll_offset(prev_frame, curr_frame) -> float | None:
+    """Measure upward content movement in 1080p pixels, independent of row alignment."""
+    from src.image.home_items import reference_frame
+
+    for frame in (prev_frame, curr_frame):
+        if (
+            not isinstance(frame, np.ndarray)
+            or frame.ndim != 3
+            or frame.shape[2] not in (3, 4)
+            or frame.shape[0] < _HEIGHT
+            or frame.shape[1] < _WIDTH
+            or frame.dtype != np.uint8
+        ):
+            return None
+
+    if prev_frame.shape[:2] != curr_frame.shape[:2]:
+        prev_frame, curr_frame = reference_frame(prev_frame), reference_frame(curr_frame)
+    before, after = (cv2.cvtColor(f, cv2.COLOR_BGR2GRAY) for f in (prev_frame, curr_frame))
+    sy, sx = before.shape[0] / 1080, before.shape[1] / 1920
+    top, bottom, height = round(131 * sy), round(924 * sy), round(56 * sy)
+    quality = np.zeros(bottom - top)
+    votes = np.zeros((len(_COLUMNS), bottom - top), dtype=np.int32)
+    available = np.zeros(bottom - top, dtype=np.int32)
+    for col, x in enumerate(_COLUMNS):
+        left, right = round(x * sx), round((x + _WIDTH) * sx)
+        strip = after[top:bottom, left:right]
+        for y in range(top, bottom - height + 1, round(24 * sy)):
+            patch = before[y : y + height, left:right]
+            if patch.std(axis=0).mean() < 5:
+                continue
+            # Score every possible upward translation, including repeated sprites.
+            available[: y - top + 1] += 1
+            scores = cv2.matchTemplate(strip[: y - top + height], patch, cv2.TM_CCOEFF_NORMED)[:, 0]
+            peaks = cv2.dilate(scores, np.ones((5, 1), np.uint8)).ravel()
+            for pos in np.flatnonzero((scores >= 0.85) & (scores == peaks)):
+                target = top + int(pos)
+                source = prev_frame[y : y + height, left:right, :3]
+                candidate = curr_frame[target : target + height, left:right, :3]
+                if cv2.absdiff(source, candidate).mean() < 16:
+                    votes[col, y - top - pos] += 1
+                    quality[y - top - pos] += scores[pos]
+
+    support = votes.sum(axis=0)
+    valid = (np.count_nonzero(votes, axis=0) >= 2) & (support * 3 >= available)
+    if not valid.any():
+        return None
+    ranked = np.where(valid, quality, 0)
+    best = int(ranked.argmax())
+    if np.any((ranked >= ranked[best] * 0.95) & (np.abs(np.arange(len(ranked)) - best) > 4)):
+        return None
+    return best / sy
+
+
 def find_building_cards(frame, building: HomeBuilding) -> dict[tuple[int, int], Box]:
     """Find candidate cards in every visible row. Identical sprites need a detail check."""
     cells: dict[tuple[int, int], Box] = {}

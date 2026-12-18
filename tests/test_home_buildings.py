@@ -3,7 +3,7 @@
 import unittest
 from functools import cache
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import cv2
 import numpy as np
@@ -68,6 +68,75 @@ def render(frame, sprite):
     patch = frame[356:468, 242:366]
     patch[:] = rgba[:, :, :3] * alpha + (95, 193, 145) * (1 - alpha)
     return patch
+
+
+class BuildingOverlapTest(unittest.TestCase):
+    @staticmethod
+    def grid(rows, shift=0, progress=0):
+        frame = np.zeros((1080, 1920, 3), np.uint8)
+        for row, key in enumerate(rows):
+            y = 145 + 307 * row + shift
+            for col, x in enumerate((241, 588, 935, 1282)):
+                frame[y + 6 : y + 118, x : x + 124] = (40 * key, 40 * col, 100)
+                frame[y + 20 : y + 83, x + 10 * key : x + 10 * key + 28] = 240
+                frame[y + 135 : y + 158, x : x + 124] = progress
+        return frame
+
+    def test_continuous_scroll(self):
+        from src.image.home_buildings import building_scroll_offset
+
+        prev = self.grid((0, 1, 2))
+        for moved in range(3):
+            for shift in (-50, -33, -4, 0, 4, 33, 50):
+                dy = moved * 307 - shift
+                if dy < 0:
+                    continue
+                curr = self.grid(range(moved, moved + 3), shift, 255)
+                for frame in (curr, cv2.resize(curr, (1280, 720))):
+                    with self.subTest(dy=dy, size=frame.shape):
+                        self.assertAlmostEqual(building_scroll_offset(prev, frame), dy, delta=1)
+        self.assertIsNone(building_scroll_offset(prev, self.grid((3, 4, 5))))
+        for bad in (None, Mock(), np.zeros_like(prev), np.zeros((0, 0, 3), np.uint8), np.zeros((2, 2), np.uint8)):
+            self.assertIsNone(building_scroll_offset(prev, bad))
+            self.assertIsNone(building_scroll_offset(bad, prev))
+
+    def test_fractional_pages_and_bottom(self):
+        from src.image.home_buildings import building_scroll_offset
+
+        frame = cv2.resize(read(ROOT / "ok_templates/home_buildings_idle.png"), (2560, 1440))
+        total = 0
+        for shift in (278, 160, 53, 0):
+            current = np.roll(frame, -shift, axis=0)
+            dy = building_scroll_offset(frame, current)
+            assert dy is not None
+            self.assertAlmostEqual(dy, shift * 0.75, delta=1)
+            total += dy
+            frame = current
+        self.assertAlmostEqual(total, 368.25, delta=2)
+
+    def test_building_scroll_offset_real_screenshots(self):
+        from src.image.home_buildings import building_scroll_offset
+
+        a = read(ROOT / "ok_templates/home_buildings_idle.png")
+        b = read(ROOT / "ok_templates/home_hatch_list.png")
+        c = read(ROOT / "ok_templates/screenshot_20261127_221128.png")
+        d = read(ROOT / "ok_templates/screenshot_20261213_010652.png")
+
+        self.assertEqual(building_scroll_offset(a, a), 0)
+        for x, y in ((a, b), (a, c), (b, c), (c, d)):
+            with self.subTest(pair=f"{x.shape}->{y.shape}"):
+                self.assertIsNone(building_scroll_offset(x, y))
+
+        for shift in (33, 40, 120, 208, 340, 581):
+            expected = shift * 1080 / a.shape[0]
+            with self.subTest(shift=shift):
+                shifted = np.zeros_like(a)
+                shifted[:-shift] = a[shift:]
+                self.assertAlmostEqual(building_scroll_offset(a, shifted), expected, delta=1)
+                # Corrupt one card in row 0 to simulate animated flames/sparks.
+                noisy = shifted.copy()
+                noisy[118:230, 241:365] = np.random.default_rng(42).integers(256, size=(112, 124, 3), dtype=np.uint8)
+                self.assertAlmostEqual(building_scroll_offset(a, noisy), expected, delta=1)
 
 
 class BuildingRecognitionTest(unittest.TestCase):
