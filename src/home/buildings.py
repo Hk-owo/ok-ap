@@ -9,9 +9,23 @@ from src.core.base_game_task import BaseGameTask
 from src.data.feature_list import FeatureList
 from src.data.home_buildings import HomeBuilding
 from src.data.home_orders import CRAFTS_BY_BUILDING
-from src.data.page import page_home
-from src.image.home_buildings import BUILDING_GRID, building_grid_clear, find_building_cards, matches_building_detail
-from src.image.stability import hamming_distance, perceptual_hash
+from src.data.page import (
+    Page,
+    page_home,
+    page_home_farm_hut,
+    page_home_order,
+    page_home_seed_storage,
+    page_main,
+    page_menu,
+)
+from src.image.home_buildings import (
+    BUILDING_GRID,
+    building_grid_clear,
+    building_grid_moved,
+    building_grid_sample,
+    find_building_cards,
+    matches_building_detail,
+)
 
 
 class BuildingNavigator:
@@ -20,11 +34,22 @@ class BuildingNavigator:
     def __init__(self, task: BaseGameTask):
         self.task = task
 
+    def _outer_page(self, frame) -> Page | None:
+        for page in (page_menu, page_main, page_home, page_home_order, page_home_farm_hut, page_home_seed_storage):
+            if self.task._ui_page_appear_in_frame(page, frame):
+                return page
+        return None
+
+    def _building_frame(self, frame) -> bool:
+        return frame is not None and not self.task.is_loading_screen(frame) and self._outer_page(frame) is None
+
     def queue_visible(self, frame) -> bool:
         """用队列折角确认当前帧仍是建筑详情页。"""
+        return self._building_frame(frame) and self._queue_marker(frame)
+
+    def _queue_marker(self, frame) -> bool:
         return (
-            frame is not None
-            and self.task.find_one(
+            self.task.find_one(
                 FeatureList.home_production_queue,
                 box=self.task.box_of_screen(0.175, 0.65, 0.26, 0.81),
                 threshold=0.8,
@@ -52,7 +77,10 @@ class BuildingNavigator:
         raise WaitFailedException(f"Could not enter building {building}")
 
     def list_visible(self, frame) -> bool:
-        return frame is not None and self.task.find_one(FeatureList.home_building_check, frame=frame) is not None
+        return self._building_frame(frame) and self._list_marker(frame)
+
+    def _list_marker(self, frame) -> bool:
+        return self.task.find_one(FeatureList.home_building_check, frame=frame) is not None
 
     def list_ready(self, frame) -> bool:
         return self.list_visible(frame) and building_grid_clear(frame)
@@ -68,81 +96,96 @@ class BuildingNavigator:
         """Read one ready list frame, even when the target is absent."""
         return find_building_cards(self.list_frame() if frame is None else frame, building)
 
-    def _detail_visible(self, frame):
-        return frame is not None and (
-            self.queue_visible(frame)
-            or matches_building_detail(frame, HomeBuilding.FORGE)
-            or any(matches_building_detail(frame, b) for b in CRAFTS_BY_BUILDING)
+    def _detail_visible(self, frame) -> bool:
+        return self._building_frame(frame) and not self._list_marker(frame) and self._detail_marker(frame)
+
+    def _detail_marker(self, frame) -> bool:
+        # 锻造页的队列可能被遮住。其他详情必须同时看到队列和建筑。
+        if matches_building_detail(frame, HomeBuilding.FORGE):
+            return True
+        return self._queue_marker(frame) and any(
+            matches_building_detail(frame, building) for building in (HomeBuilding.HATCH_STATION, *CRAFTS_BY_BUILDING)
         )
 
     def close(self) -> None:
-        for frame in self.task.loop(5, raise_if_time_out=False):
-            if self.list_ready(frame):
-                return
-            if self._detail_visible(frame):
-                self.task.send_key("esc", after_sleep=0.6)
-        raise WaitFailedException("Building Management did not appear")
+        self.ensure_list()
 
     def leave_list(self) -> None:
-        for frame in self.task.loop(6, raise_if_time_out=False):
-            if frame is None:
-                continue
-            if self.task._ui_page_appear_in_frame(page_home, frame):
-                return
-            if self.list_ready(frame):
-                self.task.send_key("esc", after_sleep=0.6)
-        raise WaitFailedException("Could not leave Building Management")
+        self._navigate(to_home=True)
 
     def ensure_list(self) -> None:
-        """复用已打开的列表，从生产详情返回，或从家园主页点击管理入口。"""
-        frame = self.task.next_frame()
-        if frame is None:
-            raise WaitFailedException("Missing frame while opening Building Management")
-        if self.list_ready(frame):
-            return
-        if self._detail_visible(frame):
-            self.close()
-            return
-        if not self.task.ui_ensure(page_home):
-            raise WaitFailedException("Could not reach home")
-        # 家园淡入时入口已经可见，但游戏可能忽略第一次点击。只在同一帧
-        # 仍能确认家园和管理入口时重试，翻书或进入列表后不再点旧位置。
+        self._navigate(to_home=False)
+
+    def _navigate(self, *, to_home: bool) -> None:
+        """逐帧确认顶层页面、列表或详情。返回时列表页签会先于网格出现。"""
         retry_at = 0.0
-        for frame in self.task.loop(10, raise_if_time_out=False):
-            if self.list_visible(frame):
-                return
-            now = self.task.active_time()
-            if frame is None or now < retry_at or not self.task._ui_page_appear_in_frame(page_home, frame):
+        for frame in self.task.loop(20, raise_if_time_out=False):
+            if frame is None or self.task.is_loading_screen(frame):
                 continue
-            if target := self.task.find_one(FeatureList.home_building_manage, frame=frame):
-                self.task.click_box(target, after_sleep=0)
-                retry_at = now + 1
+            page = self._outer_page(frame)
+            now = self.task.active_time()
+            if page is page_home:
+                if to_home:
+                    return
+                if now >= retry_at and (target := self.task.find_one(FeatureList.home_building_manage, frame=frame)):
+                    self.task.click_box(target, after_sleep=0)
+                    retry_at = now + 1
+                continue
+            if page is not None:
+                if not self.task.ui_ensure(page_home, time_out=10):
+                    raise WaitFailedException("Could not reach home")
+                retry_at = 0.0
+                continue
+            if self._list_marker(frame):
+                if not building_grid_clear(frame):
+                    continue
+                if not to_home:
+                    return
+            elif not self._detail_marker(frame):
+                continue
+            if now >= retry_at:
+                self.task.send_key("esc", after_sleep=0.6)
+                retry_at = now + 0.6
+        if to_home:
+            raise WaitFailedException("Could not leave Building Management")
         raise WaitFailedException("Building Management did not appear")
 
-    def scroll(self, *, down: bool) -> bool:
-        """滚动两行。持续多次看到原页才判断到达边界。"""
-        before = None
+    def scroll(self, *, down: bool, ticks: int = 18) -> bool:
+        """Wait for a stable new grid, or confirm the boundary after repeated unchanged frames."""
+        before = candidate = None
         attempts = 0
+        retry_at = stable_since = 0.0
         box = self.task.box_of_screen(*BUILDING_GRID)
         for frame in self.task.loop(6, raise_if_time_out=False):
-            if not self.list_ready(frame):
+            if frame is None or self.task.is_loading_screen(frame) or not self.list_ready(frame):
+                candidate = None
                 continue
-            current = perceptual_hash(box.crop_frame(frame))
-            if before is not None:
-                if hamming_distance(before, current) > 3:
+            current = building_grid_sample(box.crop_frame(frame))
+            now = self.task.active_time()
+            if before is None:
+                before = current
+            elif building_grid_moved(before, current):
+                if candidate is None or building_grid_moved(candidate, current):
+                    candidate = current
+                    stable_since = now
+                elif now - stable_since >= 0.15:
                     return False
-                if attempts >= 3:
-                    return True
-            before = current
-            self.task.scroll_relative(0.5, 0.5, -18 if down else 18, after_sleep=0.35)
+                continue
+            candidate = None
+            if now < retry_at:
+                continue
+            if attempts >= 3:
+                return True
+            self.task.scroll_relative(0.5, 0.5, -ticks if down else ticks, after_sleep=0)
             attempts += 1
+            retry_at = self.task.active_time() + 0.5
         raise WaitFailedException("Missing building grid after scrolling")
 
     def seek(self, current: int, target: int) -> None:
         """逐页确认位移。末页滚动距离可能被截断，回退时先找页首。"""
         if target < current:
             for _ in range(self.MAX_SCROLLS):
-                if self.scroll(down=False):
+                if self.scroll(down=False, ticks=100):
                     break
             else:
                 raise WaitFailedException("Could not verify first building page")
