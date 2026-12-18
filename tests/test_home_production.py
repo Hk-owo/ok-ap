@@ -21,6 +21,7 @@ from src.home.production import (
     RecipeNotFoundError,
 )
 from src.home.reading import HomeReadError
+from src.home.workshop import Workshop
 from src.image.home_recipes import recipe_tab_pos
 from src.tasks.onetime.home_order_task import HomeOrderTask
 from tests.test_home_fixtures import fixture_frame, screen_executor
@@ -221,7 +222,8 @@ class ProductionPanelTests(unittest.TestCase):
         for kind, expected in ((HomeBuilding.COOKING_POT, {(0, 1)}), (HomeBuilding.FURNACE, set())):
             with self.subTest(building=kind):
                 panel = self.building(kind)
-                self.task.find_one = Mock(side_effect=[None, True, True])
+                panel.nav._list_marker = Mock(side_effect=[False, True, True])
+                panel.nav._outer_page = Mock(return_value=None)
                 frames = iter([None, np.zeros_like(grid), closing, grid, "unused"])
                 self.task.loop = Mock(return_value=frames)
                 panel._words = Mock(side_effect=AssertionError("A visible icon needs no building name"))
@@ -354,6 +356,8 @@ class ProductionPanelTests(unittest.TestCase):
     def test_opening_management_failure_does_not_scroll_or_click(self):
         nav = BuildingNavigator(self.task)
         self.task.next_frame = Mock(return_value=np.zeros((1080, 1920, 3), np.uint8))
+        self.task.loop = Mock(return_value=[self.task.next_frame()])
+        self.task._ui_page_appear_in_frame = Mock(return_value=True)
         nav.on_building = Mock(return_value=False)
         nav.list_visible = Mock(return_value=False)
         nav.queue_visible = Mock(return_value=False)
@@ -549,7 +553,7 @@ class ProductionScreenTest(unittest.TestCase):
         self.task.send_key.assert_called_once_with("esc", after_sleep=0.6)
         self.task.ui_ensure.assert_not_called()
 
-        self.task.next_frame.return_value = cv2.imread("ok_templates/home_buildings_idle.png")
+        self.task.loop = Mock(return_value=[cv2.imread("ok_templates/home_buildings_idle.png")])
         self.task.send_key.reset_mock()
         self.task.ui_ensure.reset_mock()
         panel.nav.ensure_list()
@@ -610,3 +614,62 @@ class ProductionScreenTest(unittest.TestCase):
         self.task.click.assert_called_once_with(*recipe_tab_pos(4, 2), after_sleep=0.45)
         self.task.click_box.assert_called_once()
         self.task.scroll_relative.assert_not_called()
+
+
+class ParticlePickerTests(unittest.TestCase):
+    def setUp(self):
+        self.panel = Mock()
+        self.task = self.panel.task
+        self.task.width, self.task.height = 2560, 1440
+        self.task.is_loading_screen.return_value = False
+        self.task.active_time.side_effect = iter(range(50))
+        self.worker = Workshop(self.panel)
+        self.worker._picker = Mock()
+        self.first = self.page((625, 772, 920, 1068, 1215))
+        self.last = self.page((692, 840, 987, 1134, 1282))
+        self.enterContext(patch("src.home.workshop.material_choice_info", side_effect=lambda f: f is not None))
+        self.close = self.enterContext(patch("src.home.workshop.apply_material_choice"))
+        self.ocr = self.enterContext(patch("src.home.workshop.recognize"))
+
+    @staticmethod
+    def page(columns):
+        frame = np.full((1080, 1920, 3), 230, np.uint8)
+        for x in columns:
+            frame[476:502, x - 58 : x + 58] = 70
+        return frame
+
+    def test_retries_lost_swipes_and_blank_ocr_without_double_counting(self):
+        transition = self.page((655, 802, 950, 1098, 1245))
+        self.task.loop.side_effect = [
+            [self.first, self.first],
+            [self.first, None, self.first, self.first, transition, self.last, self.last, self.last],
+        ]
+        self.ocr.side_effect = [
+            ["10007/1", "12877/1", "2901/1", "7364/1", "12813/1"],
+            [""] * 5,
+            ["12813/1", "2/1", "3/1", "4/1", "5/1"],
+        ]
+        self.assertEqual(self.worker.particle_stock("recipe", float("inf")), 45976)
+        self.assertEqual(self.task.swipe.call_count, 3)
+        self.assertEqual(self.task.swipe.call_args.kwargs["duration"], 0.45)
+        self.close.assert_called_once_with(self.panel, "recipe")
+
+    def test_unreadable_page_closes_picker_and_keeps_original_error(self):
+        self.task.loop.return_value = [self.first, self.first, self.first]
+        self.ocr.return_value = [""] * 5
+        self.close.side_effect = HomeReadError("close failed")
+        with self.assertRaisesRegex(HomeReadError, "Unreadable particle count") as caught:
+            self.worker.particle_stock("recipe", float("inf"))
+        self.assertIn("close failed", caught.exception.__notes__[0])
+        self.close.assert_called_once_with(self.panel, "recipe")
+        self.task.swipe.assert_not_called()
+
+    def test_missing_picker_cannot_trigger_drag_or_ocr(self):
+        self.task.loop.return_value = [None, self.first, self.last]
+        with (
+            patch("src.home.workshop.material_choice_info", return_value=None),
+            self.assertRaisesRegex(HomeReadError, "did not settle"),
+        ):
+            self.worker._read_options(last=True)
+        self.ocr.assert_not_called()
+        self.task.swipe.assert_not_called()

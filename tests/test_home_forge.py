@@ -672,12 +672,13 @@ class ForgeAutomationTests(unittest.TestCase):
         frame = np.zeros((1080, 1920, 3), np.uint8)
         frame[420 : 420 + forge_sprite.shape[0], 88 : 88 + forge_sprite.shape[1]] = forge_sprite
 
-        self._replay_frames([frame])
-        self.nav.list_visible = Mock(return_value=False)
-        self.nav.queue_visible = Mock(return_value=False)
-        self.nav.close = Mock()
+        grid = cv2.imread(str(ROOT / "ok_templates/home_buildings_idle.png"))
+        assert grid is not None
+        self.task.executor.feature_set = _templates()
+        self._replay_frames([frame, grid])
+        self.nav._queue_marker = Mock(return_value=False)
         self.nav.ensure_list()
-        self.nav.close.assert_called_once_with()
+        self.send_key_mock.assert_called_once_with("esc", after_sleep=0.6)
 
     def test_read_queue_ignores_slide_in_and_delayed_basket_fade_in(self) -> None:
         f0, f1, f2 = (np.zeros((10, 10, 3), np.uint8) for _ in range(3))
