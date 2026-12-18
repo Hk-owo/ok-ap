@@ -1,7 +1,9 @@
 """Building management controls. Callers own traversal order and the exit page."""
 
+from itertools import chain
 from typing import Final
 
+import numpy as np
 from ok import WaitFailedException
 from ok.feature.Box import Box
 
@@ -9,7 +11,15 @@ from src.core.base_game_task import BaseGameTask
 from src.data.feature_list import FeatureList
 from src.data.home_buildings import HomeBuilding
 from src.data.home_orders import CRAFTS_BY_BUILDING
-from src.data.page import page_home
+from src.data.page import (
+    Page,
+    page_home,
+    page_home_farm_hut,
+    page_home_order,
+    page_home_seed_storage,
+    page_main,
+    page_menu,
+)
 from src.image.home_buildings import BUILDING_GRID, building_grid_clear, find_building_cards, matches_building_detail
 from src.image.stability import hamming_distance, perceptual_hash
 
@@ -68,55 +78,69 @@ class BuildingNavigator:
         """Read one ready list frame, even when the target is absent."""
         return find_building_cards(self.list_frame() if frame is None else frame, building)
 
-    def _detail_visible(self, frame):
-        return frame is not None and (
-            self.queue_visible(frame)
-            or matches_building_detail(frame, HomeBuilding.FORGE)
-            or any(matches_building_detail(frame, b) for b in CRAFTS_BY_BUILDING)
+    def _outer_page(self, frame) -> Page | None:
+        for page in (page_menu, page_main, page_home, page_home_order, page_home_farm_hut, page_home_seed_storage):
+            if self.task._ui_page_appear_in_frame(page, frame):
+                return page
+        return None
+
+    def _detail_marker(self, frame) -> bool:
+        # 锻造页的队列可能被遮住。其他详情必须同时看到队列和建筑。
+        if matches_building_detail(frame, HomeBuilding.FORGE):
+            return True
+        return self.queue_visible(frame) and any(
+            matches_building_detail(frame, building) for building in (HomeBuilding.HATCH_STATION, *CRAFTS_BY_BUILDING)
         )
 
     def close(self) -> None:
-        for frame in self.task.loop(5, raise_if_time_out=False):
-            if self.list_ready(frame):
-                return
-            if self._detail_visible(frame):
-                self.task.send_key("esc", after_sleep=0.6)
-        raise WaitFailedException("Building Management did not appear")
+        self._navigate(to_home=False, timeout=5)
 
     def leave_list(self) -> None:
-        for frame in self.task.loop(6, raise_if_time_out=False):
-            if frame is None:
-                continue
-            if self.task._ui_page_appear_in_frame(page_home, frame):
-                return
-            if self.list_ready(frame):
-                self.task.send_key("esc", after_sleep=0.6)
-        raise WaitFailedException("Could not leave Building Management")
+        self._navigate(to_home=True, timeout=6)
 
     def ensure_list(self) -> None:
-        """复用已打开的列表，从生产详情返回，或从家园主页点击管理入口。"""
-        frame = self.task.next_frame()
-        if frame is None:
-            raise WaitFailedException("Missing frame while opening Building Management")
-        if self.list_ready(frame):
-            return
-        if self._detail_visible(frame):
-            self.close()
-            return
-        if not self.task.ui_ensure(page_home):
-            raise WaitFailedException("Could not reach home")
-        # 家园淡入时入口已经可见，但游戏可能忽略第一次点击。只在同一帧
-        # 仍能确认家园和管理入口时重试，翻书或进入列表后不再点旧位置。
+        self._navigate(to_home=False, timeout=20, enter=True)
+
+    def _navigate(self, *, to_home: bool, timeout: int, enter: bool = False) -> None:
+        """逐帧确认顶层页面、列表或详情。返回时列表页签会先于网格出现。"""
         retry_at = 0.0
-        for frame in self.task.loop(10, raise_if_time_out=False):
-            if self.list_visible(frame):
-                return
-            now = self.task.active_time()
-            if frame is None or now < retry_at or not self.task._ui_page_appear_in_frame(page_home, frame):
+        frames = self.task.loop(timeout, raise_if_time_out=False)
+        # Inspect the entry snapshot before advancing the navigation loop.
+        for frame in chain((self.task.next_frame(),) if enter else (), frames):
+            if frame is None or self.task.is_loading_screen(frame):
                 continue
-            if target := self.task.find_one(FeatureList.home_building_manage, frame=frame):
-                self.task.click_box(target, after_sleep=0)
-                retry_at = now + 1
+            if isinstance(frame, np.ndarray) and not frame.any():
+                continue
+            # The forge can hide its queue. Recheck on a fresh frame before sending Escape.
+            if enter and not self.list_visible(frame) and matches_building_detail(frame, HomeBuilding.FORGE):
+                self.close()
+                return
+            page = self._outer_page(frame)
+            now = self.task.active_time()
+            if page is not None:
+                if page is page_home and to_home:
+                    return
+                if enter:
+                    if not self.task.ui_ensure(page_home):
+                        raise WaitFailedException("Could not reach home")
+                    enter = False
+                elif page is page_home and not to_home and now >= retry_at:
+                    if target := self.task.find_one(FeatureList.home_building_manage, frame=frame):
+                        self.task.click_box(target, after_sleep=0)
+                        retry_at = now + 1
+                continue
+            if self.list_visible(frame):
+                if not building_grid_clear(frame):
+                    continue
+                if not to_home:
+                    return
+            elif not self._detail_marker(frame):
+                continue
+            if now >= retry_at:
+                self.task.send_key("esc", after_sleep=0.6)
+                retry_at = now + 0.6
+        if to_home:
+            raise WaitFailedException("Could not leave Building Management")
         raise WaitFailedException("Building Management did not appear")
 
     def scroll(self, *, down: bool) -> bool:

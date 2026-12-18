@@ -3,13 +3,17 @@
 import unittest
 from functools import cache
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import cv2
 import numpy as np
+from ok import WaitFailedException
 
+from src.data.feature_list import FeatureList
 from src.data.home_buildings import HomeBuilding
 from src.data.home_recipes import RECIPES_BY_BUILDING
+from src.data.page import page_home, page_menu
+from src.home.buildings import BuildingNavigator
 from src.image.home_buildings import building_grid_clear, find_building_cards, matches_building_detail
 from tools.game_cdn import GameResources
 from tools.home.buildings import BuildingCatalog
@@ -181,3 +185,94 @@ class BuildingRecognitionTest(unittest.TestCase):
                 self.assertFalse(find_building_cards(frame, building))
                 self.assertFalse(matches_building_detail(None, building))
                 self.assertFalse(find_building_cards(None, building))
+
+
+class TestBuildingNavigation(unittest.TestCase):
+    def setUp(self):
+        self.task = Mock()
+        self.nav = BuildingNavigator(self.task)
+        self.task.is_loading_screen.side_effect = lambda frame: "loading" in frame
+        self.task._ui_page_appear_in_frame.side_effect = lambda page, frame: (
+            (page is page_home and "home" in frame) or (page is page_menu and "menu" in frame)
+        )
+        markers = {
+            FeatureList.home_building_check: "list",
+            FeatureList.home_building_manage: "manage",
+            FeatureList.home_production_queue: "queue",
+        }
+        self.task.find_one.side_effect = lambda feature, *, frame, **kw: feature if markers[feature] in frame else None
+        grid = patch("src.home.buildings.building_grid_clear", side_effect=lambda f: "covered" not in f)
+        detail = patch(
+            "src.home.buildings.matches_building_detail",
+            side_effect=lambda f, b: "detail" in f and b == HomeBuilding.HATCH_STATION,
+        )
+        grid.start()
+        detail.start()
+        self.addCleanup(grid.stop)
+        self.addCleanup(detail.stop)
+
+    def replay(self, *frames):
+        stream = iter(frames)
+        self.task.next_frame.side_effect = lambda: next(stream)
+        self.task.loop.side_effect = lambda *args, **kwargs: stream
+        self.task.active_time.side_effect = iter(range(100))
+        return stream
+
+    def test_ready_list_needs_no_input(self):
+        self.replay("list queue")
+        self.nav.ensure_list()
+        self.task.ui_ensure.assert_not_called()
+        self.task.send_key.assert_not_called()
+        self.task.click_box.assert_not_called()
+
+    def test_inventory_menu_takes_priority_over_queue(self):
+        self.replay("menu queue", "home manage", "list")
+        self.nav.ensure_list()
+        self.task.ui_ensure.assert_called_once_with(page_home)
+        self.task.click_box.assert_called_once()
+        self.task.send_key.assert_not_called()
+
+    def test_wait_for_clear_grid_after_two_lost_clicks(self):
+        stream = self.replay("home", *["home manage"] * 3, "list covered queue detail", "list")
+        self.nav.ensure_list()
+        self.assertEqual(list(stream), [])
+        self.assertEqual(self.task.click_box.call_count, 3)
+        self.task.send_key.assert_not_called()
+
+    def test_detail_exit_does_not_repeat_on_fading_markers(self):
+        self.replay("queue detail", "queue", "list covered queue detail", "list")
+        self.nav.close()
+        self.task.send_key.assert_called_once()
+
+    def test_leave_stops_when_source_disappears(self):
+        self.replay("list", None, "loading list", "unknown", "home")
+        self.nav.leave_list()
+        self.task.send_key.assert_called_once()
+
+    def test_unknown_frames_timeout_without_input(self):
+        self.replay("unknown", "queue", "unknown")
+        with self.assertRaises(WaitFailedException):
+            self.nav.ensure_list()
+        self.task.ui_ensure.assert_not_called()
+        self.task.send_key.assert_not_called()
+        self.task.click_box.assert_not_called()
+
+    def test_empty_first_frame_and_cancellation(self):
+        self.replay(None, "list")
+        self.nav.ensure_list()
+        self.task.loop.side_effect = InterruptedError
+        with self.assertRaises(InterruptedError):
+            self.nav.close()
+        self.task.send_key.assert_not_called()
+
+    def test_delayed_detail_exit_and_two_lost_escapes(self):
+        self.replay("queue detail", "queue detail", "queue detail", "queue detail", "list")
+        self.task.active_time.side_effect = iter((0, 0.1, 1, 2, 3))
+        self.nav.close()
+        self.assertEqual(self.task.send_key.call_count, 3)
+
+    def test_home_already_reached(self):
+        self.replay("home queue")
+        self.nav.leave_list()
+        self.task.send_key.assert_not_called()
+        self.task.ui_ensure.assert_not_called()
