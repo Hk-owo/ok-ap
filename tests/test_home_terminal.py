@@ -1905,3 +1905,43 @@ class ForgeCascadeAndLocaleTests(unittest.TestCase):
                 "复奏之章": "反復の奏で",
             },
         )
+
+
+class HomePlannerProgressDisplayTest(unittest.TestCase):
+    def test_display_progress_resets_expired_long_term_cycle(self):
+        from datetime import datetime
+
+        from src.gui.home_planner_tab import _display_progress
+        from src.home.planning.runtime.plan_store import PLAN_DAILY, PLAN_ONCE, PlanEntry
+
+        daily_entry = PlanEntry(
+            PLAN_DAILY,
+            "daily_1",
+            "10001",
+            10,
+            "long_term",
+            {"period": "daily", "time": "04:00"},
+        )
+        same_cycle_rec = {
+            "cycle_id": "2026-12-18T04:00:00",
+            "completed": 10,
+            "remaining": 0,
+        }
+        self.assertEqual(
+            _display_progress(daily_entry, same_cycle_rec, datetime(2026, 12, 18, 12, 0, 0)),
+            (10, 0),
+        )
+        self.assertEqual(
+            _display_progress(daily_entry, same_cycle_rec, datetime(2026, 12, 19, 4, 0, 0)),
+            (0, 10),
+        )
+        self.assertEqual(
+            _display_progress(daily_entry, {"completed": 6, "remaining": 4}, datetime(2026, 12, 18, 12, 0, 0)),
+            (0, 10),
+        )
+
+        short_entry = PlanEntry(PLAN_ONCE, "once_1", "10001", 8, "short_term", None)
+        self.assertEqual(
+            _display_progress(short_entry, {"completed": 3, "remaining": 5}, datetime(2026, 12, 19, 12, 0, 0)),
+            (3, 5),
+        )
