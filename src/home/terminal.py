@@ -387,6 +387,16 @@ class TerminalStore:
                 raise ValueError("Invalid terminal data") from error
             if len(equip_requests) != len(raw_equip_requests) or len(equip_stock) != len(raw_equip_stock):
                 raise ValueError("Invalid terminal data")
+            # Older readers unpack each row directly into EquipRequest. Keep new options outside rows.
+            kiln_items = data.get("equip_kiln_items", [])
+            if not isinstance(kiln_items, list) or any(type(item) is not int for item in kiln_items):
+                raise ValueError("Invalid terminal data")
+            enabled = set(kiln_items)
+            if not enabled.issubset({r.item for r in equip_requests if type(r.item) is int}):
+                raise ValueError("Invalid terminal data")
+            for request in equip_requests:
+                if type(request.item) is int and request.item in enabled:
+                    request.kiln = True
             state = TerminalState(
                 updated=data["updated"],
                 slots=[Slot(**row) for row in data.get("slots", [])],
@@ -581,7 +591,8 @@ class TerminalStore:
                 "uncertain": state.uncertain,
                 "delivery": state.delivery,
                 "equip_stock": state.equip_stock,
-                "equip_requests": [asdict(r) for r in state.equip_requests],
+                "equip_requests": [{k: v for k, v in asdict(r).items() if k != "kiln"} for r in state.equip_requests],
+                "equip_kiln_items": [r.item for r in state.equip_requests if r.kiln],
             }
             temp = None
             try:
