@@ -31,7 +31,7 @@ from src.home.planning.default_planner.planner import DefaultPlanner, PlanInput
 from src.home.planning.execution.buildings import catalog
 from src.home.planning.execution.context_builder import build_plan_context, plan_sources
 from src.home.planning.execution.terminal import queue_owned, resolve_home_account
-from src.home.planning.runtime.demand import Ledger
+from src.home.planning.runtime.demand import Ledger, cycle
 from src.home.planning.runtime.plan_store import PLAN_DAILY, PLAN_ONCE, PLAN_WEEKLY, PlanStore
 from src.home.planning.runtime.progress import RunProgress, RunView, Step
 from src.home.planning.runtime.requests import MANUAL_ACTIONS, ActionRequests
@@ -67,6 +67,20 @@ def _format_reset(reset: dict | None) -> str:
         label = _WEEKDAYS[max(0, min(6, day - 1))]
         return f"{tr('每周')} {tr(label)} {at}"
     return str(reset)
+
+
+def _display_progress(entry, rec, now: datetime) -> tuple[int, int]:
+    """Return current-cycle progress, resetting stale recurring records for display."""
+    if not rec:
+        return 0, entry.quantity
+    if entry.scope == "long_term" and entry.reset:
+        try:
+            current_cycle = cycle(entry.reset, now)
+        except (KeyError, TypeError, ValueError):
+            current_cycle = None
+        if current_cycle is not None and rec.get("cycle_id") != current_cycle:
+            return 0, entry.quantity
+    return rec["completed"], rec["remaining"]
 
 
 def _item_display(item_id: str) -> str:
@@ -818,10 +832,9 @@ class PlansPage(QWidget):
         progress_doc = self.plan_store.read_progress(account)
         progress = progress_doc.get("demands", {})
         entries = self.plan_store.all_entries()
+        now = datetime.now()
         for entry in entries:
-            rec = progress.get(entry.demand_id)
-            completed = rec["completed"] if rec else 0
-            remaining = rec["remaining"] if rec else entry.quantity
+            completed, remaining = _display_progress(entry, progress.get(entry.demand_id), now)
             if remaining == 0:
                 state_text = "已完成"
             elif completed > 0:
