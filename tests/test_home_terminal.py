@@ -369,6 +369,23 @@ class StoreTests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.store = TerminalStore(Path(folder.name) / "home/terminal.json")
 
+    def test_equipment_kiln_migrates_without_changing_legacy_rows(self):
+        first, second = list(EQUIPMENT_TARGETS_BY_ID)[:2]
+        with self.store.edit() as state:
+            state.request_equipment(first, 1)
+            state.request_equipment(second, 2, kiln=True)
+        data = json.loads(self.store.path.read_text(encoding="utf8"))
+        self.assertEqual(data.pop("equip_kiln_items"), [second])
+        for row, flag in zip(data["equip_requests"], (False, True), strict=True):
+            self.assertNotIn("kiln", row)
+            row["kiln"] = flag
+        self.store.path.write_text(json.dumps(data), encoding="utf8")
+        with self.store.edit() as migrated:
+            self.assertEqual(migrated.equip_requests, state.equip_requests)
+        self.assertEqual(self.store.read().equip_requests, state.equip_requests)
+        rows = json.loads(self.store.path.read_text(encoding="utf8"))["equip_requests"]
+        self.assertTrue(all("kiln" not in row for row in rows))
+
     def test_legacy_completed_requests_disappear_without_changing_partial_progress(self):
         with self.store.edit() as state:
             state.snapshot({BOARD: 8})
