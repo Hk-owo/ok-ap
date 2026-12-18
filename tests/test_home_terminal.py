@@ -51,7 +51,7 @@ from src.home.orders.board import BoardScan
 from src.home.planner import Batch, Order, plan_items
 from src.home.production import BatchUnconfirmed
 from src.home.reading import HomeReadError
-from src.home.scheduler import TerminalRunner
+from src.home.scheduler import OneShot, TerminalRunner, split_steps
 from src.home.terminal import (
     MAX_EQUIP_QUANTITY,
     EquipRequest,
@@ -506,6 +506,98 @@ class RunnerTests(unittest.TestCase):
         self.started.append((job.item, job.quantity))
         return Running(job, 0, 0.0)
 
+    def test_once_checks_shared_stock_and_reservations(self):
+        with self.store.edit() as state:
+            state.snapshot({WOOD: 18})
+            state.request(BOARD, 1)
+        orders = (Order(BOARD, 1), Order(CARVING, 1))
+        self.assertTrue(state.preview_once(orders).missing)
+        state.stock[WOOD] += 3
+        plan = state.preview_once(orders)
+        self.assertFalse(plan.missing)
+        materials, finals = split_steps(plan)
+        self.assertEqual([(j.item, j.quantity) for j in materials], [(BOARD, 5)])
+        self.assertCountEqual([(j.item, j.quantity) for j in finals], [(BOARD, 1), (CARVING, 1)])
+        self.assertEqual(state.preview_once((Order(BOARD, 2), Order(BOARD, 3))).targets, {BOARD: 5})
+        for n in (0, -1, True):
+            with self.assertRaises(ValueError):
+                state.preview_once((Order(BOARD, n),))
+
+    def test_once_waits_for_verified_material_only(self):
+        with self.store.edit() as state:
+            state.snapshot({WOOD: 15})
+        ticket = OneShot(self.store, state, (Order(CARVING, 1),))
+        self.scan.return_value = Counter({BOARD: 5})
+        self.runner.run_once(ticket)
+        self.assertEqual(self.started, [(BOARD, 3), (BOARD, 2), (CARVING, 1)])
+        self.assertEqual(self.claim.call_count, 1)
+        self.assertEqual(self.store.read().running, {CARVING: 1})
+        self.assertFalse(self.store.read().requests)
+
+    def test_once_unverified_material_stops(self):
+        with self.store.edit() as state:
+            state.snapshot({WOOD: 15})
+        self.scan.return_value = Counter({BOARD: 4})
+        with self.assertRaises(HomeReadError):
+            self.runner.run_once(OneShot(self.store, state, (Order(CARVING, 1),)))
+        self.assertEqual(self.started, [(BOARD, 3), (BOARD, 2)])
+        self.assertEqual(self.store.read().running, {BOARD: 5})
+
+    def test_once_uncertain_start_never_replayed(self):
+        with self.store.edit() as state:
+            state.snapshot({WOOD: 15})
+        ticket = OneShot(self.store, state, (Order(BOARD, 5),))
+
+        def swallowed(job, before_start):
+            before_start(job.quantity)
+            raise TimeoutError
+
+        self.worker.enqueue.side_effect = swallowed
+        with self.assertRaises(TimeoutError):
+            self.runner.run_once(ticket)
+        self.assertEqual(self.store.read().uncertain, {BOARD: 5})
+        self.assertTrue(ticket.events.empty())
+        with self.assertRaises(ValueError):
+            self.runner.run_once(ticket)
+        self.worker.enqueue.assert_called_once()
+
+    def test_once_partial_stop_and_legacy_request_isolation(self):
+        with self.store.edit() as state:
+            state.snapshot({WOOD: 18})
+            state.request(BOARD, 1)
+        ticket = OneShot(self.store, state, (Order(BOARD, 5),))
+
+        def stop(job, before_start):
+            if self.started:
+                raise InterruptedError
+            return self._enqueue(job, before_start)
+
+        self.worker.enqueue.side_effect = stop
+        with self.assertRaises(InterruptedError):
+            self.runner.run_once(ticket)
+        self.assertEqual(ticket.events.get_nowait()[1:], (BOARD, 3, True))
+        self.claim.assert_not_called()
+        with self.assertRaises(ValueError):
+            self.runner.run_once(ticket)
+        with self.store.edit() as state:
+            self.assertEqual(state.running, {BOARD: 3})
+            state.snapshot({WOOD: 9, BOARD: 3})
+            self.assertEqual(state.pending[0].remaining, 1)
+            self.assertFalse(state.independent)
+
+    def test_once_rejects_account_snapshot_and_request_changes(self):
+        with self.store.edit() as state:
+            state.snapshot({WOOD: 18})
+        ticket = OneShot(self.store, state, (Order(BOARD, 1),))
+        for changed in (replace(state, account="other"), replace(state, updated=1), replace(state, stock=Counter())):
+            with self.assertRaises(ValueError):
+                ticket.check(changed)
+        with self.store.edit() as update:
+            update.request(BOARD, 1)
+        with self.assertRaises(ValueError):
+            self.runner.run_once(ticket)
+        self.worker.enqueue.assert_not_called()
+
     def test_dependent_waves_merge_parallel_outputs_and_capped_batches(self):
         with self.store.edit() as state:
             state.snapshot({WOOD: 15, STONE: 6})
@@ -931,6 +1023,54 @@ class TerminalGuiTests(unittest.TestCase):
         # A running trigger lets the controller enqueue without accessing a real device.
         self.executor.current_task = object()
         controller.handler.post.call_args.args[0]()
+
+    def test_once_stale_preview_preserves_draft(self):
+        tab = self.tab
+        tab.batch_mode.setChecked(True)
+        tab._choose(BOARD)
+        tab._preview_once()
+        with self.store.edit() as state:
+            state.request(BOARD, 1)
+        self.inventory_task()
+        with patch("src.gui.home_terminal_tab.start_task") as launch:
+            tab._start_once()
+            launch.assert_not_called()
+        self.assertEqual(tab.draft, {BOARD: 1})
+        self.assertIsNone(tab.ticket)
+
+    def test_batch_filter_cancel_preview_and_receipts(self):
+        before = self.store.path.read_bytes()
+        tab = self.tab
+        tab.batch_mode.setChecked(True)
+        tab._choose(BOARD)
+        tab.selection.cellWidget(0, 1).setValue(5)
+        tab.search.setText("no match")
+        tab._filter()
+        self.assertEqual(tab.draft, {BOARD: 5})
+        tab._preview_once()
+        self.assertIsNotNone(tab.preview_ticket)
+        tab._clear_once()
+        self.assertEqual(self.store.path.read_bytes(), before)
+        self.assertFalse(tab.draft)
+        tab.batch_mode.setChecked(True)
+        tab._choose(BOARD)
+        tab.selection.cellWidget(0, 1).setValue(5)
+        tab._preview_once()
+        self.inventory_task()
+        with patch("src.gui.home_terminal_tab.start_task") as launch:
+            tab._start_once()
+            tab._start_once()
+            launch.assert_called_once()
+        assert tab.ticket is not None
+        events = tab.ticket.events
+        for _ in range(2):
+            events.put(("first", BOARD, 3, True))
+        tab._read_receipts()
+        self.assertEqual(tab.draft, {BOARD: 2})
+        events.put(("second", BOARD, 2, True))
+        tab._read_receipts()
+        self.assertFalse(tab.draft)
+        tab._reset_once()
 
     def test_update_button_queues_registered_task_once_and_stops_pending_launch(self):
         task, controller = self.inventory_task()

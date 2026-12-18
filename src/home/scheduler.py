@@ -3,7 +3,8 @@
 import math
 import time
 from collections import Counter, defaultdict
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
+from queue import SimpleQueue
 
 from src.data.home_buildings import HomeBuilding
 from src.data.home_forging import EQUIPMENT_TARGETS_BY_ID
@@ -13,10 +14,10 @@ from src.home.buildings import BuildingNavigator
 from src.home.forge import ForgeRunner, ForgeRunResult, ForgeStatus
 from src.home.harvest import claim_home
 from src.home.inventory import HomeInventory
-from src.home.planner import PARTICLES, Batch, plan_orders
+from src.home.planner import PARTICLES, Batch, Order, plan_orders
 from src.home.production import ProductionPanel
 from src.home.reading import HomeReadError
-from src.home.terminal import MAX_QUANTITY, EquipRequest, Slot, terminal_store
+from src.home.terminal import MAX_QUANTITY, EquipRequest, Slot, TerminalState, TerminalStore, terminal_store
 from src.home.workshop import Running, Workshop
 
 
@@ -35,6 +36,39 @@ def estimated_check(slots):
         batch = Batch(slot.item, slot.quantity, ())
         ends[slot.building] = max(ends.get(slot.building, 0), slot.started) + batch.seconds
     return max(ends.values(), default=0)
+
+
+@dataclass(frozen=True)
+class OneShot:
+    store: TerminalStore
+    baseline: TerminalState
+    orders: tuple[Order, ...]
+    events: SimpleQueue[tuple[str, int, int, bool]] = field(default_factory=SimpleQueue)
+
+    def check(self, state):
+        if (
+            state != self.baseline
+            or not state.updated
+            or state.stale
+            or state.running
+            or state.uncertain
+            or state.slots
+        ):
+            raise ValueError("Stale production preview")
+
+
+def split_steps(plan):
+    """An item can be both a requested product and another recipe's input."""
+    needs = plan.production - plan.targets
+    materials, finals = [], []
+    for job in plan.jobs:
+        n = min(job.quantity, needs[job.item])
+        if n:
+            materials.append(replace(job, quantity=n))
+            needs[job.item] -= n
+        if n < job.quantity:
+            finals.append(replace(job, quantity=job.quantity - n))
+    return materials, finals
 
 
 class TerminalRunner:
@@ -124,11 +158,15 @@ class TerminalRunner:
             state.replenish(self.issued)
         return len(accepted)
 
-    def _reserve_start(self, item, count):
+    def _reserve_start(self, item, count, expected=None):
         with self.store.edit() as state:
+            if expected is not None:
+                if state != expected:
+                    raise HomeReadError(self.task.tr("库存或请求已变化，请重新确认计划。"))
+                state.independent[item] += count
             state.uncertain[item] += count
 
-    def _dispatch(self, jobs, available):
+    def _dispatch(self, jobs, available, *, once=None, expected=None, final=False):
         """Use only inputs physically present in this snapshot. Fill free slots before scanning again."""
         # Never consume and produce the same item between two scans. Only its
         # net change would be observable, hiding completed batches.
@@ -163,7 +201,7 @@ class TerminalRunner:
             worker = self._open(building)
             running = worker.enqueue(
                 replace(job, quantity=min(MAX_QUANTITY, job.available(available))),
-                before_start=lambda n, item=job.item: self._reserve_start(item, n),
+                before_start=lambda n, item=job.item, snapshot=expected: self._reserve_start(item, n, snapshot),
             )
             if running is None:
                 # Never change the indexed building for a batch we must still observe.
@@ -175,14 +213,24 @@ class TerminalRunner:
                 continue
             count = running.batch.quantity
             with self.store.edit() as state:
+                if once and (state.account != once.baseline.account or state.uncertain[job.item] != count):
+                    raise HomeReadError(self.task.tr("有批次尚未核实入包，请检查游戏后更新库存。"))
                 state.uncertain -= Counter({job.item: count})
                 state.running[job.item] += count
                 state.slots.append(Slot(building.value, running.slot, job.item, count, time.time(), state.updated))
                 state.next_check = estimated_check(state.slots)
-                state.issued = sorted(self.issued)
+                if not once:
+                    state.issued = sorted(self.issued)
+            if once:
+                expected = state
+                once.events.put((state.slots[-1].id, job.item, count, final))
             active[building].append(running)
             for key, cost in job.inputs:
                 available[key] -= cost * count
+            if once:
+                jobs.remove(job)
+                if job.quantity > count:
+                    jobs.append(replace(job, quantity=job.quantity - count))
             pending.remove(job)
             if job.quantity > count:
                 pending.append(replace(job, quantity=job.quantity - count))
@@ -259,6 +307,52 @@ class TerminalRunner:
             else:
                 del due[building]
         return None
+
+    def run_once(self, once: OneShot):
+        state = self.store.read()
+        once.check(state)
+        plan = state.preview_once(once.orders)
+        if plan.missing:
+            raise HomeReadError(self.task.tr("库存或请求已变化，请重新确认计划。"))
+        materials, finals = split_steps(plan)
+        # Keep the original allocation across scans. Replanning could give a
+        # newly collected intermediate to an unrelated pending request.
+        budget = plan.used.copy()
+        for _ in self.task.loop(86400, yield_frame=False):
+            jobs = materials or finals
+            if not jobs:
+                return
+            final = not materials
+            self._index(jobs)
+            if budget[PARTICLES] and final:
+                reserved = state.schedule().used[PARTICLES]
+                required = reserved + budget[PARTICLES]
+                if self._particles(replace(plan, used=Counter({PARTICLES: required}))) < required:
+                    self._finish_visit()
+                    raise HomeReadError(self.task.tr("库存或请求已变化，请重新确认计划。"))
+            active = self._dispatch(jobs, budget, once=once, expected=state, final=final)
+            if not active:
+                self._finish_visit()
+                raise HomeReadError(self.task.tr("没有可用的建筑、空位或原料，已保留请求。"))
+            produced = Counter()
+            for wave in active.values():
+                for row in wave:
+                    produced[row.batch.item] += row.batch.quantity
+            if final and not jobs:
+                self._finish_visit()
+                return
+            self._wait_for_wave(active, 0, math.inf, None, False)
+            self._finish_visit()
+            state = self.refresh(replenish=False, verified_only=True)
+            if state.account != once.baseline.account or state.running or state.uncertain:
+                raise HomeReadError(self.task.tr("有批次尚未核实入包，请检查游戏后更新库存。"))
+            if not final:
+                budget.update(produced)
+                for key, count in produced.items():
+                    once.events.put(("", key, count, False))
+            available = state.stock - state.delivery - state.schedule().used
+            if any(k != PARTICLES and n > available[k] for k, n in budget.items()):
+                raise HomeReadError(self.task.tr("库存或请求已变化，请重新确认计划。"))
 
     def advance(self, *, threshold=math.inf, should_yield=None, refresh=False):
         """Visit at most one production wave. A later visit rebuilds all UI coordinates."""

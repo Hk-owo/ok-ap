@@ -1,7 +1,7 @@
 """Update the home terminal from a fresh collection and backpack scan."""
 
 from src.core.base_game_task import BaseGameTask
-from src.home.scheduler import TerminalRunner
+from src.home.scheduler import OneShot, TerminalRunner
 from src.icons import Icons
 
 
@@ -45,7 +45,12 @@ class HomeProductionTask(BaseGameTask):
         store, self.requested_store = self.requested_store, None
         if store is None:
             raise ValueError(self.tr("请从超级队列或家园终端启动。"))
+        if isinstance(store, OneShot):
+            store.check(store.store.read())
         self._logged_in = False
         self.ensure_main()
-        TerminalRunner(self, store).run()
+        if isinstance(store, OneShot):
+            TerminalRunner(self, store.store).run_once(store)
+        else:
+            TerminalRunner(self, store).run()
         self.completed_runs += 1

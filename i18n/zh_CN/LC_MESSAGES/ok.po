@@ -5816,3 +5816,27 @@ msgstr "白色"
 
 msgid "绿色"
 msgstr "绿色"
+
+msgid "一次性计划"
+msgstr "一次性计划"
+
+msgid "点击物品勾选成品，再预览制作步骤。"
+msgstr "点击物品勾选成品，再预览制作步骤。"
+
+msgid "预览步骤"
+msgstr "预览步骤"
+
+msgid "启动计划"
+msgstr "启动计划"
+
+msgid "收取后使用"
+msgstr "收取后使用"
+
+msgid "开工即完成"
+msgstr "开工即完成"
+
+msgid "已开工"
+msgstr "已开工"
+
+msgid "等待收取"
+msgstr "等待收取"

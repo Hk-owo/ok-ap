@@ -3862,3 +3862,27 @@ msgstr "흰색"
 
 msgid "绿色"
 msgstr "초록색"
+
+msgid "一次性计划"
+msgstr "일회성 계획"
+
+msgid "点击物品勾选成品，再预览制作步骤。"
+msgstr "완제품을 선택한 후 제작 단계를 미리 보세요."
+
+msgid "预览步骤"
+msgstr "단계 미리 보기"
+
+msgid "启动计划"
+msgstr "계획 시작"
+
+msgid "收取后使用"
+msgstr "수령 후 사용"
+
+msgid "开工即完成"
+msgstr "제작 시작 시 완료"
+
+msgid "已开工"
+msgstr "제작 시작됨"
+
+msgid "等待收取"
+msgstr "수령 대기"

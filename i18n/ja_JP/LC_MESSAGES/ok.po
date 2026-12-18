@@ -5851,3 +5851,27 @@ msgstr "白色"
 
 msgid "绿色"
 msgstr "緑色"
+
+msgid "一次性计划"
+msgstr "単発計画"
+
+msgid "点击物品勾选成品，再预览制作步骤。"
+msgstr "アイテムを選び、製作手順を確認してください。"
+
+msgid "预览步骤"
+msgstr "手順を確認"
+
+msgid "启动计划"
+msgstr "計画を開始"
+
+msgid "收取后使用"
+msgstr "回収後に使用"
+
+msgid "开工即完成"
+msgstr "製作開始で完了"
+
+msgid "已开工"
+msgstr "製作開始済み"
+
+msgid "等待收取"
+msgstr "回収待ち"

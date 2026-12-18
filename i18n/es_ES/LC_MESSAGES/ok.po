@@ -4084,3 +4084,27 @@ msgstr "Blanco"
 
 msgid "绿色"
 msgstr "Verde"
+
+msgid "一次性计划"
+msgstr "Plan único"
+
+msgid "点击物品勾选成品，再预览制作步骤。"
+msgstr "Selecciona productos y revisa los pasos."
+
+msgid "预览步骤"
+msgstr "Ver pasos"
+
+msgid "启动计划"
+msgstr "Iniciar plan"
+
+msgid "收取后使用"
+msgstr "Recoger antes de usar"
+
+msgid "开工即完成"
+msgstr "Completo al iniciar"
+
+msgid "已开工"
+msgstr "En producción"
+
+msgid "等待收取"
+msgstr "Pendiente de recoger"
