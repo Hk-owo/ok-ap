@@ -117,9 +117,10 @@ def _row(table, key, name, *values, role=None):
 class BatchQuantityDialog(Dialog):
     """Review selected one-shot products and their quantities."""
 
-    def __init__(self, parent, items):
+    def __init__(self, parent, items, quantities=None):
         tr = parent.tr
         super().__init__(parent, tr("批量添加计划"), ok_text=tr("确认下单"), cancel_text=tr("取消"), width=760)
+        saved = quantities or {}
         self.quantities = {}
         top = QHBoxLayout()
         top.addWidget(Label(tr("已选物品") + f"  {len(items)}"))
@@ -144,6 +145,7 @@ class BatchQuantityDialog(Dialog):
             self.table.setItem(row, 0, cell)
             box = QSpinBox()
             box.setRange(1, MAX_QUANTITY)
+            box.setValue(saved.get(key, 1))
             box.setAlignment(Qt.AlignmentFlag.AlignCenter)
             self.table.setCellWidget(row, 1, box)
             self.quantities[key] = box
@@ -280,7 +282,9 @@ class HomeTerminalTab(CustomTab):
         self.pages.addWidget(self.rules)
 
         self.selected = {}
+        self._batch_quantities = {}
         self._selecting = False
+        self._restoring_selection = False
         self._selection_mode = self.grid.selectionMode()
         self.selection_bar = QWidget()
         selection_layout = QHBoxLayout(self.selection_bar)
@@ -303,6 +307,7 @@ class HomeTerminalTab(CustomTab):
         self.selection_bar.hide()
         self.grid.model().modelReset.connect(self._restore_selection)
         self.grid.model().rowsInserted.connect(self._restore_selection)
+        self.grid.selectionModel().selectionChanged.connect(self._on_selection_changed)
         self.batch_mode.toggled.connect(self._set_batch_mode)
         self.message = Label("", "secondary", word_wrap=True)
         self.add_widget(self.message)
@@ -918,17 +923,22 @@ class HomeTerminalTab(CustomTab):
             return
         self._selecting = active
         self.selected.clear()
+        self._batch_quantities.clear()
         grid = self.grid
-        if active:
-            self._selection_mode = grid.selectionMode()
-            grid.clearSelection()
-            grid.setSelectionMode(QAbstractItemView.SelectionMode.MultiSelection)
-            if self.tabs.current_key() != "inventory":
-                self.tabs.set_current("inventory")
-            self._restore_selection()
-        else:
-            grid.clearSelection()
-            grid.setSelectionMode(self._selection_mode)
+        self._restoring_selection = True
+        try:
+            if active:
+                self._selection_mode = grid.selectionMode()
+                grid.clearSelection()
+                grid.setSelectionMode(QAbstractItemView.SelectionMode.MultiSelection)
+                if self.tabs.current_key() != "inventory":
+                    self.tabs.set_current("inventory")
+                self._restore_selection()
+            else:
+                grid.clearSelection()
+                grid.setSelectionMode(self._selection_mode)
+        finally:
+            self._restoring_selection = False
         self._update_selection_count()
         self.selection_bar.setVisible(active and self.tabs.current_key() == "inventory")
 
@@ -937,11 +947,46 @@ class HomeTerminalTab(CustomTab):
             return
         grid = self.grid
         selection = grid.selectionModel()
-        selection.clearSelection()
-        for key in self.selected:
-            index = grid.index_for_key(key)
-            if index.isValid():
-                selection.select(index, QItemSelectionModel.SelectionFlag.Select)
+        previous = self._restoring_selection
+        self._restoring_selection = True
+        try:
+            selection.clearSelection()
+            for key in self.selected:
+                index = grid.index_for_key(key)
+                if index.isValid():
+                    selection.select(index, QItemSelectionModel.SelectionFlag.Select)
+        finally:
+            self._restoring_selection = previous
+
+    def _on_selection_changed(self, selected, deselected):
+        if not self._selecting or self._restoring_selection:
+            return
+        invalid = []
+        for index in deselected.indexes():
+            key = index.data(KEY)
+            if isinstance(key, int):
+                self.selected.pop(key, None)
+                self._batch_quantities.pop(key, None)
+        for index in selected.indexes():
+            key = index.data(KEY)
+            if not isinstance(key, int):
+                continue
+            if key in TERMINAL_RECIPES:
+                self.selected[key] = self.names[key]
+            else:
+                invalid.append(index)
+        if invalid:
+            selection = self.grid.selectionModel()
+            self._restoring_selection = True
+            try:
+                for index in invalid:
+                    selection.select(index, QItemSelectionModel.SelectionFlag.Deselect)
+            finally:
+                self._restoring_selection = False
+            if len(invalid) == 1:
+                key = invalid[0].data(KEY)
+                self.message.setText(self.names[key] + "  ·  " + self.tr("此物品没有家园制作配方。"))
+        self._update_selection_count()
 
     def _update_selection_count(self):
         self.selection_label.setText(self.tr("已选物品") + f"  {len(self.selected)}")
@@ -950,6 +995,7 @@ class HomeTerminalTab(CustomTab):
     def _toggle_selected(self, key):
         if key in self.selected:
             del self.selected[key]
+            self._batch_quantities.pop(key, None)
         elif key in TERMINAL_RECIPES:
             self.selected[key] = self.names[key]
         self._restore_selection()
@@ -964,7 +1010,12 @@ class HomeTerminalTab(CustomTab):
 
     def _clear_selected(self):
         self.selected.clear()
-        self.grid.clearSelection()
+        self._batch_quantities.clear()
+        self._restoring_selection = True
+        try:
+            self.grid.clearSelection()
+        finally:
+            self._restoring_selection = False
         self._update_selection_count()
 
     def _cancel_batch(self):
@@ -988,10 +1039,12 @@ class HomeTerminalTab(CustomTab):
         if not self._fresh(state):
             self.message.setText(self.tr("请先更新背包库存。"))
             return
-        dialog = BatchQuantityDialog(self, list(self.selected.items()))
+        dialog = BatchQuantityDialog(self, list(self.selected.items()), self._batch_quantities)
         try:
             if dialog.exec():
                 self._start_batch(dialog.values(), account=state.account)
+            else:
+                self._batch_quantities.clear()
         finally:
             dialog.deleteLater()
 
@@ -1007,15 +1060,18 @@ class HomeTerminalTab(CustomTab):
         try:
             with self.store.edit(account=self.state.account if account is None else account) as state:
                 if not self._fresh(state):
+                    self._batch_quantities = dict(quantities)
                     self.message.setText(self.tr("请先更新背包库存。"))
                     return False
                 plan = state.preview_orders(tuple(Order(key, quantity) for key, quantity in quantities.items()))
                 if plan.missing:
+                    self._batch_quantities = dict(quantities)
                     self.message.setText(self.tr("原料不足，无法开始生产。"))
                     return False
                 for key, quantity in quantities.items():
                     state.request(key, quantity)
         except (OSError, ValueError) as error:
+            self._batch_quantities = dict(quantities)
             self.message.setText(str(error))
             return False
         if self.batch_mode.isChecked():

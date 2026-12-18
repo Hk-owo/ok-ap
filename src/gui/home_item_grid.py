@@ -817,7 +817,7 @@ class _CardGrid(QListView):
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setStyleSheet("QListView {background: transparent; border: none;}")
         self.setMinimumHeight(150)
-        self.clicked.connect(self._emit_activated)
+        self.clicked.connect(self._on_clicked)
         self._store.subscribe(self, self._on_icons_decoded)
         self._prefetch_timer = QTimer(self)
         self._prefetch_timer.setSingleShot(True)
@@ -848,6 +848,10 @@ class _CardGrid(QListView):
     def row_data(self, key: int):
         index = self.index_for_key(key)
         return index.data(CARD_DATA) if index.isValid() else None
+
+    def _on_clicked(self, index: QModelIndex) -> None:
+        if self.selectionMode() != QListView.SelectionMode.MultiSelection:
+            self._emit_activated(index)
 
     def _emit_activated(self, index: QModelIndex) -> None:
         if index.isValid():

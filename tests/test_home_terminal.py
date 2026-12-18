@@ -17,7 +17,7 @@ from ok.ui.qt.kit.dialogs import Dialog
 from ok.ui.qt.kit.inputs import NumberBox
 from ok.ui.qt.kit.table import Table
 from ok.ui.qt.tasks.tasks_page import task_status, visible_tasks
-from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QRect, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QItemSelectionModel, QPoint, QRect, Qt
 from PySide6.QtGui import QFocusEvent, QKeyEvent, QPixmap
 from PySide6.QtWidgets import QAbstractItemView, QApplication, QLineEdit, QListView, QMenu
 
@@ -517,6 +517,29 @@ class RunnerTests(unittest.TestCase):
         for n in (0, -1, True):
             with self.assertRaises(ValueError):
                 state.preview_orders((Order(BOARD, n),))
+        with self.assertRaises(ValueError):
+            state.preview_orders((Order(BOARD, 60000), Order(BOARD, 60000)))
+
+    def test_preview_orders_replans_interchangeable_materials_jointly(self):
+        with self.store.edit() as state:
+            state.snapshot({WOOD: 4, 300001: 6})
+            state.request(350006, 4)
+        orders = (Order(BOARD, 1), Order(350001, 1))
+        self.assertFalse(state.preview_orders(orders).missing)
+        state.stock[300001] -= 1
+        self.assertTrue(state.preview_orders(orders).missing)
+
+    def test_preview_orders_allows_feasible_batch_when_unrelated_request_blocked_or_kiln(self):
+        with self.store.edit() as state:
+            state.snapshot({WOOD: 3})
+            state.request(BRICK, 1)
+        self.assertFalse(state.preview_orders((Order(BOARD, 1),)).missing)
+        with self.store.edit() as state:
+            state.requests.clear()
+            state.snapshot({302001: 15, 302011: 3, WOOD: 3})
+            state.request(313002, 1, kiln=True)
+        self.assertFalse(state.preview_orders((Order(BOARD, 1),)).missing)
+        self.assertTrue(state.preview_orders((Order(313002, 1),)).missing)
 
     def test_dependent_waves_merge_parallel_outputs_and_capped_batches(self):
         with self.store.edit() as state:
@@ -1018,6 +1041,67 @@ class TerminalGuiTests(unittest.TestCase):
         dialog.all_quantity.setValue(7)
         dialog._apply_all()
         self.assertEqual(dialog.values(), {BOARD: 7, CARVING: 7})
+
+    def test_batch_selection_syncs_keyboard_space_and_ignores_non_craftable(self):
+        tab = self.tab
+        tab.batch_mode.setChecked(True)
+        board_index = tab.grid.index_for_key(BOARD)
+        carving_index = tab.grid.index_for_key(CARVING)
+        wood_index = tab.grid.index_for_key(WOOD)
+        self.assertTrue(board_index.isValid())
+        self.assertTrue(carving_index.isValid())
+        self.assertTrue(wood_index.isValid())
+
+        def press(index, key, text=""):
+            tab.grid.selectionModel().setCurrentIndex(index, QItemSelectionModel.SelectionFlag.NoUpdate)
+            QApplication.sendEvent(tab.grid, QKeyEvent(QEvent.Type.KeyPress, key, Qt.KeyboardModifier.NoModifier, text))
+            QApplication.sendEvent(
+                tab.grid, QKeyEvent(QEvent.Type.KeyRelease, key, Qt.KeyboardModifier.NoModifier, text)
+            )
+
+        press(board_index, Qt.Key.Key_Space, " ")
+        self.assertEqual(set(tab.selected), {BOARD})
+        self.assertTrue(tab.grid.selectionModel().isSelected(board_index))
+        self.assertTrue(tab.next_selection_button.isEnabled())
+        press(board_index, Qt.Key.Key_Space, " ")
+        self.assertFalse(tab.selected)
+        press(board_index, Qt.Key.Key_Space, " ")
+        press(carving_index, Qt.Key.Key_Return)
+        self.assertEqual(set(tab.selected), {BOARD, CARVING})
+        press(wood_index, Qt.Key.Key_Space, " ")
+        self.assertEqual(set(tab.selected), {BOARD, CARVING})
+        self.assertFalse(tab.grid.selectionModel().isSelected(wood_index))
+        self.assertIn("此物品没有家园制作配方。", tab.message.text())
+        tab.grid.clicked.emit(board_index)
+        self.assertEqual(set(tab.selected), {BOARD, CARVING})
+
+    def test_batch_quantity_draft_preserved_on_rejected_submit_and_cleared_on_cancel(self):
+        self.inventory_task()
+        tab = self.tab
+        tab.batch_mode.setChecked(True)
+        tab._choose(CARVING)
+        with (
+            patch.object(BatchQuantityDialog, "exec", return_value=1),
+            patch.object(BatchQuantityDialog, "values", return_value={CARVING: 5}),
+        ):
+            tab._open_batch_dialog()
+        self.assertEqual(tab.message.text(), "原料不足，无法开始生产。")
+        self.assertEqual(tab._batch_quantities, {CARVING: 5})
+        reopened = BatchQuantityDialog(tab, list(tab.selected.items()), tab._batch_quantities)
+        self.addCleanup(reopened.deleteLater)
+        self.assertEqual(reopened.values(), {CARVING: 5})
+        with patch.object(BatchQuantityDialog, "exec", return_value=0):
+            tab._open_batch_dialog()
+        self.assertEqual(tab._batch_quantities, {})
+        reset = BatchQuantityDialog(tab, list(tab.selected.items()), tab._batch_quantities)
+        self.addCleanup(reset.deleteLater)
+        self.assertEqual(reset.values(), {CARVING: 1})
+        with self.store.edit() as state:
+            state.stale = True
+        self.assertFalse(tab._start_batch({CARVING: 4}))
+        self.assertEqual(tab._batch_quantities, {CARVING: 4})
+        tab._clear_selected()
+        self.assertEqual(tab._batch_quantities, {})
 
     def test_update_button_queues_registered_task_once_and_stops_pending_launch(self):
         task, controller = self.inventory_task()

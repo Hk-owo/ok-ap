@@ -320,14 +320,21 @@ class TerminalState:
         return plan_items([Order(item, quantity)], available, kiln=kiln)
 
     def preview_orders(self, orders):
-        """Plan several additional manual requests against the shared stock left after pending requests."""
+        """Plan several additional manual requests jointly with pending requests."""
         if not orders or any(o.item not in TERMINAL_RECIPES or not _valid_amount(o.quantity) for o in orders):
             raise ValueError("Invalid production targets")
-        available = self.stock - self.delivery - self.schedule().used
-        plan = plan_items(orders, available)
-        if not all(_valid_amount(n) for n in plan.targets.values()):
+        targets = Counter()
+        for order in orders:
+            targets[order.item] += order.quantity
+        if not all(_valid_amount(n) for n in targets.values()):
             raise ValueError("Invalid total quantity")
-        return plan
+        available = self.stock - self.delivery
+        pending = sorted(self.pending, key=lambda r: r.item in FOOD_PRIORITIES)
+        if pending and all(not r.kiln for r in pending):
+            combined = plan_items([*(Order(r.item, r.remaining) for r in pending), *orders], available)
+            if not combined.missing:
+                return combined
+        return plan_items(orders, available - self.schedule().used)
 
     def cancel_pending(self):
         self.requests.clear()
