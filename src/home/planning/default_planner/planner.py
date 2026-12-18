@@ -561,14 +561,14 @@ class DefaultPlanner:
 
     @staticmethod
     def _merchandise(ctx, skipped, actions, stock, reserved):
-        """Allocate only remaining workshop slots and uncommitted physical inputs."""
+        """Allocate only remaining workshop/workbench slots and uncommitted physical inputs."""
         offers = [d for d in ctx.demands if d.scope == "extra"]
         snap = ctx.snapshot
-        building = "workshop"
-        if building in snap.unavailable or not snap.slots.get(building):
+        candidates = tuple(b for b in ("workshop", "workbench") if b not in snap.unavailable and snap.slots.get(b))
+        if not candidates:
             return ()
         budget = offers[0].budget - sum(ctx.progress[d.id]["completed"] * d.unit_price for d in offers)
-        slots = Counter(slot.split(":")[0] for slot in snap.slots[building])
+        slots_by_building = {b: Counter(slot.split(":")[0] for slot in snap.slots[b]) for b in candidates}
         available = Counter(snap.stock)
         available.subtract(ctx.reserve)
         for action in actions:
@@ -577,11 +577,11 @@ class DefaultPlanner:
                 available[p["item"]] -= p["quantity"]
                 continue
             available.subtract(ctx.recipes.recipes[p["recipe"]].costs(p["quantity"]))
-            if action.module == building:
-                slots[f"{building}#{p.get('instance', 0)}"] -= 1
+            if action.module in slots_by_building:
+                slots_by_building[action.module][f"{action.module}#{p.get('instance', 0)}"] -= 1
         available &= stock
         available.subtract(dict(offers[0].protected))
-        room = sum(slots.values()) - reserved[building]
+        room_by_building = {b: sum(slots_by_building[b].values()) - reserved[b] for b in candidates}
 
         def rank(d):
             costs = ctx.recipes.recipes[d.recipe_id].inputs
@@ -594,33 +594,37 @@ class DefaultPlanner:
             if d.id in skipped or d.item in ctx.disabled:
                 continue
             recipe = ctx.recipes.recipes[d.recipe_id]
-            cap = snap.capacity.get((building, d.recipe_id), 0)
-            cap_runs = cap // recipe.output
             runs = min(
                 record["remaining"] // recipe.output,
                 budget // (d.unit_price * recipe.output),
                 *(available[k] // n for k, n in recipe.inputs.items()),
             )
-            for _ in range(room):
-                batch_runs = min(runs, cap_runs)
-                if batch_runs <= 0:
-                    break
-                n = batch_runs * recipe.output
-                machine = max(slots, key=lambda name: slots[name])
-                params: dict[str, object] = {
-                    "item": d.item,
-                    "recipe": d.recipe_id,
-                    "quantity": n,
-                    "unit_price": d.unit_price,
-                }
-                if "#" in machine:
-                    params["instance"] = int(machine.rsplit("#", 1)[1])
-                batches.append(Action(building, "produce", params, (Share(d.id, n),), best_effort=True))
-                slots[machine] -= 1
-                room -= 1
-                available.subtract(recipe.costs(n))
-                budget -= d.unit_price * n
-                runs -= batch_runs
+            for b in candidates:
+                if b not in recipe.buildings or room_by_building[b] <= 0:
+                    continue
+                cap = snap.capacity.get((b, d.recipe_id), 0)
+                cap_runs = cap // recipe.output
+                while room_by_building[b] > 0:
+                    batch_runs = min(runs, cap_runs)
+                    if batch_runs <= 0:
+                        break
+                    n = batch_runs * recipe.output
+                    slots = slots_by_building[b]
+                    machine = max(slots, key=lambda name: slots[name])
+                    params: dict[str, object] = {
+                        "item": d.item,
+                        "recipe": d.recipe_id,
+                        "quantity": n,
+                        "unit_price": d.unit_price,
+                    }
+                    if "#" in machine:
+                        params["instance"] = int(machine.rsplit("#", 1)[1])
+                    batches.append(Action(b, "produce", params, (Share(d.id, n),), best_effort=True))
+                    slots[machine] -= 1
+                    room_by_building[b] -= 1
+                    available.subtract(recipe.costs(n))
+                    budget -= d.unit_price * n
+                    runs -= batch_runs
         return tuple(batches)
 
     def _balance_same_tier_caps(self, context, demands_sorted, stock, skipped):
