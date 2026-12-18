@@ -4,14 +4,10 @@ from collections import Counter
 from contextlib import contextmanager
 from itertools import product
 
-from ok import WaitFailedException
-
 from src.data.home_orders import BACKPACK_ITEMS, ITEM_RECIPES
 from src.data.home_recipes import RECIPES_BY_ID
-from src.home.buildings import BUILDING_GRID
 from src.home.planner import PARTICLES
 from src.home.workshop import Workshop
-from src.image.stability import hamming_distance, perceptual_hash
 
 from ..data.recipes import Recipe, RecipeIndex
 from ..data.state import MissingFacts
@@ -25,28 +21,9 @@ from ..runtime.registry import (
     RANCH_COLLECT,
 )
 from .executors import DailyExecutor, HatchExecutor, OrderExecutor, RanchExecutor, ensure_building_list
-from .production_executor import SCAN_SCROLL_TICKS, ProductionExecutor
+from .production_executor import POSITION_TOLERANCE, ProductionExecutor, scroll_buildings
 
 SCAN_MAX_PAGES = 16
-
-
-def _scroll_down(nav) -> bool:
-    grid = nav.task.box_of_screen(*BUILDING_GRID)
-    before = None
-    attempts = 0
-    for frame in nav.task.loop(6, raise_if_time_out=False):
-        if not nav.list_ready(frame):
-            continue
-        current = perceptual_hash(grid.crop_frame(frame))
-        if before is None:
-            before = current
-        elif hamming_distance(before, current) > 3:
-            return False
-        elif attempts >= 3:
-            return True
-        nav.task.scroll_relative(0.5, 0.5, SCAN_SCROLL_TICKS, after_sleep=0.2)
-        attempts += 1
-    raise WaitFailedException("Missing building grid after scrolling")
 
 
 def catalog():
@@ -132,37 +109,45 @@ class HomeReader:
         from src.data.home_buildings import HomeBuilding
         from src.home.buildings import BuildingNavigator
         from src.home.production import QUEUE_CAPACITY, ProductionPanel
-        from src.image.home_buildings import building_row_overlap
+        from src.image.home_buildings import building_scroll_offset
 
         particle_recipes = particle_recipes or {}
         particles = None
+        if self.panel is None:
+            self.production.positions.clear()
         if names and self.panel is None:
             nav = BuildingNavigator(self.task)
             ensure_building_list(nav)
             nav.seek(nav.MAX_SCROLLS + 1, 0)
-            self.production.positions.clear()
+            positions = {}
             slots: dict[str, list[str]] = {name: [] for name in names}
             counts: dict[str, int] = dict.fromkeys(names, 0)
             prev_frame = None
-            prev_seen: dict[str, set[tuple[int, int]]] = {name: set() for name in names}
+            scroll_y = 0.0
+            seen: dict[tuple[str, int], list[float]] = {}
             for page in range(SCAN_MAX_PAGES):
-                if page and _scroll_down(nav):
+                if page and scroll_buildings(nav):
                     break
                 frame = nav.list_frame()
-                overlap = building_row_overlap(prev_frame, frame) if prev_frame is not None else 0
-                if overlap == 3:
+                dy = building_scroll_offset(prev_frame, frame) if prev_frame is not None else 0.0
+                if dy is None or (page and dy < 8):
+                    self.task.log_info(f"Home scan stopped: page={page}, dy={dy}, scroll_y={scroll_y:.2f}")
                     break
-                curr_seen: dict[str, set[tuple[int, int]]] = {name: set() for name in names}
+                scroll_y += dy
+                self.task.log_info(f"Home scan: page={page}, dy={dy:.2f}, scroll_y={scroll_y:.2f}")
                 for name in names:
                     building = HomeBuilding(name)
                     cards = nav.cards(building, frame)
                     for cell in sorted(cards, reverse=True):
-                        curr_seen[name].add(cell)
-                        mapped_prev = (3 - overlap + cell[0], cell[1]) if overlap > 0 else None
-                        if mapped_prev is not None and mapped_prev in prev_seen[name]:
+                        col = cell[1]
+                        cy = cards[cell].center()[1] * 1080 / frame.shape[0]
+                        absolute = scroll_y + cy
+                        heights = seen.setdefault((name, col), [])
+                        if any(abs(absolute - y) < POSITION_TOLERANCE for y in heights):
                             continue
+                        heights.append(absolute)
                         idx = counts[name]
-                        self.production.positions[name, idx] = (page, cell)
+                        positions[name, idx] = (page, col, cy)
                         slots[name].extend(f"{name}#{idx}:{i}" for i in range(QUEUE_CAPACITY))
                         counts[name] += 1
                         if particles is None and name in particle_recipes:
@@ -173,8 +158,8 @@ class HomeReader:
                             finally:
                                 nav.close()
                             frame = nav.list_frame()
-                prev_seen = curr_seen
                 prev_frame = frame
+            self.production.positions = positions
             self.production.list_nav = nav
             self.task.log_info(f"Home scan: buildings={counts}, free_slots={slots}")
             return {name: tuple(ids) for name, ids in slots.items() if counts[name]}, counts, particles

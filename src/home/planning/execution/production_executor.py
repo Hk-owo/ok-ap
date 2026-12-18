@@ -10,10 +10,13 @@ from src.data.home_buildings import HomeBuilding
 from src.data.home_recipes import RECIPES_BY_ID
 from src.data.page import PageNotFoundError, page_home
 from src.home import workshop
+from src.home.buildings import BUILDING_GRID
 from src.home.planner import Batch
 from src.home.production import BatchUnconfirmed, InsufficientMaterials, RecipeNotFoundError
 from src.home.reading import HomeReadError
 from src.home.workshop import Running
+from src.image.home_buildings import _ROW_PITCH
+from src.image.stability import hamming_distance, perceptual_hash
 
 from ..data.state import MissingFacts
 from ..runtime.models import Action, ActionResult
@@ -22,6 +25,7 @@ from .executors import claim_production_buildings, ensure_building_list
 from .merchandise import offer_matches
 from .production import ProductionVisits
 
+POSITION_TOLERANCE = _ROW_PITCH * 0.45
 SCAN_SCROLL_TICKS = -9
 _PRE_CLICK_ERRORS = (
     InsufficientMaterials,
@@ -31,6 +35,25 @@ _PRE_CLICK_ERRORS = (
     PageNotFoundError,
     MissingFacts,
 )
+
+
+def scroll_buildings(nav) -> bool:
+    grid = nav.task.box_of_screen(*BUILDING_GRID)
+    before = None
+    attempts = 0
+    for frame in nav.task.loop(6, raise_if_time_out=False):
+        if not nav.list_ready(frame):
+            continue
+        current = perceptual_hash(grid.crop_frame(frame))
+        if before is None:
+            before = current
+        elif hamming_distance(before, current) > 3:
+            return False
+        elif attempts >= 3:
+            return True
+        nav.task.scroll_relative(0.5, 0.5, SCAN_SCROLL_TICKS, after_sleep=0.2)
+        attempts += 1
+    raise WaitFailedException("Missing building grid after scrolling")
 
 
 class ProductionExecutor:
@@ -113,13 +136,19 @@ class ProductionExecutor:
         building = HomeBuilding(name)
         ensure_building_list(nav)
         self.list_nav = nav
-        page, cell = self.positions[key]
+        page, column, cy = self.positions[key]
         nav.seek(nav.MAX_SCROLLS + 1, 0)
-        if page > 0:
-            self.task.scroll_relative(0.5, 0.5, SCAN_SCROLL_TICKS * page, after_sleep=0.28)
-            nav.list_frame()
-        target = nav.cards(building).get(cell)
-        if target is None:
+        for _ in range(page):
+            if scroll_buildings(nav):
+                raise MissingFacts(f"building page unavailable: {name} #{instance}")
+        frame = nav.list_frame()
+        candidates = [box for (_, col), box in nav.cards(building, frame).items() if col == column]
+
+        def distance(box):
+            return abs(box.center()[1] * 1080 / frame.shape[0] - cy)
+
+        target = min(candidates, key=distance, default=None)
+        if target is None or distance(target) >= POSITION_TOLERANCE:
             raise MissingFacts(f"building position changed: {name} #{instance}")
         nav.open(building, target)
         self.list_nav = None
