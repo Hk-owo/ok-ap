@@ -164,6 +164,23 @@ class PlannerRuntimeTests(unittest.TestCase):
             validate_queue(ctx, (self.action, another()), set())
         validate_queue(ctx, (self.action, another(instance=1)), set())
 
+    def test_final_batches_settle_on_enqueue_without_collection(self):
+        for plan in ("once", "terminal"):
+            with self.subTest(plan=plan):
+                ledger = Ledger("account", {plan: [Demand("d", "bar", 2)]}, self.now, self.root)
+                actions = []
+
+                def execute(action):
+                    actions.append(action.behavior)
+                    return ActionResult(action.id, "SUCCESS", 1)
+
+                engine = self.engine(ledger, execute)
+                engine.run(None)
+                self.assertEqual(actions, ["produce", "produce"])
+                self.assertEqual(ledger.records["d"]["remaining"], 0)
+                self.assertFalse(engine.completions or engine.ready_to_collect or engine.probes)
+                self.assertEqual(engine.state.snapshot().stock["bar"], 0)
+
     def test_zero_second_batch_releases_slot_and_replans(self):
         ledger = Ledger("account", {"plan": [Demand("d", "bar", 2)]}, self.now, self.root)
         actions = []
