@@ -8,7 +8,7 @@ from src.home.buildings import BuildingNavigator
 from src.image.frame_processes import local_contrast_map
 
 
-def _find_levelup_popup(task, frame):
+def find_levelup_popup(task, frame):
     """以经验条缎带的左折角识别升级弹窗，避开与收获页共用的变色徽章。"""
     if frame is None:
         return None
@@ -37,8 +37,8 @@ _CLAIM_RESULT_TIMEOUT = 5.0
 def claim_home(task, *, features=_CLAIM_FEATURES) -> bool | None:
     """收获结果出现后才记为完成，徽标残留不能触发重复收获。"""
     frame = task.next_frame()
-    if not _find_levelup_popup(task, frame):
-        # 建筑管理列表不在页面导航中，收菜前先退出列表。
+    if not find_levelup_popup(task, frame):
+        # 先核实建筑列表已退出，再按日常任务的节奏进入家园。
         if frame is not None and task.find_one(FeatureList.home_building_check, frame=frame):
             BuildingNavigator(task).leave_list()
         # Keep harvest navigation at the daily task's pace even for fast order scans.
@@ -56,7 +56,7 @@ def claim_home(task, *, features=_CLAIM_FEATURES) -> bool | None:
         if frame is None:
             home_since = None
             continue
-        if _find_levelup_popup(task, frame):
+        if find_levelup_popup(task, frame):
             task.click(task.safe_box)
         elif close := task.find_one(FeatureList.home_claim_cross, frame=frame):
             if pending is not None:

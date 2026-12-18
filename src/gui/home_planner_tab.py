@@ -6,7 +6,7 @@ from ok import og
 from ok.ui.qt.kit import Button, Card, ComboBox, Dialog, Label, NumberBox, Table, TabStrip
 from ok.ui.qt.tasks.config_editors import config_editor
 from ok.ui.qt.tasks.tasks_page import start_pending, start_task, stop_task
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QItemSelectionModel, Qt, QTimer
 from PySide6.QtGui import QStandardItemModel
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -197,6 +197,7 @@ class PlanSelection(QWidget):
         for control in (self.all_visible, self.clear, self.cancel, self.next):
             layout.addWidget(control)
         tab.vBoxLayout.insertWidget(tab.vBoxLayout.indexOf(tab.pages), self)
+        tab.grid.model().modelReset.connect(self.restore)
         tab.grid.model().rowsInserted.connect(self.restore)
         self.setVisible(False)
         self.update_count()
@@ -226,31 +227,31 @@ class PlanSelection(QWidget):
         tab.search.setFocus()
         self.update_count()
 
-    def restore(self, parent, first, last):
-        if self.active:
-            grid = self._grid()
-            for row in range(first, last + 1):
-                item = grid.item(row)
-                if item and item.data(KEY) in self.selected:
-                    item.setSelected(True)
+    def restore(self, *_):
+        if not self.active:
+            return
+        grid = self._grid()
+        selection = grid.selectionModel()
+        selection.clearSelection()
+        for key in self.selected:
+            index = grid.index_for_key(key)
+            if index.isValid():
+                selection.select(index, QItemSelectionModel.SelectionFlag.Select)
 
-    def toggle(self, item):
-        key = item.data(KEY)
+    def toggle(self, key):
         if key in self.selected:
             del self.selected[key]
         elif key in self._allowed():
-            self.selected[key] = item.text()
-        item.setSelected(key in self.selected)
+            self.selected[key] = self.tab.names[key]
+        self.restore()
         self.update_count()
 
     def select_visible(self):
-        grid = self._grid()
         allowed = self._allowed()
-        for row in range(grid.count()):
-            item = grid.item(row)
-            if not item.isHidden() and item.data(KEY) in allowed:
-                self.selected[item.data(KEY)] = item.text()
-                item.setSelected(True)
+        for key in self._grid().visible_keys():
+            if key in allowed:
+                self.selected[key] = self.tab.names[key]
+        self.restore()
         self.update_count()
 
     def clear_selection(self):

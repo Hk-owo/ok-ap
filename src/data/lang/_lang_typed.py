@@ -40,6 +40,12 @@ class ChiyoModule(_LangModuleBaseT):
     leave_map: re.Pattern[str]
     """行动力|游历"""
 
+    formation_button: re.Pattern[str]
+    """^\\s*编\\s*队\\s*$"""
+
+    shop_unavailable: re.Pattern[str]
+    """售罄|已达到每日购买上限"""
+
     claim: re.Pattern[str]
     """^\\s*领[取収]\\s*$"""
 
@@ -68,6 +74,15 @@ class CommissionModule(_LangModuleBaseT):
 
     reward_objective: re.Pattern[str]
     """宝箱|领取任务奖励"""
+
+    event_menu: str
+    """活动"""
+
+    event_view: str
+    """前往查看"""
+
+    ancestral_war_song: str
+    """祖灵战歌"""
 
     silver_glimmer: str
     """银光闪闪"""
@@ -376,6 +391,13 @@ class MapUiModule(_LangModuleBaseT):
     """前往中央广场"""
 
 
+class NavigationModule(_LangModuleBaseT):
+    """navigation — OCR 语言节点（值取自 zh_CN）"""
+
+    panel_exit: re.Pattern[str]
+    """^(?:返回|关闭)$"""
+
+
 class ResourceGatheringModule(_LangModuleBaseT):
     """resource_gathering — OCR 语言节点（值取自 zh_CN）"""
 
@@ -408,5 +430,6 @@ class _LangAccessorTyped:
     login: LoginModule
     map_names: MapNamesModule
     map_ui: MapUiModule
+    navigation: NavigationModule
     resource_gathering: ResourceGatheringModule
     skip_dialog: SkipDialogModule

@@ -47,6 +47,22 @@
         "ko_KR": {"pattern": "행동력|여행"},
         "es_ES": {"pattern": "(?i)puntos de acci"}
     },
+    "formation_button": {
+        "zh_CN": {"pattern": "^\\s*编\\s*队\\s*$"},
+        "zh_TW": {"pattern": "^\\s*編\\s*隊\\s*$"},
+        "en_US": {"pattern": "(?i)^\\s*(?:team\\s+)?formation\\s*$"},
+        "ja_JP": {"pattern": "^\\s*(?:チ[ー一－-]ム\\s*)?[編编揺摇]成\\s*$"},
+        "ko_KR": {"pattern": "^\\s*(?:팀\\s*)?편성\\s*$"},
+        "es_ES": {"pattern": "(?i)^\\s*formaci[oó]n(?: de equipo)?\\s*$"}
+    },
+    "shop_unavailable": {
+        "zh_CN": {"pattern": "售罄|已达到每日购买上限"},
+        "zh_TW": {"pattern": "售罄|已達到每日購買上限"},
+        "en_US": {"pattern": "(?i)sold out|daily purchase limit reached"},
+        "ja_JP": {"pattern": "売り切れ|購入上限に達し"},
+        "ko_KR": {"pattern": "품절|일일 구매 한도 초과"},
+        "es_ES": {"pattern": "(?i)agotado|límite de compra diario alcanzado"}
+    },
     "claim": {
         "zh_CN": {"pattern": "^\\s*领[取収]\\s*$"},
         "zh_TW": {"pattern": "^\\s*領[取収]\\s*$"},

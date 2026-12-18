@@ -4292,7 +4292,9 @@ msgstr "Evento automático de Minamoto Chiyo"
 
 #: src/tasks/onetime/chiyo_task.py
 msgid "自动参加狩猎盛典，完成修行、游历和出征，领取结局与任务奖励。"
-msgstr "Participa en el festival de caza, entrena, viaja, combate y recoge las recompensas de los finales y las misiones."
+msgstr ""
+"Participa en el festival de caza, entrena, viaja, combate y recoge las "
+"recompensas de los finales y las misiones."
 
 #: src/tasks/onetime/chiyo_task.py
 msgid "已解锁结局"
@@ -4304,7 +4306,9 @@ msgstr "Se han recogido todas las recompensas del evento de Minamoto Chiyo."
 
 #: src/tasks/onetime/chiyo_task.py
 msgid "源千代活动画面未能确认，已停止操作。"
-msgstr "Se detuvo la tarea porque no se pudo verificar la pantalla del evento de Minamoto Chiyo."
+msgstr ""
+"Se detuvo la tarea porque no se pudo verificar la pantalla del evento de "
+"Minamoto Chiyo."
 
 #: src/tasks/onetime/chiyo_task.py
 msgid "本轮结局评分"
@@ -4316,8 +4320,77 @@ msgstr "Tiempo hasta desbloquear Ojo mental"
 
 #: src/tasks/onetime/chiyo_task.py
 msgid "心眼尚未开放，当前可领取的活动奖励已领完。开放后请再次运行。"
-msgstr "Ya has recogido todas las recompensas disponibles. Vuelve a ejecutar la tarea cuando se desbloquee Ojo mental."
+msgstr ""
+"Ya has recogido todas las recompensas disponibles. Vuelve a ejecutar la "
+"tarea cuando se desbloquee Ojo mental."
 
 #: src/tasks/onetime/chiyo_task.py
 msgid "试炼结算后仍有未完成的奖励，请核对试炼记录。"
-msgstr "Quedan recompensas pendientes tras la prueba. Revisa el registro de la prueba."
+msgstr ""
+"Quedan recompensas pendientes tras la prueba. Revisa el registro de la "
+"prueba."
+
+#: src/tasks/onetime/commission_daily_task.py
+msgid "活动"
+msgstr "Eventos"
+
+#: src/tasks/onetime/commission_daily_task.py
+msgid "祖灵战歌"
+msgstr "Canto de guerra ancestral"
+
+#: src/tasks/onetime/commission_daily_task.py
+msgid "活动委托会挑战游戏中当前选中的关卡，请先三星通关。"
+msgstr ""
+"Los encargos de evento usan la fase seleccionada en el juego. Complétala "
+"primero con tres estrellas."
+
+#: src/tasks/onetime/commission_daily_task.py
+msgid "未能确认活动入口、关卡或体力，已停止委托。"
+msgstr ""
+"Se detuvo el encargo porque no se pudo confirmar el evento, la fase o la "
+"energía."
+
+msgid "全部分类"
+msgstr "Todas las categorías"
+
+msgid "全部建筑"
+msgstr "Todos los edificios"
+
+msgid "全部稀有度"
+msgstr "Todas las rarezas"
+
+msgid "料理"
+msgstr "Platos"
+
+msgid "收藏品"
+msgstr "Coleccionables"
+
+msgid "养成材料"
+msgstr "Materiales de mejora"
+
+msgid "素材"
+msgstr "Materiales"
+
+msgid "药剂"
+msgstr "Pociones"
+
+msgid "蓝色"
+msgstr "Azul"
+
+msgid "紫色"
+msgstr "Morado"
+
+msgid "金色"
+msgstr "Dorado"
+
+msgid "无套装效果"
+msgstr "Sin efecto de conjunto"
+
+msgid "元素石炉"
+msgstr "Horno elemental"
+
+msgid "白色"
+msgstr "Blanco"
+
+msgid "绿色"
+msgstr "Verde"

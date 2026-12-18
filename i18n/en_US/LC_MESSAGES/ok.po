@@ -4227,7 +4227,9 @@ msgstr "Auto Minamoto Chiyo Event"
 
 #: src/tasks/onetime/chiyo_task.py
 msgid "自动参加狩猎盛典，完成修行、游历和出征，领取结局与任务奖励。"
-msgstr "Enter the Hunting Festival, train, travel, fight and claim ending and quest rewards."
+msgstr ""
+"Enter the Hunting Festival, train, travel, fight and claim ending and quest "
+"rewards."
 
 #: src/tasks/onetime/chiyo_task.py
 msgid "已解锁结局"
@@ -4239,7 +4241,8 @@ msgstr "All Minamoto Chiyo event rewards claimed."
 
 #: src/tasks/onetime/chiyo_task.py
 msgid "源千代活动画面未能确认，已停止操作。"
-msgstr "Stopped because the Minamoto Chiyo event screen could not be verified."
+msgstr ""
+"Stopped because the Minamoto Chiyo event screen could not be verified."
 
 #: src/tasks/onetime/chiyo_task.py
 msgid "本轮结局评分"
@@ -4251,8 +4254,74 @@ msgstr "Time until Mind’s Eye unlocks"
 
 #: src/tasks/onetime/chiyo_task.py
 msgid "心眼尚未开放，当前可领取的活动奖励已领完。开放后请再次运行。"
-msgstr "All currently available rewards have been claimed. Run again when Mind’s Eye unlocks."
+msgstr ""
+"All currently available rewards have been claimed. Run again when Mind’s Eye"
+" unlocks."
 
 #: src/tasks/onetime/chiyo_task.py
 msgid "试炼结算后仍有未完成的奖励，请核对试炼记录。"
-msgstr "Some rewards are still missing after the trial. Check the trial record."
+msgstr ""
+"Some rewards are still missing after the trial. Check the trial record."
+
+#: src/tasks/onetime/commission_daily_task.py
+msgid "活动"
+msgstr "Events"
+
+#: src/tasks/onetime/commission_daily_task.py
+msgid "祖灵战歌"
+msgstr "Ancestral Spirit War Song"
+
+#: src/tasks/onetime/commission_daily_task.py
+msgid "活动委托会挑战游戏中当前选中的关卡，请先三星通关。"
+msgstr ""
+"Event commissions use the stage selected in the game. Clear it with three "
+"stars first."
+
+#: src/tasks/onetime/commission_daily_task.py
+msgid "未能确认活动入口、关卡或体力，已停止委托。"
+msgstr "Commission stopped. Could not confirm the event, stage, or stamina."
+
+msgid "全部分类"
+msgstr "All categories"
+
+msgid "全部建筑"
+msgstr "All buildings"
+
+msgid "全部稀有度"
+msgstr "All rarities"
+
+msgid "料理"
+msgstr "Dishes"
+
+msgid "收藏品"
+msgstr "Collectibles"
+
+msgid "养成材料"
+msgstr "Growth Materials"
+
+msgid "素材"
+msgstr "Components"
+
+msgid "药剂"
+msgstr "Potions"
+
+msgid "蓝色"
+msgstr "Blue"
+
+msgid "紫色"
+msgstr "Purple"
+
+msgid "金色"
+msgstr "Gold"
+
+msgid "无套装效果"
+msgstr "No set effect"
+
+msgid "元素石炉"
+msgstr "Elemental Kiln"
+
+msgid "白色"
+msgstr "White"
+
+msgid "绿色"
+msgstr "Green"

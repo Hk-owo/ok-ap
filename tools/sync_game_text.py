@@ -146,6 +146,9 @@ def game_names(cn: GameText, game: GameText):
         add_name(stages, source, game.text("dungeon_material", key))
     for source, name in stages.items():
         add_name(names, source, name)
+    # 台服的锁定版本尚无 game_events[10001]，三个区服均已有活动页标题。
+    pair("ui_top_bar", 2, "backTxt", expected="活动")
+    pair("ui_top_bar", 121, "backTxt", expected="祖灵战歌")
 
     maps = {}
     for area in map_catalog().values():
@@ -165,7 +168,30 @@ def ocr_examples(game: GameText, stages, maps):
         for i in range(11, 18)
     }
     commission = json.loads((LANG / "commission.json").read_text(encoding="utf-8"))
-    cards = {key: entry["zh_CN"]["string"] for key, entry in commission.items() if "string" in entry["zh_CN"]}
+    event = {
+        "event_menu": [text("ui_top_bar", 2, "backTxt")],
+        "event_view": [word("ui_gameevents_gotosee")],
+        "ancestral_war_song": [text("ui_top_bar", 121, "backTxt")],
+    }
+    if 10001 in game.index("game_events") and text("game_events", 10001) != event["ancestral_war_song"][0]:
+        raise ValueError("祖灵战歌的列表名称与活动页标题不一致")
+    chiyo = game.index("game_events")[60002]
+    if game.index("game_events_cul")[chiyo["systemId"]]["defaulthero"] != 104001:
+        raise ValueError("活动 60002 的修行角色与源千代不符")
+    title = text("game_events", 60002)
+    guide = chiyo["guideTaskId"]
+    prompt = word("gameevents_cul_task_unlock_tips")
+    if game.server == "tw" and guide not in game.index("task"):
+        # 台服旧版尚无序章任务，保留解锁提示原文，用活动标题核对「狩獵盛典」。
+        opening = title
+    else:
+        opening = text("task", guide)
+        prompt = prompt.format(title, opening)
+    cards = {
+        key: entry["zh_CN"]["string"]
+        for key, entry in commission.items()
+        if key not in event and "string" in entry["zh_CN"]
+    }
     if set(cards.values()) != set(stages):
         raise ValueError(f"委托列表与解包数据不符：{set(cards.values()) ^ set(stages)}")
     signs = ("ranch", "house", "garden", "square")
@@ -200,13 +226,17 @@ def ocr_examples(game: GameText, stages, maps):
     )
     return {
         "chiyo": {
-            "event": [text("game_events", 60002)],
-            "quest_prompt": [word("gameevents_cul_task_unlock_tips")],
-            # 台服旧版尚无序章任务，使用该服活动标题中同样显示的「狩獵盛典」。
-            "opening": [text("task", 900001) if 900001 in game.index("task") else text("game_events", 60002)],
+            "event": [title],
+            "quest_prompt": [prompt],
+            "opening": [opening],
             "activity_menu": [text("ui_top_bar", 2, "backTxt")],
             "skip_scene": [word("ui_plot_skip"), word("ui_repeat_skip")],
             "leave_map": [word("ui_cul_events_tips")],
+            "formation_button": [word("ui_cul_starting_choose_3")],
+            "shop_unavailable": [
+                word("Scenario_pageScenarioShop_1001"),
+                word("Cul104001_pageScenarioTravel_cul104001_1040"),
+            ],
             "claim": [word("ui_cul_101010_trail_desc_22")],
             "milestone_complete": [word("Cul104001_pageScenarioTravel_cul104001_1069")],
             "claimed": [word("ui_novicetask_alreadyreceived")],
@@ -214,6 +244,7 @@ def ocr_examples(game: GameText, stages, maps):
         "cloud_route": {"takeoff": [hints[13]], "altitude": [hints[14], hints[15]]},
         "commission": {
             **{key: [stages[name]] for key, name in cards.items()},
+            **event,
             "investigate_objective": [word("dungeon_show_110").format("", 0, 1)],
             "reward_objective": [word("dungeon_show_27")],
         },
@@ -260,6 +291,7 @@ def ocr_examples(game: GameText, stages, maps):
                 for i, key in enumerate(signs, 70103)
             },
         },
+        "navigation": {"panel_exit": [word("ui_shortcut_text_back"), word("ui_shortcut_text_close")]},
         "resource_gathering": {
             "egg_name": [text("common_tab", 1006)],
             "gather_result": [word("ui_pageReward")],
@@ -314,9 +346,20 @@ def sync_text(cn: GameText, game: GameText, *, write: bool):
     examples = ocr_examples(game, stages, maps)
     # 放弃当前修行、更换用尽的卡片和检查资源完整性时都不能自动确认。
     exclusions = {
-        "chiyo": {"quest_prompt": [game.word("ui_cul_restart")], "claim": [game.word("ui_novicetask_alreadyreceived")]},
+        "chiyo": {
+            # 花会缘结之约与源千代共用活动类型和未选中图标。
+            "event": [game.text("game_events", 60001)],
+            "quest_prompt": [game.word("ui_cul_restart"), game.word("Cul104001_pageScenarioTravel_cul104001_1024")],
+            "formation_button": [
+                game.word("Cul104001_pageScenarioTravel_cul104001_1089"),
+                game.word("Cul104001_pageScenarioTravel_cul104001_1090"),
+            ],
+            "shop_unavailable": [game.word("Cul_Scenario_pageScenarioShop_btnCost")],
+            "claim": [game.word("ui_novicetask_alreadyreceived")],
+        },
         "home_production": {"hatch_card_prompt": [game.word("ui_eggSelectCard_tip_text_1")]},
         "login": {"resource_update": [game.word("notice_res_check_content")]},
+        "navigation": {"panel_exit": [game.word("common_window_1"), game.word("ui_challenge_retry_defeat_btn")]},
     }
     snapshot = {"cn": cn.version, game.server: game.version, "examples": examples, "exclusions": exclusions}
     check_ocr(examples, locale, exclusions=exclusions, write_maps=write)

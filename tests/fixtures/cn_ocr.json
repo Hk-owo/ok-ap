@@ -5,6 +5,9 @@
       "event": [
         "刃鸣！狩猎盛典！"
       ],
+      "quest_prompt": [
+        "解锁活动「刃鸣！狩猎盛典！」需要完成任务「开幕，狩猎盛典！」，是否立即前往？"
+      ],
       "opening": [
         "开幕，狩猎盛典！"
       ],
@@ -18,17 +21,21 @@
       "leave_map": [
         "本日的行动力尚未用尽，退出后将无法继续游历，是否继续？"
       ],
+      "formation_button": [
+        "编队"
+      ],
+      "shop_unavailable": [
+        "售罄",
+        "已达到每日购买上限"
+      ],
       "claim": [
         "领取"
       ],
-      "claimed": [
-        "已领取"
-      ],
-      "quest_prompt": [
-        "解锁活动「{0}」需要完成任务「{1}」，是否立即前往？"
-      ],
       "milestone_complete": [
         "已完成"
+      ],
+      "claimed": [
+        "已领取"
       ]
     },
     "cloud_route": {
@@ -100,6 +107,15 @@
       ],
       "searing_guard": [
         "急炽之御"
+      ],
+      "event_menu": [
+        "活动"
+      ],
+      "event_view": [
+        "前往查看"
+      ],
+      "ancestral_war_song": [
+        "祖灵战歌"
       ],
       "investigate_objective": [
         "前往调查 0/1"
@@ -354,6 +370,12 @@
         "前往中央广场"
       ]
     },
+    "navigation": {
+      "panel_exit": [
+        "返回",
+        "关闭"
+      ]
+    },
     "resource_gathering": {
       "egg_name": [
         "奇波蛋"
@@ -396,8 +418,19 @@
   },
   "exclusions": {
     "chiyo": {
+      "event": [
+        "花会缘结之约"
+      ],
       "quest_prompt": [
-        "是否放弃当前修行进度，重新开始「刃鸣！狩猎盛典！」？"
+        "是否放弃当前修行进度，重新开始「刃鸣！狩猎盛典！」？",
+        "是否离开「刃鸣！狩猎盛典！」？当前进度将自动保存"
+      ],
+      "formation_button": [
+        "简单",
+        "困难"
+      ],
+      "shop_unavailable": [
+        "购买"
       ],
       "claim": [
         "已领取"
@@ -411,6 +444,12 @@
     "login": {
       "resource_update": [
         "是否确认开始检测游戏资源完整性？"
+      ]
+    },
+    "navigation": {
+      "panel_exit": [
+        "确认",
+        "重新挑战"
       ]
     }
   }

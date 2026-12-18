@@ -5,7 +5,13 @@ from dataclasses import asdict
 from pathlib import Path
 
 from src.core import queue_plans
-from src.core.user_data import PATROL_PLANS_FILE, QUEUE_PLANS_FILE, QUEUE_TIMING_FILE, ROUTE_PLANS_FILE
+from src.core.user_data import (
+    PATROL_PLANS_FILE,
+    QUEUE_PLANS_FILE,
+    QUEUE_TIMING_FILE,
+    ROUTE_PLANS_FILE,
+    queue_selection_file,
+)
 from src.super_queue.model import Member, Plan, digest
 from src.super_queue.scheduler import History
 from src.workshop.store import atomic_write
@@ -57,6 +63,20 @@ def save_plan(name, plan, path=QUEUE_PLANS_FILE, *, overwrite=False):
 
 def load_plan(name, path=QUEUE_PLANS_FILE):
     return Plan.parse(queue_plans.read_plans(path)[name])
+
+
+def select_plan(name: str, path=QUEUE_PLANS_FILE):
+    atomic_write(queue_selection_file(path), json.dumps({"plan": name}, ensure_ascii=False).encode())
+
+
+def selected_plan(path=QUEUE_PLANS_FILE) -> str:
+    try:
+        data = json.loads(queue_selection_file(path).read_bytes())
+    except FileNotFoundError:
+        return ""
+    if not isinstance(data, dict) or not isinstance(data.get("plan"), str):
+        raise ValueError("Invalid queue selection")
+    return data["plan"]
 
 
 def legacy_plans(config_dir, route_file=ROUTE_PLANS_FILE, patrol_file=PATROL_PLANS_FILE, *, skipped=None):

@@ -10,25 +10,30 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock, patch
 
-from ok import TaskDisabledException, og
+import cv2
+import numpy as np
+from ok import Box, TaskDisabledException, WaitFailedException, og
 from ok.core.start_controller import StartController
+from ok.feature.FeatureSet import FeatureSet
 from ok.ui.qt.kit.theme import Theme, theme
 from PySide6.QtCore import QEvent, QPoint, Qt
 from PySide6.QtGui import QKeyEvent
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QListView
 
 from src.account import store as accounts
 from src.config import config
 from src.core.base_game_task import BaseGameTask
+from src.core.user_data import queue_selection_file
 from src.data.feature_list import FeatureList
 from src.data.home_orders import FOOD_PRIORITIES, ITEM_RECIPES
+from src.data.page import Page, PageNotFoundError
 from src.gui.account_config_tab import AccountConfigTab
 from src.gui.super_queue_tab import MemberDialog, SuperQueueTab
 from src.home.orders.board import BoardScan
 from src.home.planner import Order
 from src.home.terminal import Rule, TerminalStore
 from src.route.default_scheduler import DefaultScheduler, PointResult
-from src.route.navigation import RoutePathBlocked
+from src.route.navigation import RouteInputReleaseError, RouteNavigationError, RoutePathBlocked
 from src.super_queue.model import PRODUCTION, Member, Plan, Schedule
 from src.super_queue.scheduler import Defer, Done, Entry, Yield
 from src.super_queue.store import TimingStore, legacy_plans, load_plan, save_plan
@@ -39,7 +44,8 @@ from src.tasks.onetime.home_incubate_task import HomeIncubateTask
 from src.tasks.onetime.home_inventory_task import HomeProductionTask
 from src.tasks.onetime.seed_shop_task import SeedShopTask
 from src.tasks.onetime.super_queue_task import SuperQueueTask
-from src.tasks.queue_members import MemberSession, ReviewRequired, registered
+from src.tasks.queue_members import MemberSession, ReviewRequired, _panel_exit_button, registered
+from tests.test_home_fixtures import screen_executor
 
 ITEM = next(iter(ITEM_RECIPES))
 
@@ -78,6 +84,260 @@ class QueueFixture(unittest.TestCase):
         self.executor.onetime_tasks = [self.host, self.child, self.production]
         self.executor.get_task_by_class.side_effect = {type(t): t for t in self.executor.onetime_tasks}.__getitem__
         self.member = Member("task", next(iter(registered(self.executor))), options={"count": 4})
+
+
+class QueueRecoveryCase(QueueFixture):
+    """用真实页面图和模板回放队列成员交接，不向游戏发送输入。"""
+
+    def setUp(self):
+        super().setUp()
+        self.now = 0.0
+        self.host.active_time = lambda: self.now
+        self.executor.exit_event = None
+        self.executor.feature_set = FeatureSet(debug=False, coco_json="", **config["template_matching"])
+        self.executor.method.width, self.executor.method.height = 1920, 1080
+        self.executor.device_manager.supported_ratio = 16 / 9
+        self.actions = []
+        self.main = self.screen("screenshot_20260918_224930")
+        self.detail = self.screen("screenshot_20261127_222930")
+        self.blank = np.zeros_like(self.main)
+
+    @staticmethod
+    def screen(name):
+        image = cv2.imread(str(Path(__file__).resolve().parents[1] / "ok_templates" / f"{name}.png"))
+        assert image is not None
+        return cv2.resize(image, (1920, 1080))
+
+    def replay(self, task, timeline):
+        del task.ensure_main
+        task.check_resolution = Mock()
+        task.once_sleep_time = 0.45
+        task.sleep = Mock()
+        task.ocr = Mock(return_value=[])
+        task.map_panel_visible = Mock(return_value=False)
+        task.handle_confirm = Mock(side_effect=AssertionError("队列不得代为确认"))
+        task.back = Mock(side_effect=AssertionError("不能在未核实的页面返回"))
+        frames = iter(timeline)
+
+        def capture():
+            self.now, frame = next(frames)
+            if isinstance(frame, Exception):
+                raise frame
+            self.executor.frame = frame
+            return frame
+
+        def record(action, *args, **kwargs):
+            self.actions.append((self.now, action.center() if isinstance(action, Box) else action, *args))
+            return False
+
+        self.executor.next_frame.side_effect = capture
+        task.click = task.send_key = record
+
+    def test_production_retry_leaves_each_layer_and_waits_for_stable_hud(self):
+        host = self.host
+        host._load(Plan())
+        q = host.queue
+        run = q.acquire(PRODUCTION.id, time.time())
+        self.executor.next_frame.return_value = self.detail
+        with patch("src.tasks.onetime.super_queue_task.TerminalRunner") as runner:
+            advance = runner.return_value.advance
+            advance.side_effect = [PageNotFoundError(), SimpleNamespace(blocked=False, progressed=True, check_at=None)]
+            host._run_member(run)
+            self.assertEqual((run.phase, run.attempts), ("retry", 1))
+            self.assertEqual(self.actions, [])
+            buildings = self.screen("screenshot_20261213_010652")
+            home = self.screen("screenshot_20261127_220754")
+            menu = self.screen("screenshot_20261127_221520")
+            self.replay(
+                host,
+                [
+                    (0, self.detail),
+                    (0.1, self.detail),
+                    (0.6, self.detail),
+                    (1.2, self.detail),
+                    (1.3, None),
+                    (1.4, self.blank),
+                    (1.9, buildings),
+                    (2.5, home),
+                    (3.1, menu),
+                    (3.3, self.main),
+                    (4, self.main),
+                    (5, self.main),
+                ],
+            )
+            host._run_member(q.acquire(PRODUCTION.id, run.due))
+        self.assertEqual(self.actions, [(at, "esc") for at in (0, 0.6, 1.2, 1.9, 2.5, 3.1)])
+        self.assertEqual((advance.call_count, self.now), (2, 5))
+        self.assertEqual(q.state.history[PRODUCTION.id].result, "done")
+        self.assertIsNone(host.queue_context)
+        with self.assertRaises(RouteNavigationError):
+            host._inspect_frame(None)
+
+    def test_next_task_relocates_close_and_skips_loading_empty_and_unknown_frames(self):
+        child = self.child
+        self.host._load(Plan((self.member,), production=False))
+        shop = self.screen("screenshot_20261127_172905")
+        confirm = self.screen("screenshot_20260925_124000")
+        panel = self.screen("seed_shop_list")
+        loading = shop.copy()
+        child.is_loading_screen = lambda frame: frame is loading
+        self.replay(
+            child,
+            [
+                (0, shop),
+                (0.4, shop),
+                (0.5, shop),
+                (1, shop),
+                (1.1, None),
+                (1.9, loading),
+                (2, self.blank),
+                (2.5, self.blank),
+                (3, confirm),
+                (3.1, panel),
+                (3.6, panel),
+                (3.7, self.main),
+                (4.6, self.main),
+                (5.3, self.main),
+            ],
+        )
+        self.host._run_member(self.host.queue.acquire(self.member.id, time.time()))
+        self.assertEqual(self.actions, [(0.4, (1618, 339)), (1, (1618, 339)), (3, (1426, 437)), (3.6, "esc")])
+        child.run.assert_called_once()
+        child.handle_confirm.assert_not_called()
+        self.assertNotIn("queue_context", vars(child))
+
+    def test_only_foreground_close_and_enabled_tutorial_arrow_are_clicked(self):
+        host = self.host
+        host._load(Plan())
+        host.queue_context = MemberSession(host, host.queue, host.queue.acquire(PRODUCTION.id, time.time()))
+        records = self.screen("screenshot_20260916_022346")
+        first = self.screen("screenshot_20261126_103132")
+        last = self.screen("screenshot_20261126_103140")
+        self.replay(
+            host,
+            [
+                (0, records),
+                (0.5, records),
+                (1, first),
+                (1.5, first),
+                (2, last),
+                (2.5, last),
+                (3, self.main),
+                (4, self.main),
+                (5, self.main),
+            ],
+        )
+        # 模拟末页的“关闭”文字暂时漏识，禁止继续翻页。
+        host._prepare_member()
+        self.assertEqual(self.actions, [(0.5, (1372, 243)), (1.5, (1544, 486))])
+
+    def test_result_panels_picker_inventory_and_map_use_their_own_exits(self):
+        host = self.host
+        host._load(Plan())
+        host.queue_context = MemberSession(host, host.queue, host.queue.acquire(PRODUCTION.id, time.time()))
+
+        def fixture(name, x, y):
+            frame = self.blank.copy()
+            crop = cv2.imread(str(Path(__file__).parent / "fixtures" / name))
+            assert crop is not None
+            frame[y : y + crop.shape[0], x : x + crop.shape[1]] = crop
+            return frame
+
+        panels = [
+            self.screen("home_hatch_result"),
+            self.screen("screenshot_20261127_225433"),
+            self.screen("screenshot_20260925_153427"),
+            fixture("home_orders/ja_material_choice.jpg", 300, 246),
+            fixture("home_orders/inventory.jpg", 167, 160),
+            fixture("home_forge/equip_slot1_p1.webp", 167, 160),
+            self.screen("screenshot_20260925_130033"),
+            fixture("map/valley.webp", 548, 298),
+            fixture("home_buildings/forge.png", 88, 420),
+            fixture("home_buildings/orchard.png", 288, 264),
+            fixture("home_buildings/bright_tin_mine.png", 288, 264),
+        ]
+        timeline = [(i + dt, frame) for i, frame in enumerate(panels) for dt in (0, 0.5)]
+        self.replay(host, [*timeline, *((len(panels) + dt, self.main) for dt in range(3))])
+        del host.map_panel_visible
+        host._map_text = Mock(return_value=[])
+        host._prepare_member()
+        self.assertEqual(
+            self.actions,
+            [
+                (0.5, 0.5, 0.93),
+                (1.5, host.safe_box.center()),
+                (2.5, host.safe_box.center()),
+                (3.5, (1578, 284)),
+                *((i + 0.5, "esc") for i in range(4, len(panels))),
+            ],
+        )
+
+    def test_exit_label_requires_one_matching_button_and_skips_repeat_or_continue(self):
+        executor = screen_executor()
+        task = BaseGameTask(executor, self.app)
+        japanese = cv2.imread(str(Path(__file__).parent / "fixtures/commission/ja_result_buttons.png"))
+        assert japanese is not None
+        for name, expected in (
+            ("screenshot_20260925_001334", (1280, 943)),
+            ("ja_result_buttons", (1280, 943)),
+            ("screenshot_20261126_103140", (960, 864)),
+            ("screenshot_20261126_103132", None),
+            ("screenshot_20261217_230959", None),
+        ):
+            with self.subTest(name=name):
+                frame = japanese if name == "ja_result_buttons" else self.screen(name)
+                executor.frame = frame
+                executor.method.height, executor.method.width = frame.shape[:2]
+                button = _panel_exit_button(task, frame)
+                if expected is None:
+                    self.assertIsNone(button)
+                else:
+                    self.assertIsNotNone(button)
+                    for actual, target in zip(button.center(), expected, strict=True):
+                        self.assertAlmostEqual(actual, target, delta=5)
+
+        with patch.object(task, "ocr", return_value=[Mock(), Mock()]):
+            self.assertIsNone(_panel_exit_button(task, self.main))
+        with (
+            patch.object(task.lang.navigation, "matchers_for_all_locales", return_value=[]),
+            patch.object(task, "ocr") as ocr,
+        ):
+            self.assertIsNone(_panel_exit_button(task, self.main))
+            ocr.assert_not_called()
+
+    def test_main_already_visible_and_back_disabled_do_not_send_inputs(self):
+        host = self.host
+        host._load(Plan())
+        host.queue_context = MemberSession(host, host.queue, host.queue.acquire(PRODUCTION.id, time.time()))
+        popup = self.screen("screenshot_20261127_172905")
+        self.replay(host, [(0, self.main), (0.8, self.main), (1.6, self.main), (2, popup), (3, popup), (4, self.main)])
+        host._prepare_member()
+        self.assertEqual(self.now, 1.6)
+        host.ensure_main(esc=False)
+        self.assertEqual(self.now, 4)
+        self.assertFalse(self.actions)
+
+    def test_missing_exit_never_confirms_or_backtracks_and_cancellation_propagates(self):
+        host = self.host
+        host._load(Plan((self.member,), production=False))
+        run = host.queue.acquire(self.member.id, time.time())
+        host.queue_context = MemberSession(host, host.queue, run)
+        # 只剩确认勾，没有可核实的关闭入口。跨过一次 PageNotFoundError 仍不能点确认。
+        confirm = self.screen("screenshot_20260925_124000")
+        confirm[:550] = 0
+        self.replay(host, [(0, self.blank), (1, self.blank), (3.1, confirm), (3.2, confirm), (4, confirm)])
+        with self.assertRaises(WaitFailedException):
+            host.ensure_main(time_out=4)
+        self.assertFalse(self.actions)
+        host.handle_confirm.assert_not_called()
+        self.executor.next_frame.side_effect = [self.detail, TaskDisabledException()]
+        with self.assertRaises(TaskDisabledException):
+            host._prepare_member()
+        self.assertEqual(self.actions, [(4, "esc")])
+        self.assertFalse(host._logged_in)
+        self.assertTrue(all(page.parent is None for page in Page.iter_pages()))
+        with self.assertRaises(RouteNavigationError):
+            host._inspect_frame(None)
 
 
 class HostCase(QueueFixture):
@@ -318,6 +578,54 @@ class HostCase(QueueFixture):
         self.assertFalse(q.state.runs)
         self.assertEqual(q.state.history[member.id].result, "failed")
         self.assertIsNone(q.select(time.time()))
+
+    def test_patrol_failure_checks_bond_after_cleanup_and_keeps_retry_budget(self):
+        member = Member("patrol", "demo", retries=1)
+        host = self.host
+        host._load(Plan((member,), production=False))
+        panel = cv2.imread(str(Path(__file__).resolve().parents[1] / "ok_templates/screenshot_20260925_001303.png"))
+        self.assertIsNotNone(panel)
+        host.next_frame = Mock(side_effect=[panel, object()])
+        host.box_of_screen = lambda *bounds: bounds
+        events = []
+
+        def patrol(folder):
+            try:
+                raise RouteNavigationError("lost position")
+            finally:
+                events.append("released")
+
+        host.run_patrol = patrol
+        host.click = lambda box: events.append(box)
+        run = host.queue.acquire(member.id, time.time())
+        with patch("src.tasks.onetime.super_queue_task.patrol_store") as store:
+            store.load.return_value = SimpleNamespace(directory=self.root, runnable=True)
+            host._run_member(run)
+        self.assertEqual(events, ["released", host.safe_box])
+        self.assertEqual(host.next_frame.call_count, 2)
+        self.assertEqual((run.phase, run.attempts), ("retry", 1))
+        host.ensure_main.assert_called_once()
+
+    def test_recovery_does_not_replay_a_task_or_disturb_protected_exits(self):
+        host = self.host
+        host.next_frame = Mock(return_value=object())
+        host.click = Mock()
+        host._load(Plan((self.member,), production=False))
+        self.child.run.side_effect = TimeoutError()
+        host._run_member(host.queue.acquire(self.member.id, time.time()))
+        self.child.run.assert_called_once()
+        host.next_frame.assert_called_once()
+        host.click.assert_not_called()
+        self.assertFalse(host.queue.state.runs)
+        self.assertEqual(host.queue.state.history[self.member.id].result, "failed")
+
+        for error in (TaskDisabledException, RouteInputReleaseError, ReviewRequired):
+            with self.subTest(error=error):
+                host._load(Plan((self.member,), production=False))
+                self.child.run.side_effect = error()
+                with self.assertRaises(error):
+                    host._run_member(host.queue.acquire(self.member.id, time.time()))
+                host.next_frame.assert_called_once()
 
     def test_hidden_entries_and_unarmed_launch(self):
         names = [n for _, n in config["onetime_tasks"]]
@@ -979,10 +1287,22 @@ class GuiCase(QueueFixture):
             self.assertFalse(dlg.hint.isVisible())
         dlg.kind.setCurrentIndex(dlg.kind.findData("order"))
         self.qt_app.processEvents()
+        self.assertTrue(dlg.target_search.isVisible())
+        target_view = dlg.target.view()
+        self.assertIsInstance(target_view, QListView)
+        assert isinstance(target_view, QListView)
+        self.assertTrue(target_view.uniformItemSizes())
         self.assertTrue(dlg.kiln.isVisible())
         self.assertLess(dlg.quantity.geometry().bottom(), dlg.kiln.y())
+        dlg.target_search.setText("ruanmub")
+        self.assertEqual(dlg.target.currentData(), "350000")
+        self.assertTrue(dlg.ok_button.isEnabled())
+        dlg.target_search.setText("zzzz_nonexistent")
+        self.assertEqual(dlg.target.count(), 0)
+        self.assertFalse(dlg.ok_button.isEnabled())
         dlg.kind.setCurrentIndex(dlg.kind.findData("task"))
         self.qt_app.processEvents()
+        self.assertFalse(dlg.target_search.isVisible())
         self.assertTrue(dlg.options.isVisible())
         self.assertFalse(dlg.kiln.isVisible())
         self.assertEqual(dlg.pages.verticalScrollBar().maximum(), 0)
@@ -1010,6 +1330,69 @@ class GuiCase(QueueFixture):
         save_plan("manual", Plan(production=False), self.tab.plans)
         self.tab.set_plan(load_plan("manual", self.tab.plans))
         self.assertFalse(self.tab.plan.production)
+
+    def reopen_tab(self):
+        tab = SuperQueueTab(self.tab.plans)
+        self.addCleanup(self.close_tab, tab)
+        tab.executor = self.executor
+        tab.show()
+        return tab
+
+    def test_reopen_restores_last_saved_or_opened_plan_without_starting(self):
+        saved = self.tab.plan
+        other = Plan((self.member,), production=False)
+        save_plan("夜间", other, self.tab.plans)
+        with patch("src.gui.super_queue_tab.choose_plan_name", return_value="日常"):
+            self.tab._save()
+        self.tab.copy.click()
+        self.tab.hide()
+        self.tab.show()
+        self.assertEqual(len(self.tab.plan.members), len(saved.members) + 1)
+        tab = self.reopen_tab()
+        self.assertEqual((tab.title.text(), tab.plan), ("日常", saved))
+        self.assertEqual(tab.table.rowCount(), 2)
+
+        before = self.tab.plans.read_bytes()
+        with patch("src.gui.super_queue_tab.choose_plan_name", return_value="夜间"):
+            self.tab._open()
+        with (
+            patch("src.gui.super_queue_tab.choose_plan_name", return_value="日常"),
+            patch("src.gui.super_queue_tab.confirm_overwrite", return_value=False),
+        ):
+            self.tab._save()
+        tab = self.reopen_tab()
+        self.assertEqual((tab.title.text(), tab.plan), ("夜间", other))
+        self.assertEqual(self.tab.plans.read_bytes(), before)
+        self.assertIsNone(self.host.pending_plan)
+        self.controller.handler.post.assert_not_called()
+
+    def test_missing_or_invalid_last_plan_falls_back_to_new_plan(self):
+        with patch("src.gui.super_queue_tab.choose_plan_name", return_value="日常"):
+            self.tab._save()
+        for data in ('{"日常": {}}', "{", "{}"):
+            with self.subTest(data=data):
+                self.tab.plans.write_text(data, encoding="utf-8")
+                tab = self.reopen_tab()
+                self.assertEqual(tab.title.text(), "新方案")
+                self.assertFalse(tab.plan.members)
+                self.assertEqual(self.tab.plans.read_text(encoding="utf-8"), data)
+
+    def test_bad_selection_can_be_replaced_and_imported_drafts_do_not_change_it(self):
+        plan = self.tab.plan
+        save_plan("日常", plan, self.tab.plans)
+        selection = queue_selection_file(self.tab.plans)
+        selection.write_text('{"plan": []}', encoding="utf-8")
+        tab = self.reopen_tab()
+        self.assertEqual(tab.title.text(), "新方案")
+        with patch("src.gui.super_queue_tab.choose_plan_name", return_value="日常"):
+            tab._open()
+        with (
+            patch("src.gui.super_queue_tab.legacy_plans", return_value=[("旧路线", Plan())]),
+            patch("src.gui.super_queue_tab.choose_plan_name", return_value="旧路线"),
+        ):
+            tab._import()
+        self.assertEqual(tab.title.text(), "旧路线")
+        self.assertEqual(self.reopen_tab().plan, plan)
 
     def test_overwrite_confirmation_and_failed_save_leave_file_unchanged(self):
         path = self.tab.plans

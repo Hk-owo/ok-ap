@@ -326,11 +326,16 @@ class BaseGameTask(AccountOverrideMixin, RuntimeMixin, UIMixin, MapMixin, Framew
         """单次尝试确保回到主界面。
 
         若已处于主界面或成功通过拓扑导航到达主界面，置 `_logged_in = True` 并返回 True。
-        若处于未识别页面（PageNotFoundError），则依次尝试登录弹窗、确认弹窗或按返回键恢复，并返回 False。
+        队列成员只从有明确退出入口的界面返回，不代替失败的成员确认操作。
         若在已知页面间拓扑导航超时（WaitFailedException），按预期不予捕获，直接向外抛出。
         """
+        session = vars(self).get("queue_context")
         try:
-            if not self.ui_ensure(page_main, time_out=time_out):
+            if session and esc:
+                arrived = self.ui_goto(page_main, time_out=time_out, on_unknown=session.recover_page)
+            else:
+                arrived = self.ui_ensure(page_main, time_out=time_out)
+            if not arrived:
                 raise TaskDisabledException()
             self._logged_in = True
             return True
@@ -338,7 +343,13 @@ class BaseGameTask(AccountOverrideMixin, RuntimeMixin, UIMixin, MapMixin, Framew
             frame = self.next_frame()
             if frame is None or self.is_loading_screen(frame):
                 return False
-            if self.handle_login(frame) or self.handle_confirm(frame) or self.handle_claim_popup(frame):
+            if self._handle_bond_level_up(frame):
+                return False
+            if (
+                self.handle_login(frame)
+                or (not session and self.handle_confirm(frame))
+                or self.handle_claim_popup(frame)
+            ):
                 self.sleep(self.once_sleep_time)
             elif esc and self.find_one(FeatureList.close_button, frame=frame):
                 self.back()
@@ -350,9 +361,9 @@ class BaseGameTask(AccountOverrideMixin, RuntimeMixin, UIMixin, MapMixin, Framew
         确保回到主界面（游戏世界）。
 
         采用基于 UI 拓扑图导航与兜底恢复机制回到主界面：
-        1. 将剩余活跃时间传给 `ui_ensure(page_main)`，登录加载和弹窗重试共用总超时；
+        1. 将剩余活跃时间传给主界面导航，登录加载和弹窗重试共用总超时；
         2. 若处于未识别页面（捕获 `PageNotFoundError`），依次尝试处理登录弹窗（`handle_login`）、
-           确认弹窗（`handle_confirm`）或发送返回键（`back`）；
+           非队列任务的确认弹窗（`handle_confirm`）或发送返回键（`back`）；
         3. 在总超时时间（`time_out`）内循环重试。若在已知页面间拓扑导航超时，
            按设计直接向外抛出 `WaitFailedException`，由调用方处理或中断任务。
 
