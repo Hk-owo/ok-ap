@@ -24,9 +24,12 @@ def ensure_building_list(nav):
     nav.ensure_list()
 
 
-def claim_production_buildings(task) -> bool | None:
+def claim_production_buildings(task) -> bool:
     """Claim only production-building outputs on page_home without touching the ranch."""
-    return claim_home(task, features=(FeatureList.home_building_claim,))
+    claimed = claim_home(task, features=(FeatureList.home_building_claim,))
+    if claimed is None:
+        raise HomeReadError("production collection not confirmed")
+    return claimed
 
 
 def claim_ranch(task) -> bool | None:
