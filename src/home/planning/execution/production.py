@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 from src.data.home_buildings import HomeBuilding
 from src.home.reading import HomeReadError
 
-from .executors import claim_building_finished, ensure_building_list
+from .executors import claim_building_finished
 
 if TYPE_CHECKING:
     from src.home.production import ProductionPanel
@@ -29,7 +29,7 @@ class ProductionVisits:
         panel = ProductionPanel(self.nav, building)
         if panel.on_building(panel.next_frame()):
             yield panel, None
-        ensure_building_list(self.nav)
+        self.nav.ensure_list()
         for tiles in self.scan_pages(building):
             for index, cell in enumerate(sorted(tiles, reverse=True)):
                 if index:
@@ -43,7 +43,7 @@ class ProductionVisits:
                     yield None, exc
                 else:
                     yield panel, None
-                ensure_building_list(self.nav)
+                self.nav.ensure_list()
 
     def scan_pages(self, building: HomeBuilding):
         """Scan downward from the current page first; only sweep upward if still needed."""
