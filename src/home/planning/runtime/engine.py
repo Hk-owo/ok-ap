@@ -13,7 +13,7 @@ from ..default_planner.planner import DefaultPlanner, PlanInput
 from .models import Action, ActionResult, Context, Event, ProductionMonitor, QueueChange, frozen
 from .registry import HOME_COLLECT, PRODUCTION_COLLECT
 from .requests import ActionRequests
-from .validator import check_wait, checked_result, validate_queue
+from .validator import available_slot, check_wait, checked_result, validate_queue
 
 log = logging.getLogger(__name__)
 
@@ -40,7 +40,6 @@ class RunState:
     rates: dict[str, float] = field(default_factory=dict)
     skipped: set[str] = field(default_factory=set)
     waiting: bool = False
-    untracked_inflight: bool = False
     rechecked_after_empty: bool = False
     pending_collection: bool = False
     blocked_by_slots: bool = False
@@ -172,7 +171,7 @@ class Engine:
         lost = {k for k, n in stock.items() if n < previous_stock.get(k, 0)}
         for d in self.ledger.demands.values():
             rec = self.ledger.records[d.id]
-            if d.scope != "long_term" and not rec["paused"] and rec["remaining"]:
+            if d.scope != "long_term" and rec["remaining"]:
                 rec["derived"][:] = [entry for entry in rec["derived"] if lost.isdisjoint(entry["path"][1::2])]
 
     def replan(self, initial=False, *, refresh=True, full=False, scope="planning"):
@@ -197,8 +196,6 @@ class Engine:
                 self.report("planning")
                 out = self.planner.plan(self._plan_input())
                 rs = self.run_state
-                if refresh or attempt:
-                    rs.untracked_inflight = False
                 if out.actions:
                     rs.rechecked_after_empty = False
                 rs.waiting = out.waiting
@@ -352,18 +349,8 @@ class Engine:
                 return QueueChange("PREPEND", (visit,), reason="daily visit while blocked")
             return QueueChange("WAIT", check_interval=30.0, timeout=max(60.0, (ctx.next_completion_seconds or 0) + 5))
         if event.kind == "QUEUE_EMPTY":
-            if not (
-                rs.pending_collection
-                or rs.daily
-                or self.completions
-                or rs.untracked_inflight
-                or rs.rechecked_after_empty
-            ) and (
-                rs.waiting
-                or any(
-                    ctx.progress[d.id]["remaining"] and not ctx.progress[d.id]["paused"] and d.id not in rs.skipped
-                    for d in ctx.demands
-                )
+            if not (rs.pending_collection or rs.daily or self.completions or rs.rechecked_after_empty) and (
+                rs.waiting or any(ctx.progress[d.id]["remaining"] and d.id not in rs.skipped for d in ctx.demands)
             ):
                 rs.rechecked_after_empty = True
                 # Give an empty refreshed plan one pass through the normal
@@ -421,8 +408,8 @@ class Engine:
                 rs.visit_error = f"{action.module}.{action.behavior}: {result.reason or result.status}"
                 return QueueChange("STOP", reason=rs.visit_error)
             return QueueChange("KEEP")
-        if result.status == "UNKNOWN" and key in (PRODUCTION_COLLECT, HOME_COLLECT):
-            return QueueChange("STOP", reason=result.reason or "collection not confirmed")
+        if result.status == "UNKNOWN":
+            return QueueChange("STOP", reason=result.reason or "action not confirmed")
         if result.status == "FAILED":
             if action.behavior == "produce" and (
                 result.reason == "queue occupied" or result.reason.startswith("building position changed:")
@@ -467,15 +454,13 @@ class Engine:
                 return
             snap = self.state.snapshot()
             free_slots = snap.slots.get(action.module, ())
-            slot_id = action.params.get("slot")
-            if slot_id is None and free_slots:
-                instance = action.params.get("instance")
-                prefix = f"{action.module}#{instance}:"
-                slot_id = next((s for s in free_slots if instance is None or s.startswith(prefix)), None)
+            slot_id = available_slot(action, free_slots)
+            if slot_id is None:
+                raise MissingFacts("no free slot for confirmed production")
             costs = recipe.costs(result.confirmed)
             updated = self.state.apply_cached_update(
                 stock_delta={k: -v for k, v in costs.items()},
-                consume_slots={action.module: [slot_id]} if slot_id else {action.module: 1},
+                consume_slots={action.module: [slot_id]},
             )
             self.observed = updated.version
             if action.best_effort and not any(s.path for s in action.shares):
@@ -537,7 +522,10 @@ class Engine:
                     self.completions, (due_at, action.id, recipe.item, result.confirmed, action.module, slot_id)
                 )
             elif required or reuse:
-                self.run_state.untracked_inflight = True
+                # The next clock pass publishes the normal completion event without probing or waiting.
+                heapq.heappush(
+                    self.completions, (self.clock(), action.id, recipe.item, result.confirmed, action.module, slot_id)
+                )
             return
         if action.behavior == "submit" and result.status == "SUCCESS" and result.confirmed > 0:
             item = action.params.get("item")
@@ -742,7 +730,7 @@ class Engine:
             result = checked_result(action, handler(action))
             if result.status == "PARTIAL" and result.confirmed % self.recipes.recipes[action.params["recipe"]].output:
                 result = checked_result(action, None)
-        except Exception:
+        except BaseException:
             result = checked_result(action, None)
             self.ledger.settle(result)
             self.report("interrupted", action, result)
@@ -784,10 +772,6 @@ class Engine:
             result.confirmed,
             elapsed * 1000,
         )
-        if result.status == "UNKNOWN":
-            self.queue = tuple(
-                a for a in self.queue if not any(self.ledger.records[s.demand]["paused"] for s in a.shares)
-            )
         self.report("scheduled", action, result)
         change = self._on_action_result(self.context(), action, result)
         # Record skipped optional shares before replacing a stale REMOVE.

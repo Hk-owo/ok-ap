@@ -416,8 +416,7 @@ class DefaultPlanner:
         for d in demands_sorted:
             record = context.progress[d.id]
             if (
-                record["paused"]
-                or not record["remaining"]
+                not record["remaining"]
                 or d.id in plan_input.skipped
                 or (
                     d.item not in context.recipes.products
@@ -572,7 +571,7 @@ class DefaultPlanner:
         batches = []
         for d in sorted(offers, key=rank, reverse=True):
             record = ctx.progress[d.id]
-            if d.id in skipped or record["paused"] or d.item in ctx.disabled:
+            if d.id in skipped or d.item in ctx.disabled:
                 continue
             recipe = ctx.recipes.recipes[d.recipe_id]
             cap = snap.capacity.get((building, d.recipe_id), 0)
@@ -609,13 +608,7 @@ class DefaultPlanner:
         groups = defaultdict(list)
         for d in demands_sorted:
             rec = context.progress[d.id]
-            if (
-                rec["paused"]
-                or not rec["remaining"]
-                or d.id in skipped
-                or d.scope == "order"
-                or d.item not in context.recipes.products
-            ):
+            if not rec["remaining"] or d.id in skipped or d.scope == "order" or d.item not in context.recipes.products:
                 continue
             recipes = context.recipes.products.get(d.item, ())
             if len(recipes) != 1:
