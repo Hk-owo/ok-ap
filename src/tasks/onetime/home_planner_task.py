@@ -91,9 +91,7 @@ class HomePlannerTask(BaseGameTask):
         actions.inventory = actions.production.terminal = progress.terminal = session
 
         # Step 3: Load static plans, terminal demands, optional live orders -> Ledger
-        plans, active_rules = plan_sources(
-            term_state, index, plan_store, self.config, terminal_only=terminal_only, consume_once=True
-        )
+        plans, active_rules = plan_sources(term_state, index, plan_store, self.config, terminal_only=terminal_only)
         live_orders = (
             not terminal_only
             and not any(r.source == "board" for r in term_state.pending)
@@ -241,10 +239,9 @@ class HomePlannerTask(BaseGameTask):
             engine.run_state.rates.update(saved.get("rates", {}))
             actions.production.monitor = True
             actions.production.group_visits = True
-            try:
-                engine.run(self)
-            finally:
-                actions.production.leave()
+            if PLAN_ONCE in plans:
+                plan_store.take_once({d.id for d in plans[PLAN_ONCE]})
+            engine.run(self)
             if session.state.running or session.state.uncertain:
                 progress.phase("unverified", self.tr("有批次尚未核实入包，请检查游戏后更新库存。"))
                 return
