@@ -189,8 +189,8 @@ def building_grid_clear(frame) -> bool:
     return bool(gap.size and margin.size and abs(gap.mean() - margin.mean()) < 5 and gap.std() < 5)
 
 
-def building_row_overlap(prev_frame, curr_frame) -> int:
-    """Match the previous grid's bottom rows to the current grid's top rows."""
+def building_scroll_offset(prev_frame, curr_frame) -> float | None:
+    """Measure upward content movement in 1080p pixels, independent of row alignment."""
     from src.image.home_items import reference_frame
 
     for frame in (prev_frame, curr_frame):
@@ -202,73 +202,44 @@ def building_row_overlap(prev_frame, curr_frame) -> int:
             or frame.shape[1] < _WIDTH
             or frame.dtype != np.uint8
         ):
-            return 0
+            return None
 
-    margin = 56
-    prev_ref = reference_frame(prev_frame)
-    curr_ref = reference_frame(curr_frame)
+    if prev_frame.shape[:2] != curr_frame.shape[:2]:
+        prev_frame, curr_frame = reference_frame(prev_frame), reference_frame(curr_frame)
+    before, after = (cv2.cvtColor(f, cv2.COLOR_BGR2GRAY) for f in (prev_frame, curr_frame))
+    sy, sx = before.shape[0] / 1080, before.shape[1] / 1920
+    top, bottom, height = round(131 * sy), round(924 * sy), round(56 * sy)
+    quality = np.zeros(bottom - top)
+    votes = np.zeros((len(_COLUMNS), bottom - top), dtype=np.int32)
+    available = np.zeros(bottom - top, dtype=np.int32)
+    for col, x in enumerate(_COLUMNS):
+        left, right = round(x * sx), round((x + _WIDTH) * sx)
+        strip = after[top:bottom, left:right]
+        for y in range(top, bottom - height + 1, round(24 * sy)):
+            patch = before[y : y + height, left:right]
+            if patch.std(axis=0).mean() < 5:
+                continue
+            # Score every possible upward translation, including repeated sprites.
+            available[: y - top + 1] += 1
+            scores = cv2.matchTemplate(strip[: y - top + height], patch, cv2.TM_CCOEFF_NORMED)[:, 0]
+            peaks = cv2.dilate(scores, np.ones((5, 1), np.uint8)).ravel()
+            for pos in np.flatnonzero((scores >= 0.85) & (scores == peaks)):
+                target = top + int(pos)
+                source = prev_frame[y : y + height, left:right, :3]
+                candidate = curr_frame[target : target + height, left:right, :3]
+                if cv2.absdiff(source, candidate).mean() < 16:
+                    votes[col, y - top - pos] += 1
+                    quality[y - top - pos] += scores[pos]
 
-    prev_cards: list[list[np.ndarray]] = []
-    prev_textured: list[list[bool]] = []
-    curr_strips: list[list[np.ndarray]] = []
-    for row in range(3):
-        y = 151 + row * _ROW_PITCH
-        row_prev = []
-        row_tex = []
-        row_curr = []
-        for x in _COLUMNS:
-            card = prev_ref[y : y + _HEIGHT, x : x + _WIDTH]
-            row_prev.append(card)
-            row_tex.append(float(card.std()) >= 8.0)
-            row_curr.append(curr_ref[y - margin : y + _HEIGHT + margin, x : x + _WIDTH])
-        prev_cards.append(row_prev)
-        prev_textured.append(row_tex)
-        curr_strips.append(row_curr)
-
-    for count in (3, 2, 1):
-        start_row = 3 - count
-        if not all(any(prev_textured[start_row + k]) for k in range(count)):
-            continue
-        corrs: dict[tuple[int, int], np.ndarray] = {}
-        high_counts = np.zeros(2 * margin + 1, dtype=np.int32)
-        corr_sums = np.zeros(2 * margin + 1, dtype=np.float64)
-        for k in range(count):
-            for c in range(len(_COLUMNS)):
-                if prev_textured[start_row + k][c]:
-                    res = cv2.matchTemplate(curr_strips[k][c], prev_cards[start_row + k][c], cv2.TM_CCOEFF_NORMED)[:, 0]
-                    corrs[k, c] = res
-                    high_counts += res >= 0.85
-                    corr_sums += np.asarray(res, dtype=np.float64)
-        if not corrs:
-            continue
-        # Evaluate top candidate vertical offsets ranked by (high_corr_count, mean_corr).
-        order = sorted(
-            range(2 * margin + 1),
-            key=lambda idx: (int(high_counts[idx]), float(corr_sums[idx])),
-            reverse=True,
-        )
-        for idx in order[:3]:
-            if high_counts[idx] == 0:
-                break
-            all_rows_match = True
-            for k in range(count):
-                matched_textured = 0
-                matched_empty = 0
-                for c in range(len(_COLUMNS)):
-                    prev_card = prev_cards[start_row + k][c]
-                    curr_patch = curr_strips[k][c][idx : idx + _HEIGHT]
-                    mae = float(np.abs(prev_card.astype(np.int16) - curr_patch.astype(np.int16)).mean())
-                    if prev_textured[start_row + k][c]:
-                        if corrs[k, c][idx] >= 0.85 and mae < 22.0:
-                            matched_textured += 1
-                    elif float(curr_patch.std()) < 8.0 and mae < 22.0:
-                        matched_empty += 1
-                if matched_textured < 1 or (matched_textured + matched_empty) < len(_COLUMNS) - 1:
-                    all_rows_match = False
-                    break
-            if all_rows_match:
-                return count
-    return 0
+    support = votes.sum(axis=0)
+    valid = (np.count_nonzero(votes, axis=0) >= 2) & (support * 3 >= available)
+    if not valid.any():
+        return None
+    ranked = np.where(valid, quality, 0)
+    best = int(ranked.argmax())
+    if np.any((ranked >= ranked[best] * 0.95) & (np.abs(np.arange(len(ranked)) - best) > 4)):
+        return None
+    return best / sy
 
 
 def find_building_cards(frame, building: HomeBuilding) -> dict[tuple[int, int], Box]:
