@@ -4,7 +4,7 @@ from collections import Counter, defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
-from math import ceil
+from math import ceil, gcd
 
 from ..data.state import MissingFacts
 from ..default_planner.production import Batch, Goal, solve
@@ -150,7 +150,7 @@ class Expansion:
 
     def expand(self, item, n, stock, path=()):
         self.budget = 4096
-        self.nested_unit = 1
+        self.prefixes = set()
         fallback = None
         for branch in self.branches(item, n, stock, path, ()):
             if not branch[2]:
@@ -186,7 +186,7 @@ class Expansion:
             self.budget -= 1
             if n % recipe.output:
                 if path:
-                    self.nested_unit = max(self.nested_unit, recipe.output)
+                    self._batch_prefix(path, n, recipe.output)
                 continue
             buildings = [b for b in recipe.buildings if b not in snap.unavailable]
             if any(b not in snap.slots or (b, recipe.id) not in snap.capacity for b in buildings):
@@ -256,6 +256,26 @@ class Expansion:
             return branch[0], branch[1], True
         return None
 
+    def _batch_prefix(self, path, missing, output):
+        # Reduce the root quantity by x so that missing - x * scale
+        # becomes a whole intermediate batch, accounting for stock already used.
+        scale = Fraction(1)
+        for rid, item in zip(path[::2], path[1::2], strict=True):
+            recipe = self.ctx.recipes.recipes[rid]
+            scale *= Fraction(recipe.inputs[item], recipe.output)
+        modulus = output * scale.denominator
+        offset = missing * scale.denominator
+        divisor = gcd(scale.numerator, modulus)
+        if offset % divisor == 0:
+            modulus //= divisor
+            delta = (offset // divisor * pow(scale.numerator // divisor, -1, modulus)) % modulus
+            if 0 < delta < self.amount:
+                self.prefixes.add(self.amount - delta)
+        # Stock alone can cover a smaller prefix even without a whole batch.
+        boundary = self.amount - ceil(missing / scale)
+        if boundary > 0:
+            self.prefixes.add(boundary)
+
     def feasible(self, stock):
         n = self.record["remaining"]
         result = self.attempt(n, stock)
@@ -263,27 +283,25 @@ class Expansion:
             return result
         # Search whole output units, without expanding a large target one unit at a time.
         best = 0
+        initial = self.prefixes
         for step in {r.output for r in self.ctx.recipes.products.get(self.d.item, ())}:
             lo, hi = 1, n // step
+            candidates = initial.copy()
             while lo <= hi and self.budget:
-                # Try the upper edge first when intermediate batches impose
-                # divisibility constraints. Ordinary recipes retain binary search.
-                mid = hi if self.nested_unit > 1 and hi == n // step else (lo + hi) // 2
-                branch = self.attempt(mid * step, stock)
-                # Nested whole batches leave gaps in the feasible prefix.
-                # Probe adjacent quantities within one bounded batch window.
-                size = mid
-                if not branch and self.nested_unit > 1:
-                    for size in range(mid - 1, max(0, mid - min(32, self.nested_unit)), -1):
-                        branch = self.attempt(size * step, stock)
-                        if branch or not self.budget:
-                            break
+                mid = (lo + hi) // 2
+                aligned = [q // step for q in candidates if lo <= q // step <= hi]
+                size = max(aligned, default=mid)
+                branch = self.attempt(size * step, stock)
+                candidates = self.prefixes
                 if branch:
                     if size * step > best:
                         result, best = branch, size * step
-                    lo = mid + 1
+                    lo = size + 1
+                elif candidates and size < hi and any(lo <= q // step < size for q in candidates):
+                    # A gap says nothing about larger prefixes. Probe below it first.
+                    continue
                 else:
-                    hi = mid - 1
+                    hi = size - 1
         return result
 
 
@@ -593,7 +611,7 @@ class DefaultPlanner:
                     "quantity": n,
                     "unit_price": d.unit_price,
                 }
-                if snap.buildings.get(building, 1) > 1:
+                if "#" in machine:
                     params["instance"] = int(machine.rsplit("#", 1)[1])
                 batches.append(Action(building, "produce", params, (Share(d.id, n),), best_effort=True))
                 slots[machine] -= 1
@@ -608,12 +626,23 @@ class DefaultPlanner:
         groups = defaultdict(list)
         for d in demands_sorted:
             rec = context.progress[d.id]
-            if not rec["remaining"] or d.id in skipped or d.scope == "order" or d.item not in context.recipes.products:
+            if (
+                d.item in context.disabled
+                or not rec["remaining"]
+                or d.id in skipped
+                or d.scope == "order"
+                or d.item not in context.recipes.products
+            ):
                 continue
             recipes = context.recipes.products.get(d.item, ())
             if len(recipes) != 1:
                 continue
             r = recipes[0]
+            snap = context.snapshot
+            if not any(
+                b not in snap.unavailable and snap.capacity.get((b, r.id), r.output) >= r.output for b in r.buildings
+            ):
+                continue
             if all(k not in context.recipes.products for k in r.inputs):
                 whole = rec["remaining"] // r.output * r.output
                 if whole:
@@ -949,7 +978,7 @@ class DefaultPlanner:
             building, rid = details[id(batch)]
             parts = tuple(replace(source[key], quantity=n) for key, n in batch.shares.items())
             params = {"item": batch.item, "recipe": rid, "quantity": sum(batch.shares.values())}
-            if ctx.snapshot.buildings.get(building, 1) > 1 and "#" in batch.machine_id:
+            if "#" in batch.machine_id:
                 params["instance"] = int(batch.machine_id.rsplit("#", 1)[1])
             actions.append(
                 Action(

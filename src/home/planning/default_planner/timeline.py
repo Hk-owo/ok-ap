@@ -90,6 +90,8 @@ def _project(planner, ctx, plan_input, actions, deadline):
     slots = {b: list(ids) for b, ids in ctx.snapshot.slots.items()}
     records = {k: dict(v, derived=[dict(entry) for entry in v["derived"]]) for k, v in ctx.progress.items()}
     pending = list(ctx.completions)
+    scopes = {d.id: d.scope for d in ctx.demands}
+    reuse = {}
     optional_due = {}
     rows = []
     now = ctx.now
@@ -124,16 +126,26 @@ def _project(planner, ctx, plan_input, actions, deadline):
             rate = plan_input.rates.get(machine, 1.0)
             end = start + timedelta(seconds=recipe.seconds * (n // recipe.output) * rate)
             rows.append(Estimate(action, start, end))
-            if action.best_effort and not any(s.path for s in action.shares):
-                # Only optional final goods can be left in the machine.
+            # Match Engine.schedule_completion: final goods stay in their slots
+            # unless the same demand still needs capacity.
+            required = not action.shares or any(s.path or scopes[s.demand] == "order" for s in action.shares)
+            remaining = {
+                s.demand for s in action.shares if scopes[s.demand] != "long_term" and records[s.demand]["remaining"]
+            }
+            if not required and (action.best_effort or not remaining):
                 optional_due[machine] = end
             else:
+                if not required:
+                    reuse[action.id] = remaining
                 pending.append((end, action.id, recipe.item, n, building, slot))
+        pending = [p for p in pending if p[1] not in reuse or any(records[k]["remaining"] for k in reuse[p[1]])]
         if not pending and not any(
             d.scope not in ("long_term", "extra") and records[d.id]["remaining"] for d in ctx.demands
         ):
             return tuple(rows), False
-        if not pending or perf_counter() >= deadline or len(rows) >= 512:
+        if not pending:
+            return tuple(rows), False
+        if perf_counter() >= deadline or len(rows) >= 512:
             break
         now = max(now, min(p[0] for p in pending))
         for due, _, item, n, b, slot in pending:
@@ -148,7 +160,7 @@ def _project(planner, ctx, plan_input, actions, deadline):
             actions, _ = planner._round(future, plan_input, preview=True)
             validate_queue(future, actions, ())
         except MissingFacts:
-            break
+            return tuple(rows), False
     return tuple(rows), True
 
 
@@ -180,7 +192,9 @@ class Timeline:
             )
             old = self.parts.get(key)
             if old and old.facts == facts:
-                if any(row.start < ctx.now for row in old.rows):
+                if (old.incomplete and not old.rows and perf_counter() < deadline) or any(
+                    row.start < ctx.now for row in old.rows
+                ):
                     old.rows, old.incomplete = _project(planner, local, plan_input, old.actions, deadline)
                 parts[key] = old
                 continue
