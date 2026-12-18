@@ -244,6 +244,16 @@ class PlannerRuntimeTests(unittest.TestCase):
         engine.schedule_completion(action, ActionResult(action.id, "SUCCESS"))
         self.assertFalse(engine.run_state.pending_collection)
 
+    def test_order_rejects_partial_intermediate_batch(self):
+        ctx = self.engine(self.ledger(), Mock()).context()
+        recipes = RecipeIndex(
+            [Recipe("r", "bar", {"ore": 1}, ("forge",)), Recipe("mine", "ore", {"raw": 1}, ("forge",), 64)]
+        )
+        snap = replace(ctx.snapshot, capacity={("forge", "mine"): 64, ("forge", "r"): 128})
+        trial = replace(ctx, snapshot=snap, recipes=recipes, progress={"d": dict(ctx.progress["d"], remaining=65)})
+        order = replace(self.demand, scope="order")
+        self.assertIsNone(Expansion(trial, order).feasible({"bar": 0, "ore": 0, "raw": 1}))
+
     def test_large_intermediate_batch(self):
         ctx = self.engine(self.ledger(), Mock()).context()
         recipes = RecipeIndex(
