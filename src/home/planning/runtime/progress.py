@@ -64,7 +64,7 @@ class RunProgress:
         self.view = RunView(
             phase,
             current,
-            tuple(map(step, engine.queue)),
+            () if phase == "finished" else tuple(map(step, engine.queue)),
             tuple(sorted(engine.completions)),
             daily,
             remaining,
