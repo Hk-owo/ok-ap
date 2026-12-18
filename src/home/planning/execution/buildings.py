@@ -291,7 +291,11 @@ class BuildingActions:
             from src.home.harvest import claim_home
 
             self.claim = claim_home
-        self.claim(self.task)
+        try:
+            if self.claim(self.task) is None:
+                return ActionResult(action.id, "UNKNOWN", reason="home collection not confirmed")
+        except TimeoutError as exc:
+            return ActionResult(action.id, "UNKNOWN", reason=str(exc))
         return ActionResult(action.id, "SUCCESS", 1)
 
     def handlers(self):

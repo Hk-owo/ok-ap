@@ -123,6 +123,20 @@ class ProductionExecutor:
             return
         self.leave_buildings()
 
+    @staticmethod
+    @contextmanager
+    def _close_after(nav):
+        try:
+            yield
+        except BaseException as error:
+            try:
+                nav.close()
+            except Exception as cleanup:
+                error.add_note(f"Panel close failed: {cleanup}")
+            raise
+        else:
+            nav.close()
+
     @contextmanager
     def indexed_panel(self, name, instance, *, retain=False):
         from src.home.production import ProductionPanel
@@ -158,9 +172,9 @@ class ProductionExecutor:
             yield panel
         else:
             try:
-                yield panel
+                with self._close_after(nav):
+                    yield panel
             finally:
-                nav.close()
                 self.list_nav = nav
 
     @contextmanager
@@ -181,10 +195,8 @@ class ProductionExecutor:
                 visits.nav.close()
                 seen += 1
                 continue
-            try:
+            with self._close_after(visits.nav):
                 yield panel
-            finally:
-                visits.nav.close()
             return
         raise MissingFacts(f"building not located: {name}")
 
@@ -298,7 +310,9 @@ class ProductionExecutor:
             raise
         except BatchUnconfirmed as exc:
             return ActionResult(action.id, "UNKNOWN", reason=str(exc))
-        except _PRE_CLICK_ERRORS as exc:
+        except (*_PRE_CLICK_ERRORS, TimeoutError) as exc:
+            if actual is None and isinstance(exc, TimeoutError):
+                return ActionResult(action.id, "UNKNOWN", reason=str(exc))
             if actual is None:
                 return ActionResult(action.id, "FAILED", reason=str(exc))
             self.task.log_warning(f"Home production confirmed but panel close failed: {exc}")
@@ -326,10 +340,10 @@ class ProductionExecutor:
         expect_output = bool(action.params.get("expect_output", self.expect_collection))
         try:
             claimed = (self.claim or claim_production_buildings)(self.task)
-            if expect_output and not claimed:
+            if claimed is None or (expect_output and not claimed):
                 return ActionResult(action.id, "UNKNOWN", reason="collection not confirmed")
         except TaskDisabledException:
             raise
-        except (HomeReadError, WaitFailedException, PageNotFoundError) as exc:
+        except (HomeReadError, WaitFailedException, PageNotFoundError, TimeoutError) as exc:
             return ActionResult(action.id, "UNKNOWN", reason=str(exc))
         return ActionResult(action.id, "SUCCESS", 1)
