@@ -1,9 +1,21 @@
 """Keep the planner, inventory and game controls independent of Qt task entries."""
 
 import ast
+import json
 import unittest
+from datetime import datetime
 from importlib.util import resolve_name
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import Mock
+
+from src.home.planning.data.recipes import Recipe, RecipeIndex
+from src.home.planning.data.state import HomeState
+from src.home.planning.default_planner.planner import DefaultPlanner
+from src.home.planning.runtime.demand import Ledger
+from src.home.planning.runtime.engine import Engine
+from src.home.planning.runtime.models import Action, ActionResult, Demand, Share
+from src.home.planning.runtime.validator import validate_queue
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 HOME = SRC / "home"
@@ -62,3 +74,105 @@ class HomeDependencyTests(unittest.TestCase):
                         name == "src.home.planning" or name.startswith("src.home.planning."),
                         f"super_queue/scheduler must not depend on home.planning: {name}",
                     )
+
+
+class PlannerRuntimeTests(unittest.TestCase):
+    def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.now = datetime(2026, 1, 2, 12)
+        self.demand = Demand("d", "bar", 2, "long_term", reset={"period": "daily", "time": "04:00"})
+        self.action = Action(
+            "forge", "produce", {"recipe": "r", "item": "bar", "quantity": 1, "instance": 0}, (Share("d", 1),)
+        )
+
+    def ledger(self):
+        return Ledger("account", {"plan": [self.demand]}, self.now, self.root)
+
+    def engine(self, ledger, execute):
+        state = HomeState("account", Mock(side_effect=AssertionError("unexpected scan")))
+        state.seed(
+            {
+                "stock": {"ore": 2, "bar": 0},
+                "slots": {"forge": ("forge#0:0", "forge#1:0")},
+                "capacity": {("forge", "r"): 1},
+                "buildings": {"forge": 2},
+            }
+        )
+        recipes = RecipeIndex([Recipe("r", "bar", {"ore": 1}, ("forge",))])
+        return Engine(state, recipes, ledger, DefaultPlanner(), execute, clock=lambda: self.now)
+
+    def test_unconfirmed_dispatch_leaves_disk_unchanged_and_can_restart(self):
+        for outcome in ("UNKNOWN", "FAILED", RuntimeError(), KeyboardInterrupt()):
+            with self.subTest(outcome=outcome):
+                ledger = self.ledger()
+                path = ledger.files["plan"][0]
+                before = path.read_bytes()
+                execute = Mock()
+                engine = self.engine(ledger, execute)
+                engine.queue = (self.action,)
+                if isinstance(outcome, BaseException):
+                    execute.side_effect = outcome
+                    with self.assertRaises(type(outcome)):
+                        engine.dispatch()
+                else:
+                    execute.return_value = ActionResult(self.action.id, outcome)
+                    engine.dispatch()
+                self.assertFalse(ledger.inflight)
+                self.assertEqual(path.read_bytes(), before)
+                self.assertEqual(ledger.records["d"]["remaining"], 2)
+                restarted = self.ledger()
+                restarted.begin(self.action)
+                self.assertNotIn("paused", restarted.records["d"])
+                self.assertEqual(path.read_bytes(), before)
+
+    def test_legacy_journal_is_ignored_and_only_confirmed_progress_survives(self):
+        path = self.ledger().files["plan"][0]
+        doc = json.loads(path.read_bytes())
+        doc.update(pending=[{"id": "old"}], settled={"old": 2})
+        doc["demands"]["d"]["paused"] = True
+        path.write_text(json.dumps(doc), encoding="utf8")
+        ledger = self.ledger()
+        action = Action("forge", "produce", {"quantity": 2}, (Share("d", 2),))
+        ledger.begin(action)
+        receipt = ActionResult(action.id, "PARTIAL", 1)
+        self.assertTrue(ledger.settle(receipt))
+        self.assertFalse(ledger.settle(receipt))
+        saved = json.loads(path.read_bytes())
+        self.assertFalse({"pending", "settled"} & saved.keys())
+        self.assertNotIn("paused", saved["demands"]["d"])
+        self.assertEqual(saved["last_settled_action_id"], action.id)
+        restarted = self.ledger()
+        self.assertEqual(restarted.records["d"]["remaining"], 1)
+        self.assertEqual(restarted.pending_collection(), {"plan"})
+        restarted.acknowledge_collection()
+        self.assertFalse(self.ledger().pending_collection())
+
+    def test_only_instance_capacity_can_be_allocated(self):
+        ctx = self.engine(self.ledger(), Mock()).context()
+
+        def another(**params):
+            return Action("forge", "produce", {**self.action.params, **params}, self.action.shares)
+
+        with self.assertRaisesRegex(ValueError, "explicit slot"):
+            validate_queue(ctx, (another(slot="forge#0:0"),), set())
+        with self.assertRaisesRegex(ValueError, "instance capacity"):
+            validate_queue(ctx, (self.action, another()), set())
+        validate_queue(ctx, (self.action, another(instance=1)), set())
+
+    def test_zero_second_batch_releases_slot_and_replans(self):
+        ledger = Ledger("account", {"plan": [Demand("d", "bar", 2)]}, self.now, self.root)
+        actions = []
+
+        def execute(action):
+            actions.append(action.behavior)
+            self.assertLessEqual(len(actions), 3)
+            return ActionResult(action.id, "SUCCESS", 1)
+
+        engine = self.engine(ledger, execute)
+        engine.state.update_building_slots("forge", 1, 0)
+        engine.run(None)
+        self.assertEqual(actions, ["produce", "collect", "produce"])
+        self.assertEqual(ledger.records["d"]["remaining"], 0)
+        self.assertFalse(engine.ready_to_collect or engine.slot_reuse or engine.completions)

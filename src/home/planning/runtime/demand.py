@@ -1,11 +1,10 @@
-"""Plan validation, local cycle boundaries and write-ahead settlement."""
+"""Plan validation, local cycle boundaries and confirmed progress."""
 
 import calendar
 import hashlib
 import json
 import os
 import re
-from dataclasses import asdict
 from datetime import date, datetime, time, timedelta
 from math import isfinite
 from pathlib import Path
@@ -13,7 +12,7 @@ from tempfile import NamedTemporaryFile
 
 from src.core.user_data import HOME_PROGRESS
 
-from .models import Demand, MerchandiseDemand, Share, frozen
+from .models import Demand, MerchandiseDemand, frozen
 
 PROGRESS_FILE_NAME = "_gui_progress.json"
 SLOT_LIMITS_FILE_NAME = "slot_limits.json"
@@ -128,7 +127,7 @@ def check_record(r):
         or r["remaining"] != r["target"] - r["completed"]
     ):
         raise ValueError("invalid saved progress")
-    if type(r["paused"]) is not bool or not isinstance(r["derived"], list):
+    if not isinstance(r["derived"], list):
         raise ValueError("invalid progress flags")
     for v in r["derived"]:
         if (
@@ -147,12 +146,11 @@ def initial_record(d, boundary=None):
         "completed": 0,
         "remaining": d.quantity,
         "derived": [],
-        "paused": False,
     }
 
 
 class Ledger:
-    """One writer per account. All long-term shares are journalled before dispatch."""
+    """One writer per account. Only confirmed long-term progress is persisted."""
 
     def __init__(self, account, plans, now, root=HOME_PROGRESS, *, preview=False):
         if not isinstance(account, str) or not account.strip():
@@ -188,61 +186,21 @@ class Ledger:
                     doc = (
                         json.loads(path.read_text(encoding="utf8"))
                         if path.exists()
-                        else {"schema_version": 1, "plan_id": plan, "demands": {}, "pending": []}
+                        else {"schema_version": 1, "plan_id": plan, "demands": {}}
                     )
-                    if doc["schema_version"] != 1 or doc["plan_id"] != plan or not isinstance(doc["pending"], list):
+                    if doc["schema_version"] != 1 or doc["plan_id"] != plan:
                         raise ValueError("unsupported progress")
+                    doc.pop("pending", None)
+                    doc.pop("settled", None)
                     for rec in doc["demands"].values():
+                        rec.pop("paused", None)
                         check_record(rec)
                     self.files[plan] = (path, doc)
                     self.seen.add(doc.get("last_settled_action_id"))
                 self.owners[d.id] = plan
                 if d.id in doc["demands"]:
                     self.records[d.id] = doc["demands"][d.id]
-        repaired = self._recover_pending()
         self.reset(now, persist=not preview)
-        if repaired and not preview:
-            self.save(repaired)
-
-    def _recover_pending(self):
-        # A sibling plan may have committed the same action before a crash.
-        settled = {}
-        for _, doc in self.files.values():
-            receipts = doc.get("settled", {})
-            if not isinstance(receipts, dict):
-                raise ValueError("invalid settlement receipts")
-            for key, count in receipts.items():
-                if not isinstance(key, str) or not key or type(count) is not int or count < 0:
-                    raise ValueError("invalid settlement receipt")
-                settled[key] = count
-
-        repaired = set()
-        for plan, (_, doc) in self.files.items():
-            unresolved = []
-            for pending in doc["pending"]:
-                key = pending["id"]
-                self.seen.add(key)
-                confirmed = settled.get(key)
-                for s in pending["shares"]:
-                    rec = doc["demands"][s["demand"]]
-                    if rec["cycle_id"] != s["cycle_id"]:
-                        continue
-                    if confirmed is None:
-                        rec["paused"] = True
-                        continue
-                    n = max(0, min(s["quantity"], confirmed - s["offset"]))
-                    share = Share(s["demand"], s["quantity"], tuple(s["path"]), s["target"], s["covered"])
-                    self.credit(rec, share, n)
-                    demand = self.demands.get(share.demand)
-                    if n and not share.path and (demand is None or demand.scope != "order"):
-                        doc["collect_on_start"] = True
-                if confirmed is None:
-                    unresolved.append(pending)
-                else:
-                    doc["last_settled_action_id"] = key
-                    repaired.add(plan)
-            doc["pending"] = unresolved
-        return repaired
 
     def reset(self, now, *, persist=True):
         changed = []
@@ -262,15 +220,8 @@ class Ledger:
                 doc = self.files[self.owners[key]][1]
                 doc["demands"][key] = r
                 changed.append(key)
-        if changed:
-            for _, doc in self.files.values():
-                doc["pending"] = [
-                    p
-                    for p in doc["pending"]
-                    if any(doc["demands"][s["demand"]]["cycle_id"] == s["cycle_id"] for s in p["shares"])
-                ]
-            if persist:
-                self.save({self.owners[k] for k in changed})
+        if changed and persist:
+            self.save({self.owners[k] for k in changed})
         return changed
 
     def add_ephemeral(self, demands, now=None):
@@ -313,26 +264,7 @@ class Ledger:
     def begin(self, action):
         if self.failed or action.id in self.seen or self.inflight:
             raise ValueError("dispatch blocked")
-        plans = {self.owners[s.demand] for s in action.shares if s.demand in self.owners}
-        for plan in plans:
-            shares = []
-            offset = 0
-            for s in action.shares:
-                if self.owners.get(s.demand) == plan:
-                    shares.append(dict(**asdict(s), cycle_id=self.records[s.demand]["cycle_id"], offset=offset))
-                offset += s.quantity
-            self.files[plan][1]["pending"].append(
-                {
-                    "id": action.id,
-                    "shares": shares,
-                    "module": action.module,
-                    "behavior": action.behavior,
-                    "item": action.params.get("item"),
-                    "quantity": offset,
-                }
-            )
-        self.save(plans)
-        self.inflight[action.id] = (action, plans)
+        self.inflight[action.id] = action
         self.seen.add(action.id)
 
     @staticmethod
@@ -355,29 +287,25 @@ class Ledger:
         check_record(r)
 
     def settle(self, result):
-        if result.id not in self.inflight:
+        action = self.inflight.pop(result.id, None)
+        if action is None:
             return False
-        action, plans = self.inflight.pop(result.id)
+        if result.status not in ("SUCCESS", "PARTIAL") or result.confirmed <= 0:
+            return True
+        plans = set()
         left = result.confirmed
-        for s in action.shares:
-            r = self.records[s.demand]
-            if result.status == "UNKNOWN":
-                r["paused"] = True
-                continue
-            n = min(s.quantity, left)
+        for share in action.shares:
+            if not left:
+                break
+            n = min(share.quantity, left)
             left -= n
-            self.credit(r, s, n)
-            if n and s.demand in self.owners and self.demands[s.demand].scope != "order" and not s.path:
-                self.files[self.owners[s.demand]][1]["collect_on_start"] = True
-        for plan in plans:
-            doc = self.files[plan][1]
-            if result.status != "UNKNOWN":
-                doc["pending"] = [p for p in doc["pending"] if p["id"] != action.id]
+            self.credit(self.records[share.demand], share, n)
+            if share.demand in self.owners:
+                plan = self.owners[share.demand]
+                plans.add(plan)
+                doc = self.files[plan][1]
                 doc["last_settled_action_id"] = action.id
-                if len(plans) > 1:
-                    settled = doc.setdefault("settled", {})
-                    settled[action.id] = result.confirmed
-                    while len(settled) > 20:
-                        del settled[next(iter(settled))]
+                if not share.path and self.demands[share.demand].scope != "order":
+                    doc["collect_on_start"] = True
         self.save(plans)
         return True

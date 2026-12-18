@@ -254,7 +254,6 @@ class PlanStore:
                 "target": rec["target"],
                 "completed": rec["completed"],
                 "remaining": rec["remaining"],
-                "paused": bool(rec["paused"]),
                 "cycle_id": rec.get("cycle_id"),
                 "updated_at": stamp,
             }
