@@ -506,6 +506,18 @@ class RunnerTests(unittest.TestCase):
         self.started.append((job.item, job.quantity))
         return Running(job, 0, 0.0)
 
+    def test_preview_orders_shares_stock_and_reservations(self):
+        with self.store.edit() as state:
+            state.snapshot({WOOD: 18})
+            state.request(BOARD, 1)
+        orders = (Order(BOARD, 1), Order(CARVING, 1))
+        self.assertTrue(state.preview_orders(orders).missing)
+        state.stock[WOOD] += 3
+        self.assertFalse(state.preview_orders(orders).missing)
+        for n in (0, -1, True):
+            with self.assertRaises(ValueError):
+                state.preview_orders((Order(BOARD, n),))
+
     def test_dependent_waves_merge_parallel_outputs_and_capped_batches(self):
         with self.store.edit() as state:
             state.snapshot({WOOD: 15, STONE: 6})
@@ -985,6 +997,19 @@ class TerminalGuiTests(unittest.TestCase):
         self.assertEqual(tab.message.text(), "请先更新背包库存。")
         self.assertTrue(tab.batch_mode.isChecked())
         self.assertEqual(set(tab.selected), {BOARD})
+
+    def test_batch_confirm_rejects_missing_materials(self):
+        self.inventory_task()
+        tab = self.tab
+        tab.batch_mode.setChecked(True)
+        tab._choose(CARVING)
+        with patch("src.gui.home_terminal_tab.start_task") as launch:
+            self.assertFalse(tab._start_batch({CARVING: 5}))
+            launch.assert_not_called()
+        self.assertFalse(self.store.read().pending)
+        self.assertEqual(tab.message.text(), "原料不足，无法开始生产。")
+        self.assertTrue(tab.batch_mode.isChecked())
+        self.assertEqual(set(tab.selected), {CARVING})
 
     def test_batch_quantity_dialog_applies_unified_amount(self):
         dialog = BatchQuantityDialog(self.tab, [(BOARD, self.tab.names[BOARD]), (CARVING, self.tab.names[CARVING])])

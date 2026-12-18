@@ -319,6 +319,16 @@ class TerminalState:
         available = self.stock - self.delivery - self.schedule().used
         return plan_items([Order(item, quantity)], available, kiln=kiln)
 
+    def preview_orders(self, orders):
+        """Plan several additional manual requests against the shared stock left after pending requests."""
+        if not orders or any(o.item not in TERMINAL_RECIPES or not _valid_amount(o.quantity) for o in orders):
+            raise ValueError("Invalid production targets")
+        available = self.stock - self.delivery - self.schedule().used
+        plan = plan_items(orders, available)
+        if not all(_valid_amount(n) for n in plan.targets.values()):
+            raise ValueError("Invalid total quantity")
+        return plan
+
     def cancel_pending(self):
         self.requests.clear()
         self.equip_requests.clear()

@@ -58,7 +58,7 @@ from src.gui.home_item_grid import (
     priority_names,
     warm_pinyin_async,
 )
-from src.home.planner import PARTICLES
+from src.home.planner import PARTICLES, Order
 from src.home.terminal import (
     MAX_EQUIP_QUANTITY,
     MAX_QUANTITY,
@@ -1008,6 +1008,10 @@ class HomeTerminalTab(CustomTab):
             with self.store.edit(account=self.state.account if account is None else account) as state:
                 if not self._fresh(state):
                     self.message.setText(self.tr("请先更新背包库存。"))
+                    return False
+                plan = state.preview_orders(tuple(Order(key, quantity) for key, quantity in quantities.items()))
+                if plan.missing:
+                    self.message.setText(self.tr("原料不足，无法开始生产。"))
                     return False
                 for key, quantity in quantities.items():
                     state.request(key, quantity)
