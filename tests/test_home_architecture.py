@@ -180,6 +180,15 @@ class PlannerRuntimeTests(unittest.TestCase):
         self.assertEqual(ledger.records["d"]["remaining"], 0)
         self.assertFalse(engine.ready_to_collect or engine.slot_reuse or engine.completions)
 
+    def test_unconfirmed_daily_visit_is_not_spent(self):
+        from src.home.planning.runtime.registry import RANCH_COLLECT
+
+        engine = self.engine(self.ledger(), Mock())
+        action = Action(*RANCH_COLLECT, {})
+        engine.run_state.daily[RANCH_COLLECT] = action
+        engine._on_action_result(engine.context(), action, ActionResult(action.id, "UNKNOWN"))
+        self.assertIn(RANCH_COLLECT, engine.run_state.daily)
+
     def test_cleanup_after_exception(self):
         engine = self.engine(self.ledger(), Mock())
         engine.monitor = Mock()

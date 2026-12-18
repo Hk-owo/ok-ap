@@ -222,24 +222,16 @@ class Workshop:
         y = QUEUE_SLOT_CENTERS[index]
         total = running.batch.quantity
         area = self.task.box_of_screen(0.210, y - 0.05, 0.248, y + 0.04)
-        empty_hits = 0
         for frame in self.task.loop(8, raise_if_time_out=False):
             if frame is None or not self.panel.on_building(frame):
-                empty_hits = 0
                 continue
             value = self.panel.slot_progress(frame, index)
-            if value and 0 < value[1] <= total and value[0].isdecimal() and int(value[0]) < value[1]:
+            if value and value[1] == total and value[0].isdecimal() and int(value[0]) < value[1]:
                 return value[1] - int(value[0])
             if self.task.find_one(FeatureList.home_hatch_collect, box=area, frame=frame):
                 qty = self.panel.slot_quantity(frame, index)
-                if qty is not None and 0 < qty <= total:
+                if qty == total:
                     return 0
-            free = self.panel.count_idle_slots(frame)
-            if type(free) is int and index >= QUEUE_CAPACITY - free:
-                empty_hits += 1
-                if empty_hits >= 2:
-                    return 0
-            else:
-                empty_hits = 0
+            # Empty slots cannot identify a completed batch. Keep its recovery evidence.
             self.task.sleep(0.12)
         raise HomeReadError(f"Cannot verify {self.building} slot {index + 1}")
