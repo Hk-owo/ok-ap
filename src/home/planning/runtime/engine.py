@@ -477,8 +477,18 @@ class Engine:
                 scope = self.ledger.demands[share.demand].scope
                 if share.path or scope == "order":
                     required = True
-                elif scope != "long_term" and self.ledger.records[share.demand]["remaining"]:
-                    reuse.add(share.demand)
+                elif scope == "short_term":
+                    # Once and terminal targets settle at enqueue. Only hold a
+                    # timer if another batch still needs a slot beyond this queue.
+                    queued = sum(
+                        part.quantity
+                        for pending in self.queue
+                        if pending.behavior == "produce" and not pending.blocked
+                        for part in pending.shares
+                        if not part.path and part.demand == share.demand
+                    )
+                    if self.ledger.records[share.demand]["remaining"] > queued:
+                        reuse.add(share.demand)
             retired = {
                 key
                 for key, demands in self.slot_reuse.items()

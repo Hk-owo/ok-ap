@@ -21,6 +21,22 @@ class ExecutionContractTests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
 
+    def test_manual_target_settles_only_confirmed_prefix_without_running_rows(self):
+        store = TerminalStore(self.root / "terminal.json")
+        item = 350000
+        with store.edit() as state:
+            state.request(item, 3)
+        session = TerminalSession(Mock(), store, store.read(), Mock(products={str(item)}))
+        action = Action("mill", "produce", {}, (Share("term_0_350000", 3),))
+        session.reserve(item, 2)
+        self.assertEqual(store.read().pending[0].remaining, 3)
+        session.started(item, 2, action=action)
+        self.assertEqual(store.read().pending[0].remaining, 1)
+        session.started(item, 1, action=action)
+        state = store.read()
+        self.assertFalse(state.pending or state.running or state.ingredients or state.uncertain)
+        self.assertEqual(state.stock[item], 0)
+
     def test_restart_scan_and_mixed_slots(self):
         store = TerminalStore(self.root / "terminal.json")
         item = 350000
