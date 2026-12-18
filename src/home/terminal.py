@@ -94,8 +94,6 @@ class TerminalState:
     requests: list[Request] = field(default_factory=list)
     running: Counter[int] = field(default_factory=Counter)
     uncertain: Counter[int] = field(default_factory=Counter)
-    # One-shot output must never settle a manual request on a later scan.
-    independent: Counter[int] = field(default_factory=Counter)
     delivery: Counter[int] = field(default_factory=Counter)
 
     slots: list[Slot] = field(default_factory=list)
@@ -229,10 +227,7 @@ class TerminalState:
                     received = min(active[key], gains[actual])
                     active[key] -= received
                     gains[actual] -= received
-                    separate = min(received, self.independent[key])
-                    if separate:
-                        self.independent -= Counter({key: separate})
-                    credits[key] += received - separate
+                    credits[key] += received
                 if not active[key]:
                     del active[key]
         if not verified_only:
@@ -320,15 +315,6 @@ class TerminalState:
                 available.pop(PARTICLES, None)
         return plan
 
-    def preview_once(self, orders):
-        if not orders or any(o.item not in TERMINAL_RECIPES or not _valid_amount(o.quantity) for o in orders):
-            raise ValueError("Invalid production targets")
-        available = self.stock - self.delivery - self.schedule().used
-        plan = plan_items(orders, available)
-        if not all(_valid_amount(n) for n in plan.targets.values()):
-            raise ValueError("Invalid total quantity")
-        return plan
-
     def preview(self, item, quantity, *, kiln=False):
         available = self.stock - self.delivery - self.schedule().used
         return plan_items([Order(item, quantity)], available, kiln=kiln)
@@ -336,7 +322,6 @@ class TerminalState:
     def cancel_pending(self):
         self.requests.clear()
         self.equip_requests.clear()
-        self.independent.clear()
         self.running.clear()
         self.uncertain.clear()
         self.delivery.clear()
@@ -384,7 +369,6 @@ class TerminalStore:
                 raise ValueError("Invalid terminal data")
             state = TerminalState(
                 updated=data["updated"],
-                independent=_counts(data.get("independent", {})),
                 slots=[Slot(**row) for row in data.get("slots", [])],
                 next_check=data.get("next_check", 0),
                 issued=data.get("issued", []),
@@ -414,12 +398,6 @@ class TerminalStore:
                 reserved[order.item] += order.quantity
             if (
                 type(state.updated) not in (float, int)
-                or any(
-                    k not in TERMINAL_RECIPES
-                    or type(n) is not int
-                    or not 0 < n <= state.running[k] + state.uncertain[k]
-                    for k, n in state.independent.items()
-                )
                 or state.updated < 0
                 or type(state.stale) is not bool
                 or type(state.deliver_after) is not int
@@ -560,7 +538,6 @@ class TerminalStore:
                 "requests": [asdict(r) for r in state.requests],
                 "stock": state.stock,
                 "delta": state.delta,
-                **({"independent": state.independent} if state.independent else {}),
                 "running": state.running,
                 "uncertain": state.uncertain,
                 "delivery": state.delivery,

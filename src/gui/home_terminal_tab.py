@@ -1,7 +1,6 @@
 """Backpack browser, crafting monitor and replenishment rules."""
 
 from datetime import datetime
-from queue import Empty
 
 from ok import Icon
 from ok.ui.qt.kit.buttons import Button
@@ -14,7 +13,7 @@ from ok.ui.qt.kit.tabs import TabItem, TabStrip
 from ok.ui.qt.kit.theme import theme
 from ok.ui.qt.tasks.tasks_page import start_pending, start_task, stop_task, task_status
 from ok.ui.qt.widget.CustomTab import CustomTab
-from PySide6.QtCore import QSize, Qt, QTimer
+from PySide6.QtCore import QItemSelectionModel, QSize, Qt, QTimer
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QBoxLayout,
@@ -23,7 +22,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLineEdit,
-    QPlainTextEdit,
     QSizePolicy,
     QSpinBox,
     QStackedWidget,
@@ -60,8 +58,7 @@ from src.gui.home_item_grid import (
     priority_names,
     warm_pinyin_async,
 )
-from src.home.planner import PARTICLES, Order
-from src.home.scheduler import OneShot, split_steps
+from src.home.planner import PARTICLES
 from src.home.terminal import (
     MAX_EQUIP_QUANTITY,
     MAX_QUANTITY,
@@ -115,6 +112,50 @@ def _row(table, key, name, *values, role=None):
         if role and column == len(values):
             item.setForeground(theme.color(role))
         table.setItem(row, column, item)
+
+
+class BatchQuantityDialog(Dialog):
+    """Review selected one-shot products and their quantities."""
+
+    def __init__(self, parent, items):
+        tr = parent.tr
+        super().__init__(parent, tr("批量添加计划"), ok_text=tr("确认下单"), cancel_text=tr("取消"), width=760)
+        self.quantities = {}
+        top = QHBoxLayout()
+        top.addWidget(Label(tr("已选物品") + f"  {len(items)}"))
+        top.addStretch(1)
+        self.all_quantity = NumberBox(1, 1, MAX_QUANTITY)
+        self.all_quantity.spin_box.setAccessibleName(tr("生产数量"))
+        top.addWidget(self.all_quantity)
+        apply_all = Button(tr("统一数量"))
+        apply_all.clicked.connect(self._apply_all)
+        top.addWidget(apply_all)
+        self.body.addLayout(top)
+        self.table = Table(len(items), 2)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.setHorizontalHeaderLabels([tr("物品"), tr("生产数量")])
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.table.setColumnWidth(1, 150)
+        self.table.verticalHeader().setDefaultSectionSize(42)
+        self.table.setFixedHeight(max(130, min(320, parent.window().height() - 350, 50 + 42 * len(items))))
+        for row, (key, name) in enumerate(items):
+            cell = QTableWidgetItem(item_icon(key), name)
+            cell.setToolTip(name)
+            self.table.setItem(row, 0, cell)
+            box = QSpinBox()
+            box.setRange(1, MAX_QUANTITY)
+            box.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.table.setCellWidget(row, 1, box)
+            self.quantities[key] = box
+        self.body.addWidget(self.table)
+        _restore_default_cursors(self)
+
+    def _apply_all(self):
+        for box in self.quantities.values():
+            box.setValue(int(self.all_quantity.value()))
+
+    def values(self):
+        return {key: box.value() for key, box in self.quantities.items()}
 
 
 class HomeTerminalTab(CustomTab):
@@ -238,34 +279,31 @@ class HomeTerminalTab(CustomTab):
         self.rules.cellDoubleClicked.connect(lambda row, _: self._rule_dialog(self.rules.item(row, 0).data(KEY)))
         self.pages.addWidget(self.rules)
 
-        self.draft = {}
-        self.draft_account = None
-        self.preview_ticket = None
-        self.ticket = None
-        self.receipts = set()
-        self.batch_panel = QWidget()
-        batch_layout = QHBoxLayout(self.batch_panel)
-        batch_layout.setContentsMargins(0, 0, 0, 0)
-        self.selection = _table(self.tr("物品"), self.tr("下单数量"))
-        batch_layout.addWidget(self.selection, 1)
-        self.steps = QPlainTextEdit()
-        self.steps.setReadOnly(True)
-        self.steps.setPlaceholderText(self.tr("点击物品勾选成品，再预览制作步骤。"))
-        batch_layout.addWidget(self.steps, 1)
-        actions = QVBoxLayout()
-        batch_layout.addLayout(actions)
-        for title, handler in (
-            (self.tr("预览步骤"), self._preview_once),
-            (self.tr("启动计划"), self._start_once),
-            (self.tr("取消"), self._clear_once),
-        ):
-            button = Button(title)
-            button.clicked.connect(handler)
-            actions.addWidget(button)
-        self.batch_panel.setMaximumHeight(190)
-        self.batch_panel.hide()
-        self.add_widget(self.batch_panel)
-        self.batch_mode.toggled.connect(self.batch_panel.setVisible)
+        self.selected = {}
+        self._selecting = False
+        self._selection_mode = self.grid.selectionMode()
+        self.selection_bar = QWidget()
+        selection_layout = QHBoxLayout(self.selection_bar)
+        selection_layout.setContentsMargins(0, 0, 0, 0)
+        self.selection_label = Label("")
+        selection_layout.addWidget(self.selection_label, 1)
+        self.select_all_button = Button(self.tr("全选搜索结果"))
+        self.select_all_button.clicked.connect(self._select_visible)
+        selection_layout.addWidget(self.select_all_button)
+        self.clear_selection_button = Button(self.tr("清空选择"))
+        self.clear_selection_button.clicked.connect(self._clear_selected)
+        selection_layout.addWidget(self.clear_selection_button)
+        self.cancel_selection_button = Button(self.tr("取消"))
+        self.cancel_selection_button.clicked.connect(self._cancel_batch)
+        selection_layout.addWidget(self.cancel_selection_button)
+        self.next_selection_button = Button(self.tr("设置计划"), variant="primary")
+        self.next_selection_button.clicked.connect(self._open_batch_dialog)
+        selection_layout.addWidget(self.next_selection_button)
+        self.vBoxLayout.insertWidget(self.vBoxLayout.indexOf(self.pages), self.selection_bar)
+        self.selection_bar.hide()
+        self.grid.model().modelReset.connect(self._restore_selection)
+        self.grid.model().rowsInserted.connect(self._restore_selection)
+        self.batch_mode.toggled.connect(self._set_batch_mode)
         self.message = Label("", "secondary", word_wrap=True)
         self.add_widget(self.message)
         self.tabs.current_changed.connect(self._page)
@@ -344,7 +382,6 @@ class HomeTerminalTab(CustomTab):
         self._dirty[key] = False
 
     def _tick(self, force=False):
-        self._read_receipts()
         if not self._initialized:
             force = True
         review = None
@@ -366,11 +403,6 @@ class HomeTerminalTab(CustomTab):
         if self._updating and not self._active(self._updating):
             task = self._updating
             self._updating = None
-            self._read_receipts()
-            if self.ticket:
-                self.ticket = None
-                self.selection.setEnabled(True)
-                self._render_draft()
             was_production = isinstance(task, HomeProductionTask)
             if was_production:
                 task.requested_store = None
@@ -479,7 +511,7 @@ class HomeTerminalTab(CustomTab):
         if key in ("inventory", "equipment"):
             self.search.setPlaceholderText(self._search_placeholder(key))
         self.batch_mode.setVisible(key == "inventory")
-        self.batch_panel.setVisible(key == "inventory" and self.batch_mode.isChecked())
+        self.selection_bar.setVisible(key == "inventory" and self._selecting)
         self.item_category.setVisible(key == "inventory")
         self.item_building.setVisible(key == "inventory")
         self.item_rarity.setVisible(key == "inventory")
@@ -876,139 +908,119 @@ class HomeTerminalTab(CustomTab):
             self.message.setText(self.names[key] + "  ·  " + self.tr("此物品没有家园制作配方。"))
             return
         if self.batch_mode.isChecked():
-            if self.ticket:
-                return
-            if self.draft and self.draft_account != self.state.account:
-                self.message.setText(self.tr("库存或请求已变化，请重新确认计划。"))
-                return
-            self.draft_account = self.state.account
-            if key in self.draft:
-                del self.draft[key]
-            else:
-                self.draft[key] = 1
-            self._render_draft()
-            self.steps.clear()
+            self._toggle_selected(key)
             return
         self._choose_quantity(key, 1, False)
 
-    def _clear_once(self):
-        if not self.ticket:
-            self.preview_ticket = None
-            self.draft.clear()
-            self._render_draft()
-            self.steps.clear()
-            self.batch_mode.setChecked(False)
-
-    def _render_draft(self):
-        self.preview_ticket = None
-        self.selection.setRowCount(0)
-        for key, quantity in self.draft.items():
-            row = self.selection.rowCount()
-            self.selection.insertRow(row)
-            check = QCheckBox(self.names[key])
-            check.setToolTip(self.names[key])
-            check.setChecked(True)
-            check.clicked.connect(lambda _, k=key: self._choose(k))
-            self.selection.setCellWidget(row, 0, check)
-            number = QSpinBox()
-            number.setRange(1, MAX_QUANTITY)
-            number.setValue(quantity)
-            number.valueChanged.connect(lambda n, k=key: self._edit_once(k, n))
-            self.selection.setCellWidget(row, 1, number)
-
-    def _edit_once(self, key, n):
-        if not self.ticket and key in self.draft:
-            self.preview_ticket = None
-            self.draft[key] = n
-            self.steps.clear()
-
-    def _preview_once(self):
-        if self.ticket:
+    def _set_batch_mode(self, active):
+        if active == self._selecting:
+            self.selection_bar.setVisible(active and self.tabs.current_key() == "inventory")
             return
-        self.preview_ticket = None
-        self.steps.clear()
-        if not self.draft:
+        self._selecting = active
+        self.selected.clear()
+        grid = self.grid
+        if active:
+            self._selection_mode = grid.selectionMode()
+            grid.clearSelection()
+            grid.setSelectionMode(QAbstractItemView.SelectionMode.MultiSelection)
+            if self.tabs.current_key() != "inventory":
+                self.tabs.set_current("inventory")
+            self._restore_selection()
+        else:
+            grid.clearSelection()
+            grid.setSelectionMode(self._selection_mode)
+        self._update_selection_count()
+        self.selection_bar.setVisible(active and self.tabs.current_key() == "inventory")
+
+    def _restore_selection(self, *_):
+        if not self._selecting:
+            return
+        grid = self.grid
+        selection = grid.selectionModel()
+        selection.clearSelection()
+        for key in self.selected:
+            index = grid.index_for_key(key)
+            if index.isValid():
+                selection.select(index, QItemSelectionModel.SelectionFlag.Select)
+
+    def _update_selection_count(self):
+        self.selection_label.setText(self.tr("已选物品") + f"  {len(self.selected)}")
+        self.next_selection_button.setEnabled(bool(self.selected))
+
+    def _toggle_selected(self, key):
+        if key in self.selected:
+            del self.selected[key]
+        elif key in TERMINAL_RECIPES:
+            self.selected[key] = self.names[key]
+        self._restore_selection()
+        self._update_selection_count()
+
+    def _select_visible(self):
+        for key in self.grid.visible_keys():
+            if key in TERMINAL_RECIPES:
+                self.selected[key] = self.names[key]
+        self._restore_selection()
+        self._update_selection_count()
+
+    def _clear_selected(self):
+        self.selected.clear()
+        self.grid.clearSelection()
+        self._update_selection_count()
+
+    def _cancel_batch(self):
+        if self.batch_mode.isChecked():
+            self.batch_mode.setChecked(False)
+        else:
+            self._set_batch_mode(False)
+
+    @staticmethod
+    def _fresh(state):
+        return bool(state.updated and not state.stale and not state.uncertain and (not state.running or state.slots))
+
+    def _open_batch_dialog(self):
+        if not self.selected:
             return
         try:
             state = self.store.read()
-            orders = tuple(Order(k, n) for k, n in self.draft.items())
-            ticket = OneShot(self.store, state, orders)
-            if not state.updated or state.stale:
-                self.steps.setPlainText(self.tr("请先更新背包库存。"))
-                return
-            ticket.check(state)
-            if state.account != self.draft_account:
-                raise ValueError
-            plan = state.preview_once(orders)
-            materials, finals = split_steps(plan)
-            for label, jobs in ((self.tr("收取后使用"), materials), (self.tr("开工即完成"), finals)):
-                for job in jobs:
-                    self.steps.appendPlainText(f"{label} · {self._item_name(job.item)} × {job.quantity}")
-            for k, n in plan.missing.items():
-                self.steps.appendPlainText(f"{self.tr('缺少')} · {self._item_name(k)} × {n}")
-            if not plan.missing:
-                self.preview_ticket = ticket
-        except (ValueError, OSError):
-            self.steps.setPlainText(self.tr("库存或请求已变化，请重新确认计划。"))
-
-    def _start_once(self):
-        if self.ticket or not self._ready():
-            return
-        ticket = self.preview_ticket
-        if (
-            not ticket
-            or not self.steps.toPlainText()
-            or ticket.orders != tuple(Order(k, n) for k, n in self.draft.items())
-        ):
-            self._preview_once()
-            return
-        try:
-            ticket.check(self.store.read())
-            task = self.get_task(HomeProductionTask)
-            self.ticket = ticket
-            self.preview_ticket = None
-            self.receipts.clear()
-            self.selection.setEnabled(False)
-            task.requested_store = ticket
-            self._track_update(task)
-            start_task(task, self)
-            self.timer.start()
-        except (ValueError, OSError):
-            self.preview_ticket = None
-            self.steps.setPlainText(self.tr("库存或请求已变化，请重新确认计划。"))
-            self._reset_once()
-        except Exception as error:
-            self._reset_once()
+        except (OSError, ValueError) as error:
             self.message.setText(str(error))
-
-    def _reset_once(self):
-        if self.ticket:
-            self.get_task(HomeProductionTask).requested_store = None
-            self._updating = None
-            self.ticket = None
-            self.selection.setEnabled(True)
-
-    def _read_receipts(self):
-        if not self.ticket:
             return
-        while True:
-            try:
-                uid, key, count, final = self.ticket.events.get_nowait()
-            except Empty:
-                return
-            if not uid:
-                self.steps.appendPlainText(f"{self.tr('已收取')} · {self._item_name(key)} × {count}")
-                continue
-            if uid in self.receipts:
-                continue
-            self.receipts.add(uid)
-            if final:
-                self.draft[key] -= count
-                if not self.draft[key]:
-                    del self.draft[key]
-            label = self.tr("已开工") if final else self.tr("等待收取")
-            self.steps.appendPlainText(f"{label} · {self._item_name(key)} × {count}")
-            self._render_draft()
+        if not self._fresh(state):
+            self.message.setText(self.tr("请先更新背包库存。"))
+            return
+        dialog = BatchQuantityDialog(self, list(self.selected.items()))
+        try:
+            if dialog.exec():
+                self._start_batch(dialog.values(), account=state.account)
+        finally:
+            dialog.deleteLater()
+
+    def _start_batch(self, quantities, *, account=None):
+        if not quantities:
+            return False
+        if any(
+            key not in TERMINAL_RECIPES or type(quantity) is not int or not 0 < quantity <= MAX_QUANTITY
+            for key, quantity in quantities.items()
+        ):
+            self.message.setText(self.tr("库存或请求已变化，请重新确认计划。"))
+            return False
+        try:
+            with self.store.edit(account=self.state.account if account is None else account) as state:
+                if not self._fresh(state):
+                    self.message.setText(self.tr("请先更新背包库存。"))
+                    return False
+                for key, quantity in quantities.items():
+                    state.request(key, quantity)
+        except (OSError, ValueError) as error:
+            self.message.setText(str(error))
+            return False
+        if self.batch_mode.isChecked():
+            self.batch_mode.setChecked(False)
+        else:
+            self._set_batch_mode(False)
+        self.tabs.set_current("details")
+        self._tick(force=True)
+        return True
 
     def _choose_quantity(self, key, quantity, allow_kiln):
         while True:

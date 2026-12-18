@@ -4021,23 +4021,20 @@ msgstr "Green"
 msgid "一次性计划"
 msgstr "One-time plan"
 
-msgid "点击物品勾选成品，再预览制作步骤。"
-msgstr "Select products in the grid, then preview the steps."
+msgid "批量添加计划"
+msgstr "Add plans in bulk"
 
-msgid "预览步骤"
-msgstr "Preview steps"
+msgid "已选物品"
+msgstr "Selected items"
 
-msgid "启动计划"
-msgstr "Start plan"
+msgid "全选搜索结果"
+msgstr "Select all results"
 
-msgid "收取后使用"
-msgstr "Collect before use"
+msgid "清空选择"
+msgstr "Clear selection"
 
-msgid "开工即完成"
-msgstr "Done when queued"
+msgid "统一数量"
+msgstr "Apply to all"
 
-msgid "已开工"
-msgstr "Queued"
-
-msgid "等待收取"
-msgstr "Awaiting collection"
+msgid "设置计划"
+msgstr "Configure plan"

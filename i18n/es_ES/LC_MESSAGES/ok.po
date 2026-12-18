@@ -4088,23 +4088,20 @@ msgstr "Verde"
 msgid "一次性计划"
 msgstr "Plan único"
 
-msgid "点击物品勾选成品，再预览制作步骤。"
-msgstr "Selecciona productos y revisa los pasos."
+msgid "批量添加计划"
+msgstr "Añadir planes en lote"
 
-msgid "预览步骤"
-msgstr "Ver pasos"
+msgid "已选物品"
+msgstr "Objetos seleccionados"
 
-msgid "启动计划"
-msgstr "Iniciar plan"
+msgid "全选搜索结果"
+msgstr "Seleccionar resultados"
 
-msgid "收取后使用"
-msgstr "Recoger antes de usar"
+msgid "清空选择"
+msgstr "Borrar selección"
 
-msgid "开工即完成"
-msgstr "Completo al iniciar"
+msgid "统一数量"
+msgstr "Aplicar a todos"
 
-msgid "已开工"
-msgstr "En producción"
-
-msgid "等待收取"
-msgstr "Pendiente de recoger"
+msgid "设置计划"
+msgstr "Configurar plan"
