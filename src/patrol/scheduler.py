@@ -8,6 +8,7 @@ from datetime import datetime
 import numpy as np
 from ok import TaskDisabledException
 
+from src.combat.team_manager import TeamManager
 from src.core.base_mixin.map_mixin import (
     MapArrivalTimeout,
     MapLocalizationError,
@@ -77,14 +78,13 @@ class PatrolScheduler:
         self._shiny_evidence: _ShinyScan | None = None
         self._shiny_confirmation = ShinyConfirmation()
         self._slot = 1
+        self._switch_requested_at = None
         self._speed = self.cruise_speed
         self._lifting_until = None
         self._arrived = False
         self._speed_sample = None
         self._last_publish = -math.inf
         self._started = None
-        self._resume_position = None
-        self._resumed_from = None
 
     def _current_subroute(self):
         return self.plan.subroutes[self.subroute if self.subroute is not None else 0]
@@ -135,8 +135,6 @@ class PatrolScheduler:
             self.remaining_seconds() if state == "running" else None,
             error=error,
             subroute=self.subroute,
-            in_flight=self.segment is not None and not self._arrived,
-            resumed_from=self._resumed_from,
         )
         self._last_publish = self.task.active_time()
 
@@ -162,8 +160,11 @@ class PatrolScheduler:
             self._publish("failed", str(exc))
             raise
         else:
-            self.segment = None
-            self._publish("completed")
+            if getattr(self, "_yielded", False):
+                self._publish("yielded")
+            else:
+                self.segment = None
+                self._publish("completed")
         finally:
             result = self.task.progress
             try:
@@ -176,77 +177,26 @@ class PatrolScheduler:
                     raise
                 self.task.logger.exception("Cannot save patrol report")
 
-    def resume_from(self, previous: Progress):
-        """Only the default traversal has a known order and relative-height history."""
-        if (
-            type(self).run is not PatrolScheduler.run
-            or replace(previous.plan, directory=self.plan.directory) != self.plan
-        ):
-            return
-        self.completed.update(previous.completed)
-        self._resumed_from = previous.report
-        if previous.in_flight and previous.segment == len(self.completed):
-            self._resume_position = previous.position
-
     def run(self):
+        ctx = vars(self.task).get("queue_context") if type(self).run is PatrolScheduler.run else None
+        start = ctx.checkpoint.get("next_subroute", 0) if ctx else 0
         offset = 0
         for sub_index, sub in enumerate(self.plan.subroutes):
             indices = range(offset, offset + len(sub.points))
             offset += len(sub.points)
-            if all(i in self.completed for i in indices):
+            if sub_index < start:
+                self.completed.update(indices)
                 continue
-            here = self._rejoin_position(sub, self._resume_position)
-            self._resume_position = None
-            if here is None:
-                self.go_to_start(sub_index)
-            else:
-                self._select_subroute(sub_index)
-                self._start_tracking(sub, here)
+            self.go_to_start(sub_index)
             for index in indices:
-                if index not in self.completed:
-                    self.go_to_point(index)
-                elif here is None:
-                    # After a teleport, replay only the path and relative heights needed
-                    # to reach the unfinished leg. Completed point actions must not repeat.
-                    point = self.plan.points[index]
-                    self.approach(point)
-                    self.change_height(point.height)
-
-    def _rejoin_position(self, sub, expected):
-        # The player may have moved, landed or changed maps since the interruption.
-        if expected is None:
-            return None
-        try:
-            pos = self.task.get_player_position()
-            if pos.area_id != sub.area_id or not self._near_interrupted_leg(expected, (pos.x, pos.z)):
-                return None
-            self._check_control()
-            self.task._ensure_airborne(allow_takeoff=False)
-            locator = MinimapLocator(sub.area, (pos.x, pos.z))
-            self._brake_glide(locator)
-            here = self.task._resting_position(locator)
-            if self._near_interrupted_leg(expected, here):
-                return here
-        except (MapLockedError, WaypointLockedError):
-            raise
-        except (MapUnavailableError, RouteNavigationError) as exc:
-            self._check_control()
-            self.task.logger.warning(f"Cannot resume patrol in place, returning to this subroute's start: {exc}")
-        return None
-
-    def _near_interrupted_leg(self, expected, here):
-        # Releasing W does not stop every mount. Allow a short forward glide on
-        # the unfinished leg, without widening the lateral or overshoot tolerance.
-        if math.dist(expected, here) <= 8:
-            return True
-        target = self.plan.points[len(self.completed)].xz
-        length = math.dist(expected, target)
-        if not length or math.dist(expected, here) > 24:
-            return False
-        dx, dz = target[0] - expected[0], target[1] - expected[1]
-        fraction = ((here[0] - expected[0]) * dx + (here[1] - expected[1]) * dz) / length**2
-        closest = (expected[0] + dx * min(1, fraction), expected[1] + dz * min(1, fraction))
-        return fraction > 0 and math.dist(here, closest) <= 8
+                self.go_to_point(index)
+                if ctx and ctx.boundary(
+                    {"next_subroute": sub_index + 1},
+                    final=index + 1 == len(self.plan.points),
+                    allow_preemption=index + 1 == indices.stop,
+                ):
+                    self._yielded = True
+                    return
 
     def _select_subroute(self, subroute):
         self._shiny_confirmation = ShinyConfirmation()
@@ -581,10 +531,24 @@ class PatrolScheduler:
         sub = self._current_subroute()
         interval = sub.options.get("switch_interval", self.plan.options.get("switch_interval", self.switch_interval))
         now = self.task.active_time()
-        if interval > 0 and now >= self._next_switch:
-            self._next_switch = now + interval
-            self.task.send_key(str(self._slot), down_time=0.045)
-            self._slot = self._slot % 3 + 1
+        if interval <= 0 or now < self._next_switch:
+            return
+        visible, current, count = TeamManager.team_state(frame)
+        if not visible or count < 2:
+            return
+        if self._slot > count:
+            self._slot = 1
+        if current + 1 == self._slot:
+            self._slot = self._slot % count + 1
+            started = self._switch_requested_at
+            self._switch_requested_at = None
+            self._next_switch = (now if started is None else started) + interval
+            if now < self._next_switch:
+                return
+        # Do not advance the rotation until the HUD confirms the selected slot.
+        self.task.send_key(str(self._slot), down_time=0.045)
+        self._switch_requested_at = now
+        self._next_switch = now + min(0.6, interval)
 
     def on_point(self, index, point):
         """Called after arrival and the configured height change."""

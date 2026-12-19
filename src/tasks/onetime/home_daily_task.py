@@ -1,25 +1,26 @@
 from __future__ import annotations
 
-from ok import TaskDisabledException
+from ok import TaskDisabledException, WaitFailedException
 
-from src.core.account_override_mixin import AccountOverrideMixin
 from src.core.base_game_task import BaseGameTask
-from src.core.detector.ocr_detector import OcrDetector
-from src.core.detector.template_detector import TemplateDetector
 from src.data.feature_list import FeatureList
-from src.data.page import page_home, page_home_building_pot, page_home_restaurant, page_main
+from src.data.page import page_home, page_main
+from src.home.harvest import claim_home
 from src.icons import Icons
-from src.image.frame_processes import local_contrast_map
+from src.image.seed_shop import storage_state
 from src.tasks.daily.daily_feature import DailyFeature
 from src.tasks.onetime.home_hatch_task import HomeHatchTask
+from src.tasks.onetime.home_incubate_task import HomeIncubateTask
 from src.tasks.onetime.seed_shop_task import SeedShopTask
 
 
 class HomeDailyTask(BaseGameTask):
-    """家园每日任务：收菜 → 收取孵化 → 回主界面 → 按需买种子。
+    """家园每日任务：收菜 → 领取奇波并按需孵蛋 → 回主界面 → 买种子 → 添加种子。
 
     独立运行；也可由 ``DailyFeature`` 包装后接入一键日常（日常不继承本类）。
     """
+
+    uses_home = True
 
     # ── 子任务参数（供 DailyFeature 接入日常时复用） ──
     # 账号覆盖存储挂的任务名；参数配置文件即 configs/<sub_task_config_name>.json，
@@ -29,14 +30,17 @@ class HomeDailyTask(BaseGameTask):
     #   1. 本任务面板可编辑（_init_home_daily_config 注册）
     #   2. 被日常执行时经 _sub_task_cfg 读取（多账号覆盖 → 自身配置 → 默认值）
     #   3. 「账号配置」页可按账号覆盖（account_config_tab 收集声明了参数的子任务）
-    sub_task_default_config: dict = {"自动买种子": False}
+    sub_task_default_config: dict = {
+        "自动孵蛋": False,
+        "自动买种子": False,
+        "自动添加种子": False,
+    }
     # 与 sub_task_default_config 同键的说明文案
     sub_task_config_description: dict = {
+        "自动孵蛋": "领取奇波后消耗星结卡孵蛋。是否孵化带特殊标志的蛋可在「自动孵蛋」任务中设置。",
         "自动买种子": "在「自动买种子」任务中勾选种子。每种买到当日上限，未勾选时跳过。",
+        "自动添加种子": "进入耕作小屋，在种子仓库点击一键添加。",
     }
-    # 运行时由 DailyFeature 注入：宿主的账号覆盖查询 fn(config_name) -> dict。
-    # 独立运行时为 None，参数直接读自身配置。
-    _account_override_provider = None
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -51,155 +55,50 @@ class HomeDailyTask(BaseGameTask):
         self.default_config.update(self.sub_task_default_config)
         self.config_description.update(self.sub_task_config_description)
 
-    def _sub_task_cfg(self, key, default=None):
-        """子任务参数取值。业务代码读参数一律走本方法，不要直接 self.config。
+    def _add_seeds(self) -> None:
+        """家园中枢 → 耕作小屋 → 种子管理 → 种子仓库 → 一键添加。"""
+        if not self.ui_ensure(page_home):
+            raise TaskDisabledException()
 
-        解析顺序：
-        1. 多账号覆盖：由 DailyFeature 注入的宿主查询（内部已判断
-           任务运行中、多账户独立配置开启、已设置当前账号），命中时
-           以自身配置值为基准做类型校正；
-        2. 自身配置（框架已加载 configs/<任务名>.json），缺键回落默认值。
-        """
-        declared_default = self.sub_task_default_config.get(key, default)
-        provider = self._account_override_provider
-        if provider is not None:
-            try:
-                overrides = provider(self.sub_task_config_name) or {}
-            except Exception:
-                overrides = {}
-            if key in overrides:
-                base = self.config.get(key, declared_default)
-                return AccountOverrideMixin._coerce_override_value(base, overrides.get(key))
-        return self.config.get(key, declared_default)
-
-    def _find_levelup_popup(self, frame):
-        """以经验条缎带的左折角识别升级弹窗，避开与收获页共用的变色徽章。"""
-        name = self.get_feature_by_resolution(FeatureList.home_levelup_popup)
-        templates = self.executor.feature_set
-        feature = templates.get_feature_by_name(frame, name)
-        if feature is None:
-            return None
-        return self.find_one(
-            name,
-            frame=frame,
-            box=templates.get_box_by_name(frame, name).scale(1.5),
-            template=local_contrast_map(feature.mat),
-            frame_processor=local_contrast_map,
-            threshold=0.70,
-        )
-
-    _CLAIM_FEATURES = (
-        FeatureList.home_building_claim,
-        FeatureList.home_ranch_claim,
-    )
-    _CLAIM_RESULT_TIMEOUT = 5.0
-
-    def claim(self):
-        if not self._find_levelup_popup(self.next_frame()):
-            self.ui_ensure(page_home)
-
-        attempted = set()
-        waiting_for_result = False
-        home_since = None
-        for frame in self.loop(10 + len(self._CLAIM_FEATURES) * self._CLAIM_RESULT_TIMEOUT):
-            if frame is None:
-                home_since = None
+        stable_since = None
+        for frame in self.loop(25, raise_if_time_out=WaitFailedException("Could not verify seed storage")):
+            if frame is None or self.is_loading_screen(frame):
+                stable_since = None
                 continue
-
-            if self._find_levelup_popup(frame):
-                self.click(self.safe_box)
-            elif close := self.find_one(FeatureList.home_claim_cross, frame=frame):
-                self.click(close)
-                waiting_for_result = False
-            elif not self.find_one(FeatureList.home_kibo_manage, frame=frame):
-                home_since = None
-                continue
-            else:
-                now = self.active_time()
-                if home_since is None:
-                    home_since = now
-                home_elapsed = now - home_since
-                # 过场和升级弹窗都不代表已收获。仅当家园持续可见且一直没有结果时才跳过该位置。
-                if waiting_for_result and home_elapsed < self._CLAIM_RESULT_TIMEOUT:
-                    continue
-
-                for feature in self._CLAIM_FEATURES:
-                    if feature in attempted:
-                        continue
-                    if target := self.find_one(feature, frame=frame):
-                        self.click(target)
-                        attempted.add(feature)
-                        waiting_for_result = True
-                        break
-                else:
-                    if home_elapsed >= 1:
+            if self.find_one(FeatureList.home_seed_storage, frame=frame):
+                enabled, full, reserve = storage_state(frame)
+                # 满仓仍可合并同种堆叠。只有确实占满十二格或没有背包种子，
+                # 才允许在稳定后结束，绝不以连续丢失输入作为成功证据。
+                if full or not reserve:
+                    now = self.active_time()
+                    if stable_since is None:
+                        stable_since = now
+                    elif now - stable_since >= (3 if enabled else 1):
                         return
-                    continue
-
-            self.sleep(0.1)
-            home_since = None
-
-    def make_food(self):
-        self.ui_ensure(page_home_building_pot)
-        self.wait_action_result(
-            action=lambda: self.click(self.box_of_screen(0.3797, 0.1565, 0.3906, 0.1731)),
-            expect=TemplateDetector(FeatureList.pot_category_all_activated),
-            max_attempts=3,
-        )
-        food_hit = self.detect_with_scroll(
-            TemplateDetector(
-                FeatureList.food_little_bobo,
-                box=self.box_of_screen(0.2865, 0.2176, 0.6188, 0.8667),
-            ),
-            self.box_of_screen(0.2865, 0.2176, 0.6188, 0.8667),
-        )
-        if not self.wait_action_result(
-            action=lambda: self.click(food_hit),
-            expect=OcrDetector(
-                match=self.lang.home.little_bobo, box=self.box_of_screen(0.6797, 0.1852, 0.7786, 0.2241)
-            ),
-            max_attempts=3,
-        ):
-            self.log_warning("Failed to make food.")
-            return
-
-        self.click(self.box_of_screen(0.8792, 0.7639, 0.8896, 0.7806))
-        self.sleep(0.1)
-        self.click(self.box_of_screen(0.7849, 0.8167, 0.8380, 0.8519))
-
-    def feed(self):
-        self.ui_ensure(page_home_restaurant)
-        for frame in self.loop(10):
-            boxes = self.ocr(box=self.box_of_screen(0.4557, 0.2389, 0.5427, 0.2611), frame=frame)
-            if not boxes or not (result := boxes[0].name):
+                else:
+                    stable_since = None
+                if enabled:
+                    self.click(0.884, 0.896, after_sleep=0.6)
+                else:
+                    self.sleep(0.1)
                 continue
-            if result.count("/") != 1:
-                continue
-
-            result = result.split("/")
-            current = int(result[0].strip())
-            total = int(result[1].strip())
-
-            if total - current < 100:
-                return
-
-            self.click(self.box_of_screen(0.8375, 0.8667, 0.8630, 0.9157))
-            self.sleep(0.2)
+            stable_since = None
+            if button := self.find_one(FeatureList.home_seed_manage, frame=frame) or self.find_one(
+                FeatureList.home_farm_hut, frame=frame
+            ):
+                self.click_box(button, after_sleep=0.6)
 
     def run_home_daily(self):
         """家园每日完整流程，独立运行与被日常执行共用。"""
         # 收菜
-        self.claim()
+        claim_home(self)
 
-        # 收取孵化完成的奇波
-        if DailyFeature(self, HomeHatchTask, switch_key="自动孵化").run() is False:
+        # 自动孵蛋在同一次遍历中先领取再补蛋，不重复打开建筑。
+        if self._sub_task_cfg("自动孵蛋") is True:
+            if DailyFeature(self, HomeIncubateTask, switch_key="自动孵蛋").run() is False:
+                raise RuntimeError(self.tr("未找到自动孵蛋任务"))
+        elif DailyFeature(self, HomeHatchTask, switch_key="自动孵化").run() is False:
             raise RuntimeError("未找到自动孵化任务")
-
-        # 做饭
-        # self.make_food()
-
-        # 喂饭
-        # self.feed()
 
         # 子任务不会执行独立启动时的归位检查，按 H 进家园前必须先回到主界面。
         if not self.ui_ensure(page_main):
@@ -209,6 +108,9 @@ class HomeDailyTask(BaseGameTask):
             and DailyFeature(self, SeedShopTask, switch_key="自动买种子").run() is False
         ):
             raise RuntimeError(self.tr("未找到自动买种子任务"))
+
+        if self._sub_task_cfg("自动添加种子") is True:
+            self._add_seeds()
 
     def run(self):
         self.run_home_daily()

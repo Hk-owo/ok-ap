@@ -199,7 +199,7 @@ class TestMapDecisions(unittest.TestCase):
                 task = Mock()
                 task.active_time.return_value = 0
                 task.loop.return_value = [SimpleNamespace(shape=(1080, 1920, 3))] * 20
-                locate.side_effect = [blocked] * 4 + [visible if zoom_works else blocked]
+                locate.side_effect = [blocked] * 6 + [visible if zoom_works else blocked]
                 if zoom_works:
                     self.assertEqual(MapMixin._reveal_waypoint(task, area, point), (1600, 540))
                 else:
@@ -207,7 +207,18 @@ class TestMapDecisions(unittest.TestCase):
                         MapMixin._reveal_waypoint(task, area, point)
                 origins = [call.kwargs["origin"] for call in task._pan_map.call_args_list]
                 self.assertEqual(len(set(origins)), 3)
-                task.click_relative.assert_called_once_with(0.393, 0.933, after_sleep=0.45)
+                self.assertEqual(task.click_relative.call_count, 3)
+                task.click_relative.assert_called_with(0.393, 0.933, after_sleep=0.45)
+
+    @patch("src.core.base_mixin.map_mixin.is_child_session_window", return_value=True)
+    def test_refused_map_drag_never_moves_held_mouse_and_retries_lost_up(self, child_session):
+        task = Mock()
+        device = task.executor.interaction
+        device.mouse_down.return_value = False
+        device.mouse_up.side_effect = [False, True]
+        MapMixin._pan_map(task, 1920, 1080, 150, 0)
+        device.smooth_drag.assert_not_called()
+        self.assertEqual(device.mouse_up.call_count, 2)
 
     def test_position_retries_blocked_pan_even_without_terrain_registration(self):
         task = Mock()
@@ -250,31 +261,35 @@ class TestMapDecisions(unittest.TestCase):
         task = Mock()
         task.loop.side_effect = lambda **kwargs: iter([object()])
         lock = Box(700, 500, 80, 24, name="未解锁")
-        task._map_text.return_value = [lock]
+        task._map_text.side_effect = lambda f, key, region: [lock] if key == "locked" else []
+        task.is_loading_screen.return_value = False
         locate.return_value = None
         with self.assertRaises(MapLockedError):
-            MapMixin._await_view(task, area, switching=True)
+            MapMixin._region_view(task, area, switching=True, prior_locks=())
         with self.assertRaises(MapLocalizationError):
-            MapMixin._await_view(task, area, switching=True, prior_locks=[lock])
+            MapMixin._region_view(task, area, switching=True, prior_locks=[lock])
         task._map_text.return_value = []
         with self.assertRaises(MapLocalizationError):
-            MapMixin._await_view(task, area, switching=True)
+            MapMixin._region_view(task, area, switching=True)
         locate.return_value = object()
         task._map_text.return_value = [lock]
-        self.assertIs(MapMixin._await_view(task, area, switching=True), locate.return_value)
+        self.assertIs(MapMixin._region_view(task, area, switching=True), locate.return_value)
 
     def test_confirm_identity_before_travel_or_lock(self):
         point = map_catalog()[101000].waypoint(1010007)
         task = Mock()
         task._map_names.side_effect = lambda kind, entry: [entry.name]
         task._reveal_waypoint.return_value = (400, 400)
-        task.loop.side_effect = lambda **kwargs: iter([object(), object()])
+        task.open_region_map.return_value = SimpleNamespace(scale=1.0)
+        task.is_loading_screen.return_value = False
+        task._travel_button.side_effect = lambda *args: MapMixin._travel_button(task, *args)
+        task.loop.side_effect = lambda **kwargs: iter([] if kwargs.get("time_out") == 3 else [object(), object()])
         task.ocr.return_value = [Mock()]
         task.ocr.return_value[0].name = point.name
         task._map_text.side_effect = lambda frame, key, region: [object()] if key == "track" else []
         with self.assertRaises(WaypointLockedError):
             MapMixin._select_waypoint(task, map_catalog()[101000], point)
-        self.assertEqual(task.click.call_count, 1)
+        task.click.assert_not_called()
         task.ocr.return_value[0].name = "丰饶谷地·简易节点"
         with self.assertRaises(MapUnavailableError) as exc:
             MapMixin._select_waypoint(task, map_catalog()[101000], point)
@@ -310,6 +325,9 @@ class TestMapDecisions(unittest.TestCase):
         task = Mock()
         task._map_names.side_effect = lambda kind, entry: [entry.name]
         task._reveal_waypoint.return_value = (400, 400)
+        task.open_region_map.return_value = SimpleNamespace(scale=1.0)
+        task.is_loading_screen.return_value = False
+        task._travel_button.side_effect = lambda *args: MapMixin._travel_button(task, *args)
         frame = np.zeros((1080, 1920, 3), np.uint8)
         task.loop.side_effect = lambda **kwargs: iter([frame, frame])
         task.ocr.return_value = [Box(1500, 60, 200, 24, name=point.name)]

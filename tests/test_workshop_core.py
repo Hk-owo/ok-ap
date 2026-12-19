@@ -65,12 +65,7 @@ class WorkshopCoreTest(unittest.TestCase):
             "file_size": len(data),
         }
 
-    def trust(self, row):
-        info = installer.inspect_installed(row["id"])
-        self.assertEqual(info["path"], row["path"])
-        installer.set_trust(row["id"], info["digest"])
-
-    def test_browse_and_cli_never_execute(self):
+    def test_offline_install_is_ready_but_browsing_and_inspection_never_execute(self):
         self.assertEqual(self.manifest["name"], "测试")
         self.assertEqual(package.build_package(self.folder, self.manifest), self.data)
         Path("work.zip").write_bytes(self.data)
@@ -79,16 +74,38 @@ class WorkshopCoreTest(unittest.TestCase):
         self.assertIn("rotation.py", json.loads(output.getvalue())["files"])
         row = installer.install(self.data)
         self.assertIsNone(row["work_id"])
-        self.assertFalse(row["trusted"])
+        self.assertNotIn("trusted", row)
         self.assertEqual(registry.plan_labels()[row["directory"]], "测试")
-        self.assertIn("rotation.py", installer.inspect_installed(row["id"])["sources"])
-        with self.assertRaises(ValueError), registry.load_plan(row["directory"]):
-            self.fail("Unreviewed installation ran")
+        info = installer.inspect_installed(row["id"])
+        self.assertEqual(info["path"], row["path"])
+        self.assertIn("rotation.py", info["sources"])
+        self.assertFalse(Path("executed").exists())
+        with registry.load_plan(row["directory"]) as meta:
+            self.assertEqual(meta["read"](), 1)
+
+    def test_legacy_approval_is_ignored_and_dropped_on_update(self):
+        row = installer.install(*self.release(1))
+        with store.locked_state() as state:
+            state["items"][row["id"]]["trusted_digest"] = None
+            store.save(state)
+        with registry.load_plan(row["directory"]) as meta:
+            self.assertEqual(meta["read"](), 1)
+        installer.install(*self.release(2))
+        self.assertNotIn("trusted_digest", store.STATE.read_text(encoding="utf-8"))
+
+    def test_zip_cover_change_keeps_the_authors_files_and_original_manifest_bytes(self):
+        source = archive([("manifest.json", json.dumps(self.manifest)), ("meta.py", META), ("notes.txt", "hi")])
+        custom = BytesIO()
+        Image.new("RGB", (30, 30), "red").save(custom, format="PNG")
+        changed = package.replace_cover(source, custom.getvalue())
+        _, files = package.read_package(changed)
+        self.assertEqual(files.pop("cover.png"), custom.getvalue())
+        self.assertEqual(files, package.read_package(source)[1])
+        self.assertEqual(package.replace_cover(changed, custom.getvalue()), changed)
         self.assertFalse(Path("executed").exists())
 
-    def test_reviewed_files_include_late_imports_and_prevent_swaps(self):
+    def test_snapshot_includes_late_imports_and_edits_apply_on_next_load(self):
         row = installer.install(*self.release(1))
-        self.trust(row)
         key = row["id"]
         folder = row["path"]
         helper = folder / "rotation.py"
@@ -102,36 +119,36 @@ class WorkshopCoreTest(unittest.TestCase):
             helper.write_text("number = 2", encoding="utf-8")
             self.assertEqual(meta["read"](), 1)
         self.assertTrue(Path("executed").exists())
-        self.assertFalse(installer.installed()[0]["trusted"])
-        with self.assertRaises(ValueError), registry.load_plan(row["directory"]):
-            self.fail("Changed package ran")
-        reviewed = installer.inspect_installed(key)["digest"]
-        helper.write_text("number = 3", encoding="utf-8")
-        with self.assertRaises(ValueError):
-            installer.set_trust(key, reviewed)
-        self.trust(row)
+        self.assertTrue(installer.installed()[0]["modified"])
         with registry.load_plan(row["directory"]) as meta:
-            self.assertEqual(meta["read"](), 3)
-        installer.set_trust(key, None)
-        self.assertFalse(installer.installed()[0]["trusted"])
+            self.assertEqual(meta["read"](), 2)
+
+    def test_invalid_local_edit_is_rejected_before_executing_meta(self):
+        row = installer.install(*self.release(1))
+        (row["path"] / "rotation.py").write_text("invalid (", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Invalid Python source"), registry.load_plan(row["directory"]):
+            self.fail("Invalid package ran")
+        self.assertFalse(Path("executed").exists())
+        installer.uninstall(row["id"], preserve=True)
 
     def test_backup_update_rollback_and_selected_uninstall(self):
         row = installer.install(*self.release(1))
         key = row["id"]
         registry.select_plan(row["directory"])
-        self.trust(row)
         (row["path"] / "notes.txt").write_bytes(b"my notes")
+        (self.folder / "rotation.py").write_text("number = 2", encoding="utf-8")
         with self.assertRaises(ValueError):
             installer.install(*self.release(2))
         updated = installer.install(*self.release(2), preserve=True)
         self.assertEqual(updated["path"], row["path"])
-        self.assertFalse(updated["trusted"])
         self.assertTrue(updated["can_rollback"])
         self.assertEqual(next(store.BACKUPS.glob("*/notes.txt")).read_bytes(), b"my notes")
-        self.trust(updated)
+        with registry.load_plan(registry.selected_plan()) as meta:
+            self.assertEqual(meta["read"](), 2)
         restored = installer.rollback(key)
         self.assertEqual(restored["version_id"], 1)
-        self.assertFalse(restored["trusted"])
+        with registry.load_plan(registry.selected_plan()) as meta:
+            self.assertEqual(meta["read"](), 1)
         self.assertEqual(registry.selected_plan(), row["directory"])
         installer.uninstall(key)
         self.assertEqual(registry.selected_plan(), "")
@@ -143,20 +160,18 @@ class WorkshopCoreTest(unittest.TestCase):
         installer.install(*self.release(2))
         installer.install(*self.release(3))
         self.assertEqual([v["version_id"] for v in installer.tracked_versions()], [1, 2, 3])
-        self.trust(row)
         installer.apply_updates([{"work_id": 5, "version_id": number, "revoked": True} for number in (2, 3)])
         self.assertTrue(installer.installed()[0]["revoked"])
         with self.assertRaises(ValueError):
-            self.trust(row)
+            installer.install(*self.release(3))
         with self.assertRaises(ValueError), registry.load_plan(row["directory"]):
             self.fail("Revoked work ran")
         self.assertEqual(installer.rollback(row["id"])["version_id"], 1)
         with self.assertRaises(ValueError):
             installer.install(self.release(3)[0])
 
-    def test_restoring_a_disabled_work_requires_fresh_trust(self):
+    def test_restoring_a_disabled_work_allows_loading_again(self):
         row = installer.install(*self.release(1))
-        self.trust(row)
         update = {"work_id": 5, "version_id": 1}
         installer.apply_updates([{**update, "revoked": True}])
         installer.apply_updates([])
@@ -164,7 +179,8 @@ class WorkshopCoreTest(unittest.TestCase):
         installer.apply_updates([{**update, "revoked": False}])
         restored = installer.installed()[0]
         self.assertFalse(restored["revoked"])
-        self.assertFalse(restored["trusted"])
+        with registry.load_plan(row["directory"]) as meta:
+            self.assertEqual(meta["read"](), 1)
 
     def test_two_services_can_use_identical_ids_and_archives(self):
         first, second = "https://first.example", "https://second.example"
@@ -172,11 +188,12 @@ class WorkshopCoreTest(unittest.TestCase):
         a = installer.install(data, {**release, "origin": first})
         b = installer.install(data, {**release, "origin": second})
         self.assertNotEqual(a["id"], b["id"])
-        self.trust(b)
         installer.apply_updates([{"work_id": 5, "version_id": 1, "revoked": True}], first)
         rows = {row["origin"]: row for row in installer.installed()}
         self.assertTrue(rows[first]["revoked"])
-        self.assertTrue(rows[second]["trusted"])
+        self.assertFalse(rows[second]["revoked"])
+        with registry.load_plan(b["directory"]) as meta:
+            self.assertEqual(meta["read"](), 1)
         self.assertEqual(installer.tracked_versions(second), [{"work_id": 5, "version_id": 1}])
         self.assertEqual(installer.tracked_versions("https://third.example"), [])
 
@@ -193,13 +210,14 @@ class WorkshopCoreTest(unittest.TestCase):
         self.assertEqual(notes.read_bytes(), b"late edit")
         self.assertEqual(installer.installed()[0]["version_id"], 1)
 
-    def test_failed_commit_restores_previous_files_and_trust(self):
+    def test_failed_commit_restores_previous_files_and_version(self):
         row = installer.install(*self.release(1))
-        self.trust(row)
         with patch.object(store, "save", side_effect=OSError("disk full")), self.assertRaises(OSError):
             installer.install(*self.release(2))
         current = installer.installed()[0]
-        self.assertTrue(current["trusted"])
+        self.assertFalse(current["modified"])
+        with registry.load_plan(row["directory"]) as meta:
+            self.assertEqual(meta["read"](), 1)
         self.assertEqual(current["version_id"], 1)
         self.assertFalse(store.JOURNAL.exists())
         with patch.object(store, "_recover", side_effect=OSError("interrupted cleanup")), self.assertRaises(OSError):
@@ -210,7 +228,6 @@ class WorkshopCoreTest(unittest.TestCase):
 
     def test_copied_packages_stay_blocked_and_plain_local_plans_work(self):
         row = installer.install(self.data)
-        self.trust(row)
         shutil.copytree(row["path"], COMBAT_DIR / "copy")
         (COMBAT_DIR / "copy" / package.MARKER).unlink()
         with self.assertRaises(ValueError), registry.load_plan("copy"):
@@ -268,7 +285,7 @@ class WorkshopCoreTest(unittest.TestCase):
             package.inspect_package(archive([*entries, ("bad.py", "invalid (")]))
         self.assertFalse(Path("executed").exists())
 
-    def test_route_map_validation_trust_and_manager_delete(self):
+    def test_route_map_validation_immediate_load_and_manager_delete(self):
         area = map_catalog()[100000]
         waypoint = area.waypoint(1000003)
         source = RouteStore(Path("routes"))
@@ -291,15 +308,19 @@ class WorkshopCoreTest(unittest.TestCase):
         self.assertEqual(json.loads(result.stdout)["sha256"], details["sha256"])
         with Image.open(BytesIO(details["cover"])) as cover:
             self.assertEqual(cover.size, (960, 540))
+        self.assertTrue(package.has_auto_cover(details["manifest"]))
+        custom = BytesIO()
+        Image.new("RGB", (40, 40), "blue").save(custom, format="PNG")
+        replaced = package.inspect_package(package.replace_cover(data, custom.getvalue()))
+        self.assertFalse(package.has_auto_cover(replaced["manifest"]))
+        self.assertEqual(replaced["cover"], custom.getvalue())
+        self.assertNotIn("cover.webp", replaced["files"])
         row = installer.install(data)
         routes = RouteStore()
         installed = routes.load(row["directory"])
         self.assertIn("shiny", route_labels(installed))
         with self.assertRaises(ValueError):
             routes.delete(row["directory"])
-        with self.assertRaises(ValueError), route_scheduler(installed):
-            self.fail("Untrusted route ran")
-        self.trust(row)
         with route_scheduler(installed), self.assertRaises(ValueError):
             installer.uninstall(row["id"])
         installed.meta_file.unlink()

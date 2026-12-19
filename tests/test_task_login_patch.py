@@ -1,8 +1,9 @@
 import inspect
 import threading
 import unittest
-from contextlib import ExitStack
+from contextlib import ExitStack, chdir
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -13,20 +14,24 @@ from ok.core import start_controller
 from ok.feature.FeatureSet import FeatureSet
 from ok.task.TaskExecutor import TaskExecutor
 
-from cloud.route import RunRouteTask as CloudRunRouteTask
+from cloud.route import SuperQueueTask as CloudSuperQueueTask
+from cloud.window_route import SuperQueueTask as WindowSuperQueueTask
 from src.config import config
 from src.core.base_game_task import BaseGameTask
+from src.core.user_data import QUEUE_PLANS_FILE
 from src.data.page import page_claim_popup, page_home, page_login, page_main, page_small_month_card
 from src.patches import startup_patches, task_login_patch
+from src.super_queue.model import Member, Plan, Schedule
+from src.super_queue.store import save_plan, select_plan
 from src.tasks.daily.daily_feature import DailyFeature
 from src.tasks.onetime.claim_daily_task import ClaimDailyTask
 from src.tasks.onetime.commission_daily_task import CommissionDailyTask
 from src.tasks.onetime.daily_task import DailyTask
 from src.tasks.onetime.home_daily_task import HomeDailyTask
 from src.tasks.onetime.home_hatch_task import HomeHatchTask
+from src.tasks.onetime.home_inventory_task import HomeInventoryTask, HomeProductionTask
 from src.tasks.onetime.home_order_task import HomeOrderTask
-from src.tasks.onetime.run_patrol_task import RunPatrolTask
-from src.tasks.onetime.run_route_task import RunRouteTask
+from src.tasks.onetime.super_queue_task import SuperQueueTask
 from src.tasks.test.test_interaction_task import TestInteractionTask
 from src.tasks.test.test_screenshot_task import TestScreenshotTask
 from src.tasks.test.test_teleport_task import TestTeleportTask
@@ -89,7 +94,6 @@ def _make_executor(*, onetime_tasks=(), trigger_tasks=(), paused=False):
     executor.device_manager.get_preferred_device.return_value = {"device": "windows", "connected": True}
     executor.device_manager.supported_ratio = 16 / 9
     executor.feature_set = None
-    executor.wait_until_settle_time = 0
     executor.wait_scene_timeout = 10
     executor.exit_event = threading.Event()
     executor.debug_mode = False
@@ -124,8 +128,13 @@ class TestTaskLoginPatch(unittest.TestCase):
         ctrl_cls = start_controller.StartController
         self.stack.enter_context(patch.object(exec_cls, "_prepare_task_for_run", exec_cls._prepare_task_for_run))
         self.stack.enter_context(patch.object(exec_cls, "start", exec_cls.start))
+        self.stack.enter_context(patch.object(exec_cls, "pause", exec_cls.pause))
         self.stack.enter_context(patch.object(exec_cls, "next_task", exec_cls.next_task))
         self.stack.enter_context(patch.object(ctrl_cls, "_do_start", ctrl_cls._do_start))
+        self.stack.enter_context(patch.object(ctrl_cls, "start", ctrl_cls.start))
+        self.stack.enter_context(
+            patch.object(ctrl_cls, "_mark_task_enabled", staticmethod(ctrl_cls._mark_task_enabled))
+        )
         self.stack.enter_context(patch.object(ctrl_cls, "start_device", ctrl_cls.start_device))
         self.stack.enter_context(patch.object(task_login_patch, "_PATCH_INSTALLED", False))
         self.stack.enter_context(patch.object(task_login_patch, "prevent_sleeping"))
@@ -164,7 +173,7 @@ class TestTaskLoginPatch(unittest.TestCase):
         task.sleep = advance
         task.next_frame = next_frame
         task.is_loading_screen = lambda frame=None: visible == "loading"
-        task.ui_page_appear = lambda page: page is visible
+        task._ui_page_appear_in_frame = lambda page, frame: page is visible
         task.box_of_screen = lambda *bounds: bounds
         task.click = Mock(side_effect=lambda box: clicks.append(visible) or True)
         task.back = Mock()
@@ -176,10 +185,8 @@ class TestTaskLoginPatch(unittest.TestCase):
             HomeHatchTask,
             CommissionDailyTask,
             ClaimDailyTask,
+            HomeInventoryTask,
             HomeOrderTask,
-            RunRouteTask,
-            CloudRunRouteTask,
-            RunPatrolTask,
             TestTeleportTask,
             _CustomOnetimeTask,
         )
@@ -188,6 +195,9 @@ class TestTaskLoginPatch(unittest.TestCase):
                 self.assertTrue(self._build_task(cls).should_ensure_main_on_start())
 
         opt_out = (
+            SuperQueueTask,
+            CloudSuperQueueTask,
+            HomeProductionTask,
             TestScreenshotTask,
             TestInteractionTask,
             TestTreasureBandTask,
@@ -229,7 +239,13 @@ class TestTaskLoginPatch(unittest.TestCase):
             (55.8, page_main),
             (56.6, page_main),
         ]
-        for cls in (HomeDailyTask, ClaimDailyTask, CommissionDailyTask, HomeOrderTask, RunRouteTask, RunPatrolTask):
+        for cls in (
+            HomeDailyTask,
+            ClaimDailyTask,
+            CommissionDailyTask,
+            HomeInventoryTask,
+            HomeOrderTask,
+        ):
             with self.subTest(task=cls.__name__):
                 executor = _make_executor()
                 task = self._build_task(cls, executor)
@@ -249,7 +265,7 @@ class TestTaskLoginPatch(unittest.TestCase):
 
                 self.assertEqual(
                     events,
-                    [("run", True, [page_login, page_small_month_card, page_claim_popup])],
+                    [("run", True, [page_login, page_small_month_card, page_small_month_card, page_claim_popup])],
                 )
                 task.back.assert_not_called()
 
@@ -315,8 +331,11 @@ class TestTaskLoginPatch(unittest.TestCase):
         seen_logged_in = []
         ensure_timeouts = []
 
+        self.enterContext(patch("src.tasks.daily.account_mixin.prepare_account_switch"))
+
         def fake_login_flow(username):
             seen_logged_in.append((username, task._logged_in))
+            return True
 
         def fake_ensure_main(*, time_out=90, **kwargs):
             ensure_timeouts.append(time_out)
@@ -400,8 +419,7 @@ class TestTaskLoginPatch(unittest.TestCase):
                 task.run.assert_not_called()
                 self.assertFalse(task.enabled)
 
-    def _run_controller_start(self, *, connected: bool, task=None, executor=None):
-        ex = executor if executor is not None else _make_executor(paused=True)
+    def _make_controller(self, ex, *, connected: bool):
         device_manager = Mock()
         device_manager.uses_child_session.return_value = False
         device_manager.get_preferred_device.return_value = {"device": "windows", "connected": connected, "nick": "game"}
@@ -422,9 +440,130 @@ class TestTaskLoginPatch(unittest.TestCase):
         self.stack.enter_context(patch.object(start_controller, "execute", return_value=True))
         device_manager.get_exe_path.return_value = "game.exe"
         self.stack.enter_context(patch.object(ex, "_start_thread_locked"))
+        return controller
 
+    def _run_controller_start(self, *, connected: bool, task=None, executor=None):
+        ex = executor if executor is not None else _make_executor(paused=True)
+        controller = self._make_controller(ex, connected=connected)
         self.assertTrue(controller.do_start(task))
         return ex
+
+    def _scheduled_queue(self):
+        self.enterContext(chdir(self.enterContext(TemporaryDirectory())))
+        ex = _make_executor(paused=True)
+        host = self._build_task(WindowSuperQueueTask, ex)
+        ex.onetime_tasks = [host]
+        args = {"task": "cloud.window_route.SuperQueueTask"}
+        self.enterContext(patch.object(og, "ok", SimpleNamespace(args=args)))
+        return self._make_controller(ex, connected=True), host, args
+
+    def test_scheduled_queue_runs_the_selected_saved_plan_without_opening_the_tab(self):
+        controller, host, _ = self._scheduled_queue()
+        plan = Plan((Member("route", "demo", schedule=Schedule()),), production=False)
+        save_plan("other", Plan())
+        save_plan("selected", plan)
+        select_plan("selected")
+        controller.start(host)
+        controller.handler.post.call_args.args[0]()
+        self.assertEqual(host.executor.onetime_task_queue, [host])
+        self.assertEqual(host.pending_plan, plan)
+        select_plan("other")
+        with patch.object(host, "_dispatch") as dispatch:
+            host.run()
+        dispatch.assert_called_once_with()
+        self.assertEqual(host.snapshot.plan, plan)
+        self.assertIsNone(host.pending_plan)
+
+    def test_schedule_rejects_missing_invalid_or_inactive_plans_before_game_launch(self):
+        controller, host, _ = self._scheduled_queue()
+        save_plan("other", Plan())
+        save_plan("disabled", Plan((Member("route", "demo", enabled=False),), production=False))
+        with patch.object(controller, "start_device") as launch:
+            for name in ("", "deleted", "disabled", "broken"):
+                with self.subTest(name=name):
+                    if name:
+                        select_plan(name)
+                    if name == "broken":
+                        QUEUE_PLANS_FILE.write_text("{", encoding="utf-8")
+                    self.mock_communicate.starting_emulator.emit.reset_mock()
+                    self.assertFalse(controller.do_start(host))
+                    self.mock_communicate.starting_emulator.emit.assert_called_once()
+                    self.assertIsNone(host.pending_plan)
+                    self.assertFalse(host.enabled)
+            launch.assert_not_called()
+
+    def test_failed_scheduled_launch_does_not_arm_legacy_or_unrequested_starts(self):
+        controller, host, args = self._scheduled_queue()
+        save_plan("production", Plan())
+        select_plan("production")
+        with patch.object(controller, "start_device", return_value=False) as launch:
+            self.assertFalse(controller.do_start(host))
+            self.assertIsNone(host.pending_plan)
+            for target in (0, 9, "RunRouteTask", "RunPatrolTask"):
+                args["task"] = target
+                self.assertFalse(controller.do_start(host))
+            launch.assert_called_once()
+
+    def test_cancelled_schedule_leaves_manual_trial_in_control(self):
+        controller, host, _ = self._scheduled_queue()
+        save_plan("production", Plan())
+        select_plan("production")
+        self.assertTrue(controller.do_start(host, exit_after=True))
+        self.assertTrue(host.exit_after_task)
+        host.disable()
+        self.assertIsNone(host.pending_plan)
+        draft = Plan((Member("route", "demo"),), production=False)
+        host.pending_plan = draft
+        host.trial = True
+        self.assertTrue(controller.do_start(host))
+        self.assertFalse(host.exit_after_task)
+        self.assertIs(host.pending_plan, draft)
+        self.assertTrue(host.trial)
+
+    def test_run_bar_pause_keeps_the_same_live_queue(self):
+        ex = _make_executor()
+        host = self._build_task(SuperQueueTask, ex)
+        ex.current_task = host
+        ex.onetime_tasks = [host]
+        host._enabled = True
+        member = Member("route", "demo")
+        host._load(Plan((member,), production=False))
+        run = host.queue.acquire(member.id, 10)
+        ex.pause()
+        self.assertTrue(ex.paused)
+        ex.start()
+        self.assertFalse(ex.paused)
+        self.assertIs(host.queue.state.runs[member.id], run)
+
+    def test_game_launch_cannot_drain_a_conflicting_request_into_the_queue(self):
+        ex = _make_executor(paused=True)
+        host = self._build_task(SuperQueueTask, ex)
+        other = self._build_task(HomeInventoryTask, ex)
+        ex.onetime_tasks = [host, other]
+        host.pending_plan = Plan()
+        self.enterContext(patch.object(og, "executor", ex))
+        self.enterContext(patch.object(og, "device_manager", Mock()))
+        self.enterContext(patch.object(start_controller, "Handler"))
+        self.enterContext(patch.object(start_controller, "communicate"))
+        controller = start_controller.StartController({}, ex.exit_event)
+
+        def launch(**kwargs):
+            controller.start(other)
+            self.assertFalse(controller.is_task_pending(other))
+            return True
+
+        with (
+            patch.object(controller, "start_device", side_effect=launch) as start,
+            patch.object(controller, "check_auto_hdr"),
+            patch.object(controller, "check_gpu_driver_post_processing"),
+        ):
+            self.assertTrue(controller.do_start(host))
+            start.assert_called_once()
+        self.assertTrue(host.enabled)
+        self.assertFalse(other.enabled)
+        controller._mark_task_enabled(other)
+        self.assertFalse(other.enabled)
+        self.assertEqual(ex.onetime_task_queue, [host])
 
     def test_trigger_only_start_from_launched_game_logs_in_before_trigger_runs(self):
         executor = _make_executor(paused=True)
@@ -573,7 +712,7 @@ class TestTaskLoginPatch(unittest.TestCase):
                 task = self._build_task(_CustomOnetimeTask)
                 task.next_frame = Mock(side_effect=error)
                 with self.assertRaises(type(error)):
-                    task._wait_for_stable_resolution()
+                    task._stable_resolution()
 
     def test_real_templates_login_to_main_for_non_daily_task(self):
         templates = Path(__file__).resolve().parents[1] / "ok_templates"
@@ -589,11 +728,11 @@ class TestTaskLoginPatch(unittest.TestCase):
         for frame in frames_by_name.values():
             self.assertIsNotNone(frame)
 
-        # ty: ignore[invalid-argument-type]  ok-script 3.0.23 FeatureSet.__init__ 漏标 str | None
+        # ty: ignore[invalid-argument-type]  ok-script 3.0.27 FeatureSet.__init__ 漏标 str | None
         feature_set = FeatureSet(debug=False, coco_json=None, **config["template_matching"])
         executor = _make_executor()
         executor.feature_set = feature_set
-        task = self._build_task(RunRouteTask, executor)
+        task = self._build_task(HomeInventoryTask, executor)
         executor.onetime_tasks = [task]
 
         timeline = iter(
@@ -647,16 +786,22 @@ class TestTaskLoginPatch(unittest.TestCase):
     def test_install_is_idempotent_and_registered_in_startup_patches(self):
         before_prepare = TaskExecutor._prepare_task_for_run
         before_start = TaskExecutor.start
+        before_pause = TaskExecutor.pause
         before_next = TaskExecutor.next_task
         before_do_start = start_controller.StartController._do_start
+        before_request = start_controller.StartController.start
+        before_enable = start_controller.StartController._mark_task_enabled
         before_start_device = start_controller.StartController.start_device
 
         task_login_patch.install_task_login_patch()
 
         self.assertIs(TaskExecutor._prepare_task_for_run, before_prepare)
         self.assertIs(TaskExecutor.start, before_start)
+        self.assertIs(TaskExecutor.pause, before_pause)
         self.assertIs(TaskExecutor.next_task, before_next)
         self.assertIs(start_controller.StartController._do_start, before_do_start)
+        self.assertIs(start_controller.StartController.start, before_request)
+        self.assertIs(start_controller.StartController._mark_task_enabled, before_enable)
         self.assertIs(start_controller.StartController.start_device, before_start_device)
 
         source = inspect.getsource(startup_patches.install_startup_patches)

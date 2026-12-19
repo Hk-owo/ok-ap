@@ -37,7 +37,6 @@ class RecordingControl:
 
 
 class BaseRouteTask(RouteNavigationMixin, BaseGameTask):
-    route_config_key: str
     # Only new-route capture has no directory yet.
     new_route_types = META
 
@@ -48,10 +47,7 @@ class BaseRouteTask(RouteNavigationMixin, BaseGameTask):
         self.running_route_key = None
         self.single_route_key = None
         self._next_inspection = 0.0
-
-    def _configured_queue(self):
-        raw = self.config.get(self.route_config_key, ())
-        return tuple(raw) if isinstance(raw, (list, tuple)) else ()
+        self._waiting_for_arrival = False
 
     def active_time(self):
         # An editor job can run while the ordinary task scheduler is paused.
@@ -64,6 +60,8 @@ class BaseRouteTask(RouteNavigationMixin, BaseGameTask):
         if self._control:
             self._control.check()
         if frame is None:
+            if self._waiting_for_arrival:
+                return
             raise RouteNavigationError(self.tr("未能获取游戏画面，请重试。"))
         if self.scheduler:
             self.scheduler.on_frame(frame)
@@ -84,8 +82,17 @@ class BaseRouteTask(RouteNavigationMixin, BaseGameTask):
             self.scheduler.before_input()
         return super().send_key(*args, **kwargs)
 
+    def _arrival_hud(self, *, first_frame=None, area=None, point=None):
+        # Only a stationary travel wait can tolerate missing frames. Keep inspecting every valid frame.
+        self._waiting_for_arrival = True
+        try:
+            super()._arrival_hud(first_frame=first_frame, area=area, point=point)
+        finally:
+            self._waiting_for_arrival = False
+
     def sleep(self, timeout):
-        if not self.scheduler or self.scheduler.inspection_interval is None:
+        # The arrival loop needs to see every capture gap to reset its stable-HUD timer.
+        if self._waiting_for_arrival or not self.scheduler or self.scheduler.inspection_interval is None:
             return super().sleep(timeout)
         for _ in self.loop(time_out=timeout, yield_frame=False, raise_if_time_out=False):
             if self._control:

@@ -1,0 +1,102 @@
+{
+  "start_hatching": {
+    "zh_CN": {
+      "pattern": "^开始孵化$"
+    },
+    "zh_TW": {
+      "pattern": "^開始孵化$"
+    },
+    "en_US": {
+      "pattern": "(?i)^(?:start)?(?:hatch(?:ing)?|incubat(?:e|ion))$"
+    },
+    "ja_JP": {
+      "pattern": "^(?:孵化|ふ化)(?:を?開始|する)?$"
+    },
+    "ko_KR": {
+      "pattern": "^부화(?:시작|하기)?$"
+    },
+    "es_ES": {
+      "pattern": "(?i)^(?:iniciar)?(?:incubar|incubaci[oó]n|eclosionar)$"
+    }
+  },
+  "hatch_card_prompt": {
+    "zh_CN": {
+      "pattern": "(?=.*星结卡)(?=.*孵化)(?=.*消耗)"
+    },
+    "zh_TW": {
+      "pattern": "(?=.*星結卡)(?=.*孵化)(?=.*消耗)"
+    },
+    "en_US": {
+      "pattern": "(?i)(?=.*star(?:bond|link)card)(?=.*(?:hatch|incubat))(?=.*(?:use|spend|consum|cost))"
+    },
+    "ja_JP": {
+      "pattern": "(?=.*ステラカード)(?=.*消費)(?=.*(?:孵化|ふ化)を確定)|(?=.*星[結絆]カード)(?=.*(?:孵化|ふ化))(?=.*(?:消費|使用))"
+    },
+    "ko_KR": {
+      "pattern": "(?=.*(?:별인연|성결)카드)(?=.*부화)(?=.*(?:소모|사용))"
+    },
+    "es_ES": {
+      "pattern": "(?i)(?=.*v[ií]nculoestelar)(?=.*(?:incub|eclosion))(?=.*(?:usar|gast|consum|utiliz))"
+    }
+  },
+  "no_upgrade_chance": {
+    "zh_CN": {
+      "pattern": "升星概率[:：]?无"
+    },
+    "zh_TW": {
+      "pattern": "升星(?:機率|概率)[:：]?無"
+    },
+    "en_US": {
+      "pattern": "(?:star[- ]?up|upgrade|rank[- ]?up)(?:chance|rate)[:：]?none"
+    },
+    "ja_JP": {
+      "pattern": "ランクアップ確率[:：]?無"
+    },
+    "ko_KR": {
+      "pattern": "(?:승급|별등급상승)확률[:：]?없음"
+    },
+    "es_ES": {
+      "pattern": "probabilidadde(?:mejora|subirderango)[:：]?ninguna"
+    }
+  },
+  "prefer_low_quality": {
+    "zh_CN": {
+      "pattern": "(?:优先低品质食材|优先低星(?:级)?食材)"
+    },
+    "zh_TW": {
+      "pattern": "(?:優先低品質食材|優先低星(?:級)?食材)"
+    },
+    "en_US": {
+      "pattern": "(?:(?:prefer|prioritize|prioritise)low(?:er)?[-－]?qualityingredients|low(?:er)?[-－]?qualityingredientsfirst)"
+    },
+    "ja_JP": {
+      "pattern": "(?:低品質食材を優先|低品質の食材を優先)"
+    },
+    "ko_KR": {
+      "pattern": "(?:낮은품질식재료우선|저품질식재료우선)"
+    },
+    "es_ES": {
+      "pattern": "(?:priorizaringredientesdebajacalidad|preferiringredientesdebajacalidad)"
+    }
+  },
+  "prefer_high_quality": {
+    "zh_CN": {
+      "pattern": "(?:优先高品质食材|优先高星(?:级)?食材)"
+    },
+    "zh_TW": {
+      "pattern": "(?:優先高品質食材|優先高星(?:級)?食材)"
+    },
+    "en_US": {
+      "pattern": "(?:(?:prefer|prioritize|prioritise)high(?:er)?[-－]?qualityingredients|high(?:er)?[-－]?qualityingredientsfirst)"
+    },
+    "ja_JP": {
+      "pattern": "(?:高品質食材を優先|高品質の食材を優先)"
+    },
+    "ko_KR": {
+      "pattern": "(?:높은품질식재료우선|고품질식재료우선)"
+    },
+    "es_ES": {
+      "pattern": "(?:priorizaringredientesdealtacalidad|preferiringredientesdealtacalidad)"
+    }
+  }
+}

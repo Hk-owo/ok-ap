@@ -32,9 +32,9 @@ class YoloModelLoader:
     def get_model_info(self, model_key: str | None = None) -> YoloModelSpec:
         key = model_key or self.default_model_key
         if key == SHINY_MODEL_KEY:
-            from src.image.shiny_detector import REVIEW_MODEL
+            from src.image.shiny_appearance import VERIFIER
 
-            return {"model_path": str(REVIEW_MODEL), "labels": {0: SHINY_MODEL_KEY}}
+            return {"model_path": str(VERIFIER), "labels": {0: SHINY_MODEL_KEY}}
         if key not in self.model_settings:
             raise ValueError(f"未知 YOLO 模型: {key}")
         return self.model_settings[key]

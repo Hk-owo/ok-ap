@@ -256,6 +256,7 @@ class AutoSprintTask(BaseGameTask, TriggerTask):
             and not executor.paused
             and not executor.exit_event.is_set()
             and executor.exclusive_owner is None
+            and getattr(getattr(executor, "current_task", None), "owns_game", False) is not True
             and executor.interaction is not None
             and hwnd
             and win32gui.GetForegroundWindow() == hwnd

@@ -7,8 +7,50 @@
       "height": 1080
     },
     {
+      "id": 2,
+      "file_name": "screenshot_20261213_010652.png",
+      "width": 1920,
+      "height": 1080
+    },
+    {
       "id": 3,
       "file_name": "screenshot_20260915_200549.png",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "id": 4,
+      "file_name": "home_recipes_workbench_default_0.png",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "id": 5,
+      "file_name": "home_recipes_workbench_merchandise_0.png",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "id": 6,
+      "file_name": "home_recipes_cooking_pot_all_recipes_4.png",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "id": 8,
+      "file_name": "home_recipes_alchemy_default_0.png",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "id": 9,
+      "file_name": "home_recipes_mill_default_0.png",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "id": 10,
+      "file_name": "home_recipes_workshop_merchandise_0.png",
       "width": 1920,
       "height": 1080
     },
@@ -27,6 +69,24 @@
     {
       "id": 13,
       "file_name": "screenshot_20260917_105124.png",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "id": 14,
+      "file_name": "home_recipes_workshop_merchandise_1.png",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "id": 15,
+      "file_name": "home_recipes_smeltery_default_0.png",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "id": 16,
+      "file_name": "home_recipes_tannery_default_0.png",
       "width": 1920,
       "height": 1080
     },
@@ -79,38 +139,8 @@
       "height": 1080
     },
     {
-      "id": 25,
-      "file_name": "screenshot_20260920_123121.png",
-      "width": 1920,
-      "height": 1080
-    },
-    {
-      "id": 26,
-      "file_name": "screenshot_20260920_123132.png",
-      "width": 1920,
-      "height": 1080
-    },
-    {
-      "id": 27,
-      "file_name": "screenshot_20260920_131041.png",
-      "width": 1920,
-      "height": 1080
-    },
-    {
       "id": 28,
       "file_name": "screenshot_20260920_180007.png",
-      "width": 1920,
-      "height": 1080
-    },
-    {
-      "id": 29,
-      "file_name": "screenshot_20260920_190350.png",
-      "width": 1920,
-      "height": 1080
-    },
-    {
-      "id": 30,
-      "file_name": "screenshot_20260920_201332.png",
       "width": 1920,
       "height": 1080
     },
@@ -147,6 +177,12 @@
     {
       "id": 36,
       "file_name": "screenshot_20260924_232613.png",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "id": 37,
+      "file_name": "home_recipes_weavery_default_0.png",
       "width": 1920,
       "height": 1080
     },
@@ -193,8 +229,20 @@
       "height": 1080
     },
     {
+      "id": 45,
+      "file_name": "home_recipes_cooking_shop_default_0.png",
+      "width": 1920,
+      "height": 1080
+    },
+    {
       "id": 46,
       "file_name": "screenshot_20260925_131313.png",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "id": 47,
+      "file_name": "home_recipes_cooking_shop_all_recipes_0.png",
       "width": 1920,
       "height": 1080
     },
@@ -207,6 +255,12 @@
     {
       "id": 49,
       "file_name": "screenshot_20260925_133336.png",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "id": 50,
+      "file_name": "home_recipes_cooking_shop_all_recipes_6.png",
       "width": 1920,
       "height": 1080
     },
@@ -265,6 +319,18 @@
       "height": 1080
     },
     {
+      "id": 60,
+      "file_name": "home_recipes_workshop_adventure_0.png",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "id": 61,
+      "file_name": "home_recipes_resonance_default_1.png",
+      "width": 1920,
+      "height": 1080
+    },
+    {
       "id": 62,
       "file_name": "screenshot_20261127_171307.png",
       "width": 1920,
@@ -295,8 +361,26 @@
       "height": 1080
     },
     {
+      "id": 67,
+      "file_name": "home_recipes_cooking_shop_all_recipes_6_retake.png",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "id": 68,
+      "file_name": "home_recipes_workshop_merchandise_1_retake.png",
+      "width": 1920,
+      "height": 1080
+    },
+    {
       "id": 69,
       "file_name": "1.png",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "id": 70,
+      "file_name": "home_recipes_cooking_shop_all_recipes_2_retake.png",
       "width": 1920,
       "height": 1080
     },
@@ -315,6 +399,12 @@
     {
       "id": 73,
       "file_name": "screenshot_20261202_023352.png",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "id": 74,
+      "file_name": "home_recipes_cooking_shop_all_recipes_0_retake.png",
       "width": 1920,
       "height": 1080
     },
@@ -369,6 +459,90 @@
     {
       "id": 83,
       "file_name": "screenshot_20261127_222930.png",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "id": 84,
+      "file_name": "home_recipes_mill_default_0_retake.png",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "id": 85,
+      "file_name": "home_recipes_weavery_default_0_retake.png",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "id": 86,
+      "file_name": "home_recipes_cooking_shop_all_recipes_4_retake.png",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "id": 87,
+      "file_name": "home_recipes_cooking_shop_all_recipes_5_retake.png",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "id": 88,
+      "file_name": "home_recipes_resonance_default_1_retake.png",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "id": 89,
+      "file_name": "home_recipes_cooking_pot_all_recipes_4_retake.png",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "id": 91,
+      "file_name": "home_recipes_workbench_merchandise_1_retake.png",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "id": 92,
+      "file_name": "home_recipes_cooking_pot_all_recipes_3.png",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "id": 93,
+      "file_name": "home_recipes_workshop_adventure_inactive.png",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "id": 94,
+      "file_name": "home_recipes_workshop_adventure_active.png",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "id": 95,
+      "file_name": "home_seed_manage.png",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "id": 96,
+      "file_name": "home_seed_storage.png",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "id": 97,
+      "file_name": "screenshot_20261217_230959.png",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "id": 98,
+      "file_name": "screenshot_20261217_231321.png",
       "width": 1920,
       "height": 1080
     }
@@ -648,32 +822,6 @@
       "iscrowd": 0
     },
     {
-      "id": 28,
-      "image_id": 30,
-      "category_id": 23,
-      "bbox": [
-        725,
-        180,
-        16,
-        15
-      ],
-      "area": 240,
-      "iscrowd": 0
-    },
-    {
-      "id": 29,
-      "image_id": 30,
-      "category_id": 24,
-      "bbox": [
-        1107,
-        289,
-        42,
-        26
-      ],
-      "area": 1092,
-      "iscrowd": 0
-    },
-    {
       "id": 34,
       "image_id": 33,
       "category_id": 28,
@@ -918,19 +1066,6 @@
         64
       ],
       "area": 4928,
-      "iscrowd": 0
-    },
-    {
-      "id": 86,
-      "image_id": 26,
-      "category_id": 17,
-      "bbox": [
-        936,
-        194,
-        46,
-        32
-      ],
-      "area": 1472,
       "iscrowd": 0
     },
     {
@@ -1181,175 +1316,6 @@
       "iscrowd": 0
     },
     {
-      "id": 110,
-      "image_id": 78,
-      "category_id": 75,
-      "bbox": [
-        945,
-        191,
-        102,
-        67
-      ],
-      "area": 6834,
-      "iscrowd": 0
-    },
-    {
-      "id": 111,
-      "image_id": 78,
-      "category_id": 76,
-      "bbox": [
-        1281,
-        181,
-        118,
-        81
-      ],
-      "area": 9558,
-      "iscrowd": 0
-    },
-    {
-      "id": 112,
-      "image_id": 78,
-      "category_id": 77,
-      "bbox": [
-        249,
-        484,
-        87,
-        82
-      ],
-      "area": 7134,
-      "iscrowd": 0
-    },
-    {
-      "id": 113,
-      "image_id": 78,
-      "category_id": 78,
-      "bbox": [
-        590,
-        455,
-        126,
-        113
-      ],
-      "area": 14238,
-      "iscrowd": 0
-    },
-    {
-      "id": 115,
-      "image_id": 78,
-      "category_id": 80,
-      "bbox": [
-        1296,
-        458,
-        113,
-        108
-      ],
-      "area": 12204,
-      "iscrowd": 0
-    },
-    {
-      "id": 116,
-      "image_id": 78,
-      "category_id": 81,
-      "bbox": [
-        253,
-        790,
-        111,
-        88
-      ],
-      "area": 9768,
-      "iscrowd": 0
-    },
-    {
-      "id": 117,
-      "image_id": 78,
-      "category_id": 82,
-      "bbox": [
-        606,
-        762,
-        107,
-        115
-      ],
-      "area": 12305,
-      "iscrowd": 0
-    },
-    {
-      "id": 118,
-      "image_id": 78,
-      "category_id": 83,
-      "bbox": [
-        939,
-        760,
-        121,
-        116
-      ],
-      "area": 14036,
-      "iscrowd": 0
-    },
-    {
-      "id": 119,
-      "image_id": 78,
-      "category_id": 84,
-      "bbox": [
-        1282,
-        787,
-        120,
-        88
-      ],
-      "area": 10560,
-      "iscrowd": 0
-    },
-    {
-      "id": 120,
-      "image_id": 64,
-      "category_id": 21,
-      "bbox": [
-        260,
-        596,
-        84,
-        73
-      ],
-      "area": 6132,
-      "iscrowd": 0
-    },
-    {
-      "id": 121,
-      "image_id": 64,
-      "category_id": 18,
-      "bbox": [
-        238,
-        295,
-        112,
-        67
-      ],
-      "area": 7504,
-      "iscrowd": 0
-    },
-    {
-      "id": 122,
-      "image_id": 79,
-      "category_id": 70,
-      "bbox": [
-        1284.0,
-        847.0,
-        105.0,
-        103.0
-      ],
-      "area": 10815.0,
-      "iscrowd": 0
-    },
-    {
-      "id": 123,
-      "image_id": 78,
-      "category_id": 85,
-      "bbox": [
-        935,
-        457,
-        130,
-        109
-      ],
-      "area": 14170,
-      "iscrowd": 0
-    },
-    {
       "id": 124,
       "image_id": 80,
       "category_id": 86,
@@ -1582,6 +1548,71 @@
       ],
       "area": 3685.0,
       "iscrowd": 0
+    },
+    {
+      "id": 217,
+      "image_id": 63,
+      "category_id": 217,
+      "bbox": [
+        1266,
+        934,
+        49,
+        56
+      ],
+      "area": 2744,
+      "iscrowd": 0
+    },
+    {
+      "id": 218,
+      "image_id": 95,
+      "category_id": 218,
+      "bbox": [
+        1556,
+        931,
+        52,
+        60
+      ],
+      "area": 3120,
+      "iscrowd": 0
+    },
+    {
+      "id": 219,
+      "image_id": 96,
+      "category_id": 219,
+      "bbox": [
+        1291,
+        277,
+        104,
+        35
+      ],
+      "area": 3640,
+      "iscrowd": 0
+    },
+    {
+      "id": 220,
+      "image_id": 97,
+      "category_id": 220,
+      "bbox": [
+        1164.0,
+        705.0,
+        30.0,
+        30.0
+      ],
+      "area": 900.0,
+      "iscrowd": 0
+    },
+    {
+      "id": 221,
+      "image_id": 98,
+      "category_id": 221,
+      "bbox": [
+        1097.0,
+        705.0,
+        30.0,
+        30.0
+      ],
+      "area": 900.0,
+      "iscrowd": 0
     }
   ],
   "categories": [
@@ -1660,33 +1691,8 @@
       "supercategory": ""
     },
     {
-      "id": 17,
-      "name": "home_restaurant_check",
-      "supercategory": ""
-    },
-    {
-      "id": 18,
-      "name": "home_building_crafting_table",
-      "supercategory": ""
-    },
-    {
       "id": 20,
       "name": "home_claim_cross",
-      "supercategory": ""
-    },
-    {
-      "id": 21,
-      "name": "home_building_pot",
-      "supercategory": ""
-    },
-    {
-      "id": 23,
-      "name": "pot_category_all_activated",
-      "supercategory": ""
-    },
-    {
-      "id": 24,
-      "name": "food_little_bobo",
       "supercategory": ""
     },
     {
@@ -1885,11 +1891,6 @@
       "supercategory": "features"
     },
     {
-      "id": 70,
-      "name": "home_hatch_station",
-      "supercategory": "features"
-    },
-    {
       "id": 71,
       "name": "home_hatch_collect",
       "supercategory": "features"
@@ -1903,56 +1904,6 @@
       "id": 73,
       "name": "small_month_card",
       "supercategory": ""
-    },
-    {
-      "id": 75,
-      "name": "home_building_resonance",
-      "supercategory": "features"
-    },
-    {
-      "id": 76,
-      "name": "home_building_elemental_kiln",
-      "supercategory": "features"
-    },
-    {
-      "id": 77,
-      "name": "home_building_mill",
-      "supercategory": "features"
-    },
-    {
-      "id": 78,
-      "name": "home_building_forge",
-      "supercategory": "features"
-    },
-    {
-      "id": 80,
-      "name": "home_building_tannery",
-      "supercategory": "features"
-    },
-    {
-      "id": 81,
-      "name": "home_building_weavery",
-      "supercategory": "features"
-    },
-    {
-      "id": 82,
-      "name": "home_building_smeltery",
-      "supercategory": "features"
-    },
-    {
-      "id": 83,
-      "name": "home_building_kitchen",
-      "supercategory": "features"
-    },
-    {
-      "id": 84,
-      "name": "home_building_alchemy",
-      "supercategory": "features"
-    },
-    {
-      "id": 85,
-      "name": "home_building_workshop",
-      "supercategory": "features"
     },
     {
       "id": 86,
@@ -2042,6 +1993,31 @@
     {
       "id": 112,
       "name": "home_production_queue",
+      "supercategory": ""
+    },
+    {
+      "id": 217,
+      "name": "home_farm_hut",
+      "supercategory": ""
+    },
+    {
+      "id": 218,
+      "name": "home_seed_manage",
+      "supercategory": ""
+    },
+    {
+      "id": 219,
+      "name": "home_seed_storage",
+      "supercategory": ""
+    },
+    {
+      "id": 220,
+      "name": "story_remember_uncheck",
+      "supercategory": ""
+    },
+    {
+      "id": 221,
+      "name": "story_remember_check",
       "supercategory": ""
     }
   ]

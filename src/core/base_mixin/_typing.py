@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from typing import TYPE_CHECKING, Literal, overload
 
 if TYPE_CHECKING:
@@ -32,6 +32,8 @@ if TYPE_CHECKING:
         lang: LangAccessor
         once_sleep_time: float
 
+        @property
+        def safe_box(self) -> Box: ...
         def active_time(self) -> float: ...
         @overload
         def loop(
@@ -66,6 +68,8 @@ if TYPE_CHECKING:
             time_out: float = 30.0,
             interval: float | None = None,
             page_not_found_tolerance: float = 3.0,
+            *,
+            on_unknown: Callable[[TaskMixinBase, np.ndarray], bool] | None = None,
         ) -> bool: ...
         def ui_ensure(self, page: Page | str, time_out: float = 30.0) -> bool: ...
         def detect_with_scroll(
@@ -77,6 +81,8 @@ if TYPE_CHECKING:
             delay: float = 0.2,
             max_attempts: int = 3,
             raise_if_not_found: bool = True,
+            *,
+            visible: Callable[[np.ndarray], bool] | None = None,
         ) -> Hit | None: ...
         def click(
             self,

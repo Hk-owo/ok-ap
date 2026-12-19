@@ -12,9 +12,9 @@ from secrets import token_hex
 
 import cv2
 import psutil
-import win32con
 import win32gui
 import win32process
+from ok import og
 from ok.device.capture_methods.browser import FAKE_POINTER_LOCK_JS, FRAME_SOURCE_TIMEOUT, BrowserCaptureMethod
 from ok.device.capture_methods.browser_webrtc import TAP_JS, WebRtcFrameReceiver
 from playwright.async_api import Error as PlaywrightError
@@ -121,8 +121,10 @@ STREAM_STATE = """(() => {
 class BrowserSession(BrowserCaptureMethod):
     exit_event: threading.Event
 
-    def __init__(self, profile):
+    def __init__(self, profile, executable=None):
         self.profile = Path(profile).resolve()
+        self.browser_executable = Path(executable).resolve() if executable else None
+        self.playwright = None
         self.inputs = None
         self._screencasting = False
         self._stream_frames = threading.local()
@@ -189,39 +191,48 @@ class BrowserSession(BrowserCaptureMethod):
     def start_browser(self):
         if not self._loop_ready.wait(5):
             raise TimeoutError("云游戏浏览器线程未就绪")
+        if self.browser_executable is not None and not self.browser_executable.is_file():
+            message = "浏览器路径不存在：{path}"
+            if og.app is not None:
+                message = og.app.tr(message)
+            raise FileNotFoundError(message.format(path=self.browser_executable))
         self._run(self._start_browser_async(), timeout=45)
 
     async def _launch_browser_async(self):
         self.playwright = await async_playwright().start()
         # The upstream launcher brings its page to the foreground to find its HWND.
-        # Keep its private Playwright pipe, create our first window minimized and
+        # Use a private Playwright pipe, create our first window minimized and
         # find it by the dedicated browser process, independently of its page title.
+        args = [
+            "--remote-debugging-pipe",
+            f"--user-data-dir={self.profile}",
+            # Keep Playwright's pipe attached when ok-ap runs as administrator
+            # or Windows applies a compatibility layer.
+            "--enable-automation",
+            "--no-startup-window",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-sync",
+            "--disable-background-networking",
+            "--disable-background-timer-throttling",
+            "--disable-renderer-backgrounding",
+            "--disable-backgrounding-occluded-windows",
+            "--disable-features=CalculateNativeWinOcclusion",
+            "--force-device-scale-factor=1",
+            "--window-size=1920,1080",
+        ]
+        # An explicit Edge path still needs to keep the same process and Playwright pipe.
+        if self.browser_executable is None or self.browser_executable.name.lower() == "msedge.exe":
+            args.append("--edge-skip-compat-layer-relaunch")
         self.browser = await self.playwright.chromium.launch_persistent_context(
             str(self.profile),
-            channel="msedge",
+            channel=None if self.browser_executable else "msedge",
+            executable_path=str(self.browser_executable) if self.browser_executable else None,
             headless=False,
             ignore_default_args=True,
             viewport={"width": SIZE[0], "height": SIZE[1]},
             device_scale_factor=1,
-            args=[
-                "--remote-debugging-pipe",
-                f"--user-data-dir={self.profile}",
-                # Keep Playwright's pipe attached when ok-ap runs as administrator
-                # or Windows applies a compatibility layer.
-                "--enable-automation",
-                "--edge-skip-compat-layer-relaunch",
-                "--no-startup-window",
-                "--no-first-run",
-                "--no-default-browser-check",
-                "--disable-sync",
-                "--disable-background-networking",
-                "--disable-background-timer-throttling",
-                "--disable-renderer-backgrounding",
-                "--disable-backgrounding-occluded-windows",
-                "--disable-features=CalculateNativeWinOcclusion",
-                "--force-device-scale-factor=1",
-                "--window-size=1920,1080",
-            ],
+            args=args,
         )
         await self.browser.add_init_script(script=f"({FAKE_POINTER_LOCK_JS})();\n{GUARD};\n{STREAM_STATE}")
         browser = self.browser.browser
@@ -232,14 +243,20 @@ class BrowserSession(BrowserCaptureMethod):
         pid = next(p["id"] for p in info["processInfo"] if p["type"] == "browser")
         self.exe_full_path = psutil.Process(pid).exe()
         async with self.browser.expect_page() as new_page:
-            await browser_cdp.send(
+            target = await browser_cdp.send(
                 "Target.createTarget",
                 {"url": "about:blank", "newWindow": True, "background": True, "windowState": "minimized"},
+            )
+            # Edge may report the first target as minimized while its native
+            # window is still active. Have Edge release focus itself. Calling
+            # ShowWindow from this process can leave a minimized HWND active.
+            window = await browser_cdp.send("Browser.getWindowForTarget", {"targetId": target["targetId"]})
+            await browser_cdp.send(
+                "Browser.setWindowBounds", {"windowId": window["windowId"], "bounds": {"windowState": "minimized"}}
             )
         self.page = page = await new_page.value
         await browser_cdp.detach()
         self.hwnd = await self._window_for(pid)
-        win32gui.ShowWindow(self.hwnd, win32con.SW_SHOWMINNOACTIVE)
         cdp = await self.browser.new_cdp_session(page)
         await cdp.send("Emulation.setFocusEmulationEnabled", {"enabled": True})
 
@@ -262,6 +279,16 @@ class BrowserSession(BrowserCaptureMethod):
         self._relay = f"https://{token_hex(16)}.invalid"
         await page.route(self._relay + "/*", self._serve_relay)
         await self._open_lobby(page)
+
+    async def _close_async(self):
+        # ok-script 3.0.27 uses CDP directly. Our Playwright driver must stop on
+        # the browser loop after its context closes, including failed launches.
+        try:
+            await super()._close_async()
+        finally:
+            driver, self.playwright = self.playwright, None
+            if driver is not None:
+                await driver.stop()
 
     async def _serve_relay(self, route):
         request = route.request
@@ -322,7 +349,7 @@ class BrowserSession(BrowserCaptureMethod):
         for _ in range(50):
             windows = []
             win32gui.EnumWindows(collect, windows)
-            if len(windows) == 1:
+            if len(windows) == 1 and win32gui.IsIconic(windows[0]) and win32gui.GetForegroundWindow() != windows[0]:
                 return windows[0]
             await asyncio.sleep(0.05)
         raise RuntimeError("无法确定云游戏专用浏览器窗口")

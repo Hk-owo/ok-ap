@@ -1,4 +1,4 @@
-"""Train one occlusion-aware local classifier for field and minimap badge candidates."""
+"""Train an optional single-badge classifier for field and minimap badge candidates."""
 
 import argparse
 import csv
@@ -6,17 +6,18 @@ import hashlib
 import json
 import math
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from itertools import batched
 from pathlib import Path
 
 import cv2
 import numpy as np
 
-from src.image.shiny_appearance import candidates, chip_at
+from src.image.shiny_appearance import chip_at, colour_peaks
 from src.image.shiny_views import ShinyLayout
 
 
-def reviewed_views(archive, region):
-    """Check the reviewed labels and pixels against the source screenshots before training."""
+def _check_layout(archive, region):
     import yaml
 
     data = yaml.safe_load((archive / region / "data.yaml").read_text(encoding="utf-8"))
@@ -24,6 +25,10 @@ def reviewed_views(archive, region):
         raise ValueError("Dataset paths must refer to the reviewed images/train and images/val folders")
     if "test" in data and data["test"] != "images/test":
         raise ValueError("Test data must refer to the reviewed images/test folder")
+
+
+def reviewed_views(archive, region):
+    """Verify original frames and runtime pixels. Also verify exported labels when supplied."""
     with (archive / "manifest.csv").open(encoding="utf-8-sig", newline="") as stream:
         rows = list(csv.DictReader(stream))
     for row in rows:
@@ -35,14 +40,15 @@ def reviewed_views(archive, region):
             split = owners.setdefault(row[key], row["split"])
             if split != row["split"]:
                 raise ValueError(f"Shared {key} across {split} and {row['split']}")
-    seen = set()
-    for row in rows:
-        if row["view"] != region:
-            continue
-        image = archive / row["image"]
-        if image.parent != archive / region / "images" / row["split"] or image in seen:
-            raise ValueError(f"Invalid or duplicate view: {image}")
-        seen.add(image)
+    exported = bool(rows and "image" in rows[0])
+    if exported:
+        _check_layout(archive, region)
+
+    def decode(row):
+        boxes = json.loads(row["boxes"])
+        for box in boxes:
+            if len(box) != 4 or any(not 0 < v <= 1 for v in box):
+                raise ValueError(f"Invalid badge box: {box}")
         source = Path(row["source"]).read_bytes()
         if hashlib.sha256(source).hexdigest() != row["sha256"]:
             raise ValueError(f"Source changed: {row['source']}")
@@ -51,17 +57,39 @@ def reviewed_views(archive, region):
             raise ValueError(f"Cannot decode screenshot: {row['source']}")
         layout = ShinyLayout(frame.shape[1], frame.shape[0])
         view = layout.minimap_view(frame) if region == "minimap" else layout.field_view(frame)
-        actual = cv2.imdecode(np.frombuffer(image.read_bytes(), np.uint8), cv2.IMREAD_COLOR)
-        if actual is None:
-            raise ValueError(f"Cannot decode training view: {image}")
-        if not np.array_equal(view, actual) or hashlib.sha256(actual).hexdigest() != row["pixels"]:
-            raise ValueError(f"View differs from runtime preprocessing: {image}")
-        label = archive / region / "labels" / row["split"] / image.with_suffix(".txt").name
-        expected = [[0, *box] for box in json.loads(row["boxes"])]
-        labels = [list(map(float, line.split())) for line in label.read_text().splitlines() if line.strip()]
-        if len(labels) != len(expected) or not np.allclose(labels, expected, atol=1e-9, rtol=0):
-            raise ValueError(f"Labels differ from review: {label}")
-        yield row, actual
+        if hashlib.sha256(view.tobytes()).hexdigest() != row["pixels"]:
+            raise ValueError(f"View differs from runtime preprocessing: {row['source']}")
+        return row, view
+
+    seen = set()
+    with ThreadPoolExecutor(max_workers=4) as workers:
+        for batch in batched((r for r in rows if r["view"] == region), 16):
+            for row, view in workers.map(decode, batch):
+                if not exported:
+                    if row["pixels"] in seen:
+                        raise ValueError(f"Duplicate training view: {row['source']}")
+                    seen.add(row["pixels"])
+                    yield row, view
+                    continue
+                image = archive / row["image"]
+                if image.parent != archive / region / "images" / row["split"] or image in seen:
+                    raise ValueError(f"Invalid or duplicate view: {image}")
+                seen.add(image)
+                actual = cv2.imdecode(np.frombuffer(image.read_bytes(), np.uint8), cv2.IMREAD_COLOR)
+                if actual is None:
+                    raise ValueError(f"Cannot decode training view: {image}")
+                if not np.array_equal(view, actual):
+                    raise ValueError(f"View differs from runtime preprocessing: {image}")
+                label = archive / region / "labels" / row["split"] / image.with_suffix(".txt").name
+                expected = [[0, *box] for box in json.loads(row["boxes"])]
+                labels = [list(map(float, line.split())) for line in label.read_text().splitlines() if line.strip()]
+                if len(labels) != len(expected) or not np.allclose(labels, expected, atol=1e-9, rtol=0):
+                    raise ValueError(f"Labels differ from review: {label}")
+                yield row, actual
+    if not exported:
+        if not seen:
+            raise ValueError(f"No {region} views in manifest")
+        return
     files = {path for path in (archive / region / "images").rglob("*") if path.is_file()}
     if not seen or seen != files:
         raise ValueError("Image inventory differs from review manifest")
@@ -82,103 +110,67 @@ def target_class(peak, centres, minimap):
     return None
 
 
-def mine(minimap_dataset: Path, field_dataset: Path, *, hold_out_groups: bool = True):
+def dataset_views(minimap_dataset: Path, field_dataset: Path):
+    """Isolate held-out sources across both views, even for separate manifests."""
     datasets = (("field", field_dataset), ("minimap", minimap_dataset))
-    manifest = []
+    held_out = []
     for region, archive in datasets:
         with (archive / "manifest.csv").open(encoding="utf-8-sig", newline="") as stream:
-            manifest.extend(row for row in csv.DictReader(stream) if row["view"] == region)
-    held_out = [r for r in manifest if r["split"] != "train"]
+            held_out.extend(r for r in csv.DictReader(stream) if r["view"] == region and r["split"] != "train")
     groups = {r["group"] for r in held_out}
     pixels = {r["pixels"] for r in held_out}
     sources = {r["sha256"] for r in held_out}
-    crops, labels, views, splits = [], [], [], []
     for region, archive in datasets:
-        minimap = region == "minimap"
         for row, image in reviewed_views(archive, region):
+            if row["split"] == "test":
+                continue
             if row["split"] == "train":
                 if row["pixels"] in pixels:
                     raise ValueError("Shared training and evaluation pixels")
-                if hold_out_groups and (row["group"] in groups or row["sha256"] in sources):
+                if row["group"] in groups or row["sha256"] in sources:
                     continue
-            if row["split"] == "test":
+            boxes = json.loads(row["boxes"])
+            # An unlabelled neighbour must never become a hard negative.
+            if len(boxes) <= 1:
+                yield row, image, boxes
+
+
+def mine(minimap_dataset: Path, field_dataset: Path):
+    crops, labels, views, splits = [], [], [], []
+    for row, image, boxes in dataset_views(minimap_dataset, field_dataset):
+        minimap = row["view"] == "minimap"
+        h, w = image.shape[:2]
+        centres = [(x * w, y * h) for x, y, _, _ in boxes]
+        # Sample below the runtime correlation cutoff. Only the best aligned
+        # peak can be positive. Ignore weaker peaks on the same badge.
+        peaks = sorted(colour_peaks(image, minimap, cutoff=0.55), key=lambda p: -p.similarity)
+        positive = False
+        negatives = 0
+        for peak in peaks:
+            label = target_class(peak, centres, minimap)
+            if label == 1:
+                if positive:
+                    continue
+                positive = True
+            elif label == 0 and negatives < 12:
+                negatives += 1
+            else:
                 continue
-            h, w = image.shape[:2]
-            centres = [(x * w, y * h) for x, y, _, _ in json.loads(row["boxes"])]
-            primary, alternatives = candidates(image, minimap, mining=True)
-            for peak in primary + alternatives:
-                label = target_class(peak, centres, minimap)
-                if label is not None:
-                    crops.append(chip_at(image, peak))
-                    labels.append(label)
-                    views.append(minimap)
-                    splits.append(row["split"])
+            crops.append(chip_at(image, peak))
+            labels.append(label)
+            views.append(minimap)
+            splits.append(row["split"])
     print("Candidates", Counter(zip(splits, views, labels, strict=True)))
     return np.stack(crops), np.asarray(labels), np.asarray(views), np.asarray(splits)
 
 
-def occlude(image, minimap, backgrounds, rng):
-    """Cover one side with a solid area, scene texture, pointer or text."""
-    result = image.copy()
-    h, w = (13, 12) if minimap else (10, 9)
-    box = result[16 - h : 17 + h, 16 - w : 17 + w]
-    patch = np.rot90(box, int(rng.integers(4)))
-    height, width = patch.shape[:2]
-    layer = patch.copy()
-    depth = round(height * rng.uniform(0.12, 0.40))
-    kind = rng.integers(5)
-    if kind == 0:
-        layer[:depth] = rng.integers(20, 256, 3)
-    elif kind == 1:
-        y = int(rng.integers(0, 34 - depth))
-        x = int(rng.integers(0, 34 - width))
-        layer[:depth] = backgrounds[rng.integers(len(backgrounds)), y : y + depth, x : x + width]
-    elif kind == 2:
-        x = int(rng.integers(width * 0.20, width * 0.80))
-        points = np.array([[x - width // 2, 0], [x, depth], [x + width // 2, 0]], dtype=np.int32)
-        cv2.fillConvexPoly(layer, points, (64, 164, 222), cv2.LINE_AA)
-        cv2.polylines(layer, [points], False, (243, 248, 255), int(rng.integers(1, 3)), cv2.LINE_AA)
-    else:
-        text = str(rng.integers(10, 999))
-        origin = (int(rng.integers(-3, 4)), depth + int(rng.integers(0, 3)))
-        font = rng.uniform(width / 52, width / 34)
-        for colour, weight in (((43, 48, 59), 2), ((255, 254, 246), 1)):
-            cv2.putText(layer, text, origin, cv2.FONT_HERSHEY_SIMPLEX, font, colour, weight, cv2.LINE_AA)
-    opacity = rng.uniform(0.72, 1)
-    patch[:] = cv2.addWeighted(layer, opacity, patch, 1 - opacity, 0)
-    return result
-
-
-def distractor(image, rng):
-    """Add enemy status emblems and lilac clusters to hard negatives."""
-    image = image.copy()
-    x, y = (int(j) for j in rng.integers(14, 19, size=2))
-    if rng.random() < 0.50:
-        cv2.circle(image, (x, y), int(rng.integers(5, 10)), (224, 110, 160), -1, cv2.LINE_AA)
-        cv2.ellipse(image, (x, y), (5, 4), 0, 0, 180, (250, 246, 253), 1, cv2.LINE_AA)
-        cv2.drawMarker(image, (x, y - 1), (255, 255, 255), cv2.MARKER_DIAMOND, 4, 1, cv2.LINE_AA)
-    else:
-        for dy in range(-8, 9, 2):
-            centre = (x + int(rng.integers(-4, 5)), y + dy)
-            colour = (246, int(rng.integers(125, 201)), int(rng.integers(137, 215)))
-            cv2.ellipse(image, centre, (3, 2), dy * 4, 0, 360, colour, -1, cv2.LINE_AA)
-    return image
-
-
-def samples(data, split, count, seed):
-    crops, labels, minimap, splits = data
-    positive = (splits == split) & (labels == 1)
-    backgrounds = crops[(splits == split) & (labels == 0)]
-    if not positive.any() or len(backgrounds) < 3:
+def samples(data, split):
+    crops, labels, _, splits = data
+    positives = crops[(splits == split) & (labels == 1)]
+    negatives = crops[(splits == split) & (labels == 0)]
+    if not len(positives) or not len(negatives):
         raise ValueError(f"Not enough positive or negative samples for {split}")
-    rng = np.random.default_rng(seed)
-    positives = [crops[positive]]
-    for _ in range(count):
-        pairs = zip(positives[0], minimap[positive], strict=True)
-        positives.append(np.stack([occlude(p, m, backgrounds, rng) for p, m in pairs]))
-    indices = rng.choice(len(backgrounds), len(backgrounds) // 3)
-    negatives = np.stack([distractor(backgrounds[i], rng) for i in indices])
-    return np.concatenate(positives), np.concatenate([backgrounds, negatives])
+    return positives, negatives
 
 
 def make_model():
@@ -198,9 +190,13 @@ def make_model():
                     )
                 )
                 channels = width
-            self.body = nn.Sequential(*layers, nn.AvgPool2d(2), nn.Flatten(), nn.Dropout(0.1), nn.Linear(128, 1))
+            self.body = nn.Sequential(
+                *layers, nn.AvgPool2d(2, stride=1), nn.Flatten(), nn.Dropout(0.1), nn.Linear(128, 1)
+            )
 
         def forward(self, image):
+            # Ignore distance text, adjacent HUD and the scene outside the badge.
+            image = image[:, :, 5:28, 5:28]
             b, g, r = image[:, 0:1], image[:, 1:2], image[:, 2:3]
             colours = cat(((b - g) * 0.016, (b - r) * 0.016, (b - 165) * 0.012), 1)
             # Keep one logit per crop in the exported [N, 1] output.
@@ -218,17 +214,17 @@ def train(data, output: Path, seed=946, epochs=24, device=None):
     if device is None:
         device = "cuda" if torch.cuda.is_available() else "cpu"
     torch.manual_seed(seed)
-    torch.set_num_threads(1)
+    torch.set_num_threads(4)
     torch.backends.cudnn.allow_tf32 = True
     model = make_model().to(device=device, memory_format=torch.channels_last)
 
     def tensor(crops):
         return torch.from_numpy(crops).to(device).permute(0, 3, 1, 2).float()
 
-    positives, negatives = (tensor(x) for x in samples(data, "train", 9, seed))
-    val_pos, val_neg = samples(data, "val", 10, seed + 90)
+    positives, negatives = (tensor(x) for x in samples(data, "train"))
+    val_pos, val_neg = samples(data, "val")
     validation = tensor(np.concatenate([val_pos, val_neg]))
-    steps = 60
+    steps = 36
     optimizer = torch.optim.AdamW(model.parameters(), lr=0.002, weight_decay=0.01)
     scheduler = torch.optim.lr_scheduler.OneCycleLR(
         optimizer, 0.0025, epochs=epochs, steps_per_epoch=steps, pct_start=0.13
@@ -244,11 +240,11 @@ def train(data, output: Path, seed=946, epochs=24, device=None):
                 ]
             )
             # Registration, exposure and colour jitter on both classes.
-            jitter = torch.rand(256, 6, device=device)
+            jitter = torch.rand(256, 5, device=device)
             transform = torch.zeros(256, 2, 3, device=device)
-            transform[:, 0, 0] = transform[:, 1, 1] = 0.86 + 0.27 * jitter[:, 0]
-            transform[:, :, 2] = (jitter[:, 1:3] - 0.5) * 0.22
-            grid = functional.affine_grid(transform, x.shape, align_corners=False)
+            transform[:, 0, 0] = transform[:, 1, 1] = 0.94 + 0.12 * jitter[:, 0]
+            transform[:, :, 2] = (jitter[:, 1:3] - 0.5) * 0.10
+            grid = functional.affine_grid(transform, list(x.shape), align_corners=False)
             x = functional.grid_sample(x, grid, padding_mode="border", align_corners=False)
             x = x * (0.86 + 0.27 * jitter[:, 3, None, None, None]) + (jitter[:, 4, None, None, None] - 0.4) * 38
             x = x + (torch.rand(256, 3, 1, 1, device=device) - 0.5) * 12
@@ -271,7 +267,7 @@ def train(data, output: Path, seed=946, epochs=24, device=None):
     output.parent.mkdir(parents=True, exist_ok=True)
     torch.onnx.export(
         model,
-        torch.zeros(1, 3, 33, 33),
+        (torch.zeros(1, 3, 33, 33),),
         str(output),
         dynamo=False,
         opset_version=17,
@@ -290,12 +286,9 @@ def main():
     parser.add_argument("--seed", type=int, default=946)
     parser.add_argument("--epochs", type=int, default=24)
     parser.add_argument("--device", choices=("cpu", "cuda"))
-    parser.add_argument(
-        "--per-view-splits", action="store_true", help="Reproduce the historical view-specific partitions"
-    )
     args = parser.parse_args()
     cv2.setNumThreads(1)
-    data = mine(args.minimap_dataset, args.field_dataset, hold_out_groups=not args.per_view_splits)
+    data = mine(args.minimap_dataset, args.field_dataset)
     train(data, args.output, args.seed, args.epochs, args.device)
 
 

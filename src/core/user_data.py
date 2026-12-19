@@ -14,4 +14,11 @@ ACCOUNT_OVERRIDES_FILE = USER_DATA / "configs" / "account_scoped_overrides.json"
 KEY_MAPPING_FILE = USER_DATA / "configs" / "key_mapping.json"
 ROUTE_PLANS_FILE = USER_DATA / "configs" / "route_plans.json"
 PATROL_PLANS_FILE = USER_DATA / "configs" / "patrol_plans.json"
+QUEUE_PLANS_FILE = USER_DATA / "configs" / "super_queue_plans.json"
+QUEUE_TIMING_FILE = USER_DATA / "super_queue" / "timing.json"
+HOME_TERMINAL_FILE = USER_DATA / "home" / "terminal.json"
 REPORTS_DIR = USER_DATA / "reports"
+
+
+def queue_selection_file(plans: Path) -> Path:
+    return plans.with_suffix(".selected.json")

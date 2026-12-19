@@ -1,122 +1,42 @@
 {
-  "normal": {
+  "praise_compass": {
     "zh_CN": {
-      "pattern": "(?i)^(?:普通)$"
+      "string": "恩赞星律罗盘"
     },
     "zh_TW": {
-      "pattern": "(?i)^(?:普通)$"
+      "string": "恩贊星律羅盤"
     },
     "en_US": {
-      "pattern": "(?i)^(?:Normal)$"
+      "string": "Enzan Starlaw Compass"
     },
     "ja_JP": {
-      "pattern": "(?i)^(?:通常|普通|初級)$"
+      "string": "恩恵の星律コンパス"
     },
     "ko_KR": {
-      "pattern": "(?i)^(?:일반)$"
+      "string": "은찬 별율 나침반"
     },
     "es_ES": {
-      "pattern": "(?i)^(?:Normal)$"
+      "string": "Brújula estelar de Enzan"
     }
   },
-  "intermediate": {
+  "fertility_compass": {
     "zh_CN": {
-      "pattern": "(?i)^(?:中级)$"
+      "string": "丰壤星律罗盘"
     },
     "zh_TW": {
-      "pattern": "(?i)^(?:中級)$"
+      "string": "豐壤星律羅盤"
     },
     "en_US": {
-      "pattern": "(?i)^(?:Intermediate|Medium)$"
+      "string": "Fengrang Starlaw Compass"
     },
     "ja_JP": {
-      "pattern": "(?i)^(?:中級)$"
+      "string": "豊穣の星律コンパス"
     },
     "ko_KR": {
-      "pattern": "(?i)^(?:중급)$"
+      "string": "풍양 별율 나침반"
     },
     "es_ES": {
-      "pattern": "(?i)^(?:Intermedio|Intermedia)$"
-    }
-  },
-  "advanced": {
-    "zh_CN": {
-      "pattern": "(?i)^(?:高级)$"
-    },
-    "zh_TW": {
-      "pattern": "(?i)^(?:高級)$"
-    },
-    "en_US": {
-      "pattern": "(?i)^(?:Advanced|High)$"
-    },
-    "ja_JP": {
-      "pattern": "(?i)^(?:上級|高級)$"
-    },
-    "ko_KR": {
-      "pattern": "(?i)^(?:고급|상급)$"
-    },
-    "es_ES": {
-      "pattern": "(?i)^(?:Avanzado|Avanzada)$"
-    }
-  },
-  "building_source": {
-    "zh_CN": {
-      "pattern": "(?i)家[园圆][\\s.·:：—–\\-]+(.+)"
-    },
-    "zh_TW": {
-      "pattern": "(?i)家[園圓][\\s.·:：—–\\-]+(.+)"
-    },
-    "en_US": {
-      "pattern": "(?i)(?:Homestead|Home|Homeland)[\\s.·:：—–\\-]+(.+)"
-    },
-    "ja_JP": {
-      "pattern": "(?i)(?:農園|ホーム|拠点|家園)[\\s.・:：ー—–\\-]+(.+)"
-    },
-    "ko_KR": {
-      "pattern": "(?i)(?:홈|거점|하우징)[\\s.·:：—–\\-]+(.+)"
-    },
-    "es_ES": {
-      "pattern": "(?i)(?:Hogar|Granja)[\\s.·:：—–\\-]+(.+)"
-    }
-  },
-  "external_source": {
-    "zh_CN": {
-      "pattern": "(?i)掉落|采集|野外|采矿|种植|捕捞"
-    },
-    "zh_TW": {
-      "pattern": "(?i)掉落|採集|野外|採礦|種植|捕撈"
-    },
-    "en_US": {
-      "pattern": "(?i)drop|gather|forag|collect|harvest|wild|fish"
-    },
-    "ja_JP": {
-      "pattern": "(?i)ドロップ|採集|採取|野外|釣り"
-    },
-    "ko_KR": {
-      "pattern": "(?i)드롭|드랍|채집|낚시|야외"
-    },
-    "es_ES": {
-      "pattern": "(?i)botín|recolec|recolect|pesca|suelta"
-    }
-  },
-  "queue_idle": {
-    "zh_CN": {
-      "pattern": "(?i)^(?:空闲中?)$"
-    },
-    "zh_TW": {
-      "pattern": "(?i)^(?:空閒中?)$"
-    },
-    "en_US": {
-      "pattern": "(?i)^(?:Idle|Empty)$"
-    },
-    "ja_JP": {
-      "pattern": "(?i)^(?:空き|待機中|空いています)$"
-    },
-    "ko_KR": {
-      "pattern": "(?i)^(?:대기\\s*중|비어\\s*있음)$"
-    },
-    "es_ES": {
-      "pattern": "(?i)^(?:Inactiv[oa]|Libre)$"
+      "string": "Brújula estelar de Fengrang"
     }
   }
 }

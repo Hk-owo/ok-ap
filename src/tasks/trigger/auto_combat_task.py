@@ -260,6 +260,7 @@ class AutoCombatTask(BaseGameTask, TriggerTask):
         hwnd = getattr(window, "hwnd", None)
         return bool(
             self.force_on_key_enabled()
+            and getattr(getattr(executor, "current_task", None), "owns_game", False) is not True
             and not self._suppressed_by_sprint  # Shift 闪避期间不记录按键
             and not is_star_link_visible()  # 星结界面时 E 交给星结开关，避免同一次按键触发两套逻辑
             and not self._destroyed

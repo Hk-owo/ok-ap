@@ -18,11 +18,12 @@ from src.route.base_scheduler import RoutePause
 from src.route.registry import route_labels
 from src.route.store import DisconnectedSegment, route_store
 from src.route.task import RecordingControl, TaskEventBus
-from src.tasks.onetime.run_route_task import RunRouteTask
+from src.tasks.onetime.super_queue_task import SuperQueueTask
 
 
-def start_single_route(task, tab, key):
+def start_single_route(task, tab, key, *, kind="route"):
     """Run the editor selection once, including when startup waits for the game."""
+    task.single_kind = kind
     task.single_route_key = key
 
     def clear_request(changed):
@@ -30,6 +31,8 @@ def start_single_route(task, tab, key):
             return
         if not task.single_route_key or (not task.enabled and not start_pending(task)):
             task.single_route_key = None
+            if not task.enabled and not task.running:
+                task.single_kind = ""
             cast(TaskEventBus, communicate).task.disconnect(clear_request)
 
     cast(TaskEventBus, communicate).task.connect(clear_request)
@@ -221,7 +224,7 @@ class RouteTab(CustomTab):
         self.share.clicked.connect(self._share)
         row.addWidget(self.share)
         self.run_button = Button(self.tr("运行路线"), variant="primary")
-        self.run_button.setToolTip(self.tr("仅运行所选路线一次。多路线和循环请在「运行路线」任务中设置。"))
+        self.run_button.setToolTip(self.tr("仅运行所选路线一次。多路线和循环请在「超级队列」中设置。"))
         self.run_button.clicked.connect(self._run_route)
         row.addWidget(self.run_button)
         self.addLayout(row)
@@ -317,19 +320,24 @@ class RouteTab(CustomTab):
 
     @property
     def route_task(self):
-        return self.get_task(RunRouteTask) if self.executor else None
+        return self.get_task(SuperQueueTask) if self.executor else None
 
     def _busy(self, task):
         executor = self.executor
+        # Cancellation clears current_task before the shared host finishes cleanup.
         return task is not None and (
-            task.enabled or (executor is not None and executor.current_task is task) or start_pending(task)
+            task.enabled
+            or task.running
+            or (executor is not None and executor.current_task is task)
+            or start_pending(task)
         )
 
     def _running_selection(self, task):
         if not self.route or not self._busy(task):
             return False
-        queue = task.config.get(task.route_config_key)
-        key = task.running_route_key or task.single_route_key or (queue and queue[0])
+        if getattr(task, "single_kind", "route") != "route":
+            return False
+        key = task.running_route_key or task.single_route_key
         return key == self.route.directory.name
 
     def _current_subroute(self):
@@ -570,10 +578,6 @@ class RouteTab(CustomTab):
             return
         try:
             self.store.delete(key)
-            if task:
-                queue = task.config.get(task.route_config_key, [])
-                if key in queue:
-                    task.config[task.route_config_key] = [item for item in queue if item != key]
         except (OSError, ValueError) as exc:
             self.message.setText(self.tr("删除路线失败。{error}").format(error=exc))
             return
@@ -720,7 +724,7 @@ class RouteTab(CustomTab):
         if len(choices) < 2:
             self.message.setText(self.tr("请先准备至少两条可运行的路线。"))
             return
-        types = self.route_task.new_route_types if self.route_task else RunRouteTask.new_route_types
+        types = self.route_task.new_route_types if self.route_task else SuperQueueTask.new_route_types
         dialog = MergeRoutesDialog(
             self,
             self.tr("合并路线"),

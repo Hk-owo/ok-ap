@@ -1,22 +1,8 @@
-"""日常子任务包装器：把独立任务接进日常任务清单，日常任务不继承业务 mixin。
-
-用法（DailyTask）::
-
-    self.home_daily = DailyFeature(self, HomeDailyTask, switch_key="家园每日")
-    # build_task_plan 里：
-    return [self.home_daily.plan_item()]
-
-机制：
-- 执行时从 executor 已注册的一次性任务实例里找到子任务实例——框架已替它把
-  ``configs/<任务名>.json`` 加载成内存配置，参数读取直接用那份（真正的
-  「沿用子任务的配置」），无需再读文件；
-- 执行前把宿主的账号上下文与账号覆盖查询能力注入子任务实例，使
-  「多账户独立配置」对子任务参数生效（子任务实现里经 ``_sub_task_cfg``
-  取参数即可享受）；执行后恢复原状；
-- 子任务未注册时记日志并把该项记为失败（返回 False），不中断日常其余任务。
-"""
+"""Execute a registered daily subtask inside the calling account's configuration scope."""
 
 from __future__ import annotations
+
+from src.account.context import AccountScope
 
 
 class DailyFeature:
@@ -56,23 +42,12 @@ class DailyFeature:
             )
             return False
 
-        # 注入宿主上下文，使子任务参数的多账号覆盖生效；结束后恢复原状
-        backup = (
-            getattr(impl, "current_account_id", ""),
-            getattr(impl, "current_user", ""),
-            getattr(impl, "_account_override_provider", None),
-        )
-        impl.current_account_id = getattr(self.host, "current_account_id", "")
-        impl.current_user = getattr(self.host, "current_user", "")
-        # 家园每日等子任务还会调用其他任务，继续传递一键日常的账号配置查询。
-        impl._account_override_provider = getattr(self.host, "_account_override_for", None) or getattr(
-            self.host, "_account_override_provider", None
-        )
-        try:
+        scope = getattr(self.host, "account_scope", None)
+        if not isinstance(scope, AccountScope):
+            scope = AccountScope(
+                getattr(self.host, "current_account_id", ""),
+                getattr(self.host, "current_user", ""),
+                getattr(self.host, "_account_override_for", None),
+            )
+        with impl.use_account(scope):
             return getattr(impl, self.run_method)()
-        finally:
-            (
-                impl.current_account_id,
-                impl.current_user,
-                impl._account_override_provider,
-            ) = backup

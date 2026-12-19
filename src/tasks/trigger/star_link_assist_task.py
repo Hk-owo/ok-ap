@@ -186,6 +186,7 @@ class _StarLinkEInput:
         hwnd = getattr(window, "hwnd", None)
         return bool(
             self.task.enabled  # 任务禁用时 E 不改变状态
+            and getattr(getattr(executor, "current_task", None), "owns_game", False) is not True
             and hwnd
             and win32gui.GetForegroundWindow() == hwnd
             and not executor.paused

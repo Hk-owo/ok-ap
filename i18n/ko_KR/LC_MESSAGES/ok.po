@@ -103,7 +103,8 @@ msgid "辅助星结"
 msgstr "성결 보조"
 
 msgid "星结辅助触发式任务：缔结星结时，光标指向目标出现可射击光圈，自动点击屏幕准心完成射击。"
-msgstr "성결 보조 트리거 작업: 성결을 맺을 때 커서가 대상을 가리켜 사격 가능 링이 표시되면 화면 중앙 조준점을 자동으로 클릭해 사격합니다."
+msgstr ""
+"성결 보조 트리거 작업: 성결을 맺을 때 커서가 대상을 가리켜 사격 가능 링이 표시되면 화면 중앙 조준점을 자동으로 클릭해 사격합니다."
 
 #: src/tasks/trigger/auto_minigame_task.py
 msgid "宝箱开锁"
@@ -119,11 +120,47 @@ msgstr "홈 데일리"
 msgid "完成家园每日任务"
 msgstr "홈 데일리 작업 완료"
 
-msgid "收菜并领取已孵化的奇波。可在「家园每日」中开启自动买种子。"
-msgstr "작물을 수확하고 부화한 키보를 받습니다. ‘홈 데일리’에서 씨앗 자동 구매를 켤 수 있습니다."
+msgid "收菜并领取已孵化的奇波。可在「家园每日」中开启自动孵蛋、自动买种子和自动添加种子。"
+msgstr "수확하고 부화한 키보를 받습니다. 홈 일일 설정에서 알 자동 부화, 씨앗 자동 구매 및 자동 추가를 켤 수 있습니다."
+
+msgid "自动孵蛋"
+msgstr "알 자동 부화"
+
+msgid "逐桩领取已孵化的奇波，按列表顺序用星结卡孵蛋，跳过已在孵化或排队的蛋。"
+msgstr "각 부화대에서 부화한 키보를 받고 별인연 카드로 목록 순서대로 알을 부화시킵니다. 부화 중이거나 대기 중인 알은 건너뜁니다."
+
+msgid "孵化带特殊标志的蛋"
+msgstr "특수 표식이 있는 알도 부화"
+
+msgid "关闭时跳过右上角带特殊标志的奇波蛋。开启后按列表顺序一起孵化。"
+msgstr "끄면 오른쪽 위에 특수 표식이 있는 키보 알을 건너뜁니다. 켜면 해당 알도 목록 순서대로 부화시킵니다."
+
+msgid "领取奇波后消耗星结卡孵蛋。是否孵化带特殊标志的蛋可在「自动孵蛋」任务中设置。"
+msgstr ""
+"키보를 받은 뒤 별인연 카드를 소모해 알을 부화시킵니다. 특수 표식이 있는 알의 포함 여부는 ‘알 자동 부화’에서 설정하세요."
+
+msgid "未找到自动孵蛋任务"
+msgstr "알 자동 부화 작업을 찾을 수 없습니다."
+
+msgid "本次放入的奇波蛋"
+msgstr "이번에 넣은 키보 알"
+
+msgid "无法确认孵化桩的空位。"
+msgstr "부화대의 빈자리를 확인할 수 없습니다."
+
+msgid "未能确认选中的奇波蛋可以孵化。"
+msgstr "선택한 키보 알을 부화시킬 수 있는지 확인하지 못했습니다."
+
+msgid "未能确认孵化已开始，已停止放入奇波蛋。"
+msgstr "부화 시작 여부를 확인할 수 없어 키보 알 추가를 중단했습니다."
 
 msgid "在「自动买种子」任务中勾选种子。每种买到当日上限，未勾选时跳过。"
-msgstr "‘씨앗 자동 구매’ 작업에서 씨앗을 선택하세요. 선택한 씨앗을 종류별로 일일 한도까지 구매합니다. 선택한 씨앗이 없으면 상점에 가지 않습니다."
+msgstr ""
+"‘씨앗 자동 구매’ 작업에서 씨앗을 선택하세요. 선택한 씨앗을 종류별로 일일 한도까지 구매합니다. 선택한 씨앗이 없으면 상점에 가지 "
+"않습니다."
+
+msgid "未能确认孵化领取结果。"
+msgstr "부화한 키보를 받았는지 확인할 수 없습니다."
 
 msgid "未找到自动买种子任务"
 msgstr "‘씨앗 자동 구매’ 작업을 찾을 수 없습니다."
@@ -141,8 +178,32 @@ msgid "音游"
 msgstr "리듬 게임"
 
 #: src/tasks/trigger/auto_minigame_task.py
-msgid "检测到已启用的小游戏时，自动完成祖赞卡之梯、音游或宝箱开锁。"
-msgstr "활성화한 미니게임이 감지되면 주잔카의 사다리, 리듬 게임 또는 보물 상자 잠금 해제를 자동으로 진행합니다."
+msgid "奇波好伙伴"
+msgstr "키보 친구"
+
+#: src/tasks/trigger/auto_minigame_task.py
+msgid "检测到已启用的小游戏时，自动完成祖赞卡之梯、音游、宝箱开锁或奇波好伙伴。"
+msgstr "활성화된 미니게임을 감지하면 주잔카의 사다리, 리듬 게임, 보물상자 잠금 해제 또는 키보 친구를 자동으로 완료합니다."
+
+#: src/tasks/trigger/auto_kibo_pair_task.py
+msgid "正在消奇波"
+msgstr "키보 제거 중"
+
+#: src/tasks/trigger/auto_kibo_pair_task.py
+msgid "无解，新开一局"
+msgstr "해결 불가, 새 라운드 시작"
+
+#: src/tasks/trigger/auto_kibo_pair_task.py
+msgid "奇波好伙伴已停止"
+msgstr "키보 친구 중지됨"
+
+#: src/tasks/trigger/auto_kibo_pair_task.py
+msgid "消奇波 剩 {cards} 张（计划 {pairs} 对）"
+msgstr "키보 제거: {cards}장 남음({pairs}쌍 계획)"
+
+#: src/tasks/trigger/auto_kibo_pair_task.py
+msgid "消奇波 最后两张"
+msgstr "키보 제거: 마지막 두 장"
 
 #: src/tasks/trigger/auto_jenga_task.py
 msgid "正在对准图腾"
@@ -218,7 +279,9 @@ msgstr "줍기 제외 목록"
 
 #: src/tasks/trigger/auto_pickup_task.py
 msgid "用换行、逗号或顿号分隔正则表达式。名称匹配任一规则时跳过。规则无效或名称识别不清时跳过当前目标。"
-msgstr "정규식은 쉼표나 줄바꿈으로 구분하세요. 이름이 규칙에 하나라도 일치하거나, 규칙이 잘못되었거나, 이름을 읽을 수 없으면 현재 대상을 건너뜁니다."
+msgstr ""
+"정규식은 쉼표나 줄바꿈으로 구분하세요. 이름이 규칙에 하나라도 일치하거나, 규칙이 잘못되었거나, 이름을 읽을 수 없으면 현재 대상을 "
+"건너뜁니다."
 
 #: src/gui/combat_tab.py
 msgid "战斗方案"
@@ -274,7 +337,9 @@ msgstr "전투 계획을 불러올 수 없습니다. {error}"
 
 #: src/combat/combat.py
 msgid "队伍中的三名角色均为「默认」，任务已停止。请在「角色管理」中截图并绑定至少一名角色后重试。"
-msgstr "팀원 3명이 모두 ‘기본’으로 설정되어 있어 작업을 중지했습니다. ‘캐릭터 관리’에서 스크린샷을 찍고 초상화에 캐릭터를 한 명 이상 연결한 뒤 다시 시도하세요."
+msgstr ""
+"팀원 3명이 모두 ‘기본’으로 설정되어 있어 작업을 중지했습니다. ‘캐릭터 관리’에서 스크린샷을 찍고 초상화에 캐릭터를 한 명 이상 "
+"연결한 뒤 다시 시도하세요."
 
 #: src/gui/combat_tab.py
 msgid "切换战斗方案失败。{error}"
@@ -482,7 +547,9 @@ msgstr "전투 진입이 감지되면 자동으로 전투합니다."
 
 #: src/tasks/onetime/commission_daily_task.py
 msgid "请先解锁该关的自动战斗。出现开箱弹窗时，按当前体力选择可领取的最高倍数，最多 3 倍。"
-msgstr "먼저 해당 스테이지의 자동 전투를 해금하세요. 보물 상자 창이 나타나면 현재 스태미나로 받을 수 있는 가장 높은 배율(최대 3배)로 보상을 받습니다."
+msgstr ""
+"먼저 해당 스테이지의 자동 전투를 해금하세요. 보물 상자 창이 나타나면 현재 스태미나로 받을 수 있는 가장 높은 배율(최대 3배)로 "
+"보상을 받습니다."
 
 #: src/tasks/onetime/commission_daily_task.py
 msgid "使用游戏内自动战斗"
@@ -500,6 +567,9 @@ msgstr "홈 주문을 납품하고 재료가 충분한 주문은 여러 건물�
 
 msgid "已提交订单"
 msgstr "납품한 주문"
+
+msgid "使用元素石炉转换"
+msgstr "원소 석로 변환 사용"
 
 msgid "提交普通订单"
 msgstr "일반 주문 납품"
@@ -538,7 +608,9 @@ msgstr "‘{point}’ 지점 도착을 확인할 수 없습니다."
 
 #: src/tasks/test/test_teleport_task.py
 msgid "已传送至「{point}」。当前地图为{area}，X={x:.2f}，Z={z:.2f}，朝向{heading:.0f}°。"
-msgstr "‘{point}’에 도착했습니다. 현재 지도는 {area}이며 X={x:.2f}, Z={z:.2f}, 방향은 {heading:.0f}°입니다."
+msgstr ""
+"‘{point}’에 도착했습니다. 현재 지도는 {area}이며 X={x:.2f}, Z={z:.2f}, 방향은 "
+"{heading:.0f}°입니다."
 
 msgid "按队列顺序运行已录制的路线，同一条路线可以多次添加。"
 msgstr "기록한 경로를 대기열 순서대로 실행합니다. 같은 경로를 여러 번 추가할 수 있습니다."
@@ -626,6 +698,15 @@ msgstr "경로"
 
 msgid "路线类型"
 msgstr "경로 유형"
+
+msgid "收集"
+msgstr "채집"
+
+msgid "缺少收集所需的 F 键提示模板。"
+msgstr "채집에 필요한 F 키 안내 템플릿이 없습니다."
+
+msgid "收集超时。请检查当前途径点的 F 提示和游戏画面。"
+msgstr "채집 시간이 초과되었습니다. 현재 경유지의 F 키 안내와 게임 화면을 확인하세요."
 
 msgid "刷闪"
 msgstr "이색 사냥"
@@ -727,7 +808,9 @@ msgid "小地图定位中断超过 3 秒，已停止移动。"
 msgstr "3초 넘게 미니맵에서 위치를 확인할 수 없어 이동을 멈췄습니다."
 
 msgid "连续 6 秒未能沿路线前进。当前位置（{x:.1f}, {z:.1f}），下一路点（{tx:.1f}, {tz:.1f}）。"
-msgstr "6초 동안 경로를 따라 전진하지 못했습니다. 현재 위치는 ({x:.1f}, {z:.1f}), 다음 경유지는 ({tx:.1f}, {tz:.1f})입니다."
+msgstr ""
+"6초 동안 경로를 따라 전진하지 못했습니다. 현재 위치는 ({x:.1f}, {z:.1f}), 다음 경유지는 ({tx:.1f}, "
+"{tz:.1f})입니다."
 
 msgid "回放超时，未能到达路点（{x:.1f}, {z:.1f}）。"
 msgstr "재생 시간이 초과되어 경유지 ({x:.1f}, {z:.1f})에 도착하지 못했습니다."
@@ -781,7 +864,8 @@ msgid "尚未离开起点，请移动到下一点后再保存。"
 msgstr "아직 시작 지점에 있습니다. 다음 지점으로 이동한 후 저장하세요."
 
 msgid "新终点离下一段起点太远，已保留原路段。请在下一段起点附近结束录制。"
-msgstr "새 도착 지점이 다음 구간의 시작 지점과 너무 멀어 기존 구간을 유지했습니다. 다음 구간의 시작 지점 근처에서 기록을 종료하세요."
+msgstr ""
+"새 도착 지점이 다음 구간의 시작 지점과 너무 멀어 기존 구간을 유지했습니다. 다음 구간의 시작 지점 근처에서 기록을 종료하세요."
 
 msgid "分享"
 msgstr "공유"
@@ -957,11 +1041,14 @@ msgstr "패키지에는 meta.py 및 관련 파일이 포함됩니다. 제출 전
 msgid "操作失败。{error}"
 msgstr "작업에 실패했습니다. {error}"
 
-msgid "此作品会在本机执行 Python 代码。请检查源码，仅在信任作者和当前内容时授权。"
-msgstr "이 작품은 컴퓨터에서 Python 코드를 실행합니다. 소스를 검토한 뒤 작성자와 현재 내용을 신뢰할 때만 승인하세요."
+msgid "多次连接创意工坊超时。请检查网络或代理设置后重试。"
+msgstr "창작마당에 여러 번 연결을 시도했지만 시간이 초과되었습니다. 네트워크 또는 프록시 설정을 확인한 후 다시 시도하세요."
 
-msgid "信任此版本"
-msgstr "이 버전 신뢰"
+msgid "等待创意工坊响应超时。请先确认操作结果，避免重复提交。"
+msgstr "창작마당의 응답 대기 시간이 초과되었습니다. 중복 제출을 방지하려면 먼저 작업 결과를 확인하세요."
+
+msgid "与创意工坊的连接异常。请检查网络或代理设置。"
+msgstr "창작마당에 연결하는 중 문제가 발생했습니다. 네트워크 또는 프록시 설정을 확인하세요."
 
 msgid "关闭"
 msgstr "닫기"
@@ -1014,9 +1101,6 @@ msgstr "정확한 태그"
 msgid "将删除本地文件。若正在使用此战斗方案，将恢复内置方案。"
 msgstr "로컬 파일이 삭제됩니다. 이 전투 계획이 선택되어 있으면 내장 계획으로 돌아갑니다."
 
-msgid "将替换当前文件。安装后需重新查看源码并信任。"
-msgstr "현재 파일을 교체합니다. 설치 후 소스를 다시 확인하고 신뢰 여부를 결정하세요."
-
 msgid "导入 ZIP"
 msgstr "ZIP 가져오기"
 
@@ -1056,12 +1140,6 @@ msgstr "검색"
 msgid "退出登录"
 msgstr "로그아웃"
 
-msgid "已信任"
-msgstr "신뢰함"
-
-msgid "未信任"
-msgstr "신뢰하지 않음"
-
 msgid "本地已修改"
 msgstr "로컬에서 수정됨"
 
@@ -1070,12 +1148,6 @@ msgstr "관리"
 
 msgid "本地修改将备份到 user_data/workshop/backups。"
 msgstr "로컬 변경 사항을 user_data/workshop/backups에 백업합니다."
-
-msgid "安装完成。请在管理中查看源码，确认可信后再运行。"
-msgstr "설치가 완료되었습니다. 관리에서 소스를 확인하고 신뢰할 수 있을 때만 실행하세요."
-
-msgid "取消信任"
-msgstr "신뢰 해제"
 
 msgid "管理已安装"
 msgstr "설치된 항목 관리"
@@ -1095,9 +1167,6 @@ msgstr "업데이트 및 철회 상태를 동기화하지 못했습니다. {erro
 msgid "离线包将独立安装，无法同步更新和撤销状态。"
 msgstr "오프라인 패키지는 별도로 설치되며 업데이트 및 철회 상태를 동기화할 수 없습니다."
 
-msgid "查看并信任"
-msgstr "검토 후 신뢰"
-
 msgid "第 {page} 页，共 {total} 项"
 msgstr "{page}페이지 · 총 {total}개"
 
@@ -1107,20 +1176,14 @@ msgstr "업데이트 가능"
 msgid "更新"
 msgstr "업데이트"
 
-msgid "请在「创意工坊」的已安装列表中查看源码并信任此版本。"
-msgstr "창작마당의 설치 목록에서 소스를 검토하고 이 버전을 신뢰하도록 설정하세요."
-
 msgid "此版本已被撤销，请在「创意工坊」中更换版本。"
 msgstr "이 버전은 철회되었습니다. 창작마당에서 다른 버전을 선택하세요."
 
 msgid "作品正在使用，请结束运行后重试。"
 msgstr "작품이 사용 중입니다. 실행을 종료한 뒤 다시 시도하세요."
 
-msgid "作品文件已更改，请重新查看源码后再确认信任。"
-msgstr "작품 파일이 변경되었습니다. 신뢰를 확인하기 전에 소스를 다시 검토하세요."
-
-msgid "存在本地修改，请先确认保留备份。"
-msgstr "로컬 변경 사항이 있습니다. 먼저 백업 보관을 확인하세요."
+msgid "作品文件已更改，请刷新后重试。"
+msgstr "작품 파일이 변경되었습니다. 새로 고침한 후 다시 시도하세요."
 
 msgid "请通过「创意工坊」导入此作品包后再使用。"
 msgstr "창작마당에서 이 패키지를 가져온 뒤 사용하세요."
@@ -1161,7 +1224,9 @@ msgstr "황색 섬광 패링 키"
 
 #: src/tasks/trigger/auto_combat_task.py
 msgid "游戏改键时填写对应键名。鼠标键用 mouse_left、mouse_right 或 mouse_middle。"
-msgstr "게임 키 설정을 변경한 경우 해당 키 이름을 입력하세요. 마우스 버튼은 mouse_left, mouse_right, mouse_middle을 사용합니다."
+msgstr ""
+"게임 키 설정을 변경한 경우 해당 키 이름을 입력하세요. 마우스 버튼은 mouse_left, mouse_right, "
+"mouse_middle을 사용합니다."
 
 #: src/tasks/daily/daily_task_runner.py
 msgid "已中止"
@@ -1180,8 +1245,12 @@ msgid "中断时的任务:"
 msgstr "중단 시 작업:"
 
 #: src/tasks/daily/daily_summary.py
-msgid "清单任务总数: {total} | 成功: {success} | 失败: {failed} | 已中止: {aborted} | 跳过: {skipped} | 未处理: {pending}"
-msgstr "계획된 작업 수: {total} | 성공: {success} | 실패: {failed} | 중단: {aborted} | 건너뜀: {skipped} | 미처리: {pending}"
+msgid ""
+"清单任务总数: {total} | 成功: {success} | 失败: {failed} | 已中止: {aborted} | 跳过: "
+"{skipped} | 未处理: {pending}"
+msgstr ""
+"계획된 작업 수: {total} | 성공: {success} | 실패: {failed} | 중단: {aborted} | 건너뜀: "
+"{skipped} | 미처리: {pending}"
 
 #: src/tasks/daily/daily_summary.py
 msgid "已中止任务:"
@@ -1196,8 +1265,12 @@ msgid "按键映射"
 msgstr "키 매핑"
 
 #: src/gui/key_mapping_settings.py
-msgid "添加映射后，依次按下程序默认键和游戏中的实际键。例如将 F 改为 G，就先按 F，再按 G。点击已有按键可重新录入，修改自动保存。请避开启动和停止等全局快捷键。"
-msgstr "매핑을 추가한 뒤 프로그램의 기본 키와 게임에서 사용하는 키를 차례로 누르세요. 예를 들어 F를 G로 바꾸려면 F를 누른 다음 G를 누르세요. 등록한 키는 클릭해서 변경할 수 있습니다. 변경 사항은 자동으로 저장됩니다. 시작 및 중지 같은 전역 단축키는 피하세요."
+msgid ""
+"添加映射后，依次按下程序默认键和游戏中的实际键。例如将 F 改为 G，就先按 F，再按 "
+"G。点击已有按键可重新录入，修改自动保存。请避开启动和停止等全局快捷键。"
+msgstr ""
+"매핑을 추가한 뒤 프로그램의 기본 키와 게임에서 사용하는 키를 차례로 누르세요. 예를 들어 F를 G로 바꾸려면 F를 누른 다음 G를 "
+"누르세요. 등록한 키는 클릭해서 변경할 수 있습니다. 변경 사항은 자동으로 저장됩니다. 시작 및 중지 같은 전역 단축키는 피하세요."
 
 #: src/gui/key_mapping_settings.py
 msgid "程序按键"
@@ -1250,14 +1323,6 @@ msgstr "순찰 만들기"
 #: src/gui/patrol_tab.py src/tasks/onetime/run_patrol_task.py
 msgid "运行巡游"
 msgstr "순찰 시작"
-
-#: src/gui/patrol_tab.py
-msgid "继续巡游"
-msgstr "순찰 재개"
-
-#: src/gui/patrol_tab.py
-msgid "从头开始"
-msgstr "처음부터 시작"
 
 #: src/gui/patrol_tab.py
 msgid "停止巡游"
@@ -1313,7 +1378,8 @@ msgstr "게임 내 위치 확인 중…"
 
 #: src/gui/patrol_tab.py
 msgid "绿色已完成 · 橙色当前段 · 虚线待巡游 · 蓝点为玩家 · 黄星为小地图定位 · 粉星为视野发现处"
-msgstr "녹색 완료 · 주황색 현재 구간 · 점선 남은 구간 · 파란 점 플레이어 · 노란 별 미니맵 추정 위치 · 분홍 별 발견 지점"
+msgstr ""
+"녹색 완료 · 주황색 현재 구간 · 점선 남은 구간 · 파란 점 플레이어 · 노란 별 미니맵 추정 위치 · 분홍 별 발견 지점"
 
 #: src/gui/patrol_tab.py
 msgid "正在传送"
@@ -1388,6 +1454,18 @@ msgid "将删除本地文件。"
 msgstr "로컬 파일이 삭제됩니다."
 
 #: src/gui/workshop_dialogs.py
+msgid "沿用原封面（含 ZIP 投稿）"
+msgstr "ZIP으로 제출할 때도 기존 표지 사용"
+
+#: src/gui/workshop_dialogs.py
+msgid "沿用原封面"
+msgstr "기존 표지 사용"
+
+#: src/gui/workshop_dialogs.py
+msgid "无法读取原封面。请重试、选择新封面或清除封面。"
+msgstr "기존 표지를 불러올 수 없습니다. 다시 시도하거나 새 표지를 선택하거나 표지를 지워 주세요."
+
+#: src/gui/workshop_dialogs.py
 msgid "可选。路线和巡游默认生成地图预览。"
 msgstr "선택 사항입니다. 경로와 순찰은 기본적으로 지도 미리보기가 생성됩니다."
 
@@ -1397,7 +1475,8 @@ msgstr "순찰 대기열"
 
 #: src/tasks/onetime/run_patrol_task.py
 msgid "按队列顺序巡游一遍，同一条巡游可以多次添加。可在巡游管理中编辑路线和查看进度。"
-msgstr "대기열 순서대로 한 번씩 순찰합니다. 같은 순찰을 여러 번 추가할 수 있습니다. 순찰 관리에서 경로를 편집하고 진행 상황을 확인하세요."
+msgstr ""
+"대기열 순서대로 한 번씩 순찰합니다. 같은 순찰을 여러 번 추가할 수 있습니다. 순찰 관리에서 경로를 편집하고 진행 상황을 확인하세요."
 
 #: src/tasks/onetime/run_patrol_task.py src/gui/route_queue_editor.py
 msgid "请为队列第 {number} 项选择巡游。"
@@ -1482,7 +1561,8 @@ msgid "添加子路线"
 msgstr "하위 경로 추가"
 
 msgid "站在当前子路线的起始传送点或上一点，点击「录制下一段」。保存时的角色坐标就是新终点。"
-msgstr "현재 하위 경로의 시작 텔레포트 지점 또는 이전 지점에 서서 ‘다음 구간 녹화’를 클릭하세요. 저장 시 캐릭터 좌표가 새 종점이 됩니다."
+msgstr ""
+"현재 하위 경로의 시작 텔레포트 지점 또는 이전 지점에 서서 ‘다음 구간 녹화’를 클릭하세요. 저장 시 캐릭터 좌표가 새 종점이 됩니다."
 
 msgid "请先准备至少两条可运行的路线。"
 msgstr "실행 가능한 경로를 최소 2개 이상 먼저 준비하세요."
@@ -1559,83 +1639,14 @@ msgstr "하위 경로 목록"
 msgid "请先为每条子路线录制至少一个途径点。"
 msgstr "먼저 모든 하위 경로에 최소 1개의 경유지를 녹화해 주세요."
 
-msgid "磨坊生产"
-msgstr "제분소 생산"
-
-msgid "在家园中枢的磨坊里按优先级自动生产。"
-msgstr "홈 허브의 제분소에서 우선순위대로 자동 생산합니다."
-
-msgid "优先高品质食材"
-msgstr "고품질 재료 우선"
-
-msgid "配方原料可替换时，从左往右（低品质→高品质）挑哪一端。"
-msgstr "대체 재료가 있을 때 왼쪽(저품질)부터인지 오른쪽(고품질)부터인지 선택합니다."
-
-msgid "先执行家园每日收菜"
-msgstr "홈 데일리 수확 먼저"
-
-msgid "开始生产前先跑一次「家园每日」的收菜，保证原料入账。"
-msgstr "생산 전에 홈 데일리 수확을 실행해 재료를 확보합니다."
-
-msgid "生产数量取最大"
-msgstr "생산 수량 최대로"
-
 msgid "已排产"
 msgstr "생산 예약"
 
-msgid "生产·盐"
-msgstr "생산·소금"
+msgid "自动添加种子"
+msgstr "씨앗 자동 추가"
 
-msgid "生产·金麦面粉"
-msgstr "생산·금밀가루"
-
-msgid "生产·新月薯泥"
-msgstr "생산·초승달 감자"
-
-msgid "生产·狼椒粉"
-msgstr "생산·늑대 후추"
-
-msgid "生产·红茄酱"
-msgstr "생산·토마토 소스"
-
-msgid "生产·玉米粉"
-msgstr "생산·옥수수가루"
-
-msgid "生产·派派粉"
-msgstr "생산·파이 가루"
-
-msgid "要在磨坊里生产的产物；按下面的先后顺序排队，原料不够的自动跳过。"
-msgstr "제분소에서 만들 산물. 위에서부터 생산하며 재료가 부족한 것은 건너뜁니다."
-
-msgid "循环执行"
-msgstr "반복 실행"
-
-msgid "循环间隔(秒)"
-msgstr "반복 간격(초)"
-
-msgid "灰卡用相对亮度判定"
-msgstr "회색 카드 상대 밝기 판정"
-
-msgid "点「MAX」按现有原料尽量排满；关闭时每次只排 1 个（同一种产物可能占多格），方便把多种产物都排上去。"
-msgstr "MAX는 보유 재료만큼 생산합니다. 끄면 회당 1개(같은 산물이 여러 칸을 차지할 수 있습니다)."
-
-msgid "排满 4 个队列后不结束，等队列空出位置再排下一轮（每轮从下一个产物开始试，顺序会轮转）；没有可排产物且队列已空时自动结束，其余情况一直运行到手动停止。"
-msgstr "생산 칸 4개가 차도 끝나지 않고 빈 칸이 생길 때마다 다음 생산을 넣습니다(라운드마다 다음 산물부터 시작해 순서가 순환합니다). 만들 수 있는 것이 없고 칸도 비었을 때만 자동 종료합니다."
-
-msgid "默认按绝对亮度判灰卡（1080p SDR 实测）。开 HDR 或显卡色彩增强时勾上，改成与同帧其它卡片比亮度：只有明显更暗才算灰卡；同帧其它产物卡片不足 2 张时不判灰卡。"
-msgstr "끄면 절대 밝기로 판정합니다(1080p SDR 실측). HDR이나 GPU 색상 보정을 켜는 경우 이 옵션을 켜면 같은 프레임의 다른 카드와 비교해 확실히 어두울 때만 회색으로 봅니다. 다른 산물 카드가 2장 미만이면 판정하지 않습니다."
-
-msgid "两轮之间等多久；0 表示自动等队列空出位置（推荐），填正数就固定等这么多秒。"
-msgstr "라운드 사이 대기 시간. 0이면 빈 칸을 자동으로 기다립니다(권장). 양수를 넣으면 그 초만큼 고정으로 기다립니다."
-
-msgid "未在建筑管理中找到磨坊，请确认磨坊建在「生产建筑」里"
-msgstr "건물 관리에서 제분소를 찾지 못했습니다. '생산 건물'인지 확인하세요."
-
-msgid "磨坊操作未确认，请检查游戏画面和生产队列。"
-msgstr "제분소 작업을 확인할 수 없습니다. 게임 화면과 생산 대기열을 확인하세요."
-
-msgid "无法确认磨坊配方或原料数量（{product}）。"
-msgstr "제분소 레시피 또는 재료 수량을 확인할 수 없습니다({product})."
+msgid "进入耕作小屋，在种子仓库点击一键添加。"
+msgstr "경작 오두막의 씨앗 창고에서 일괄 추가를 누릅니다."
 
 msgid "自动买种子"
 msgstr "씨앗 자동 구매"
@@ -1734,3 +1745,2115 @@ msgstr "노란 섬광 공격 신호가 감지되면 자동으로 패리 키를 �
 #: cloud/launcher.py
 msgid "官方云游戏"
 msgstr "공식 클라우드 게임"
+
+msgid "生产数量"
+msgstr "생산 수량"
+
+msgid "灵角摆饰"
+msgstr "영혼뿔 장식"
+
+msgid "建筑忙碌"
+msgstr "시설 사용 중"
+
+msgid "批次待核对"
+msgstr "생산분 확인 필요"
+
+msgid "原材料不足以再制作 1 件"
+msgstr "한 개 더 제작할 재료가 부족합니다"
+
+msgid "软木板"
+msgstr "연목 판자"
+
+msgid "苗鸡木雕"
+msgstr "묘닭 목조각"
+
+msgid "迷你狼神石俑"
+msgstr "작은 늑대신 석상"
+
+msgid "皮制加多利摆件"
+msgstr "가죽 카도리 장식"
+
+msgid "森镜木鼓"
+msgstr "숲거울 나무 북"
+
+msgid "浮音风铃"
+msgstr "떠도는 소리 풍경"
+
+msgid "雕花首饰盒"
+msgstr "꽃무늬 보석함"
+
+msgid "轻羽冠"
+msgstr "가벼운 깃털 주석관"
+
+msgid "密文环饰"
+msgstr "암호 고리 장식"
+
+msgid "凝质晶球"
+msgstr "응축 수정구"
+
+msgid "软绒围巾"
+msgstr "부드러운 양털 목도리"
+
+msgid "斑斓羽冠"
+msgstr "화려한 깃털 왕관"
+
+msgid "硬木板"
+msgstr "경목 판자"
+
+msgid "旋转小马音乐盒"
+msgstr "회전목마 오르골"
+
+msgid "拼色皮革风景画"
+msgstr "조각 가죽 풍경화"
+
+msgid "铁艺花园雕塑"
+msgstr "은제 정원 조각상"
+
+msgid "古力炉"
+msgstr "굴리 화로"
+
+msgid "公正之仪摆件"
+msgstr "정의의 의식 장식"
+
+msgid "木关节岩蹄玩具"
+msgstr "관절 달린 나무 바위발굽 장난감"
+
+msgid "彩窗装饰"
+msgstr "색유리 창 장식"
+
+msgid "凝辉吊坠"
+msgstr "응축된 빛 펜던트"
+
+msgid "新芽塔香"
+msgstr "새싹 원뿔 향"
+
+msgid "锋喙契印"
+msgstr "날카로운 부리 인장"
+
+msgid "工作台"
+msgstr "작업대"
+
+msgid "工作室"
+msgstr "작업실"
+
+msgid "待生产"
+msgstr "제작 대기"
+
+msgid "未找到建筑"
+msgstr "건물을 찾을 수 없음"
+
+msgid "无法读取建筑队列"
+msgstr "건물 대기열을 읽을 수 없음"
+
+msgid "未找到配方"
+msgstr "레시피를 찾을 수 없음"
+
+msgid "熔炉"
+msgstr "용광로"
+
+msgid "熔炼铺"
+msgstr "제련소"
+
+msgid "制革台"
+msgstr "무두질 작업대"
+
+msgid "制革铺"
+msgstr "가죽 공방"
+
+msgid "纺车"
+msgstr "물레"
+
+msgid "纺织铺"
+msgstr "방직 공방"
+
+msgid "炼金台"
+msgstr "연금술 작업대"
+
+msgid "共鸣石台"
+msgstr "공명의 석대"
+
+msgid "寻识图腾（大）"
+msgstr "탐지 토템(대)"
+
+msgid "寻识图腾（小）"
+msgstr "탐지 토템(소)"
+
+msgid "感应行灯（大）"
+msgstr "감응 등불(대)"
+
+msgid "感应行灯（小）"
+msgstr "감응 등불(소)"
+
+msgid "恩赞星律罗盘"
+msgstr "은찬 별율 나침반"
+
+msgid "丰壤星律罗盘"
+msgstr "풍양 별율 나침반"
+
+msgid "木炭"
+msgstr "숯"
+
+msgid "风铜锭"
+msgstr "풍동 주괴"
+
+msgid "青铜锭"
+msgstr "청동 주괴"
+
+msgid "尘石砖"
+msgstr "먼지돌 벽돌"
+
+msgid "镜铁锭"
+msgstr "경철 주괴"
+
+msgid "空铁锭"
+msgstr "공철 주괴"
+
+msgid "坚岩砖"
+msgstr "단단한 바위 벽돌"
+
+msgid "粗糙皮革"
+msgstr "거친 가죽"
+
+msgid "精鞣皮革"
+msgstr "정제 가죽"
+
+msgid "月麻布"
+msgstr "달삼 베"
+
+msgid "云棉布"
+msgstr "구름솜 천"
+
+msgid "祖灵水滴"
+msgstr "선조령 물방울"
+
+msgid "祖灵之雨"
+msgstr "선조령의 비"
+
+msgid "珍贵的星结卡"
+msgstr "귀중한 별인연 카드"
+
+msgid "出众的星结卡"
+msgstr "뛰어난 별인연 카드"
+
+msgid "闪耀的星结卡"
+msgstr "빛나는 별인연 카드"
+
+msgid "卓然的星结卡"
+msgstr "탁월한 별인연 카드"
+
+msgid "鎏光的星结卡"
+msgstr "금빛 별인연 카드"
+
+msgid "无瑕的星结卡"
+msgstr "흠 없는 별인연 카드"
+
+msgid "未开封的平凡记忆"
+msgstr "미개봉 평범한 기억"
+
+msgid "未开封的特别记忆"
+msgstr "미개봉 특별한 기억"
+
+msgid "未开封的珍贵记忆"
+msgstr "미개봉 귀중한 기억"
+
+msgid "磨坊"
+msgstr "제분소"
+
+msgid "烹饪锅"
+msgstr "요리 냄비"
+
+msgid "料理铺"
+msgstr "요리 공방"
+
+msgid "盐"
+msgstr "소금"
+
+msgid "金麦面粉"
+msgstr "금밀가루"
+
+msgid "新月薯泥"
+msgstr "초승달감자 퓌레"
+
+msgid "狼椒粉"
+msgstr "늑대고추 가루"
+
+msgid "红茄酱"
+msgstr "토마토 소스"
+
+msgid "玉米粉"
+msgstr "옥수수 가루"
+
+msgid "派派粉"
+msgstr "파이 가루"
+
+msgid "金麦面包"
+msgstr "황금밀 빵"
+
+msgid "玉米煎饼"
+msgstr "옥수수 팬케이크"
+
+msgid "惊奇爆谷"
+msgstr "깜짝 팝콘"
+
+msgid "禽肉卷饼"
+msgstr "가금류 고기 랩"
+
+msgid "大块头炭烤肉"
+msgstr "커다란 숯불구이"
+
+msgid "卷卷蛋饼"
+msgstr "돌돌 달걀말이"
+
+msgid "奶香薯泥"
+msgstr "우유향 감자 퓌레"
+
+msgid "红茄汁"
+msgstr "토마토 주스"
+
+msgid "茄红肉丸"
+msgstr "토마토 미트볼"
+
+msgid "暖洋洋炖菜"
+msgstr "따끈한 스튜"
+
+msgid "红烩肉排"
+msgstr "토마토 소스 고기 스테이크"
+
+msgid "新月炖肉"
+msgstr "초승달감자 고기 스튜"
+
+msgid "狼牙月薯"
+msgstr "늑대 이빨 달감자"
+
+msgid "夏露露风味烤串"
+msgstr "샤루루풍 꼬치구이"
+
+msgid "甘味酱菜"
+msgstr "달콤한 절임"
+
+msgid "浓郁茄汁烩面"
+msgstr "진한 토마토 소스 면"
+
+msgid "红萝排骨汤"
+msgstr "당근 갈비탕"
+
+msgid "金麦腿扒千层"
+msgstr "황금밀과 닭다리 겹구이"
+
+msgid "蛋烧满味"
+msgstr "감칠맛 달걀구이"
+
+msgid "小份波波饼"
+msgstr "작은 포포구이"
+
+msgid "璐璐卡爱心药膳(改)"
+msgstr "루루카의 사랑의 약선 (개량)"
+
+msgid "璐璐卡营养餐"
+msgstr "루루카의 영양 식사"
+
+msgid "星临者素肉丸"
+msgstr "별의 여행자의 채식 미트볼"
+
+msgid "清爽沙拉"
+msgstr "상큼한 샐러드"
+
+msgid "风拂麦田"
+msgstr "밀밭을 스치는 바람"
+
+msgid "丰获恩典"
+msgstr "풍작의 축복"
+
+msgid "南瓜杰克蛋糕"
+msgstr "잭의 호박 케이크"
+
+msgid "浮浮云朵糖"
+msgstr "폭신한 구름 사탕"
+
+msgid "秋日田园派"
+msgstr "가을 전원 파이"
+
+msgid "圆滚滚南瓜包"
+msgstr "동글동글 호박빵"
+
+msgid "双色派派糖"
+msgstr "두 가지 색 파이파이 사탕"
+
+msgid "友爱团子"
+msgstr "우정 경단"
+
+msgid "幸运甜糕"
+msgstr "행운의 달콤한 떡"
+
+msgid "红茄蜜"
+msgstr "토마토 꿀"
+
+msgid "金红蜜语"
+msgstr "금빛과 붉은빛 꿀"
+
+msgid "汁汁炖肉"
+msgstr "육즙 가득 고기 스튜"
+
+msgid "飞燕舒芙蕾"
+msgstr "날제비 수플레"
+
+msgid "派派酥"
+msgstr "바삭한 파이파이 과자"
+
+msgid "珍珠薯泥"
+msgstr "진주 감자 퓌레"
+
+msgid "跑得快"
+msgstr "달리기 일등"
+
+msgid "蜜汁新月薯"
+msgstr "꿀을 입힌 초승달감자"
+
+msgid "三花露"
+msgstr "세 꽃의 이슬"
+
+msgid "火辣辣辣红果"
+msgstr "아주 매운 붉은 열매"
+
+msgid "谷仓满溢"
+msgstr "가득 찬 곡물 창고"
+
+msgid "滋滋盐焗肉"
+msgstr "지글지글 소금구이"
+
+msgid "隔夜金麦"
+msgstr "하룻밤 숙성한 황금밀"
+
+msgid "蜂蜜松饼"
+msgstr "꿀 팬케이크"
+
+msgid "金麦奶早餐"
+msgstr "황금밀 우유 아침 식사"
+
+msgid "家园终端"
+msgstr "홈 터미널"
+
+msgid "终端"
+msgstr "터미널"
+
+msgid "制作详情"
+msgstr "제작 상세"
+
+msgid "请求管理"
+msgstr "요청 관리"
+
+msgid "新增请求"
+msgstr "요청 추가"
+
+msgid "编辑请求"
+msgstr "요청 편집"
+
+msgid "继续生产"
+msgstr "제작 재개"
+
+msgid "取消待办"
+msgstr "미완료 요청 취소"
+
+msgid "更新背包库存"
+msgstr "가방 재고 갱신"
+
+msgid "一键收集家园并扫描背包，按补货规则下单，继续制作未完成的请求。"
+msgstr "홈 생산물을 일괄 수령하고 가방을 스캔한 뒤 보충 규칙에 따라 주문하고 미완료 제작 요청을 이어서 처리합니다."
+
+msgid "停止"
+msgstr "중지"
+
+msgid "物品"
+msgstr "아이템"
+
+msgid "库存"
+msgstr "재고"
+
+msgid "制作中"
+msgstr "제작 중"
+
+msgid "排队中"
+msgstr "대기 중"
+
+msgid "来源"
+msgstr "출처"
+
+msgid "已入包 / 请求"
+msgstr "획득 / 요청"
+
+msgid "低于"
+msgstr "미만"
+
+msgid "下单数量"
+msgstr "주문 수량"
+
+msgid "没有匹配的物品"
+msgstr "일치하는 아이템이 없습니다"
+
+msgid "请先更新背包库存。"
+msgstr "먼저 가방 재고를 갱신하세요."
+
+msgid "元素微粒"
+msgstr "원소 입자"
+
+msgid "手动"
+msgstr "수동"
+
+msgid "家园订单"
+msgstr "홈 주문"
+
+msgid "自动补货"
+msgstr "자동 보충"
+
+msgid "启用"
+msgstr "사용"
+
+msgid "停用"
+msgstr "사용 안 함"
+
+msgid "库存低于"
+msgstr "재고 기준치 미만"
+
+msgid "上一步"
+msgstr "이전"
+
+msgid "使用库存"
+msgstr "재고 사용"
+
+msgid "需制作"
+msgstr "제작 필요"
+
+msgid "缺少"
+msgstr "부족"
+
+msgid "清除所有未完成请求和待核对记录？游戏内已开工的批次会继续生产。"
+msgstr "미완료 요청과 미확인 기록을 모두 지울까요? 게임에서 시작한 제작은 계속됩니다."
+
+msgid "全部物品"
+msgstr "모든 아이템"
+
+msgid "可制作"
+msgstr "제작 가능"
+
+msgid "有库存"
+msgstr "재고 있음"
+
+msgid "制作请求"
+msgstr "제작 요청"
+
+msgid "搜索物品、全拼或首字母"
+msgstr "이름, 병음 또는 첫 글자로 검색"
+
+msgid "搜索物品"
+msgstr "아이템 검색"
+
+msgid "已备齐"
+msgstr "준비 완료"
+
+msgid "选择数量"
+msgstr "수량 선택"
+
+msgid "制作数量"
+msgstr "제작 수량"
+
+msgid "开始生产"
+msgstr "제작 시작"
+
+msgid "确认"
+msgstr "확인"
+
+msgid "请先连接游戏窗口。"
+msgstr "먼저 게임 창에 연결하세요."
+
+msgid "更新库存时，低于阈值就按设定数量下单。同一物品有待办时不重复下单。"
+msgstr "재고 갱신 시 기준치 미만인 아이템을 설정 수량만큼 주문합니다. 미완료 요청이 있는 아이템은 제외합니다."
+
+msgid "共 {count} 种物品"
+msgstr "아이템 {count}종"
+
+msgid "上次更新 {time}"
+msgstr "최근 갱신 {time}"
+
+msgid "此物品没有家园制作配方。"
+msgstr "홈에서 제작할 수 없는 아이템입니다."
+
+msgid "正在收集并扫描背包…"
+msgstr "일괄 수집 후 가방을 확인하는 중…"
+
+msgid "正在执行生产计划…"
+msgstr "제작 계획 실행 중…"
+
+msgid "原料不足，已保留请求。"
+msgstr "재료가 부족해 요청을 대기 상태로 유지합니다."
+
+msgid "已停止。再次生产前请更新库存。"
+msgstr "중지했습니다. 재개하기 전에 재고를 갱신하세요."
+
+msgid "有批次尚未核实入包，请检查游戏后更新库存。"
+msgstr "일부 제작품의 획득이 확인되지 않았습니다. 게임을 확인한 뒤 재고를 갱신하세요."
+
+msgid "原料不足，无法开始生产。"
+msgstr "재료가 부족해 제작을 시작할 수 없습니다."
+
+msgid "库存或请求已变化，请重新确认计划。"
+msgstr "재고나 요청이 변경되었습니다. 계획을 다시 확인하세요."
+
+msgid "无法读取家园终端数据。{error}"
+msgstr "홈 터미널 데이터를 읽을 수 없습니다. {error}"
+
+msgid "入包数量按相邻两次背包库存的净增量确认。"
+msgstr "연속된 두 가방 확인 사이의 순증가량을 획득 수량으로 계산합니다."
+
+msgid "还没有制作请求。请在终端选择物品。"
+msgstr "제작 요청이 없습니다. 터미널에서 아이템을 선택하세요."
+
+msgid "元素微粒将在开工前核对。"
+msgstr "제작 전에 원소 입자 수량을 확인합니다."
+
+msgid "缺少 {count}"
+msgstr "{count}개 부족"
+
+msgid "开工前核对"
+msgstr "시작 전 확인"
+
+msgid "没有可用的建筑、空位或原料，已保留请求。"
+msgstr "건물, 빈 슬롯 또는 재료가 부족해 요청을 대기 상태로 유지합니다."
+
+msgid "生产计划"
+msgstr "제작 계획"
+
+msgid "软木"
+msgstr "연목"
+
+msgid "硬木"
+msgstr "경목"
+
+msgid "尘石"
+msgstr "먼지돌"
+
+msgid "坚岩"
+msgstr "단단한 암석"
+
+msgid "破损的兽皮"
+msgstr "손상된 가죽"
+
+msgid "完整的兽皮"
+msgstr "온전한 가죽"
+
+msgid "星质原液"
+msgstr "별의 원액"
+
+msgid "细密软绒"
+msgstr "고운 솜털"
+
+msgid "斑斓飞羽"
+msgstr "화려한 깃털"
+
+msgid "幽光鳞片"
+msgstr "은은한 비늘"
+
+msgid "移形软壳"
+msgstr "변형 연갑"
+
+msgid "苔覆土壤"
+msgstr "이끼 흙"
+
+msgid "磨损部件"
+msgstr "낡은 부품"
+
+msgid "顺滑凝脂"
+msgstr "매끄러운 기름"
+
+msgid "兽灵之角"
+msgstr "야수 정령의 뿔"
+
+msgid "锋锐利喙"
+msgstr "날카로운 부리"
+
+msgid "鳞光薄膜"
+msgstr "빛나는 얇은 막"
+
+msgid "遗落旧蜕"
+msgstr "낡은 허물"
+
+msgid "本质之砂"
+msgstr "본질의 모래"
+
+msgid "凝形晶核"
+msgstr "응결된 결정핵"
+
+msgid "密文轮盘"
+msgstr "암호 원판"
+
+msgid "元素凝质"
+msgstr "원소 응축물"
+
+msgid "空脉叶片"
+msgstr "공맥 잎사귀"
+
+msgid "恒定核心"
+msgstr "안정된 핵"
+
+msgid "风铜矿"
+msgstr "풍동 광석"
+
+msgid "闪锡矿"
+msgstr "섬석 광석"
+
+msgid "镜铁矿"
+msgstr "경철 광석"
+
+msgid "苍火黄矿"
+msgstr "창화 황광석"
+
+msgid "空铁矿"
+msgstr "공철 광석"
+
+msgid "闪硝矿"
+msgstr "빛나는 초석"
+
+msgid "焰光石原石"
+msgstr "염광석 원석"
+
+msgid "白银"
+msgstr "은"
+
+msgid "月麻"
+msgstr "달빛 삼"
+
+msgid "云棉"
+msgstr "구름솜"
+
+msgid "红果"
+msgstr "붉은 열매"
+
+msgid "清月果"
+msgstr "맑은 달 열매"
+
+msgid "苦阳果"
+msgstr "쓴 태양 열매"
+
+msgid "桃荔子"
+msgstr "복숭아 리치"
+
+msgid "汁石"
+msgstr "수액석"
+
+msgid "斑红菇"
+msgstr "붉은 반점 버섯"
+
+msgid "鹰咬豆"
+msgstr "매콩"
+
+msgid "曼德龙草"
+msgstr "만드라곤초"
+
+msgid "水霖花"
+msgstr "비꽃"
+
+msgid "余烬菇"
+msgstr "잿불버섯"
+
+msgid "空之莲"
+msgstr "하늘 연꽃"
+
+msgid "霜狼茅"
+msgstr "서리늑대풀"
+
+msgid "震雷果"
+msgstr "번개 열매"
+
+msgid "喵须草"
+msgstr "고양이수염풀"
+
+msgid "夜明菇"
+msgstr "야광버섯"
+
+msgid "薰影草"
+msgstr "그림자풀"
+
+msgid "新鲜的兽肉"
+msgstr "신선한 고기"
+
+msgid "新鲜的禽肉"
+msgstr "신선한 새고기"
+
+msgid "新鲜的蛋"
+msgstr "신선한 알"
+
+msgid "醇厚的奶"
+msgstr "진한 우유"
+
+msgid "因子果树种子"
+msgstr "인자 과일나무 씨앗"
+
+msgid "星语果树种子"
+msgstr "별의 속삭임 나무 씨앗"
+
+msgid "源脉果树种子"
+msgstr "원맥 과일나무 씨앗"
+
+msgid "细碎的星结之辉"
+msgstr "별의 인연 조각"
+
+msgid "金露花"
+msgstr "금이슬꽃"
+
+msgid "岚灵花"
+msgstr "바람꽃"
+
+msgid "飞燕花"
+msgstr "제비꽃"
+
+msgid "加杜莲"
+msgstr "카두 연꽃"
+
+msgid "纤维"
+msgstr "섬유"
+
+msgid "黄玉"
+msgstr "황옥"
+
+msgid "蓝晶"
+msgstr "청수정"
+
+msgid "白糖"
+msgstr "설탕"
+
+msgid "蜜汁"
+msgstr "꿀"
+
+msgid "金麦"
+msgstr "황금밀"
+
+msgid "新月薯"
+msgstr "초승달 감자"
+
+msgid "丰盈玉米"
+msgstr "풍성한 옥수수"
+
+msgid "脆心红萝"
+msgstr "아삭한 무"
+
+msgid "红茄"
+msgstr "토마토"
+
+msgid "糖心包菜"
+msgstr "달콤한 양배추"
+
+msgid "狼椒"
+msgstr "늑대고추"
+
+msgid "水灵瓜"
+msgstr "촉촉한 멜론"
+
+msgid "金沙南瓜"
+msgstr "황금 호박"
+
+msgid "派派"
+msgstr "파이파이"
+
+msgid "雾荧蕈"
+msgstr "안개빛 버섯"
+
+msgid "赤化汁石"
+msgstr "붉은 수액석"
+
+msgid "晶幽莓"
+msgstr "수정 베리"
+
+msgid "皮质藏宝图"
+msgstr "가죽 보물지도"
+
+msgid "水生仙人掌"
+msgstr "수생 선인장"
+
+msgid "鱼尾拖鞋"
+msgstr "물고기 꼬리 슬리퍼"
+
+msgid "手工陶俑"
+msgstr "수제 토우"
+
+msgid "半个汁石壳"
+msgstr "수액석 껍질 반쪽"
+
+msgid "普通的星结卡"
+msgstr "일반 별의 인연 카드"
+
+msgid "奇特的星结卡"
+msgstr "특이한 별의 인연 카드"
+
+msgid "精美的星结卡"
+msgstr "정교한 별의 인연 카드"
+
+msgid "追忆的丝绪"
+msgstr "추억의 실"
+
+msgid "玻璃镜片"
+msgstr "유리 렌즈"
+
+msgid "「孢子快跑解毒瓶」"
+msgstr "포자 해독제"
+
+msgid "黏黏球弹"
+msgstr "끈끈이 공"
+
+msgid "夏露露村祭祀武器"
+msgstr "샤루루 마을 제기"
+
+msgid "夏露露村仪式篝火"
+msgstr "샤루루 마을 의식용 모닥불"
+
+msgid "世界树圣楔"
+msgstr "세계수의 쐐기"
+
+msgid "玛姆浆果"
+msgstr "맘 베리"
+
+msgid "星引树木材"
+msgstr "별나무 목재"
+
+msgid "焰羽树树叶"
+msgstr "화염깃 나뭇잎"
+
+msgid "纯净水晶"
+msgstr "순수한 수정"
+
+msgid "红茄烘蛋"
+msgstr "토마토 오믈렛"
+
+msgid "强效的曼德龙草"
+msgstr "강력한 만드라곤초"
+
+msgid "强效的水霖花"
+msgstr "강력한 비꽃"
+
+msgid "强效的余烬菇"
+msgstr "강력한 잿불버섯"
+
+msgid "强效的空之莲"
+msgstr "강력한 하늘 연꽃"
+
+msgid "强效的霜狼茅"
+msgstr "강력한 서리늑대풀"
+
+msgid "强效的震雷果"
+msgstr "강력한 번개 열매"
+
+msgid "强效的喵须草"
+msgstr "강력한 고양이수염풀"
+
+msgid "强效的夜明菇"
+msgstr "강력한 야광버섯"
+
+msgid "强效的薰影草"
+msgstr "강력한 그림자풀"
+
+msgid "耀目的金麦"
+msgstr "빛나는 황금밀"
+
+msgid "耀目的新月薯"
+msgstr "빛나는 초승달 감자"
+
+msgid "耀目的丰盈玉米"
+msgstr "빛나는 풍성한 옥수수"
+
+msgid "耀目的脆心红萝"
+msgstr "빛나는 아삭한 무"
+
+msgid "耀目的红茄"
+msgstr "빛나는 토마토"
+
+msgid "耀目的糖心包菜"
+msgstr "빛나는 달콤한 양배추"
+
+msgid "耀目的狼椒"
+msgstr "빛나는 늑대고추"
+
+msgid "耀目的水灵瓜"
+msgstr "빛나는 촉촉한 멜론"
+
+msgid "耀目的金沙南瓜"
+msgstr "빛나는 황금 호박"
+
+msgid "耀目的派派"
+msgstr "빛나는 파이파이"
+
+msgid "UTC 偏移（分钟）"
+msgstr "UTC 오프셋(분)"
+
+msgid "一次"
+msgstr "한 번"
+
+msgid "一次性任务"
+msgstr "일회성 작업"
+
+msgid "一键收集家园并扫描背包，按补货规则下单。"
+msgstr "홈에서 일괄 수령하고 가방을 스캔한 뒤 보충 규칙에 따라 주문합니다."
+
+msgid "下次运行"
+msgstr "다음 실행"
+
+msgid "串流恢复次数已耗尽。"
+msgstr "스트리밍 복구 시도 횟수를 초과했습니다."
+
+msgid "仅运行所选路线一次。多路线和循环请在「超级队列」中设置。"
+msgstr "선택한 경로를 한 번 실행합니다. 여러 경로나 반복 실행은 슈퍼 대기열에서 설정하세요."
+
+msgid "从开始起算"
+msgstr "시작 시점부터"
+
+msgid "从结束起算"
+msgstr "종료 시점부터"
+
+msgid "任务参数已变化，请重新配置。"
+msgstr "작업 매개변수가 변경되었습니다. 다시 설정하세요."
+
+msgid "任务执行失败"
+msgstr "작업 실패"
+
+msgid "允许迟到（秒）"
+msgstr "허용 지연(초)"
+
+msgid "冷却中"
+msgstr "재사용 대기 중"
+
+msgid "冷却起点"
+msgstr "대기 시작 기준"
+
+msgid "冷却（秒）"
+msgstr "재사용 대기(초)"
+
+msgid "制作"
+msgstr "제작"
+
+msgid "参数覆盖（JSON）"
+msgstr "설정 재정의(JSON)"
+
+msgid "只写需要覆盖的参数。"
+msgstr "변경할 설정만 입력하세요."
+
+msgid "只读导入，原配置不会更改。"
+msgstr "읽기 전용으로 가져옵니다. 기존 설정은 유지됩니다."
+
+msgid "启动"
+msgstr "시작"
+
+msgid "固定间隔"
+msgstr "고정 간격"
+
+msgid "备注"
+msgstr "메모"
+
+msgid "复制"
+msgstr "복제"
+
+msgid "定时队列"
+msgstr "예약 대기열"
+
+msgid "导入旧方案"
+msgstr "이전 계획 가져오기"
+
+msgid "已下单，待制作后再次交付。"
+msgstr "주문했습니다. 제작 후 다시 납품하세요."
+
+msgid "已合并"
+msgstr "병합됨"
+
+msgid "已导入草稿。试跑只执行一轮，启动后持续循环。"
+msgstr "초안을 가져왔습니다. 시험 실행은 한 번만 수행하며 시작하면 계속 반복합니다."
+
+msgid "已暂停"
+msgstr "일시 정지됨"
+
+msgid "已有待办"
+msgstr "기존 요청 대기 중"
+
+msgid "已禁用"
+msgstr "사용 안 함"
+
+msgid "已让位"
+msgstr "순서 양보함"
+
+msgid "已请求跳过，等待安全位置。"
+msgstr "건너뛰기를 요청했습니다. 안전한 지점까지 기다립니다."
+
+msgid "已跳过"
+msgstr "건너뜀"
+
+msgid "已过期"
+msgstr "만료됨"
+
+msgid "开始日期"
+msgstr "시작일"
+
+msgid "当前成员"
+msgstr "현재 항목"
+
+msgid "当前账号"
+msgstr "현재 계정"
+
+msgid "待核对"
+msgstr "확인 필요"
+
+msgid "循环"
+msgstr "반복"
+
+msgid "循环队列"
+msgstr "반복 대기열"
+
+msgid "成员"
+msgstr "항목"
+
+msgid "成员长时间没有进展。"
+msgstr "이 항목이 오랫동안 진행되지 않았습니다."
+
+msgid "执行策略"
+msgstr "실행 규칙"
+
+msgid "提交可交付的家园订单，缺少的物品加入家园终端。"
+msgstr "납품 가능한 홈 주문을 제출하고 부족한 물품은 홈 단말기에 추가합니다."
+
+msgid "新建"
+msgstr "새로 만들기"
+
+msgid "新方案"
+msgstr "새 계획"
+
+msgid "无进展超时（秒，0 关闭）"
+msgstr "진행 정지 제한 시간(초, 0은 끄기)"
+
+msgid "时刻"
+msgstr "시각"
+
+msgid "时间"
+msgstr "시간"
+
+msgid "星期（周一为 1）"
+msgstr "요일(월요일 1)"
+
+msgid "暂停"
+msgstr "일시 정지"
+
+msgid "暂无方案。"
+msgstr "저장된 계획이 없습니다."
+
+msgid "最近记录"
+msgstr "최근 기록"
+
+msgid "正在复核"
+msgstr "재확인 중"
+
+msgid "每周"
+msgstr "매주"
+
+msgid "每日"
+msgstr "매일"
+
+msgid "没有可用目标，请检查配置。"
+msgstr "사용 가능한 대상이 없습니다. 설정을 확인하세요."
+
+msgid "添加成员"
+msgstr "항목 추가"
+
+msgid "目标"
+msgstr "대상"
+
+msgid "确认下单"
+msgstr "주문 확정"
+
+msgid "等待唤醒"
+msgstr "재개 대기 중"
+
+msgid "等待超过此秒数就挂起"
+msgstr "대기 시간이 다음 초를 초과하면 보류"
+
+msgid "等待重试"
+msgstr "재시도 대기 중"
+
+msgid "类型"
+msgstr "유형"
+
+msgid "终端下单"
+msgstr "단말기 주문"
+
+msgid "继续"
+msgstr "계속"
+
+msgid "编辑成员"
+msgstr "항목 편집"
+
+msgid "触发方式"
+msgstr "실행 방식"
+
+msgid "试跑一轮"
+msgstr "한 회 시험 실행"
+
+msgid "详情"
+msgstr "세부 정보"
+
+msgid "请从超级队列或家园终端启动。"
+msgstr "슈퍼 대기열 또는 홈 단말기에서 시작하세요."
+
+msgid "请先在「超级队列」中读取或保存有效方案，再运行计划任务。"
+msgstr "예약 작업을 실행하기 전에 ‘슈퍼 대기열’에서 유효한 계획을 불러오거나 저장하세요."
+
+msgid "请先添加并启用成员。"
+msgstr "먼저 항목을 추가하고 활성화하세요."
+
+msgid "请核对账号与家园终端的归属。"
+msgstr "계정과 홈 단말기의 소유자를 확인하세요."
+
+msgid "账号标识"
+msgstr "계정 ID"
+
+msgid "超级队列"
+msgstr "슈퍼 대기열"
+
+msgid "跟随系统时区"
+msgstr "시스템 시간대 사용"
+
+msgid "跳过当前"
+msgstr "현재 항목 건너뛰기"
+
+msgid "运行状态"
+msgstr "실행 상태"
+
+msgid "运行中"
+msgstr "실행 중"
+
+msgid "重新启动会保留定时记录和冷却时间。运行中编辑的方案下次启动时生效。"
+msgstr "다시 시작해도 예약 실행 기록과 대기 시간이 유지됩니다. 실행 중에 수정한 계획은 다음 시작 시 적용됩니다."
+
+msgid "上次开始 {time}"
+msgstr "마지막 시작 {time}"
+
+msgid "当前方案已修改，下次启动时生效。"
+msgstr "변경한 계획은 다음 실행부터 적용됩니다."
+
+msgid "运行记录已变化，请重新核对。"
+msgstr "실행 기록이 변경되었습니다. 다시 확인하세요."
+
+msgid "连续失败次数"
+msgstr "연속 실패 횟수"
+
+msgid "重试次数"
+msgstr "재시도 횟수"
+
+msgid "重试耗尽后暂停队列"
+msgstr "재시도 횟수 소진 시 대기열 일시 정지"
+
+msgid "间隔（秒）"
+msgstr "간격(초)"
+
+msgid "队列设置"
+msgstr "대기열 설정"
+
+msgid "队列运行中"
+msgstr "대기열 실행 중"
+
+msgid "随队制作"
+msgstr "대기열과 함께 제작"
+
+msgid "隔离时长（秒）"
+msgstr "격리 시간(초)"
+
+msgid "预计核对背包时间 {time}"
+msgstr "가방 확인 예정 시각 {time}"
+
+msgid "已到期，等待安全位置。"
+msgstr "재개 시각입니다. 안전한 지점까지 기다립니다."
+
+msgid "已跳过无效的旧配置或空行：{items}"
+msgstr "잘못된 이전 설정이나 빈 행을 건너뛰었습니다. {items}"
+
+msgid "订单未全部确认交付，请核对看板和终端预留。"
+msgstr "일부 납품을 확인하지 못했습니다. 게시판과 홈 터미널에 예약된 물품을 확인하세요."
+
+msgid "同时重新绑定家园终端"
+msgstr "홈 터미널 연결 계정도 변경"
+
+msgid "重新绑定家园终端"
+msgstr "홈 터미널 연결 계정 변경"
+
+msgid "请确认游戏账号。家园终端将从「{old}」切换到「{new}」。各账号使用独立补货规则，切换后请重新盘点。"
+msgstr ""
+"게임 계정을 확인하세요. 홈 터미널이 “{old}”에서 “{new}”(으)로 전환됩니다. 보충 규칙은 계정별로 관리됩니다. 전환 후 "
+"재고를 다시 확인하세요."
+
+msgid "请先完成或取消家园待办再重新绑定。"
+msgstr "대기 중인 홈 요청을 완료하거나 취소한 후 연결 계정을 변경하세요."
+
+msgid "账号格式错误，已跳过: {line}"
+msgstr "계정 형식이 잘못되어 건너뛰었습니다. {line}"
+
+msgid "开始第 {idx}/{total} 个账号({suffix}){log_suffix}"
+msgstr "계정 {idx}/{total}({suffix}) 시작{log_suffix}"
+
+msgid "第 {idx}/{total} 个账号为空，已跳过"
+msgstr "계정 {idx}/{total}이 비어 있어 건너뛰었습니다."
+
+msgid "订单预留 {count}"
+msgstr "주문 예약 수량 {count}"
+
+msgid "优先高品质食材"
+msgstr "고품질 식재료 우선"
+
+msgid "优先低品质食材"
+msgstr "저품질 식재료 우선"
+
+msgid "由游戏按优先级选料，成品不限星级，各星级合计入包。"
+msgstr "게임 내 우선순위에 따라 재료를 선택합니다. 완성품은 별 등급과 관계없이 합산합니다."
+
+msgid "优先使用同星食材，必要时精确混星。仅在预览星级符合要求且无升星概率时开工。"
+msgstr ""
+"같은 별 등급의 식재료를 우선 사용하고 필요하면 다른 등급을 섞습니다. 미리 보기의 별 등급이 요청과 일치하고 승급 확률이 없을 때만 "
+"제작합니다."
+
+msgid "锻造铺"
+msgstr "무기 공방"
+
+msgid "装备制作"
+msgstr "장비 제작"
+
+msgid "在家园锻造铺制作指定套装与数量的装备，自动收取并记录产物。"
+msgstr "홈 무기 공방에서 지정한 세트와 수량의 장비를 제작하고 자동으로 수령하여 산출물을 기록합니다."
+
+msgid "目标套装"
+msgstr "목표 세트"
+
+msgid "选择要制作的装备套装与难度，仅使用常规原料，不消耗织造图谱。"
+msgstr "제작할 장비 세트와 난이도를 선택합니다. 일반 재료만 사용하며 직조 도감은 소모하지 않습니다."
+
+msgid "本次计划新制作的装备件数；超过空闲槽位时自动分批排产并收取。"
+msgstr "이번에 새로 제작할 장비 개수입니다. 빈 슬롯 수를 초과하면 자동으로 나누어 예약하고 수령합니다."
+
+msgid "请选择有效的目标套装。"
+msgstr "유효한 목표 세트를 선택해 주세요."
+
+msgid "制作数量无效，请输入 {min_qty} 至 {max_qty} 之间的整数。"
+msgstr "제작 수량이 올바르지 않습니다. {min_qty}~{max_qty} 사이의 정수를 입력해 주세요."
+
+msgid "已收取"
+msgstr "수령 완료"
+
+msgid "总收取"
+msgstr "총 수령"
+
+msgid "制作进度"
+msgstr "제작 진행도"
+
+msgid "产物记录"
+msgstr "산출물 기록"
+
+msgid "原材料不足"
+msgstr "재료 부족"
+
+msgid "该套装或难度尚未解锁"
+msgstr "해당 세트 또는 난이도가 아직 해금되지 않음"
+
+msgid "队列被占用"
+msgstr "대기열 사용 중"
+
+msgid "无法读取锻造铺界面"
+msgstr "무기 공방 화면을 읽을 수 없음"
+
+msgid "苍雷之卫"
+msgstr "창뢰의 방호"
+
+msgid "烈炎之佑"
+msgstr "열염의 가호"
+
+msgid "长风之护"
+msgstr "장풍의 포옹"
+
+msgid "厚岩之盾"
+msgstr "후암의 중방패"
+
+msgid "常青之庇"
+msgstr "상청의 비호"
+
+msgid "湍流之守"
+msgstr "급류의 수호"
+
+msgid "严寒之屏"
+msgstr "엄한의 방벽"
+
+msgid "日月之捍"
+msgstr "일월의 방위"
+
+msgid "急炽之御"
+msgstr "급치의 장벽"
+
+msgid "丘薮之陲"
+msgstr "구릉의 경계"
+
+msgid "苍雷之卫 I"
+msgstr "창뢰의 방호 I"
+
+msgid "苍雷之卫 II"
+msgstr "창뢰의 방호 II"
+
+msgid "苍雷之卫 III"
+msgstr "창뢰의 방호 III"
+
+msgid "苍雷之卫 IV"
+msgstr "창뢰의 방호 IV"
+
+msgid "烈炎之佑 I"
+msgstr "열염의 가호 I"
+
+msgid "烈炎之佑 II"
+msgstr "열염의 가호 II"
+
+msgid "烈炎之佑 III"
+msgstr "열염의 가호 III"
+
+msgid "烈炎之佑 IV"
+msgstr "열염의 가호 IV"
+
+msgid "长风之护 IV"
+msgstr "장풍의 포옹 IV"
+
+msgid "厚岩之盾 IV"
+msgstr "후암의 중방패 IV"
+
+msgid "常青之庇 II"
+msgstr "상청의 비호 II"
+
+msgid "常青之庇 III"
+msgstr "상청의 비호 III"
+
+msgid "常青之庇 IV"
+msgstr "상청의 비호 IV"
+
+msgid "湍流之守 II"
+msgstr "급류의 수호 II"
+
+msgid "湍流之守 III"
+msgstr "급류의 수호 III"
+
+msgid "湍流之守 IV"
+msgstr "급류의 수호 IV"
+
+msgid "严寒之屏 IV"
+msgstr "엄한의 방벽 IV"
+
+msgid "日月之捍 IV"
+msgstr "일월의 방위 IV"
+
+msgid "急炽之御 IV"
+msgstr "급치의 장벽 IV"
+
+msgid "丘薮之陲 II"
+msgstr "구릉의 경계 II"
+
+msgid "丘薮之陲 III"
+msgstr "구릉의 경계 III"
+
+msgid "丘薮之陲 IV"
+msgstr "구릉의 경계 IV"
+
+msgid "历战勇士之铠"
+msgstr "역전의 용사 갑옷"
+
+msgid "历战勇士之裳"
+msgstr "역전의 용사 각갑"
+
+msgid "历战勇士耳饰"
+msgstr "역전의 용사 귀걸이"
+
+msgid "历战勇士之戒"
+msgstr "역전의 용사 반지"
+
+msgid "历战勇士之剑"
+msgstr "역전의 용사 검"
+
+msgid "出征者的决意"
+msgstr "원정자의 결의"
+
+msgid "夜幕终曲"
+msgstr "황혼의 종곡"
+
+msgid "断空印记"
+msgstr "단공의 표식"
+
+msgid "断河劲"
+msgstr "단하의 기세"
+
+msgid "裂空之击"
+msgstr "열공의 일격"
+
+msgid "逐风惊岚"
+msgstr "폭풍 추적"
+
+msgid "勇者的锐意"
+msgstr "용사의 결의"
+
+msgid "破风之锋"
+msgstr "바람을 가르는 칼날"
+
+msgid "乘风巡空"
+msgstr "바람의 순찰"
+
+msgid "冥夜碎魂"
+msgstr "명야의 혼쇄"
+
+msgid "落雷的裁决"
+msgstr "낙뢰의 심판"
+
+msgid "晨星将升"
+msgstr "떠오르는 샛별"
+
+msgid "散月之华"
+msgstr "흩날리는 월화"
+
+msgid "灼热的长路"
+msgstr "타오르는 긴 길"
+
+msgid "雷殛"
+msgstr "뇌극"
+
+msgid "旷野烈阳"
+msgstr "광야의 열양"
+
+msgid "卓行先锋之披"
+msgstr "척후병의 망토"
+
+msgid "卓行先锋之裳"
+msgstr "척후병의 하의"
+
+msgid "卓行先锋耳饰"
+msgstr "척후병의 귀걸이"
+
+msgid "卓行先锋之戒"
+msgstr "척후병의 반지"
+
+msgid "卓行先锋之匕"
+msgstr "척후병의 단검"
+
+msgid "先驱之旗"
+msgstr "선구자의 깃발"
+
+msgid "流光和鸣"
+msgstr "유광의 공명"
+
+msgid "望月之芳"
+msgstr "보름달의 향기"
+
+msgid "云霞涌"
+msgstr "피어오르는 운하"
+
+msgid "深庭箴言"
+msgstr "깊은 정원의 잠언"
+
+msgid "洪流之怒"
+msgstr "격류의 분노"
+
+msgid "树海之荫"
+msgstr "수해의 그늘"
+
+msgid "心之回响"
+msgstr "마음의 공명"
+
+msgid "赤焰融星"
+msgstr "적염의 별빛"
+
+msgid "翠华响"
+msgstr "비취의 울림"
+
+msgid "涟漪不息"
+msgstr "끊이지 않는 잔물결"
+
+msgid "青藤礼赞"
+msgstr "푸른 덩굴의 예찬"
+
+msgid "圣辉恩祝"
+msgstr "성휘의 은총"
+
+msgid "潮汐圣典"
+msgstr "조석의 성전"
+
+msgid "辉光裂痕"
+msgstr "휘광의 균열"
+
+msgid "扬戈之意"
+msgstr "창을 든 결의"
+
+msgid "青霄奏鸣"
+msgstr "청소의 울림"
+
+msgid "深葬之渊"
+msgstr "깊이 잠긴 심연"
+
+msgid "幽月印"
+msgstr "유월의 인장"
+
+msgid "日灼荒路"
+msgstr "태양에 그을린 황무지 길"
+
+msgid "山骨"
+msgstr "산골"
+
+msgid "宵时见月"
+msgstr "초저녁의 초승달"
+
+msgid "震霆击日"
+msgstr "태양을 치는 우레"
+
+msgid "云啸风吟"
+msgstr "운소풍음"
+
+msgid "流光之音"
+msgstr "유광의 음색"
+
+msgid "决战之心"
+msgstr "결전의 의지"
+
+msgid "朝雾蒸"
+msgstr "피어오르는 아침 안개"
+
+msgid "青流华"
+msgstr "청류의 꽃"
+
+msgid "承启黎明"
+msgstr "여명의 계시"
+
+msgid "燃铁之响"
+msgstr "타오르는 강철의 울림"
+
+msgid "星云同声"
+msgstr "성운의 공명"
+
+msgid "朝露之嬉"
+msgstr "장난치는 아침 이슬"
+
+msgid "涌泉之礼"
+msgstr "샘물의 축복"
+
+msgid "树海同契"
+msgstr "수해의 서약"
+
+msgid "圣辉回响"
+msgstr "성휘의 잔향"
+
+msgid "火华之绽"
+msgstr "염화의 개화"
+
+msgid "琉璃卷云"
+msgstr "유리 구름 반지"
+
+msgid "无瑕重刃"
+msgstr "무결의 중검"
+
+msgid "迅霆断岳"
+msgstr "신뢰단악"
+
+msgid "破晓序曲"
+msgstr "새벽의 서곡"
+
+msgid "出征者的战歌"
+msgstr "원정자의 전가"
+
+msgid "截岳力"
+msgstr "산악의 위력"
+
+msgid "鸣霆余烬"
+msgstr "뇌명의 잔불"
+
+msgid "破阻长歌"
+msgstr "파쇄의 선율"
+
+msgid "勇者的篇章"
+msgstr "용사의 이야기"
+
+msgid "曙光坠临"
+msgstr "서광의 강림"
+
+msgid "彼岸之影"
+msgstr "피안의 잔영"
+
+msgid "耀阳的征途"
+msgstr "태양의 여정"
+
+msgid "乘风长行"
+msgstr "바람을 탄 여정"
+
+msgid "惊霆的判罚"
+msgstr "뇌명의 단죄"
+
+msgid "冥夜摧心"
+msgstr "명야의 심쇄"
+
+msgid "古木之谕"
+msgstr "고목의 신탁"
+
+msgid "凌空"
+msgstr "비상"
+
+msgid "未尽的荒路"
+msgstr "끝나지 않은 황무지 길"
+
+msgid "激流"
+msgstr "격류"
+
+msgid "巡星之风"
+msgstr "별을 스치는 바람"
+
+msgid "星息之光"
+msgstr "성식의 빛"
+
+msgid "翠之息"
+msgstr "비취의 숨결"
+
+msgid "日月轮转"
+msgstr "일월의 윤전"
+
+msgid "雷羽疾歌"
+msgstr "뇌우의 질주"
+
+msgid "冰河骤断"
+msgstr "빙하의 단절"
+
+msgid "绿野风吟"
+msgstr "녹야의 풍음"
+
+msgid "峰折川断"
+msgstr "봉절천단"
+
+msgid "未竟的征途"
+msgstr "미완의 여정"
+
+msgid "汹潮"
+msgstr "소용돌이치는 조류"
+
+msgid "星息流转"
+msgstr "성식의 유전"
+
+msgid "齐律之履"
+msgstr "조화의 신발"
+
+msgid "逐霆猎响"
+msgstr "신뢰의 사냥꾼"
+
+msgid "寒月坠枝"
+msgstr "한월의 비녀"
+
+msgid "静聆森音"
+msgstr "숲의 음주"
+
+msgid "青之生"
+msgstr "푸른 생명"
+
+msgid "星河回澜"
+msgstr "성하의 물결"
+
+msgid "霜雪万年"
+msgstr "만년의 상설"
+
+msgid "不熄的炎光"
+msgstr "꺼지지 않는 염광"
+
+msgid "青霄决意"
+msgstr "창궁의 갑옷"
+
+msgid "凯行之声"
+msgstr "개선의 울림"
+
+msgid "石心"
+msgstr "석심"
+
+msgid "宵时见花"
+msgstr "밤에 피는 꽃"
+
+msgid "雷唳九霄"
+msgstr "하늘에 우는 우레"
+
+msgid "沉溺之崖"
+msgstr "나락의 절벽"
+
+msgid "寒日照"
+msgstr "찬 날의 햇살"
+
+msgid "赤痕余烬"
+msgstr "적염의 잔불"
+
+msgid "无光低语"
+msgstr "빛 없는 속삭임"
+
+msgid "归律之诗"
+msgstr "돌아오는 율의 시"
+
+msgid "战意征痕"
+msgstr "전의의 흔적"
+
+msgid "惊涛拍壁"
+msgstr "파도의 벽"
+
+msgid "负岳之印"
+msgstr "산을 짊어진 인장"
+
+msgid "裂隙"
+msgstr "섬광의 균열"
+
+msgid "锐利之心"
+msgstr "예리한 심혼"
+
+msgid "碎雪之晶"
+msgstr "부서진 눈 결정"
+
+msgid "炽天穹"
+msgstr "타오르는 천궁"
+
+msgid "光之祷告"
+msgstr "빛이 스민 기도"
+
+msgid "林间祈语"
+msgstr "숲을 건너는 기도"
+
+msgid "暗华缭乱"
+msgstr "암화요란"
+
+msgid "破晓之光"
+msgstr "새벽빛"
+
+msgid "战风盈身"
+msgstr "전풍을 두른 몸"
+
+msgid "归律之音"
+msgstr "돌아오는 율의 소리"
+
+msgid "陨霜之花"
+msgstr "서리 내린 꽃"
+
+msgid "灼长空"
+msgstr "하늘을 태우는 꽃"
+
+msgid "光之颂歌"
+msgstr "빛을 찬양하는 노래"
+
+msgid "森与风的盟约"
+msgstr "숲과 바람의 서약"
+
+msgid "巨浪击天"
+msgstr "하늘을 치는 거센 파도"
+
+msgid "磐途遗痕"
+msgstr "반도의 흔적"
+
+msgid "碎星"
+msgstr "별이 내리는 팔찌"
+
+msgid "英勇守望"
+msgstr "영웅의 수호"
+
+msgid "潮鸣之声"
+msgstr "조명의 소리"
+
+msgid "目标装备"
+msgstr "목표 장비"
+
+msgid "目标数量"
+msgstr "목표 수량"
+
+msgid "扫描背包装备页的目标部位，未达目标数量时在家园锻造铺自动排产并收取。"
+msgstr ""
+"가방 장비 탭에서 목표 부위의 보유 수량을 확인하고 목표 수량에 도달할 때까지 홈 무기 공방에서 자동 제작 및 수령을 반복합니다."
+
+msgid "按部位与套装或品质选择目标装备，自动按优先级选用常规原料配方，不消耗织造图谱。"
+msgstr ""
+"부위와 세트 또는 등급별로 목표 장비를 선택합니다. 우선순위에 따라 일반 재료 레시피를 자동 선택하며 직조 도감은 소모하지 않습니다."
+
+msgid "背包中该目标装备需达到的总件数；已有数量达标即停，不足时按波次排产、收取并重数。"
+msgstr "가방에 보유할 목표 장비의 총 개수입니다. 이미 달성했으면 즉시 종료하며, 부족하면 제작·수령·재확인을 반복합니다."
+
+msgid "请选择有效的目标装备。"
+msgstr "유효한 목표 장비를 선택해 주세요."
+
+msgid "目标数量无效，请输入 {min_qty} 至 {max_qty} 之间的整数。"
+msgstr "목표 수량이 올바르지 않습니다. {min_qty}~{max_qty} 사이의 정수를 입력해 주세요."
+
+msgid "当前数量"
+msgstr "현재 보유"
+
+msgid "本次已排产"
+msgstr "이번 생산 예약"
+
+msgid "当前配方"
+msgstr "현재 레시피"
+
+msgid "武器"
+msgstr "무기"
+
+msgid "上装"
+msgstr "상의"
+
+msgid "下装"
+msgstr "하의"
+
+msgid "头饰"
+msgstr "머리 장식"
+
+msgid "手饰"
+msgstr "손목 장식"
+
+msgid "蓝色装备"
+msgstr "파란색 장비"
+
+msgid "紫色武器"
+msgstr "보라색 무기"
+
+msgid "金色武器"
+msgstr "금색 무기"
+
+msgid "长空协奏"
+msgstr "창공의 협주"
+
+msgid "星月齐音"
+msgstr "성월의 화음"
+
+msgid "藏锋破势"
+msgstr "비검의 파세"
+
+msgid "昂扬巡礼"
+msgstr "앙양의 순례"
+
+msgid "行旅磨锋"
+msgstr "여정의 연마"
+
+msgid "陷阵勇志"
+msgstr "파진의 용지"
+
+msgid "摧锋"
+msgstr "최봉"
+
+msgid "隙间锐影"
+msgstr "틈새의 그림자"
+
+msgid "愈伤的慈悲"
+msgstr "치유의 자비"
+
+msgid "复奏之章"
+msgstr "반복의 악장"
+
+msgid "道具"
+msgstr "아이템"
+
+msgid "装备"
+msgstr "장비"
+
+msgid "全部部位"
+msgstr "모든 부위"
+
+msgid "全部套装"
+msgstr "모든 세트"
+
+msgid "搜索装备、套装、全拼或首字母"
+msgstr "장비, 세트, 병음 또는 첫 글자로 검색"
+
+msgid "搜索装备或套装"
+msgstr "장비 또는 세트 검색"
+
+msgid "共 {count} 件装备"
+msgstr "장비 {count}종"
+
+msgid "没有匹配的装备"
+msgstr "일치하는 장비가 없습니다"
+
+msgid "制作时按目标部位自动盘点"
+msgstr "제작 시 대상 부위를 자동으로 확인합니다"
+
+msgid "上次盘点"
+msgstr "최근 확인"
+
+msgid "上次盘点 {count}"
+msgstr "최근 확인 {count}"
+
+msgid "首选配方"
+msgstr "우선 레시피"
+
+msgid "编辑装备请求"
+msgstr "장비 요청 편집"
+
+msgid "已入包 {done} / {quantity}"
+msgstr "획득 {done} / {quantity}"
+
+msgid "在开工盘点的起始件数基础上新增制作，新入包满设定件数即停，不消耗织造图谱。"
+msgstr "시작 시 확인한 보유 수량을 기준으로 추가 제작하며, 설정한 수량만큼 새로 획득하면 중지합니다(직조 도감 미소모)."
+
+msgid "配方"
+msgstr "레시피"
+
+msgid "掉率"
+msgstr "드롭률"
+
+msgid "微粒消耗"
+msgstr "원소 입자"
+
+msgid "装备锻造"
+msgstr "장비 단조"
+
+msgid "正在盘点并锻造目标装备…"
+msgstr "대상 장비를 확인하고 단조 중…"
+
+msgid "正在锻造目标装备…"
+msgstr "대상 장비 단조 중…"
+
+msgid "已停止。未完成的装备请求已保留。"
+msgstr "중지했습니다. 완료되지 않은 장비 요청은 대기 상태로 유지됩니다."
+
+msgid "{status}，已保留装备请求。"
+msgstr "{status}. 장비 요청을 대기 상태로 유지합니다."
+
+msgid "部分装备未能完成，已保留请求。"
+msgstr "일부 장비 요청을 완료하지 못해 대기 상태로 유지합니다."
+
+msgid "部分请求原料不足或未解锁，已保留请求。"
+msgstr "일부 요청의 재료가 부족하거나 레시피가 잠겨 있어 대기 상태로 유지합니다."
+
+msgid "道具按背包净增量确认；装备在开工盘点的起始件数基础上按新增入包件数核销。"
+msgstr "아이템은 가방 순증가량으로, 장비는 시작 시 확인한 보유 수량 대비 신규 획득 수량으로 확인합니다."
+
+msgid "装备在开工盘点的起始件数基础上按新增入包件数核销。双击装备行可修改数量或删除。"
+msgstr ""
+"장비는 시작 시 확인한 보유 수량을 기준으로 신규 획득 수량을 계산합니다. 장비 행을 더블클릭하여 수정하거나 삭제할 수 있습니다."
+
+msgid "还没有制作请求。请在道具或装备页选择目标。"
+msgstr "제작 요청이 없습니다. 아이템 또는 장비 탭에서 대상을 선택하세요."
+
+msgid "请先在游戏中核对锻造队列，再点击「制作」确认。"
+msgstr "게임 내 단조 대기열을 확인한 후 「제작」을 눌러 확인하세요."
+
+msgid "上次锻造未能确认开工。请核对游戏中的锻造队列，确认后将收取并重新盘点装备。"
+msgstr ""
+"지난 단조 작업이 시작되었는지 확인할 수 없습니다. 게임 내 단조 대기열을 확인하세요. 확인 후 장비를 수령하고 보유 수량을 다시 "
+"계산합니다."
+
+msgid "已核对"
+msgstr "확인했습니다"
+
+msgid "未能确认切换账号，已停止日常任务。"
+msgstr "계정 전환을 확인할 수 없어 일일 작업을 중지했습니다."
+
+msgid "请返回游戏登录页，等待切换账号。"
+msgstr "게임 로그인 화면으로 돌아가 계정 전환을 기다려 주세요."
+
+msgid "保存当前账号的完整任务配置快照。任务默认值变化不会影响已保存账号。"
+msgstr "현재 계정의 작업 설정 전체를 저장합니다. 작업 기본값이 바뀌어도 저장된 계정에는 영향을 주지 않습니다."
+
+#: cloud/launcher.py
+msgid "云游戏"
+msgstr "클라우드 게임"
+
+#: cloud/launcher.py
+msgid "所选程序将以 ok-ap 的权限运行。请只选择可信的 Chromium 内核浏览器。"
+msgstr "선택한 프로그램은 ok-ap와 같은 권한으로 실행됩니다. 신뢰할 수 있는 Chromium 기반 브라우저만 선택하세요."
+
+#: cloud/browser.py
+msgid "浏览器路径不存在：{path}"
+msgstr "지정한 경로에서 브라우저를 찾을 수 없습니다: {path}"
+
+#: cloud/launcher.py
+msgid "浏览器路径"
+msgstr "브라우저 경로"
+
+#: cloud/launcher.py
+msgid "留空则使用 Microsoft Edge"
+msgstr "비워 두면 Microsoft Edge를 사용합니다"
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "自动源千代活动"
+msgstr "미나모토 치요 이벤트 자동 진행"
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "自动参加狩猎盛典，完成修行、游历和出征，领取结局与任务奖励。"
+msgstr "사냥 축제에 참가해 수련, 여행, 출정을 자동으로 진행하고 엔딩 및 퀘스트 보상을 받습니다."
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "已解锁结局"
+msgstr "해금한 엔딩"
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "源千代活动奖励已全部领取。"
+msgstr "미나모토 치요 이벤트 보상을 모두 받았습니다."
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "源千代活动画面未能确认，已停止操作。"
+msgstr "미나모토 치요 이벤트 화면을 확인할 수 없어 중지했습니다."
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "本轮结局评分"
+msgstr "이번 엔딩 점수"
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "心眼开放倒计时"
+msgstr "심안 해금까지"
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "心眼尚未开放，当前可领取的活动奖励已领完。开放后请再次运行。"
+msgstr "심안 해금 전에 받을 수 있는 보상을 모두 수령했습니다. 해금 후 다시 실행하세요."
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "试炼结算后仍有未完成的奖励，请核对试炼记录。"
+msgstr "시련이 끝났지만 아직 획득하지 못한 보상이 있습니다. 시련 기록을 확인하세요."
+
+#: src/tasks/onetime/commission_daily_task.py
+msgid "活动"
+msgstr "이벤트"
+
+#: src/tasks/onetime/commission_daily_task.py
+msgid "祖灵战歌"
+msgstr "선령의 전투가"
+
+#: src/tasks/onetime/commission_daily_task.py
+msgid "活动委托会挑战游戏中当前选中的关卡，请先三星通关。"
+msgstr "이벤트 의뢰는 게임에서 현재 선택한 스테이지에 도전합니다. 먼저 별 3개로 클리어하세요."
+
+#: src/tasks/onetime/commission_daily_task.py
+msgid "未能确认活动入口、关卡或体力，已停止委托。"
+msgstr "이벤트 입구, 스테이지 또는 스태미나를 확인할 수 없어 의뢰를 중지했습니다."
+
+msgid "全部分类"
+msgstr "모든 분류"
+
+msgid "全部建筑"
+msgstr "모든 건물"
+
+msgid "全部稀有度"
+msgstr "모든 희귀도"
+
+msgid "料理"
+msgstr "요리"
+
+msgid "收藏品"
+msgstr "수집품"
+
+msgid "养成材料"
+msgstr "육성 재료"
+
+msgid "素材"
+msgstr "소재"
+
+msgid "药剂"
+msgstr "물약"
+
+msgid "蓝色"
+msgstr "파란색"
+
+msgid "紫色"
+msgstr "보라색"
+
+msgid "金色"
+msgstr "금색"
+
+msgid "无套装效果"
+msgstr "세트 효과 없음"
+
+msgid "元素石炉"
+msgstr "원소 석로"
+
+msgid "白色"
+msgstr "흰색"
+
+msgid "绿色"
+msgstr "초록색"

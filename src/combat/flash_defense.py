@@ -15,6 +15,7 @@ from src.image.combat_flash import read_combat_flash
 from src.interaction.child_session import GameChildSessionInteraction, is_child_session_window
 from src.interaction.cloud_game import CloudInteraction
 from src.interaction.game_interaction import GameInteraction
+from src.interaction.key import InputReleaseError, release_held_input
 from src.interaction.mouse import InputFocusError
 
 if TYPE_CHECKING:
@@ -91,8 +92,8 @@ class CombatFlashDefense:
             try:
                 wait(FLASH_TAP_DURATION)
             finally:
-                released = interaction.send_key_up(key)
-            return released is not False
+                release_held_input(interaction, key)
+            return True
         return self.task.send_key(key, down_time=FLASH_TAP_DURATION, after_sleep=0) is not False
 
     def _send_flash_input(self, key: str, monitor: FlashDefenseMonitor | None) -> bool:
@@ -122,7 +123,7 @@ class CombatFlashDefense:
                     interaction.mouse_up(key=button)
                 return True
             return interaction.click(key=button, down_time=FLASH_TAP_DURATION) is not False
-        except (InputFocusError, TimeoutError):
+        except (InputFocusError, InputReleaseError, TimeoutError):
             return False
 
     def _capture_flash_frame(self, monitor: FlashDefenseMonitor | None = None):

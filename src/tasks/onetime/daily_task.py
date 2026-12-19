@@ -12,6 +12,7 @@
 
 from src.core.base_game_task import BaseGameTask
 from src.core.user_data import REPORTS_DIR
+from src.home.hatch import HatchClaimFailed
 from src.icons import Icons
 from src.tasks.daily.account_mixin import AccountMixin
 from src.tasks.daily.daily_feature import DailyFeature
@@ -31,6 +32,7 @@ class DailyTask(AccountMixin, BaseGameTask):
 
     # 允许「多账户独立配置」按账号覆盖本任务的参数
     support_multi_account = True
+    uses_home = True
 
     # 这些是全账号共用的开关，按账号覆盖没有意义
     account_config_blacklist = {
@@ -71,7 +73,9 @@ class DailyTask(AccountMixin, BaseGameTask):
         )
         self.config_description.update(
             {
-                "家园每日": self.tr("收菜并领取已孵化的奇波。可在「家园每日」中开启自动买种子。"),
+                "家园每日": self.tr(
+                    "收菜并领取已孵化的奇波。可在「家园每日」中开启自动孵蛋、自动买种子和自动添加种子。"
+                ),
                 "委托每日": "执行委托每日：消耗体力刷选定的每日委托（需先解锁自动战斗）",
                 "每日收菜": "执行每日收菜：邮件、惊喜盒子、日常/周常活跃、大月卡",
                 "生成汇总文件": self.tr("任务结束后将执行情况写入 {folder}").format(
@@ -89,6 +93,17 @@ class DailyTask(AccountMixin, BaseGameTask):
             return False
         return not any(self.config.get(key, False) for key, _ in self.build_task_plan())
 
+    def _run_home_daily(self):
+        try:
+            return self.home_daily.run()
+        except HatchClaimFailed as exc:
+            # 保留失败现场。只有成功归位才允许后续任务继续，不重跑收菜或购买。
+            self.screenshot("DailyTask_HatchClaimFailed")
+            if self.daily_runner is not None:
+                self.daily_runner.set_task_failure(str(exc), screenshot_taken=True)
+            self.ensure_main(time_out=30)
+            return False
+
     def build_task_plan(self):
         """声明日常任务执行清单。
 
@@ -96,7 +111,7 @@ class DailyTask(AccountMixin, BaseGameTask):
         需要自定义开关判定时追加第三个元素「开关谓词」。
         """
         return [
-            self.home_daily.plan_item(),
+            (self.home_daily.switch_key, self._run_home_daily),
             # 委托每日在前：战斗会推进日常/周常活跃与大月卡任务进度
             self.commission_daily.plan_item(),
             # 每日收菜殿后：把委托战斗产生的活跃度、任务进度一并领走
@@ -117,6 +132,8 @@ class DailyTask(AccountMixin, BaseGameTask):
     def run_daily_finally(self):
         """生成执行情况汇总 txt。整个过程失败只记日志，不影响任务本身的结果。"""
         try:
+            if (ctx := vars(self).get("queue_context")) and ctx.result is not None:
+                return True  # A cooperative handoff has no final summary yet.
             if not self.config.get("生成汇总文件", True):
                 return True
             if not (self.daily_runner and self.daily_runner.has_summary_data()):

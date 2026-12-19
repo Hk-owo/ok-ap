@@ -5,8 +5,9 @@ from contextlib import contextmanager, suppress
 from typing import Literal, TypedDict, overload
 
 import numpy as np
-from ok import BaseTask, CannotFindException, TaskDisabledException, TriggerTask, WaitFailedException
+from ok import BaseTask, CannotFindException, TaskDisabledException, TriggerTask
 
+from src.account.override_mixin import AccountOverrideMixin
 from src.config import config as app_config
 from src.core.base_mixin.framework_override_mixin import FrameworkOverrideMixin
 from src.core.base_mixin.map_mixin import MapMixin
@@ -67,7 +68,7 @@ def _round_ratio(value):
         return value
 
 
-class BaseGameTask(RuntimeMixin, UIMixin, MapMixin, FrameworkOverrideMixin, BaseTask):
+class BaseGameTask(AccountOverrideMixin, RuntimeMixin, UIMixin, MapMixin, FrameworkOverrideMixin, BaseTask):
     """游戏自动化任务基类，提供通用的交互和识别功能。
 
     新项目从本类派生一次性任务；触发式任务继承
@@ -75,9 +76,9 @@ class BaseGameTask(RuntimeMixin, UIMixin, MapMixin, FrameworkOverrideMixin, Base
     """
 
     previous_trigger_config: str | None = None
+    support_multi_account = False
     ensure_main_on_start: bool = True
     start_ensure_main_timeout: float = 90.0
-    config: dict[str, TaskConfigValue]
     default_config: dict[str, TaskConfigValue]
     config_type: dict[str, ConfigTypeSpec]
 
@@ -99,8 +100,6 @@ class BaseGameTask(RuntimeMixin, UIMixin, MapMixin, FrameworkOverrideMixin, Base
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.current_user = ""  # 记录当前用户
-        self.support_multi_account = False  # 是否支持多账号执行逻辑
         self.default_config_group = {}  # 配置项分组信息，格式为 { "分组名称": ["配置项1", "配置项2"] }
         self.box = ScreenPosition(self)  # 屏幕位置辅助对象，提供top/bottom/left/right等边界
 
@@ -152,6 +151,8 @@ class BaseGameTask(RuntimeMixin, UIMixin, MapMixin, FrameworkOverrideMixin, Base
 
         deadline = self.active_time() + timeout
         while True:
+            if session := vars(self).get("queue_context"):
+                session.check()
             remaining = deadline - self.active_time()
             if remaining <= 0:
                 return True
@@ -189,43 +190,6 @@ class BaseGameTask(RuntimeMixin, UIMixin, MapMixin, FrameworkOverrideMixin, Base
             self._active_time_paused_total += max(0.0, time.monotonic() - self._task_pause_started_at)
             self._task_pause_started_at = None
         return super().unpause()
-
-    def wait_until(
-        self, condition, time_out=0, pre_action=None, post_action=None, settle_time=-1, raise_if_not_found=False
-    ):
-        """Framework wait_until variant whose timeout freezes while paused."""
-        self.executor.reset_scene()
-        start = self.active_time()
-        if time_out == 0:
-            time_out = self.executor.wait_scene_timeout
-        settled = None
-
-        while not self.executor.exit_event.is_set():
-            if pre_action is not None:
-                pre_action()
-            self.next_frame()
-            result = condition()
-            if result:
-                if settle_time == -1:
-                    settle_time = self.executor.wait_until_settle_time
-                if settle_time <= 0:
-                    return result
-                now = self.active_time()
-                if settled is None:
-                    settled = now
-                elif now - settled > settle_time:
-                    return result
-                continue
-
-            settled = None
-            if post_action is not None:
-                post_action()
-            if self.active_time() - start > time_out:
-                break
-
-        if raise_if_not_found:
-            raise WaitFailedException()
-        return None
 
     # ── 坐标 / 点击辅助（把比例坐标四舍五入到 3 位小数） ──
     def box_of_screen(
@@ -362,18 +326,32 @@ class BaseGameTask(RuntimeMixin, UIMixin, MapMixin, FrameworkOverrideMixin, Base
         """单次尝试确保回到主界面。
 
         若已处于主界面或成功通过拓扑导航到达主界面，置 `_logged_in = True` 并返回 True。
-        若处于未识别页面（PageNotFoundError），则依次尝试登录弹窗、确认弹窗或按返回键恢复，并返回 False。
+        队列成员只从有明确退出入口的界面返回，不代替失败的成员确认操作。
         若在已知页面间拓扑导航超时（WaitFailedException），按预期不予捕获，直接向外抛出。
         """
+        session = vars(self).get("queue_context")
         try:
-            if not self.ui_ensure(page_main, time_out=time_out):
+            if session and esc:
+                arrived = self.ui_goto(page_main, time_out=time_out, on_unknown=session.recover_page)
+            else:
+                arrived = self.ui_ensure(page_main, time_out=time_out)
+            if not arrived:
                 raise TaskDisabledException()
             self._logged_in = True
             return True
         except PageNotFoundError:
-            if self.handle_login() or self.handle_confirm() or self.handle_claim_popup():
+            frame = self.next_frame()
+            if frame is None or self.is_loading_screen(frame):
+                return False
+            if self._handle_bond_level_up(frame):
+                return False
+            if (
+                self.handle_login(frame)
+                or (not session and self.handle_confirm(frame))
+                or self.handle_claim_popup(frame)
+            ):
                 self.sleep(self.once_sleep_time)
-            elif esc:
+            elif esc and self.find_one(FeatureList.close_button, frame=frame):
                 self.back()
                 self.sleep(self.once_sleep_time)
             return False
@@ -383,14 +361,14 @@ class BaseGameTask(RuntimeMixin, UIMixin, MapMixin, FrameworkOverrideMixin, Base
         确保回到主界面（游戏世界）。
 
         采用基于 UI 拓扑图导航与兜底恢复机制回到主界面：
-        1. 将剩余活跃时间传给 `ui_ensure(page_main)`，登录加载和弹窗重试共用总超时；
+        1. 将剩余活跃时间传给主界面导航，登录加载和弹窗重试共用总超时；
         2. 若处于未识别页面（捕获 `PageNotFoundError`），依次尝试处理登录弹窗（`handle_login`）、
-           确认弹窗（`handle_confirm`）或发送返回键（`back`）；
+           非队列任务的确认弹窗（`handle_confirm`）或发送返回键（`back`）；
         3. 在总超时时间（`time_out`）内循环重试。若在已知页面间拓扑导航超时，
            按设计直接向外抛出 `WaitFailedException`，由调用方处理或中断任务。
 
         Args:
-            esc: 是否在未识别页面且无弹窗时执行返回键处理。
+            esc: 在未能识别页面但能确认关闭入口时，是否尝试返回。
             time_out: 等待主界面的总超时时间（秒）。
             after_sleep: 成功回到主界面后额外等待时间（秒）。
 
@@ -453,16 +431,16 @@ class BaseGameTask(RuntimeMixin, UIMixin, MapMixin, FrameworkOverrideMixin, Base
             or self._has_login_out_button(frame=current)
         )
 
-    def handle_login(self):
+    def handle_login(self, frame):
         """
         处理登录界面的各种弹窗（月卡、签到、奖励等）。
         """
-        if not self._logged_in and self._has_login_out_button():
+        if not self._logged_in and self._has_login_out_button(frame):
             self.click(0.5, 0.5)
             return True
         return False
 
-    def handle_confirm(self):
+    def handle_confirm(self, frame):
         """处理游戏内的特定确认弹窗（如断线重连、系统提示等）。"""
         if result := (
             self.find_one(
@@ -471,6 +449,7 @@ class BaseGameTask(RuntimeMixin, UIMixin, MapMixin, FrameworkOverrideMixin, Base
                     FeatureList.confirm_button_2,
                     FeatureList.confirm_button_3,
                 ],
+                frame=frame,
                 vertical_variance=0.01,
                 horizontal_variance=0.02,
             )
@@ -480,9 +459,9 @@ class BaseGameTask(RuntimeMixin, UIMixin, MapMixin, FrameworkOverrideMixin, Base
             return True
         return False
 
-    def handle_claim_popup(self) -> bool:
+    def handle_claim_popup(self, frame=None) -> bool:
         """识别领奖标题下方的三枚菱形，点击底部空白处关闭弹窗。"""
-        if not self.ui_page_appear(page_claim_popup):
+        if not self._ui_page_appear_in_frame(page_claim_popup, frame):
             return False
         self.click(self.safe_box)
         return True
@@ -579,37 +558,6 @@ class BaseGameTask(RuntimeMixin, UIMixin, MapMixin, FrameworkOverrideMixin, Base
             )
         )
 
-    def _detect_with_scroll(
-        self,
-        detector,
-        box,
-        scroll_count=-10,
-        max_scrolls=5,
-        delay=0.2,
-    ):
-        detector = self._resolve_detector(detector)
-        frame = self.next_frame()
-
-        if result := detector.detect(frame):
-            return result
-
-        scroll_x, scroll_y = box.center()
-
-        last_hash = None
-        for _ in range(max_scrolls):
-            self.scroll(scroll_x, scroll_y, scroll_count, after_sleep=delay)
-            frame = self.next_frame()
-
-            if result := detector.detect(frame):
-                return result
-
-            current_hash = perceptual_hash(box.crop_frame(frame))
-            if last_hash is not None and hamming_distance(last_hash, current_hash) <= 1:
-                raise CannotFindException("Cannot find with scroll.")
-            last_hash = current_hash
-
-        raise CannotFindException("Cannot find with scroll.")
-
     def detect_with_scroll(
         self,
         detector,
@@ -619,14 +567,47 @@ class BaseGameTask(RuntimeMixin, UIMixin, MapMixin, FrameworkOverrideMixin, Base
         delay=0.2,
         max_attempts=3,
         raise_if_not_found=True,
+        *,
+        visible=None,
     ):
+        """Inspect every new viewport. A lost wheel event does not count as page progress."""
         detector = self._resolve_detector(detector)
-        for _ in range(max_attempts):
-            try:
-                return self._detect_with_scroll(detector, box, scroll_count, max_scrolls, delay)
-            except CannotFindException:
-                scroll_x, scroll_y = box.center()
-                self.scroll(scroll_x, scroll_y, -scroll_count * max_scrolls, after_sleep=delay)
+        scroll_x, scroll_y = box.center()
+        previous = None
+        moves = unchanged = attempt = 0
+        rewinding = False
+        budget = max(1, max_attempts * (max_scrolls + 1) * (delay + 0.7))
+        for frame in self.loop(budget, raise_if_time_out=False):
+            if frame is None:
+                continue
+            if visible is not None and not visible(frame):
+                break
+            if result := detector.detect(frame):
+                return result
+            if max_scrolls <= 0 or max_attempts <= 0:
+                break
+            current = perceptual_hash(box.crop_frame(frame))
+            if previous is not None:
+                if hamming_distance(previous, current) <= 1:
+                    unchanged += 1
+                else:
+                    unchanged = 0
+                    if rewinding:
+                        rewinding = False
+                    else:
+                        moves += 1
+            if unchanged >= 3 or moves >= max_scrolls:
+                if rewinding:
+                    rewinding = False
+                else:
+                    attempt += 1
+                    if attempt >= max_attempts:
+                        break
+                    rewinding = True
+                moves = unchanged = 0
+            previous = current
+            count = -scroll_count * max_scrolls if rewinding else scroll_count
+            self.scroll(scroll_x, scroll_y, count, after_sleep=delay)
         if raise_if_not_found:
             raise CannotFindException("Cannot find with scroll.")
 
@@ -684,6 +665,8 @@ class BaseGameTask(RuntimeMixin, UIMixin, MapMixin, FrameworkOverrideMixin, Base
         """
         start_time = self.active_time()
         while self.active_time() - start_time < time_out:
+            if session := vars(self).get("queue_context"):
+                session.check()
             if yield_frame:
                 yield self.next_frame()
             else:

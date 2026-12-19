@@ -5,15 +5,15 @@
 1. **配置键以 ``_`` 开头时不渲染**（``ok/ui/qt/tasks/config_form.py`` 里
    ``if not key.startswith('_')``）。用来把「数值调优项」留在 ``default_config``
    里（保留默认值、仍可读、仍可写进 configs/*.json），但不占用 UI。
-2. **任务 ``self.visible`` 为假时不进任务列表**（``TasksPage`` / ``ScheduleTaskTab`` 都读 ``getattr(task, 'visible', True)``）。
-   纯调试任务用 ``self.visible = self.debug`` 只在 debug 模式露面。
+2. **任务 ``self.visible`` 为假时不进普通任务列表**。纯调试任务只在 debug 模式露面。
+   计划任务独立按 ``support_schedule_task`` 筛选。
 """
 
 import unittest
 from unittest import mock
 
-from src.tasks.onetime.run_patrol_task import RunPatrolTask
-from src.tasks.onetime.run_route_task import RunRouteTask
+from src.tasks.onetime.home_inventory_task import HomeProductionTask
+from src.tasks.onetime.super_queue_task import SuperQueueTask
 from src.tasks.test.test_interaction_task import TestInteractionTask
 from src.tasks.test.test_screenshot_task import TestScreenshotTask
 from src.tasks.test.test_teleport_task import TestTeleportTask
@@ -41,7 +41,14 @@ EXPECTED_VISIBLE_KEYS = {
         "切人后首次冲刺延迟 (ms)",
         "长按 Shift 时关闭自动战斗",
     ],
-    AutoMinigameTask: ["祖赞卡之梯", "音游", "宝箱开锁", "输入延迟 (ms)", "画调试框"],
+    AutoMinigameTask: [
+        "祖赞卡之梯",
+        "音游",
+        "宝箱开锁",
+        "奇波好伙伴",
+        "输入延迟 (ms)",
+        "画调试框",
+    ],
     StarLinkAssistTask: [
         "检测绿色",
         "检测黄色",
@@ -137,10 +144,15 @@ class TestHiddenConfigKeys(unittest.TestCase):
 
 
 class TestScheduleTaskVisibility(unittest.TestCase):
-    def test_route_and_patrol_are_available_for_scheduling(self):
-        for task_class in (RunRouteTask, RunPatrolTask):
-            with self.subTest(task=task_class.__name__):
-                self.assertTrue(build_task(task_class).support_schedule_task)
+    def test_only_super_queue_is_schedulable_among_hidden_hosts(self):
+        for debug in (False, True):
+            with self.subTest(debug=debug):
+                queue = build_task(SuperQueueTask, debug=debug)
+                production = build_task(HomeProductionTask, debug=debug)
+                self.assertFalse(queue.visible)
+                self.assertTrue(queue.support_schedule_task)
+                self.assertFalse(production.visible)
+                self.assertFalse(production.support_schedule_task)
 
 
 if __name__ == "__main__":

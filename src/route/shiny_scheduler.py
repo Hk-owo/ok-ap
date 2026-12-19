@@ -54,6 +54,7 @@ class ShinyRouteCombat(Combat):
 
 
 class ShinyScheduler(DefaultScheduler):
+    retry_blocked = True
     inspection_interval = 0.18
     max_start_attempts = 3
 
@@ -110,17 +111,27 @@ class ShinyScheduler(DefaultScheduler):
         return self.has_target_lock(frame) or battle_visible(frame)
 
     def _acquire_target(self):
-        # Middle click toggles the lock. Check for a late lock or battle before sending it.
-        frame = self.task.next_frame()
-        if self._target_visible(frame):
-            return True
-        # The white character menu icon can blend into a bright sky mid-turn.
-        # The minimap, party slots and explicit Mount prompt also establish the on-foot HUD.
-        if not self.task._map_hud(frame) and not (
-            party_and_minimap_visible(frame) and self.task._riding(frame) is False
-        ):
+        # Middle click toggles the lock. Check the field and any late lock on
+        # every iteration. An empty angle must also finish in bounded time.
+        empty = False
+        for frame in self.task.loop(time_out=1.6, raise_if_time_out=False):
+            if frame is None:
+                continue
+            if self._target_visible(frame):
+                return True
+            if not self.task._map_hud(frame) and not (
+                party_and_minimap_visible(frame) and self.task._riding(frame) is False
+            ):
+                raise RouteNavigationError(self.task.tr("无法确认本途径点已清空。"))
+            result = self.combat.acquire_target()
+            if result is not None:
+                if self._target_visible(result):
+                    return True
+                empty = True
+            self.task.sleep(0.25)
+        if not empty:
             raise RouteNavigationError(self.task.tr("无法确认本途径点已清空。"))
-        return self._target_visible(self.combat.acquire_target()) or self._target_visible(self.task.next_frame())
+        return False
 
     def _search_view(self, frame):
         if not self._target_visible(frame) and not self._acquire_target():
@@ -196,6 +207,30 @@ class ShinyScheduler(DefaultScheduler):
             self.task.logger.warning("The kibo recall prompt did not change after pressing Z")
         return self.task.next_frame()
 
+    def _turn_view(self, heading, dx):
+        """Only repeat a turn if the same field heading survives the stream delay."""
+        sent_at = None
+        for frame in self.task.loop(time_out=6, raise_if_time_out=False):
+            if frame is None or not (self.task._map_hud(frame) or party_and_minimap_visible(frame)):
+                continue
+            if self._target_visible(frame):
+                return frame, minimap_heading(frame, camera=True)
+            if sent_at is not None or not dx:
+                observed = minimap_heading(frame, camera=True)
+                if not dx or heading is None or abs(dx) < 200:
+                    return frame, observed
+                if observed is None:
+                    continue
+                if abs((observed - heading + 180) % 360 - 180) >= 3:
+                    return frame, observed
+                if self.task.active_time() - sent_at < 0.55:
+                    continue
+            if not self.task._route_turn(dx, 0):
+                raise RouteNavigationError(self.task.tr("游戏窗口已失去焦点。"))
+            sent_at = self.task.active_time()
+            self.task.sleep(0.08)
+        raise RouteNavigationError(self.task.tr("无法确认本途径点已清空。"))
+
     def _clear_site(self):
         if not self.task._set_mounted(False):
             raise RouteNavigationError(self.task.tr("未能确认骑乘状态。"))
@@ -225,11 +260,7 @@ class ShinyScheduler(DefaultScheduler):
                 if fought or 35 <= error <= 145:
                     turn = error
             dx = round(turn / gain)
-            if dx and not self.task._route_turn(dx, 0):
-                raise RouteNavigationError(self.task.tr("游戏窗口已失去焦点。"))
-            self.task.sleep(0.08)
-            frame = self._wait_for_field_after_combat() if engaged else self.task.next_frame()
-            observed = minimap_heading(frame, camera=True)
+            frame, observed = self._turn_view(heading, dx)
             if heading is not None and observed is not None and abs(dx) >= 200:
                 measured = ((observed - heading + 180) % 360 - 180) / dx
                 if 0.03 <= measured <= 0.2:

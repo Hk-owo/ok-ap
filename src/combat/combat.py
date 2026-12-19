@@ -109,6 +109,8 @@ class Combat:
         self._auto_lock_by_default = auto_lock_by_default
         self._defer_optional_hud = False
         self._last_break_press = -inf
+        self._entry_lock_until: float | None = None
+        self._next_lock_press = 0.0
         self.flash_monitor: FlashDefenseMonitor[np.ndarray] | None = None
         self.flash_monitor_lock = Lock()
         self._flash_preempt: _FlashPreempt | None = None
@@ -320,11 +322,33 @@ class Combat:
     def on_wait_combat_tick(self) -> None:
         """等待入战期间每帧触发，可用于索敌或移动。"""
 
-    def acquire_target(self) -> np.ndarray:
-        """按一次中键锁定目标，返回镜头转向后的新帧。"""
+    def acquire_target(self) -> np.ndarray | None:
+        """执行一次锁定手势，调用方用新帧判断锁定或继续索敌。"""
         with self.input_lock:
             self.task.middle_click(name="acquire target", down_time=0.05, after_sleep=0.20)
         return self.task.next_frame()
+
+    def _try_entry_lock(self) -> bool:
+        """复用战斗循环补发中键，避免为了等锁定而推迟战斗和闪避。"""
+        if self._entry_lock_until is None:
+            return False
+        now = self.task.active_time()
+        if now >= self._entry_lock_until:
+            self._entry_lock_until = None
+            return False
+        frame = self.task.frame
+        if frame is None:
+            return False
+        if has_kibo_target_lock(frame):
+            self._entry_lock_until = None
+            return False
+        if now < self._next_lock_press:
+            return False
+        self._next_lock_press = now + 0.55
+        after = self.acquire_target()
+        if after is not None and has_kibo_target_lock(after):
+            self._entry_lock_until = None
+        return True
 
     def send_switch_char_key(self, target: BaseChar) -> None:
         with self.input_lock:
@@ -624,9 +648,12 @@ class Combat:
             return True
         if self._scheduler is not None and self.state.policy.auto_break_shield and self._scheduler.try_break_shield():
             return True
-        return self.frame_action is not None and self.frame_action()
+        if self.frame_action is not None and self.frame_action():
+            return True
+        return self.state.hud_visible and self._try_entry_lock()
 
     def _leave(self, reason: str) -> bool:
+        self._entry_lock_until = None
         with self.flash_monitor_lock:
             self.state.active = False
             self._retire_flash_monitor()
@@ -893,8 +920,10 @@ class Combat:
         if self._on_enter is not None:
             self._on_enter()
         auto_lock = self._auto_lock_by_default if policy.auto_lock is None else policy.auto_lock
-        if auto_lock and not has_kibo_target_lock(self.task.frame):
-            self.acquire_target()
+        if auto_lock:
+            self._next_lock_press = self.task.active_time()
+            self._entry_lock_until = self._next_lock_press + 1.6
+            self._try_entry_lock()
         if policy.auto_dodge is False and policy.auto_parry is False:
             scheduler.run()
             return

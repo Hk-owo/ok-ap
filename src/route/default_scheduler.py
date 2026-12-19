@@ -44,11 +44,15 @@ class DefaultScheduler(BaseScheduler):
     def run(self):
         if self.route is None:
             return
+        ctx = vars(self.task).get("queue_context") if type(self).run is DefaultScheduler.run else None
         subroutes = _route_subroutes(self.route)
         retried = set()
         offset = 0
         for sub_index, sub in enumerate(subroutes):
             count = len(sub.points)
+            if ctx and sub_index < ctx.checkpoint.get("next_subroute", 0):
+                offset += count
+                continue
             for _ in self.task.loop(time_out=math.inf, yield_frame=False):
                 moving_segment = None
                 try:
@@ -61,14 +65,22 @@ class DefaultScheduler(BaseScheduler):
                         self.go_to_point(index, rejoin=action is PointResult.REJOIN)
                         moving_segment = None
                         action = self.on_point(index, 1)
+                        if ctx:
+                            ctx.progress()
                         if action is PointResult.STOP:
                             return
                 except (TaskDisabledException, FinishedException, RouteInputReleaseError):
                     # RoutePause is also a request to hand control back to the player.
                     raise
                 except Exception as exc:
+                    if ctx:
+                        # The queue owns the retry budget and delay, the route decides safety.
+                        ctx.retry_allowed = self._retry_route(exc, moving_segment, retried)
+                        raise
                     if not self._retry_route(exc, moving_segment, retried):
                         raise
                     continue
                 break
             offset += count
+            if ctx and ctx.boundary({"next_subroute": sub_index + 1}, final=sub_index + 1 == len(subroutes)):
+                return

@@ -66,10 +66,6 @@ class InstalledDialog(WorkshopDialog):
         actions = QHBoxLayout()
         actions.addWidget(button(self.tr("打开目录"), self._folder))
         actions.addWidget(button(self.tr("查看源码"), self._inspect))
-        if row["trusted"]:
-            actions.addWidget(button(self.tr("取消信任"), lambda: self._trust(None)))
-        elif not row["revoked"]:
-            actions.addWidget(button(self.tr("查看并信任"), self._review, primary=True))
         self.body.addLayout(actions)
         if row["work_id"] and row["origin"] == page.client.origin:
             self.body.addWidget(button(self.tr("作品详情"), self._online))
@@ -97,21 +93,18 @@ class InstalledDialog(WorkshopDialog):
             lambda: installer.inspect_installed(self.uid), lambda info: SourceDialog(self.page, info).open_over(self)
         )
 
-    def _review(self):
-        def show(info):
-            SourceDialog(self.page, info, lambda: self._trust(info["digest"])).open_over(self)
-
-        self.jobs.run(lambda: installer.inspect_installed(self.uid), show)
-
-    def _trust(self, digest):
-        self._change(lambda: installer.set_trust(self.uid, digest))
-
     def _rollback(self):
-        if self.page.confirm_change(self, self.tr("回退版本"), self.row):
-            self._change(lambda: installer.rollback(self.uid, preserve=self.row["modified"]))
+        self._change(lambda: installer.rollback(self.uid, preserve=True))
 
     def _uninstall(self):
-        if self.page.confirm_change(self, self.tr("卸载"), self.row, remove=True):
+        message = f"{self.row['name']}   {self.row['version']}\n"
+        if self.row["type"] == "combat":
+            message += self.tr("将删除本地文件。若正在使用此战斗方案，将恢复内置方案。")
+        else:
+            message += self.tr("将删除本地文件。")
+        if self.row["modified"]:
+            message += "\n" + self.tr("本地修改将备份到 user_data/workshop/backups。")
+        if confirm(self, self.tr("卸载"), message):
             self._change(lambda: installer.uninstall(self.uid, preserve=self.row["modified"]))
 
     def _change(self, action):
@@ -170,7 +163,9 @@ class WorkshopTab(CustomTab):
         self.header.addLayout(self.header_title)
         self.header_title.addWidget(plain(self.tr("创意工坊"), "subtitle"))
         self.header_title.addStretch()
-        self.header_title.addWidget(button(self.tr("导入 ZIP"), self._import, icon="download"))
+        import_zip = button(self.tr("导入 ZIP"), self._import, icon="download")
+        import_zip.setToolTip(self.tr("离线包将独立安装，无法同步更新和撤销状态。"))
+        self.header_title.addWidget(import_zip)
         self.header_title.addWidget(
             button(self.tr("分享作品"), lambda: PublishDialog(self).open(), primary=True, icon="plus")
         )
@@ -503,9 +498,7 @@ class WorkshopTab(CustomTab):
         return self.client is not None and _has_update(row, self.updates, self.client.origin)
 
     def local_status(self, row):
-        state = self.tr("已信任") if row["trusted"] else self.tr("未信任")
-        if row["revoked"]:
-            state = self.tr("已撤销")
+        state = self.tr("已撤销") if row["revoked"] else self.tr("已安装")
         if row["modified"]:
             state += "  ·  " + self.tr("本地已修改")
         if self.has_update(row):
@@ -552,57 +545,21 @@ class WorkshopTab(CustomTab):
         row.addWidget(action)
         self.cards.addWidget(card)
 
-    def confirm_change(self, parent, title, row, *, remove=False):
-        message = f"{row['name']}   {row['version']}\n"
-        if remove:
-            if row.get("type") == "combat":
-                message += self.tr("将删除本地文件。若正在使用此战斗方案，将恢复内置方案。")
-            else:
-                message += self.tr("将删除本地文件。")
-        else:
-            message += self.tr("将替换当前文件。安装后需重新查看源码并信任。")
-        if row["modified"]:
-            message += "\n" + self.tr("本地修改将备份到 user_data/workshop/backups。")
-        return confirm(parent, title, message)
-
     def _import(self):
         path, _ = QFileDialog.getOpenFileName(self, self.tr("导入 ZIP"), "", "ZIP (*.zip)")
-        if not path:
-            return
-
-        def ready(result):
-            data, info = result
-            manifest = info["manifest"]
-            message = f"{manifest['name']}   {manifest['version']}\nSHA-256   {info['sha256']}\n"
-            if confirm(self, self.tr("导入 ZIP"), message + self.tr("离线包将独立安装，无法同步更新和撤销状态。")):
-                self._install(lambda: installer.install(data), self)
-
-        self.jobs.run(lambda: read_archive(path), ready)
+        if path:
+            self._install(lambda: installer.install(read_archive(path)), self)
 
     def download(self, work_id, version_id, parent):
         client = self.client
         if client is None or not parent.isEnabled():
             return
-        origin = client.origin
-        parent.setEnabled(False)
 
-        def scan_failed(error):
-            parent.setEnabled(True)
-            parent.error(error)
+        def install():
+            data, release = client.download(work_id, version_id)
+            return installer.install(data, release, preserve=True)
 
-        def ready(rows):
-            parent.setEnabled(True)
-            row = next((r for r in rows if r["work_id"] == work_id and r["origin"] == origin), None)
-            if row and not self.confirm_change(parent, self.tr("安装"), row):
-                return
-
-            def install():
-                data, release = client.download(work_id, version_id)
-                return installer.install(data, release, preserve=bool(row and row["modified"]))
-
-            self._install(install, parent)
-
-        parent.jobs.run(installer.installed, ready, scan_failed)
+        self._install(install, parent)
 
     def _install(self, operation, parent):
         parent.setEnabled(False)
@@ -623,8 +580,7 @@ class WorkshopTab(CustomTab):
                 if parent is not self:
                     parent.accept()
             self.show_scope("installed")
-            self.message(self.tr("安装完成。请在管理中查看源码，确认可信后再运行。"))
+            self.message(f"{self.tr('已安装')}   {row['name']}   {row['version']}")
             self._installed_changed()
-            InstalledDialog(self, row).open()
 
         self.jobs.run(operation, installed, failed)

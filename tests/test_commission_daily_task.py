@@ -24,8 +24,13 @@ from src.tasks.onetime.commission_daily_task import (
     COMMISSION_LABEL_BOX,
     COMMISSION_NAME_KEYS,
     COMMISSION_PAGES,
+    COMMISSION_START_BOX,
     COMMISSION_TITLE_BOX,
+    EVENT_CHEST_POWER_BOX,
+    EVENT_OBJECTIVE_BOX,
+    EVENT_TEAM_TITLE_BOX,
     CommissionDailyTask,
+    EventStage,
 )
 
 SCREENSHOTS = Path(__file__).resolve().parents[1] / "ok_templates"
@@ -46,7 +51,7 @@ def _imread(path: Path) -> np.ndarray:
 class TestCommissionButtons(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        # ty: ignore[invalid-argument-type]  ok-script 3.0.23 FeatureSet.__init__ 漏标 str | None
+        # ty: ignore[invalid-argument-type]  ok-script 3.0.27 FeatureSet.__init__ 漏标 str | None
         cls.templates = FeatureSet(debug=False, coco_json=None, **config["template_matching"])
         cls.auto_off = _imread(SCREENSHOTS / "screenshot_20260924_233956.png")
         cls.battle = _imread(SCREENSHOTS / "screenshot_20260924_235313.png")
@@ -120,7 +125,8 @@ class TestCommissionCombat(unittest.TestCase):
         task.config = {}
         task.ui_ensure = Mock()
         task.sleep = Mock()
-        task.ui_page_appear = lambda page: task.frame == "board"
+        task._ui_page_appear_in_frame = lambda page, frame=None: frame == "board"
+        task.is_loading_screen = Mock(return_value=False)
         task.find_button = Mock(side_effect=lambda box, *, frame, thresholds: "return" if frame == "result" else None)
         states = {
             "entry": initially_on,
@@ -188,6 +194,150 @@ class TestCommissionCombat(unittest.TestCase):
         self.assertEqual(events, expected)
 
 
+class TestEventCommission(unittest.TestCase):
+    def setUp(self):
+        task = CommissionDailyTask(Mock(pause_start=None), Mock())
+        task.config = {"选择委托": "银光闪闪"}
+        task._account_override_provider = lambda _: {"选择委托": "祖灵战歌", "使用游戏内自动战斗": True}
+        task.box_of_screen = Mock(side_effect=lambda *bounds: bounds)
+        task._handle_bond_level_up = Mock(return_value=False)
+        task.is_loading_screen = lambda frame=None: frame == "loading"
+        task._ui_page_appear_in_frame = lambda page, frame=None: frame == "main"
+        task._event_menu_visible = lambda frame: frame in ("list", "banner", "missing")
+        task._event_menu_target = lambda frame, names: {"list": "row", "banner": "view"}.get(frame)
+        task._event_challenge = lambda frame, names: "challenge" if frame in self.boards else None
+        task._read_event_stage = lambda frame: self.boards[frame]
+        task.find_button = Mock(
+            side_effect=lambda box, *, frame, thresholds: (
+                "start" if box == COMMISSION_START_BOX and frame in ("team", "wrong") else None
+            )
+        )
+        task.ocr = Mock(
+            side_effect=lambda box, *, frame, match: (
+                box == EVENT_TEAM_TITLE_BOX and frame == "team" and match == "告灵之章"
+            )
+        )
+        task._game_auto_combat_enabled = lambda frame: True if frame == "battle" else None
+        task.click = task.send_key = Mock(side_effect=lambda action: self.actions.append((self.now, action)))
+        self.finish = Mock()
+        task._finish_commission = self.finish
+        task.ui_ensure = task.detect_with_scroll = Mock(side_effect=AssertionError("活动不走普通委托选关"))
+        task.active_time = lambda: self.now
+        self.now = 0
+        self.actions = []
+        self.task = task
+        self.boards = {
+            "board": EventStage("告灵之章", 61, 30),
+            "other": EventStage("归胜之章", 31, 30),
+            "changed": EventStage("告灵之章", 31, 20),
+            "paid": EventStage("告灵之章", 31, 30),
+            "low": EventStage("告灵之章", 1, 30),
+            "unreadable": None,
+        }
+
+    def frames(self, *sequence):
+        def advance():
+            for self.now, frame in sequence:
+                yield frame
+            self.fail("已到达目标后仍在请求下一帧")
+
+        self.task.next_frame = Mock(side_effect=advance())
+
+    def test_lost_inputs_and_delayed_transitions_use_only_current_source(self):
+        self.frames(
+            (1, "main"),
+            (1.2, "main"),
+            (2, "main"),
+            (3, "main"),
+            (4, None),
+            (5, "missing"),
+            (6, "list"),
+            (7, "list"),
+            (8, "list"),
+            (9, "unknown"),
+            (10, "banner"),
+            (10.2, "banner"),
+            (11, "banner"),
+            (12, "loading"),
+            (13, "unreadable"),
+            (14, "board"),
+            (15, "board"),
+            (16, "other"),
+            (17, "wrong"),
+            (18, "team"),
+            (19, "team"),
+            (20, "loading"),
+            (21, "battle"),
+        )
+        self.assertEqual(self.task.run_once(), self.boards["board"])
+        self.assertEqual(
+            self.actions,
+            [
+                (1, "f1"),
+                (2, "f1"),
+                (3, "f1"),
+                (6, "row"),
+                (7, "row"),
+                (8, "row"),
+                (10, "view"),
+                (11, "view"),
+                (14, "challenge"),
+                (15, "challenge"),
+                (18, "start"),
+                (19, "start"),
+            ],
+        )
+        self.finish.assert_called_once()
+        self.assertEqual(self.finish.call_args.args, (True, 30))
+        self.assertEqual(self.task.config["选择委托"], "银光闪闪")
+
+    def test_repeat_requires_same_chapter_and_cost_and_lower_power_then_exits(self):
+        self.frames(
+            (1, "board"),
+            (2, "team"),
+            (3, "battle"),
+            (4, "board"),
+            (5, "other"),
+            (6, "changed"),
+            (7, "paid"),
+            (8, "team"),
+            (9, "battle"),
+            (10, "low"),
+            (11, "low"),
+            (12, "low"),
+            (13, "loading"),
+            (14, "unknown"),
+            (15, "banner"),
+            (16, "banner"),
+            (17, "main"),
+        )
+        self.task.run()
+        self.assertEqual(self.finish.call_count, 2)
+        self.assertEqual(
+            self.actions,
+            [
+                (1, "challenge"),
+                (2, "start"),
+                (7, "challenge"),
+                (8, "start"),
+                (11, "esc"),
+                (12, "esc"),
+                (15, "esc"),
+                (16, "esc"),
+            ],
+        )
+
+    def test_unavailable_event_or_unverified_power_times_out_without_starting(self):
+        for screen in ("missing", "unknown", "unreadable", "board"):
+            with self.subTest(screen=screen):
+                self.now = 0
+                self.frames((1, screen), (62, screen))
+                with self.assertRaises(TimeoutError):
+                    self.task.run_once(self.boards["board"])
+                self.assertEqual(self.actions, [])
+                self.finish.assert_not_called()
+
+
 class TestCommissionOcr(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -205,11 +355,61 @@ class TestCommissionOcr(unittest.TestCase):
         task.config = {"选择委托": "银光闪闪"}
         return task
 
+    def test_event_opens_selected_chapter_and_claims_with_event_power(self):
+        for size in ((1920, 1080), (2560, 1440)):
+            with self.subTest(size=size):
+                self.replay_event(size)
+
+    def replay_event(self, size):
+        task = self.make_task(*size)
+        task.config = {"选择委托": "祖灵战歌"}
+        # 仅保留实机界面的识别区域，章节卡片和星数均不参与判断。
+        menu, banner, board, team, reward, chest = (
+            cv2.resize(_imread(FIXTURES / f"zh_event_{state}.png"), size)
+            for state in ("menu", "banner", "board", "team", "reward", "chest")
+        )
+        result = cv2.resize(_imread(SCREEN_PAIRS["JP"][1]), size)
+        self.assertEqual(task._read_power(chest, EVENT_CHEST_POWER_BOX), 133)
+        self.assertIsNone(task._read_power(chest, CHEST_POWER_BOX))
+        self.assertEqual(task._read_event_stage(board), EventStage("告灵之章", 132, 30))
+        self.assertIsNone(task._event_challenge(board, ["无关活动"]))
+        self.assertIsNone(task._event_menu_target(banner, ["无关活动"]))
+        task.next_frame = Mock(return_value=board)
+        self.assertFalse(task.should_ensure_main_on_start())
+        task._ui_page_appear_in_frame = Mock(return_value=False)
+        task._game_auto_combat_enabled = lambda frame: False if frame is reward else None
+        task.sleep = Mock()
+        task.click = Mock()
+        task.send_key = Mock()
+        now = 0
+        task.active_time = lambda: now
+
+        def frames():
+            nonlocal now
+            for frame in (menu, banner, board, team, reward, reward, chest, result, board):
+                now += 1
+                task.executor.frame = frame
+                yield frame
+            self.fail("未识别结算返回的活动关卡页")
+
+        task.next_frame = Mock(side_effect=frames())
+        with patch("src.tasks.onetime.commission_daily_task.Combat") as combat:
+            combat.return_value.combat_once.return_value = False
+            task.run_once()
+        combat.return_value.combat_once.assert_called_once()
+        self.assertTrue(task.ocr(frame=reward, box=task.box_of_screen(*EVENT_OBJECTIVE_BOX)))
+        task.send_key.assert_not_called()
+        expected = [(134, 672), (1568, 866), (1530, 994), (1576, 944), (1399, 749), (1281, 943)]
+        clicks = [call.args[0].center() for call in task.click.call_args_list]
+        for (x, y), (expected_x, expected_y) in zip(clicks, expected, strict=True):
+            self.assertAlmostEqual(x * 1920 / size[0], expected_x, delta=10)
+            self.assertAlmostEqual(y * 1080 / size[1], expected_y, delta=10)
+
     def test_chest_switches_from_three_to_one_then_returns(self):
         for size in ((1920, 1080), (2560, 1440)):
             with self.subTest(size=size):
                 clicks = self.replay_chest(size)
-                expected = [(1227, 409), (1252, 457), (1399, 749), (1281, 943)]
+                expected = [(1227, 409), (1252, 457), (1399, 749), (1399, 749), (1281, 943)]
                 for (x, y), (ex, ey) in zip(clicks, expected, strict=True):
                     self.assertAlmostEqual(x * 1920 / size[0], ex, delta=10)
                     self.assertAlmostEqual(y * 1080 / size[1], ey, delta=10)
@@ -226,18 +426,37 @@ class TestCommissionOcr(unittest.TestCase):
         self.assertEqual(task._read_power(default, CHEST_POWER_BOX), 46)
 
         def frames():
-            # 确认后弹窗多停留一帧，不能重复提交。
+            # 第一次领取被吞，同一倍数和体力仍清晰可见时补发。
             for frame in (default, options, selected, selected, result, board):
                 task.executor.frame = frame
                 yield frame
 
         task.executor.next_frame.side_effect = frames()
         task._game_auto_combat_enabled = Mock(return_value=None)
-        task.ui_page_appear = lambda page: task.frame is board
+        task._ui_page_appear_in_frame = lambda page, frame: frame is board
         task.sleep = Mock()
         task.click = Mock()
         task._finish_commission(True, COMMISSION_COSTS["daily_material"])
         return [call.args[0].center() for call in task.click.call_args_list]
+
+    def test_changed_power_stops_resending_even_if_old_frame_reappears(self):
+        task = self.make_task()
+        task.loop = Mock(return_value=["chest", "chest", "chest", "board"])
+        task.is_loading_screen = Mock(return_value=False)
+        task._game_auto_combat_enabled = Mock(return_value=None)
+        task._ui_page_appear_in_frame = Mock(side_effect=lambda _, frame: frame == "board")
+        claim = Mock()
+        task.find_button = Mock(
+            side_effect=lambda *a, frame, thresholds: (
+                claim if frame == "chest" and thresholds is CHEST_CLAIM_BUTTON else None
+            )
+        )
+        task._read_power = Mock(side_effect=[180, 90, 180])
+        task._chest_action = Mock(return_value=claim)
+        task.sleep = Mock()
+        task.click = Mock()
+        task._finish_commission(True, 30)
+        task.click.assert_called_once_with(claim)
 
     def test_chest_selects_two_when_ocr_reads_slash_as_one(self):
         task = self.make_task()
@@ -306,15 +525,36 @@ class TestCommissionOcr(unittest.TestCase):
         task = self.make_task()
         translations = gettext.translation("ok", localedir=SCREENSHOTS.parent / "i18n", languages=["ja_JP"])
         stages = task.sub_task_config_type["选择委托"]["options"]
-        self.assertEqual(len(stages), 20)
+        self.assertEqual(len(stages), 21)
         labels = [Box(0, 0, 1, 1, name=translations.gettext(stage)) for stage in stages]
+        jp = get_lang_accessor("ja_JP").commission
         for stage, label in zip(stages, labels, strict=True):
             with self.subTest(stage=stage):
                 self.assertNotEqual(label.name, stage)
                 key = COMMISSION_NAME_KEYS[task.commission_types[stage]][stage]
                 names = task.lang.commission.matchers_for_all_locales(key)
                 self.assertIn(stage, names)
+                self.assertEqual(find_boxes_by_name(labels, [getattr(jp, key)]), [label])
                 self.assertEqual(find_boxes_by_name([*labels, Box(0, 0, 1, 1, name="")], names), [label])
+
+    def test_japanese_equipment_stages_accept_whole_names_from_both_versions(self):
+        jp = get_lang_accessor("ja_JP").commission
+        menu = gettext.translation("ok", localedir=SCREENSHOTS.parent / "i18n", languages=["ja_JP"])
+        for stage, current, previous in (
+            ("苍雷之卫", "蒼雷の防護", "蒼雷の護り"),
+            ("烈炎之佑", "烈炎の加護", "烈炎の護り"),
+            ("湍流之守", "急流の守護", "急流の護り"),
+            ("丘薮之陲", "丘陵の境界", "丘陵の辺境"),
+            ("长风之护", "大気の抱擁", "大気の護り"),
+            ("严寒之屏", "厳寒の防壁", "厳寒の壁"),
+            ("日月之捍", "陽月の防衛", "日月の守り"),
+            ("急炽之御", "急熾の障壁", "急熾の守り"),
+        ):
+            with self.subTest(stage=stage):
+                self.assertEqual(menu.gettext(stage), current)
+                matcher = getattr(jp, COMMISSION_NAME_KEYS["daily_equipment"][stage])
+                labels = [Box(0, 0, 1, 1, name=s) for s in (current, previous, f"{current} IV", f"依頼・{previous}")]
+                self.assertEqual(find_boxes_by_name(labels, [matcher]), labels[:2])
 
     def test_traditional_chinese_matches_only_the_requested_stage(self):
         # 台服 3384957 的关卡名。「無懼的戰砧」等名称与简体逐字转换的结果不同。
@@ -339,15 +579,20 @@ class TestCommissionOcr(unittest.TestCase):
             "严寒之屏": "嚴寒之屏",
             "日月之捍": "日月之捍",
             "急炽之御": "急熾之御",
+            "祖灵战歌": "祖靈戰歌",
         }
         task = self.make_task()
         self.assertEqual(set(expected), set(task.commission_types))
         tw = get_lang_accessor("zh_TW").commission
+        menu = gettext.translation("ok", localedir=SCREENSHOTS.parent / "i18n", languages=["zh_TW"])
+        self.assertEqual(menu.gettext("选择委托"), "選擇委託")
+        self.assertEqual(menu.gettext("每日委托-武备获取"), "每日委託-武備獲得")
         labels = {stage: Box(0, 0, 1, 1, name=name) for stage, name in expected.items()}
         candidates = [*labels.values(), Box(0, 0, 1, 1, name="")]
         for stage, label in labels.items():
             with self.subTest(stage=stage):
                 key = COMMISSION_NAME_KEYS[task.commission_types[stage]][stage]
+                self.assertEqual(menu.gettext(stage), label.name)
                 # 即使简繁同名也要检查繁体词条，避免其他语言的匹配规则掩盖漏填。
                 self.assertEqual(find_boxes_by_name(candidates, [getattr(tw, key)]), [label])
                 names = task.lang.commission.matchers_for_all_locales(key)
@@ -407,7 +652,7 @@ class TestCommissionOcr(unittest.TestCase):
                 task.executor.frame = frame
                 task.executor.next_frame.return_value = frame
                 task.ui_ensure = Mock()
-                task.ui_page_appear = Mock(return_value=True)
+                task._ui_page_appear_in_frame = Mock(return_value=True)
                 task._game_auto_combat_enabled = Mock(side_effect=[None, True])
                 task._finish_commission = Mock()
                 task.sleep = Mock()
@@ -423,12 +668,13 @@ class TestCommissionOcr(unittest.TestCase):
     def test_each_run_uses_the_current_account_stage_in_both_regions(self):
         task = self.make_task()
         task.ui_ensure = Mock()
-        task.ui_page_appear = Mock(return_value=True)
+        task._ui_page_appear_in_frame = Mock(return_value=True)
         task.sleep = Mock()
         task.click = Mock()
         task.find_button = Mock(return_value=None)
         task._single_challenge_button = Mock(return_value=Box(100, 100, 15, 10))
         task.find_one = lambda feature, frame: frame == "combat" and feature == FeatureList.auto_combat_setting
+        task.is_loading_screen = Mock(return_value=False)
         task.loop = lambda timeout: iter(("list", "detail", "combat") if timeout == 120 else ("done",))
         task.detect_with_scroll = lambda detector, **_: task._resolve_detector(detector).detect("cards")
         task.ocr = lambda match, frame, **_: find_boxes_by_name(labels_by_frame[frame], match)

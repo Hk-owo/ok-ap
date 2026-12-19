@@ -1,94 +1,52 @@
-"""Mine training views with the runtime proposal generator and fit a linear badge verifier."""
+"""Fit a linear classifier on complete badges and nearby colour lookalikes."""
 
 import argparse
-import csv
-import hashlib
-import json
-import math
+from itertools import product
 from pathlib import Path
 
 import cv2
 import numpy as np
 
-from src.image.shiny_appearance import colour_peaks, descriptors, opponent, profile
+from src.image.shiny_appearance import descriptors
+from tools.train_shiny import mine
 
 
-def training_views(root, minimap):
-    view = "minimap" if minimap else "field"
-    with (root / "manifest.csv").open(encoding="utf-8-sig", newline="") as stream:
-        rows = [r for r in csv.DictReader(stream) if r["view"] == view]
-    excluded = {r["sha256"] for r in rows if r["split"] != "train"}
-    seen = set()
-    for row in rows:
-        if row["split"] != "train":
-            continue
-        path = root / row["image"]
-        image = cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_COLOR)
-        if image is None or hashlib.sha256(image.tobytes()).hexdigest() != row["pixels"]:
-            raise ValueError(f"Invalid training view {path}")
-        if row["sha256"] in excluded or row["pixels"] in seen:
-            raise ValueError(f"Repeated or held-out view {path}")
-        seen.add(row["pixels"])
-        boxes = json.loads(row["boxes"])
-        yield image, [(x * image.shape[1], y * image.shape[0]) for x, y, _, _ in boxes]
-
-
-def augmented(positives, views):
+def augmented(positives):
+    """Small alignment and capture changes only. Never overlay another icon or hide a part."""
     rng = np.random.default_rng(76)
-    for variant in range(8):
+    for variant in range(3):
         samples = positives.copy()
-        for image, minimap in zip(samples, views, strict=True):
-            if variant % 2 == 0:
-                scale = rng.uniform(0.90, 1.29)
-                dx, dy = 16 * (1 - scale) + rng.uniform(-1.0, 1.0, 2)
-                transform = np.array([[scale, 0, dx], [0, scale, dy]], dtype=np.float32)
-                image[:] = cv2.warpAffine(image, transform, (33, 33))
-                image[:] = cv2.GaussianBlur(image, (5, 5), rng.uniform(0.45, 1.15))
-            if variant % 3 == 1:
-                strength = rng.uniform(0.10, 0.55)
-                light = rng.uniform(220, 300, (1, 1, 3))
-                image[:] = np.minimum(255, (1 - strength) * image + strength * light)
-            if variant >= 3:
-                radius = 12 if minimap else 9
-                rotated = np.rot90(image, int(rng.integers(4)))
-                stop = 16 - radius + int(rng.uniform(0.15, 0.58) * radius)
-                rotated[:stop] = rng.integers(0, 255, 3)
+        for image in samples:
+            scale = rng.uniform(0.94, 1.06)
+            dx, dy = 16 * (1 - scale) + rng.uniform(-0.8, 0.8, 2)
+            transform = np.array([[scale, 0, dx], [0, scale, dy]], dtype=np.float32)
+            image[:] = cv2.warpAffine(image, transform, (33, 33))
+            if variant == 1:
+                image[:] = cv2.GaussianBlur(image, (5, 5), 0.8)
+            elif variant == 2:
+                image[:] = cv2.imdecode(
+                    cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 80])[1], cv2.IMREAD_COLOR
+                )
         yield samples
 
 
-def build(minimap_dataset, field_dataset, output):
-    samples, labels, views, aligned = [], [], [], []
-    for minimap, dataset in ((False, field_dataset), (True, minimap_dataset)):
-        for image, centres in training_views(dataset, minimap):
-            peaks = list(colour_peaks(image, minimap))
-            matched = set()
-            for target in centres:
-                choices = [(math.dist(target, p[:2]), i) for i, p in enumerate(peaks) if i not in matched]
-                if choices and min(choices)[0] <= (11 if minimap else 8):
-                    matched.add(min(choices)[1])
-            for i, (x, y, _) in enumerate(peaks):
-                samples.append(cv2.getRectSubPix(image, (33, 33), (x, y)))
-                labels.append(1 if i in matched else -1)
-                views.append(minimap)
-            if minimap and len(centres) == 1:
-                x, y = centres[0]
-                patch = cv2.getRectSubPix(image, (44, 44), (x - 0.5, y - 0.5))
-                response = cv2.matchTemplate(opponent(patch), profile(True), cv2.TM_CCOEFF_NORMED)
-                _, peak, _, (u, v) = cv2.minMaxLoc(response)
-                if peak > 0.85 and 5 <= u < 26 and v < 17:
-                    aligned.append(cv2.getRectSubPix(patch, (25, 35), (u + 7, v + 11)))
-
-    samples = np.stack(samples)
-    labels = np.array(labels, dtype=np.int32)
-    views = np.array(views)
+def training_set(data):
+    crops, labels, views, splits = data
+    training = splits == "train"
+    samples, views = crops[training], views[training]
+    labels = np.where(labels[training], 1, -1).astype(np.int32)
     pos = labels > 0
-    print(f"{pos.sum()} positives, {(~pos).sum()} hard negatives, {len(aligned)} aligned map badges")
-    variants = list(augmented(samples[pos], views[pos]))
+    print(f"{pos.sum()} positives, {(~pos).sum()} hard negatives")
+    variants = list(augmented(samples[pos]))
     samples = np.concatenate([samples, *variants])
     views = np.concatenate([views, *([views[pos]] * len(variants))])
     labels = np.concatenate([labels, *([labels[pos]] * len(variants))])
-    order = views.argsort(kind="stable")
-    matrix = np.vstack([descriptors(samples[views == m], m) for m in (False, True)])[order.argsort()]
+    return samples, labels, views
+
+
+def linear_svm(matrix, labels):
+    if not np.any(labels == 1) or not np.any(labels == -1):
+        raise ValueError("Each verifier needs both positive and negative training examples")
     svm = cv2.ml.SVM.create()
     svm.setType(cv2.ml.SVM_C_SVC)
     svm.setKernel(cv2.ml.SVM_LINEAR)
@@ -100,8 +58,67 @@ def build(minimap_dataset, field_dataset, output):
     bias = float(svm.getDecisionFunction(0)[0])
     if not np.array_equal(np.where(matrix @ weights + bias > 0, 1, -1), svm.predict(matrix)[1].ravel()):
         raise ValueError("Exported classifier disagrees with OpenCV")
-    output.parent.mkdir(parents=True, exist_ok=True)
-    np.savez(output, weights=weights, bias=bias, minimap=np.median(aligned, axis=0).astype(np.uint8))
+    return weights, bias
+
+
+def fit_models(samples, labels, views, *, separate):
+    """Use identical descriptors and positive augmentations for both comparisons."""
+    matrices = [descriptors(samples[views == m], m) for m in (False, True)]
+    targets = [labels[views == m] for m in (False, True)]
+    shared = linear_svm(np.vstack(matrices), np.concatenate(targets))
+    if not separate:
+        return shared, None
+    # Axis zero is field, then minimap, in both arrays.
+    field, minimap = (linear_svm(x, y) for x, y in zip(matrices, targets, strict=True))
+    return shared, (np.stack((field[0], minimap[0])), np.array((field[1], minimap[1])))
+
+
+def mine_variants(negatives, minimap, shared, split):
+    """Keep the hardest changed patch per training negative, only inside the SVM margin."""
+    if not len(negatives):
+        return negatives.copy()
+    index = int(minimap)
+    weights = np.stack((shared[0], split[0][index]), axis=1)
+    bias = np.array((shared[1], split[1][index]))
+    best = np.full(len(negatives), -np.inf)
+    selected = negatives.copy()
+    for scale, dx, dy in product((0.9, 1.0, 1.1), (-0.5, 0.5), (-0.5, 0.5)):
+        shift = 16 * (1 - scale)
+        transform = np.array([[scale, 0, shift + dx], [0, scale, shift + dy]], dtype=np.float32)
+        moved = np.stack([cv2.warpAffine(chip, transform, (33, 33)) for chip in negatives])
+        for delta in (-12, 0, 12):
+            batch = np.clip(moved.astype(np.int16) + delta, 0, 255).astype(np.uint8)
+            scores = (descriptors(batch, minimap) @ weights + bias).max(axis=1)
+            harder = (scores > best) & np.any(batch != negatives, axis=(1, 2, 3))
+            selected[harder] = batch[harder]
+            best[harder] = scores[harder]
+    return selected[best > -1.0]
+
+
+def save_model(path, model):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    np.savez(path, weights=model[0], bias=model[1])
+
+
+def fit(data, output, *, compare=False):
+    samples, labels, views = training_set(data)
+    shared, split = fit_models(samples, labels, views, separate=compare)
+    if not compare:
+        save_model(output, shared)
+        return
+    save_model(output / "shared.npz", shared)
+    save_model(output / "split.npz", split)
+    # Both retrained models see exactly the same hard examples. Never mine on val/test.
+    extra = [mine_variants(samples[(views == m) & (labels < 0)], m, shared, split) for m in (False, True)]
+    print(f"Mined {len(extra[0])} field and {len(extra[1])} minimap variants")
+    hard, split_hard = fit_models(
+        np.concatenate((samples, *extra)),
+        np.concatenate((labels, -np.ones(sum(map(len, extra)), dtype=np.int32))),
+        np.concatenate((views, np.zeros(len(extra[0]), bool), np.ones(len(extra[1]), bool))),
+        separate=True,
+    )
+    save_model(output / "shared_hard.npz", hard)
+    save_model(output / "split_hard.npz", split_hard)
 
 
 if __name__ == "__main__":
@@ -109,6 +126,7 @@ if __name__ == "__main__":
     parser.add_argument("minimap_dataset", type=Path)
     parser.add_argument("field_dataset", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--compare", action="store_true", help="Write the four SVM variants to an experiment directory")
     args = parser.parse_args()
     cv2.setNumThreads(1)
-    build(args.minimap_dataset, args.field_dataset, args.output)
+    fit(mine(args.minimap_dataset, args.field_dataset), args.output, compare=args.compare)

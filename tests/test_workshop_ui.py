@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 from threading import Event
 from unittest.mock import Mock, patch
 
+import requests
 from ok.ui.qt.kit.theme import Theme, theme
 from PIL import Image
 from PySide6.QtCore import QCoreApplication, QEvent, Qt
@@ -19,7 +20,8 @@ from PySide6.QtWidgets import QApplication, QLabel, QPushButton
 from src.gui.workshop_detail import DetailDialog
 from src.gui.workshop_dialogs import Jobs, LoginDialog, PublishDialog, SourceDialog, SubmissionDialog
 from src.gui.workshop_tab import InstalledDialog, WorkshopTab
-from src.workshop import installer, package
+from src.patrol.store import PatrolPoint, PatrolStore
+from src.workshop import installer, package, store
 
 META = """from src.combat import DefaultScheduler
 raise RuntimeError("Browsing must not execute shared Python")
@@ -34,6 +36,7 @@ class WorkshopUiTest(unittest.TestCase):
 
     def setUp(self):
         self.enterContext(chdir(self.enterContext(TemporaryDirectory())))
+        self.confirm = self.enterContext(patch("src.gui.workshop_tab.confirm", return_value=False))
         self.folder = Path("user_data/combat/demo")
         self.folder.mkdir(parents=True)
         (self.folder / "meta.py").write_text(META, encoding="utf-8")
@@ -125,7 +128,15 @@ class WorkshopUiTest(unittest.TestCase):
     def dialog(self, cls):
         return next((child for child in self.page.findChildren(cls) if child.isVisible()), None)
 
-    def test_search_details_install_review_and_revoke_trust(self):
+    def wait_installed(self):
+        self.wait(lambda: self.page.managing_installed and self.page.isEnabled() and not self.page.jobs.callbacks)
+        self.confirm.assert_not_called()
+        self.assertIsNone(self.dialog(DetailDialog))
+        self.assertIsNone(self.dialog(InstalledDialog))
+        self.assertIsNone(self.dialog(SourceDialog))
+        self.assertIn("已安装", self.page.notice.text())
+
+    def test_search_details_install_and_optional_source_viewer(self):
         self.page.query.setText("AP-13")
         self.page._reset()
         self.wait(lambda: self.page.cards.count() == 1)
@@ -134,25 +145,38 @@ class WorkshopUiTest(unittest.TestCase):
         detail.open()
         self.wait(detail.install.isEnabled)
         self.assertTrue(detail.author_actions.isVisible())
+        detail.install.click()
+        self.wait_installed()
+        self.client.download.assert_called_once_with(13, 2)
+        self.client.source_archive.assert_not_called()
+        row = installer.installed()[0]
+        self.assertEqual(self.page.local_status(row), "已安装")
+        manage = InstalledDialog(self.page, row)
+        manage.open()
+        actions = {control.text(): control for control in manage.findChildren(QPushButton)}
+        self.assertEqual(set(actions), {"打开目录", "查看源码", "作品详情", "卸载", "关闭"})
+        actions["查看源码"].click()
+        self.wait(lambda: self.dialog(SourceDialog))
+        source = self.dialog(SourceDialog)
+        self.assertIn("must not execute", source.editor.toPlainText())
+        self.assertTrue(source.editor.isReadOnly())
+        source.reject()
+        manage.reject()
+
+    def test_source_preview_is_optional_when_reinstalling_from_details(self):
+        row = installer.install(*self.client.download.return_value)
+        detail = DetailDialog(self.page, self.work)
+        detail.open()
+        self.wait(detail.install.isEnabled)
         detail.source.click()
         self.wait(lambda: self.dialog(SourceDialog))
         source = self.dialog(SourceDialog)
         self.assertIn("must not execute", source.editor.toPlainText())
         source.reject()
         detail.install.click()
-        self.wait(lambda: self.dialog(InstalledDialog))
-        self.assertFalse(installer.installed()[0]["trusted"])
-        self.dialog(InstalledDialog)._review()
-        self.wait(lambda: self.dialog(SourceDialog))
-        self.dialog(SourceDialog).accept()
-        self.wait(lambda: self.dialog(InstalledDialog) is None)
-        row = installer.installed()[0]
-        self.assertTrue(row["trusted"])
-        manage = InstalledDialog(self.page, row)
-        manage.open()
-        manage._trust(None)
-        self.wait(lambda: self.dialog(InstalledDialog) is None)
-        self.assertFalse(installer.installed()[0]["trusted"])
+        self.wait_installed()
+        self.client.download.assert_called_once_with(13, 2)
+        self.assertEqual(installer.installed(), [row])
 
     def test_publishing_prefill_export_and_offline_import(self):
         form = PublishDialog(self.page, self.folder, "combat")
@@ -164,14 +188,11 @@ class WorkshopUiTest(unittest.TestCase):
         form._pack(destination)
         self.wait(lambda: form.isEnabled() and Path(destination).exists())
         form.reject()
-        with (
-            patch("src.gui.workshop_tab.QFileDialog.getOpenFileName", return_value=(destination, "")),
-            patch("src.gui.workshop_tab.confirm", return_value=True),
-        ):
+        with patch("src.gui.workshop_tab.QFileDialog.getOpenFileName", return_value=(destination, "")):
             self.page._import()
-            self.wait(lambda: self.dialog(InstalledDialog))
+            self.wait_installed()
         self.assertIsNone(installer.installed()[0]["work_id"])
-        self.assertFalse(installer.installed()[0]["trusted"])
+        self.client.download.assert_not_called()
 
     def test_device_login_and_interactions(self):
         self.page.set_user(None)
@@ -247,7 +268,97 @@ class WorkshopUiTest(unittest.TestCase):
             clipboard.return_value.setText.assert_called_once_with("AP-13")
         path, data = self.client.post.call_args.args
         self.assertEqual(path, "/works/13/versions")
-        self.assertEqual(package.inspect_package(data)["manifest"]["version"], "1.0.1")
+        info = package.inspect_package(data)
+        self.assertEqual(info["manifest"]["version"], "1.0.1")
+        self.assertEqual(info["cover"], buffer.getvalue())
+
+    def test_update_keeps_legacy_custom_cover_and_allows_replacement_or_reset(self):
+        store = PatrolStore()
+        plan = store.create("巡游", 100000, 1000003)
+        plan = store.update(plan, points=(PatrolPoint(plan.origin[0] + 15, plan.origin[1]),))
+        manifest = package.suggest_manifest(plan.directory, "patrol")
+        url = "/api/v1/versions/2/cover"
+        work = {**self.work, "type": "patrol", "manifest": manifest, "cover_url": url}
+        # A custom WebP can have exactly the same dimensions as a generated map.
+        original = BytesIO()
+        Image.new("RGB", (960, 540), "#557799").save(original, format="WEBP")
+        self.client.cover.return_value = original.getvalue()
+        form = PublishDialog(self.page, plan.directory, "patrol", work)
+        form.open()
+        self.wait(form.export.isEnabled)
+
+        def export(name):
+            path = Path(name)
+            form._pack(str(path))
+            self.wait(form.isEnabled)
+            self.assertTrue(path.exists(), form.status.text())
+            return package.inspect_package(path.read_bytes())
+
+        kept = export("kept.zip")
+        self.assertEqual(kept["cover"], original.getvalue())
+        self.assertEqual(kept["manifest"]["route"]["length_m"], 15)
+        self.assertNotIn("auto_cover", kept["manifest"]["route"])
+        replacement = Path("replacement.png")
+        Image.new("RGB", (40, 30), "red").save(replacement)
+        with patch("src.gui.workshop_dialogs.QFileDialog.getOpenFileName", return_value=(str(replacement), "")):
+            form._cover()
+        self.assertEqual(export("replaced.zip")["cover"], replacement.read_bytes())
+        next(control for control in form.findChildren(QPushButton) if control.text() == "清除").click()
+        default = export("map.zip")
+        self.assertNotEqual(default["cover"], original.getvalue())
+        self.assertTrue(default["manifest"]["route"]["auto_cover"])
+        form.reject()
+
+        work["manifest"] = default["manifest"]
+        form = PublishDialog(self.page, plan.directory, "patrol", work)
+        form.open()
+        self.wait(form.export.isEnabled)
+        self.assertEqual(export("updated.zip")["cover"], default["cover"])
+        self.client.cover.assert_called_once_with(url)
+
+    def test_update_does_not_silently_drop_unavailable_cover(self):
+        work = {**self.work, "cover_url": "/api/v1/versions/2/cover"}
+        self.client.cover.return_value = b""
+        form = PublishDialog(self.page, self.folder, "combat", work)
+        form.open()
+        self.wait(form.submit.isEnabled)
+        form.submit.click()
+        self.wait(form.submit.isEnabled)
+        self.assertIn("封面", form.status.text())
+        self.assertIsNone(self.dialog(SubmissionDialog))
+        self.client.post.assert_not_called()
+
+    def test_zip_update_can_keep_original_cover_or_submit_unchanged_zip(self):
+        original = BytesIO()
+        Image.new("RGB", (80, 45), "blue").save(original, format="PNG")
+        self.client.cover.return_value = original.getvalue()
+        work = {**self.work, "cover_url": "/api/v1/versions/2/cover"}
+        manifest = {**package.suggest_manifest(self.folder, "combat"), "version": "1.2.3"}
+        data = package.build_package(self.folder, manifest)
+        path = Path("update.zip")
+        path.write_bytes(data)
+        form = PublishDialog(self.page, work=work)
+        form.open()
+        with (
+            patch("src.gui.workshop_dialogs.QFileDialog.getOpenFileName", return_value=(str(path), "")),
+            patch.object(form, "_upload") as upload,
+        ):
+            for keep in (True, False):
+                if not keep:
+                    form.keep_cover.click()
+                form._submit_zip()
+                self.wait(lambda: self.dialog(SubmissionDialog))
+                self.dialog(SubmissionDialog).proceed.click()
+                self.wait(lambda: self.dialog(SubmissionDialog) is None)
+                submitted = upload.call_args.args[0]
+                if keep:
+                    info = package.inspect_package(submitted)
+                    self.assertEqual(info["cover"], original.getvalue())
+                    self.assertEqual(info["manifest"]["version"], "1.2.3")
+                else:
+                    self.assertEqual(submitted, data)
+        self.client.cover.assert_called_once_with(work["cover_url"])
+        self.assertEqual(path.read_bytes(), data)
 
     def test_submission_preview_theme_full_list_and_safe_default(self):
         self.addCleanup(theme.set_theme, theme.mode)
@@ -277,9 +388,25 @@ class WorkshopUiTest(unittest.TestCase):
         self.assertTrue(form.submit.isEnabled())
         self.client.post.assert_not_called()
 
+    def test_upload_network_errors_show_guidance_and_keep_form_editable(self):
+        form = PublishDialog(self.page, self.folder, "combat")
+        form.open()
+        self.wait(form.submit.isEnabled)
+        for error, guidance in (
+            (requests.ConnectTimeout, "请检查网络或代理设置后重试"),
+            (requests.ReadTimeout, "请先确认操作结果"),
+            (requests.ConnectionError, "请检查网络或代理设置"),
+        ):
+            with self.subTest(error=error):
+                self.client.post.side_effect = error("HTTPSConnectionPool")
+                form._upload(self.data)
+                self.wait(form.submit.isEnabled)
+                self.assertIn(guidance, form.status.text())
+                self.assertNotIn("HTTPSConnectionPool", form.status.text())
+                self.assertEqual(form.name.text(), "测试作品")
+
     def test_update_sync_and_revocation(self):
-        row = installer.install(*self.client.download.return_value)
-        installer.set_trust(row["id"], installer.inspect_installed(row["id"])["digest"])
+        installer.install(*self.client.download.return_value)
         self.wait(lambda: not self.page.checking)
         self.client.updates.return_value = [
             {"work_id": 13, "version_id": 2, "revoked": True, "latest": {"id": 3, "version": "1.1.0"}},
@@ -290,7 +417,7 @@ class WorkshopUiTest(unittest.TestCase):
         row = installer.installed()[0]
         self.assertTrue(self.page.has_update(row))
         self.assertTrue(row["revoked"])
-        self.assertFalse(row["trusted"])
+        self.assertIn("已撤销", self.page.local_status(row))
 
     def test_update_actions_fit_narrow_viewport(self):
         self.wait(lambda: not self.page.checking)
@@ -303,9 +430,10 @@ class WorkshopUiTest(unittest.TestCase):
         self.page.manage_installed.click()
         self.wait(lambda: self.page.cards.count() == 1)
         self.page.resize(500, 700)
-        self.app.processEvents()
         viewport = self.page.viewport()
         assert viewport is not None
+        # Wrapping the header can defer the scroll area's resize to a second layout pass.
+        self.wait(lambda: self.page.view.width() == viewport.width())
         item = self.page.cards.itemAt(0)
         assert item is not None
         card = item.widget()
@@ -317,7 +445,7 @@ class WorkshopUiTest(unittest.TestCase):
             rect.moveTopLeft(control.mapTo(viewport, rect.topLeft()))
             self.assertTrue(viewport.rect().contains(rect), (name, rect, viewport.rect()))
 
-    def test_repeated_update_clicks_share_one_scan_and_download(self):
+    def test_repeated_update_clicks_start_one_download_without_prescanning(self):
         self.wait(lambda: not self.page.jobs.callbacks)
         row = installer.install(*self.client.download.return_value)
         self.page.updates = {(13, 2): {"id": 3, "version": "1.1.0"}, (14, 4): {"id": 5, "version": "1.1.0"}}
@@ -327,48 +455,44 @@ class WorkshopUiTest(unittest.TestCase):
         self.assertEqual(len(updates), 2)
         release = Event()
 
-        def scan():
+        def download(work_id, version_id):
             release.wait(5)
-            return [row, {**row, "work_id": 14, "version_id": 4}]
+            return self.client.download.return_value
 
-        with (
-            patch.object(installer, "installed", side_effect=scan),
-            patch.object(self.page, "confirm_change", return_value=True) as confirm_change,
-        ):
+        self.client.download.side_effect = download
+        with patch.object(installer, "installed", wraps=installer.installed) as scan:
             try:
                 updates[0].click()
                 updates[0].click()
                 updates[1].click()
+                self.wait(lambda: self.client.download.called)
+                self.assertFalse(self.page.isEnabled())
+                scan.assert_not_called()
             finally:
                 release.set()
-            self.wait(lambda: not self.page.jobs.callbacks)
-        confirm_change.assert_called_once()
+            self.wait_installed()
         self.client.download.assert_called_once_with(13, 3)
-        self.assertTrue(self.page.isEnabled())
 
-    def test_update_can_retry_after_scan_failure_cancel_and_download_failure(self):
+    def test_update_can_retry_after_download_and_package_failures(self):
         self.wait(lambda: not self.page.jobs.callbacks)
-        installer.install(*self.client.download.return_value)
-        with patch.object(installer, "installed", side_effect=ValueError("scan failed")):
-            self.page.download(13, 3, self.page)
+        data, version = self.client.download.return_value
+        original = installer.install(data, version)
+        self.client.download.side_effect = [ValueError("download failed"), (b"bad", version), (data, version)]
+        for error in ("download failed", "Invalid ZIP"):
+            self.page.download(13, 2, self.page)
             self.wait(lambda: not self.page.jobs.callbacks)
-        self.assertIn("scan failed", self.page.notice.text())
-        with patch.object(self.page, "confirm_change", side_effect=[False, True]) as confirm_change:
-            self.page.download(13, 3, self.page)
-            self.wait(lambda: not self.page.jobs.callbacks)
-            self.client.download.assert_not_called()
-            self.client.download.side_effect = ValueError("download failed")
-            self.page.download(13, 3, self.page)
-            self.wait(lambda: not self.page.jobs.callbacks)
-        self.assertEqual(confirm_change.call_count, 2)
-        self.assertIn("download failed", self.page.notice.text())
-        self.assertTrue(self.page.isEnabled())
+            self.assertIn(error, self.page.notice.text())
+            self.assertTrue(self.page.isEnabled())
+            self.assertEqual(installer.installed(), [original])
+        self.page.download(13, 2, self.page)
+        self.wait_installed()
+        self.assertEqual(installer.installed(), [original])
 
     def test_installed_button_checks_on_open_and_updates_component(self):
         self.wait(lambda: not self.page.checking)
         self.page.hide()
         installer.install(self.data)
-        installer.install(*self.client.download.return_value)
+        online = installer.install(*self.client.download.return_value)
         latest = {"id": 3, "version": "1.1.0"}
         self.client.updates.side_effect = lambda versions: [
             {**version, "revoked": False, "latest": latest} for version in versions
@@ -409,22 +533,48 @@ class WorkshopUiTest(unittest.TestCase):
             },
         )
         self.page.page_size = 12
-        with patch.object(self.page, "confirm_change", return_value=True) as confirm_change:
-            actions["更新"].click()
-            self.wait(lambda: self.dialog(InstalledDialog) and not self.page.checking and self.page.cards.count() == 2)
-        confirm_change.assert_called_once()
+        # An edit made after the card was rendered must be backed up at install time.
+        notes = online["path"] / "notes.txt"
+        notes.write_bytes(b"before update")
+        actions["更新"].click()
+        self.wait_installed()
+        self.assertEqual(self.page.cards.count(), 2)
         self.assertEqual(self.page.manage_installed.text(), "管理已安装")
-        self.assertFalse(self.page.has_update(self.dialog(InstalledDialog).row))
-        self.assertFalse(self.dialog(InstalledDialog).row["trusted"])
+        updated = next(row for row in installer.installed() if row["work_id"] == 13)
+        self.assertFalse(self.page.has_update(updated))
+        self.assertEqual(updated["version"], "1.1.0")
+        self.assertEqual(updated["id"], online["id"])
+        self.assertEqual(next(store.BACKUPS.glob("*/notes.txt")).read_bytes(), b"before update")
         for index in range(self.page.cards.count()):
             item = self.page.cards.itemAt(index)
             assert item is not None
             card = item.widget()
             assert card is not None
             self.assertEqual([control.text() for control in card.findChildren(QPushButton)], ["管理"])
-        self.dialog(InstalledDialog).reject()
+        manage = InstalledDialog(self.page, updated)
+        manage.open()
+        notes.write_bytes(b"before rollback")
+        next(control for control in manage.findChildren(QPushButton) if control.text() == "回退版本").click()
+        self.wait(lambda: self.dialog(InstalledDialog) is None and not self.page.jobs.callbacks)
+        self.confirm.assert_not_called()
+        self.assertIn(online, installer.installed())
+        self.assertCountEqual(
+            [path.read_bytes() for path in store.BACKUPS.glob("*/notes.txt")], [b"before update", b"before rollback"]
+        )
         self.page.back_to_browse.click()
         self.wait(lambda: self.page.cards.count() == 1 and not self.page.managing_installed)
+
+    def test_uninstall_still_confirms_file_deletion(self):
+        row = installer.install(self.data)
+        manage = InstalledDialog(self.page, row)
+        manage.open()
+        manage._uninstall()
+        self.confirm.assert_called_once()
+        self.assertTrue(row["path"].exists())
+        self.confirm.return_value = True
+        manage._uninstall()
+        self.wait(lambda: self.dialog(InstalledDialog) is None and not self.page.jobs.callbacks)
+        self.assertFalse(row["path"].exists())
 
     def test_update_check_failure_keeps_installed_management_available(self):
         self.wait(lambda: not self.page.checking)
