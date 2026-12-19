@@ -116,3 +116,14 @@ class TestCombatFlash(unittest.TestCase):
                 cv2.line(frame, (402, 270), (558, 270), arm, 2)
                 cv2.line(frame, (480, 192), (480, 348), arm, 2)
                 self.assertEqual(read_combat_flash(frame), expected)
+
+    def test_thin_yellow_flash_on_yellow_ground_matches_while_wide_band_stays_rejected(self):
+        ground = np.full((540, 960, 3), (120, 175, 200), dtype=np.uint8)
+        thin = ground.copy()
+        cv2.line(thin, (402, 270), (558, 270), (110, 240, 255), 2)
+        cv2.line(thin, (480, 192), (480, 348), (110, 240, 255), 2)
+        self.assertEqual(read_combat_flash(thin), "yellow")
+
+        wide = thin.copy()
+        cv2.line(wide, (402, 270), (558, 270), (110, 240, 255), 16)
+        self.assertIsNone(read_combat_flash(wide))

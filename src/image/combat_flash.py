@@ -12,6 +12,7 @@ _V_LONG = np.ones((65, 1), np.uint8)
 _JOIN = np.ones((5, 5), np.uint8)
 _MIN_ARM_BRIGHTNESS = 220
 _MIN_RIDGE_CONTRAST = 18
+_MAX_RIDGE_WIDTH = 10
 
 
 def _has_clipped_yellow_cross(mask, x, y):
@@ -53,7 +54,8 @@ def _color_score(bgr, *, is_red):
 def _has_ridge_arm(mask, brightness, bgr, x, y, *, is_red):
     # Near the core, bloom and other effects can swallow the thin line.
     # Require a bright, colour-contrasting thin ridge along either arm so flat
-    # terrain, dull stripes and solid region edges cannot satisfy the cross.
+    # terrain, dull stripes and solid region edges cannot satisfy the cross,
+    # while a sharp flash over same-colour ground or glow still passes.
     height, width = mask.shape
     top = max(0, y - 12)
     bottom = min(height, y + 13)
@@ -67,26 +69,31 @@ def _has_ridge_arm(mask, brightness, bgr, x, y, *, is_red):
     for start, stop in arms:
         if stop <= start:
             continue
-        strip_m = mask[top:bottom, start:stop]
-        on_axis_m = strip_m[on_start:on_end]
-        thin = on_axis_m.any(axis=0) & (strip_m.sum(axis=0) <= 10)
-        if np.count_nonzero(thin) < 12:
+        on_axis_m = mask[on_y_start:on_y_end, start:stop]
+        has_on_axis = on_axis_m.any(axis=0)
+        if np.count_nonzero(has_on_axis) < 12:
             continue
         strip_v = brightness[on_y_start:on_y_end, start:stop]
         axis_v = np.where(on_axis_m, strip_v, 0).max(axis=0)
+        bright_on_axis = has_on_axis & (axis_v >= _MIN_ARM_BRIGHTNESS)
+        if np.count_nonzero(bright_on_axis) < 12:
+            continue
         score = _color_score(bgr[top:bottom, start:stop], is_red=is_red)
         axis_c = np.where(on_axis_m, score[on_start:on_end], -256).max(axis=0)
         if has_top_flank and has_bot_flank:
             f_top = np.median(score[: y - 7 - top], axis=0)
             f_bot = np.median(score[y + 8 - top :], axis=0)
-            dc = np.minimum(axis_c - f_top, axis_c - f_bot)
+            flank = np.maximum(f_top, f_bot)
         elif has_top_flank:
-            dc = axis_c - np.median(score[: y - 7 - top], axis=0)
+            flank = np.median(score[: y - 7 - top], axis=0)
         elif has_bot_flank:
-            dc = axis_c - np.median(score[y + 8 - top :], axis=0)
+            flank = np.median(score[y + 8 - top :], axis=0)
         else:
             continue
-        if np.count_nonzero(thin & (axis_v >= _MIN_ARM_BRIGHTNESS) & (dc >= _MIN_RIDGE_CONTRAST)) >= 12:
+        dc = axis_c - flank
+        half_height = flank + 0.5 * dc
+        ridge_width = (score >= half_height).sum(axis=0)
+        if np.count_nonzero(bright_on_axis & (dc >= _MIN_RIDGE_CONTRAST) & (ridge_width <= _MAX_RIDGE_WIDTH)) >= 12:
             return True
     return False
 
