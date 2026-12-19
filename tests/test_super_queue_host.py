@@ -16,6 +16,7 @@ from ok import Box, TaskDisabledException, WaitFailedException, og
 from ok.core.start_controller import StartController
 from ok.feature.FeatureSet import FeatureSet
 from ok.ui.qt.kit.theme import Theme, theme
+from ok.ui.qt.tasks.ScheduleTaskTab import CreateScheduleTaskDialog, ScheduleTaskTab
 from PySide6.QtCore import QEvent, QPoint, Qt
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QApplication, QListView
@@ -1026,6 +1027,22 @@ class GuiCase(QueueFixture):
         self.tab.set_plan(
             Plan((self.member, Member("order", str(ITEM)), Member("patrol", "missing", schedule=Schedule())))
         )
+
+    def test_schedule_dialog_offers_queue_alongside_daily_and_emits_original_index(self):
+        daily = DailyTask(self.executor, self.app)
+        self.executor.onetime_tasks = [daily, self.child, self.host, self.production]
+        dialog = CreateScheduleTaskDialog(self.tab)
+        self.addCleanup(self.close_tab, dialog)
+        self.assertEqual(dialog.tasks, [daily, self.host])
+        dialog.task_combo.setCurrentIndex(1)
+        self.assertEqual(dialog.task_combo.currentText(), "超级队列")
+        created = Mock()
+        dialog.task_created.connect(created)
+        dialog.on_create()
+        created.assert_called_once()
+        name, index = created.call_args.args[:2]
+        self.assertEqual((name, index), ("超级队列", 3))
+        self.assertEqual(ScheduleTaskTab._task_identifier(index), "src.tasks.onetime.super_queue_task.SuperQueueTask")
 
     def test_account_editor_only_persists_changes_for_the_edited_account(self):
         accounts.sync_account_list_text("first\nsecond")

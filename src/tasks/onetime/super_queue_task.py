@@ -27,7 +27,7 @@ from src.route.store import route_store
 from src.route.task import BaseRouteTask
 from src.super_queue.model import PRODUCTION, Plan
 from src.super_queue.scheduler import Defer, Done, Entry, Scheduler, State, Yield
-from src.super_queue.store import TimingStore
+from src.super_queue.store import TimingStore, load_selected_plan
 from src.tasks.account_session import resolve_ledger_accounts
 from src.tasks.queue_members import InvalidMember, MemberSession, ReviewRequired, registered
 
@@ -54,6 +54,7 @@ class SuperQueueTask(BaseRouteTask):
         super().__init__(*args, **kwargs)
         self.name = self.tr("超级队列")
         self.visible = False
+        self.support_schedule_task = True
         self.single_kind = ""
         self.pending_plan: Plan | None = None
         self.queue_context: MemberSession | None = None
@@ -68,6 +69,23 @@ class SuperQueueTask(BaseRouteTask):
         self.wait_message = ""
         self.skip_id = ""
         self.trial = False
+
+    def load_scheduled_plan(self) -> Plan:
+        saved = load_selected_plan()
+        if saved is None:
+            raise ValueError(self.tr("请先在「超级队列」中读取或保存有效方案，再运行计划任务。"))
+        name, plan = saved
+        if not plan.can_start():
+            raise ValueError(self.tr("请先添加并启用成员。"))
+        self.logger.info(f"Scheduled Super Queue plan: {name}")
+        return plan
+
+    def disable(self):
+        # The executor can cancel an enqueued launch before run() consumes the plan.
+        if self.pending_plan is not None:
+            self.pending_plan = None
+            self.trial = False
+        super().disable()
 
     def next_frame(self):
         if self._capturing:

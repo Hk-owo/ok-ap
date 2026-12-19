@@ -128,6 +128,31 @@ def _has_active_onetime_task(executor) -> bool:
     return any(task.enabled for task in getattr(executor, "onetime_tasks", ()))
 
 
+def _prepare_host_start(task, exit_after):
+    if task.enabled and task.paused:
+        return None
+    if any(getattr(task, key, None) is not None for key in ("pending_plan", "requested_store", "single_route_key")):
+        # A manual run shares the host with schedules. Do not inherit -e from a stopped run.
+        task.exit_after_task = exit_after
+        return None
+
+    # ok-script 3.0.27 的计划任务用 -t 模块路径.类名。旧路线快捷方式的数字序号可能指向同一宿主。
+    target = getattr(og.ok, "args", {}).get("task")
+    load_plan = getattr(task, "load_scheduled_plan", None)
+    if (
+        not task.enabled
+        and not task.running
+        and task.support_schedule_task
+        and callable(load_plan)
+        and isinstance(target, str)
+        and target.rsplit(".", 1)[-1] == type(task).__name__
+    ):
+        task.pending_plan = load_plan()
+        task.trial = False
+        return task.pending_plan
+    raise ValueError(task.tr("请从超级队列或家园终端启动。"))
+
+
 def _run_startup_login(executor, *, launched: bool) -> bool:
     """在未指定一次性任务时检查并处理登录流程。被中断时返回 True。"""
     helper = _StartupLoginHelper(executor, _resolve_app(executor))
@@ -297,21 +322,17 @@ def install_task_login_patch():
 
     @wraps(original_do_start)
     def do_start(self, task=None, exit_after=False):
+        scheduled_plan = None
         if task is not None and not isinstance(task, int):
             if conflicts(task, self):
                 cast(_LoginEventBus, communicate).starting_emulator.emit(True, self.tr("请先停止正在运行的任务。"), 0)
                 return False
-            if (
-                getattr(task, "owns_game", False) is True
-                and not (task.enabled and task.paused)
-                and not any(
-                    getattr(task, k, None) is not None for k in ("pending_plan", "requested_store", "single_route_key")
-                )
-            ):
-                cast(_LoginEventBus, communicate).starting_emulator.emit(
-                    True, self.tr("请从超级队列或家园终端启动。"), 0
-                )
-                return False
+            if getattr(task, "owns_game", False) is True:
+                try:
+                    scheduled_plan = _prepare_host_start(task, exit_after)
+                except ValueError as exc:
+                    cast(_LoginEventBus, communicate).starting_emulator.emit(True, str(exc), 0)
+                    return False
         prev_in = getattr(_start_state, "in_do_start", False)
         prev_armed = getattr(_start_state, "armed", False)
         prev_launched = getattr(_start_state, "launched", False)
@@ -321,6 +342,14 @@ def install_task_login_patch():
         try:
             return original_do_start(self, task=task, exit_after=exit_after)
         finally:
+            # A cancelled or failed launch never reaches SuperQueueTask.run() to consume the request.
+            if (
+                task is not None
+                and scheduled_plan is not None
+                and not task.enabled
+                and task.pending_plan is scheduled_plan
+            ):
+                task.pending_plan = None
             _start_state.in_do_start = prev_in
             _start_state.armed = prev_armed
             _start_state.launched = prev_launched

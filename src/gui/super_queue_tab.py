@@ -52,7 +52,7 @@ from src.patrol.store import patrol_store
 from src.route.registry import route_labels
 from src.route.store import RouteStore, route_store
 from src.super_queue.model import PRODUCTION, Member, Plan, Schedule, new_id
-from src.super_queue.store import TimingStore, legacy_plans, load_plan, save_plan, select_plan, selected_plan
+from src.super_queue.store import TimingStore, legacy_plans, load_plan, load_selected_plan, save_plan, select_plan
 from src.tasks.account_session import resolve_ledger_accounts
 from src.tasks.onetime.super_queue_task import SuperQueueTask
 from src.tasks.queue_members import registered, task_options
@@ -499,11 +499,12 @@ class SuperQueueTab(CustomTab):
 
     def _restore_plan(self):
         try:
-            if name := selected_plan(self.plans):
-                self.set_plan(load_plan(name, self.plans), name)
+            if saved := load_selected_plan(self.plans):
+                name, plan = saved
+                self.set_plan(plan, name)
                 return
         except (OSError, KeyError, TypeError, AttributeError, ValueError, RuntimeError, OverflowError) as exc:
-            self.logger.warning(f"Could not restore the last queue plan: {exc}")
+            self.logger.warning(f"Could not display the last queue plan: {exc}")
         self.set_plan(Plan())
 
     def _open(self):
@@ -816,7 +817,7 @@ class SuperQueueTab(CustomTab):
         if not self.executor:
             return
         plan = self.plan
-        if (trial or not plan.production) and not any(m.enabled and not (trial and m.schedule) for m in plan.members):
+        if not plan.can_start(trial=trial):
             raise ValueError(self.tr("请先添加并启用成员。"))
         self._require_idle()
         t = self.host = self.get_task(SuperQueueTask)

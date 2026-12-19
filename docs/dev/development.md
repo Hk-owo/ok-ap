@@ -1500,15 +1500,18 @@ star_link_icon 存在? ──否──> 返回（不在星结界面，不干预�
 
 ### 调试任务只在 debug 模式露面
 
-框架的任务列表和计划任务页（`TasksPage` / `ScheduleTaskTab`）都会用
-`getattr(task, 'visible', True)` 过滤，所以纯调试任务在 `__init__` 里写：
+框架的普通任务列表（`TasksPage`）用 `getattr(task, 'visible', True)` 过滤。
+计划任务页（`ScheduleTaskTab`）独立按 `support_schedule_task` 筛选，当前支持「一键日常」和「超级队列」。
+纯调试任务保留默认的 `support_schedule_task=False`，在 `__init__` 里写：
 
 ```python
 # self.debug 来自 executor.debug，运行 main_debug.py 时为 True
 self.visible = self.debug
 ```
 
-正式业务任务**不要**设 `visible`，任何模式下都应可见。当前按此约定归类的调试任务是
+普通业务任务沿用默认的 `visible=True`。
+超级队列和手动制作有独立管理页，宿主设置 `visible=False`。
+当前按上述约定归类的调试任务是
 `TestScreenshotTask`、`TestInteractionTask`、`TestTreasureBandTask`、`TestUINavigateTask`、`TestTeleportTask`。
 
 两条契约都由 `tests/test_task_config_visibility.py` 固化，改配置项时会被它挡住。

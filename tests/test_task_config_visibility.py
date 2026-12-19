@@ -5,8 +5,8 @@
 1. **配置键以 ``_`` 开头时不渲染**（``ok/ui/qt/tasks/config_form.py`` 里
    ``if not key.startswith('_')``）。用来把「数值调优项」留在 ``default_config``
    里（保留默认值、仍可读、仍可写进 configs/*.json），但不占用 UI。
-2. **任务 ``self.visible`` 为假时不进任务列表**（``TasksPage`` / ``ScheduleTaskTab`` 都读 ``getattr(task, 'visible', True)``）。
-   纯调试任务用 ``self.visible = self.debug`` 只在 debug 模式露面。
+2. **任务 ``self.visible`` 为假时不进普通任务列表**。纯调试任务只在 debug 模式露面。
+   计划任务独立按 ``support_schedule_task`` 筛选。
 """
 
 import unittest
@@ -144,12 +144,15 @@ class TestHiddenConfigKeys(unittest.TestCase):
 
 
 class TestScheduleTaskVisibility(unittest.TestCase):
-    def test_internal_hosts_are_hidden_and_not_schedulable(self):
-        for task_class in (SuperQueueTask, HomeProductionTask):
-            with self.subTest(task=task_class.__name__):
-                task = build_task(task_class)
-                self.assertFalse(task.support_schedule_task)
-                self.assertFalse(task.visible)
+    def test_only_super_queue_is_schedulable_among_hidden_hosts(self):
+        for debug in (False, True):
+            with self.subTest(debug=debug):
+                queue = build_task(SuperQueueTask, debug=debug)
+                production = build_task(HomeProductionTask, debug=debug)
+                self.assertFalse(queue.visible)
+                self.assertTrue(queue.support_schedule_task)
+                self.assertFalse(production.visible)
+                self.assertFalse(production.support_schedule_task)
 
 
 if __name__ == "__main__":

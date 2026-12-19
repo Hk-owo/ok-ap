@@ -3020,6 +3020,9 @@ msgstr "Details"
 msgid "请从超级队列或家园终端启动。"
 msgstr "Start from Super Queue or the home terminal."
 
+msgid "请先在「超级队列」中读取或保存有效方案，再运行计划任务。"
+msgstr "Load or save a valid plan in Super Queue before running the scheduled task."
+
 msgid "请先添加并启用成员。"
 msgstr "Add and enable a member first."
 

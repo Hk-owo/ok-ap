@@ -176,6 +176,11 @@ class Plan:
         ):
             raise ValueError("Invalid queue plan")
 
+    def can_start(self, *, trial=False) -> bool:
+        if trial:
+            return any(m.enabled and not m.schedule for m in self.members)
+        return self.production or any(m.enabled for m in self.members)
+
     @classmethod
     def parse(cls, raw):
         if not isinstance(raw, dict) or not {"id", "version", "members"} <= raw.keys():

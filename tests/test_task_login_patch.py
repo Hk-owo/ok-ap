@@ -1,8 +1,9 @@
 import inspect
 import threading
 import unittest
-from contextlib import ExitStack
+from contextlib import ExitStack, chdir
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -14,11 +15,14 @@ from ok.feature.FeatureSet import FeatureSet
 from ok.task.TaskExecutor import TaskExecutor
 
 from cloud.route import SuperQueueTask as CloudSuperQueueTask
+from cloud.window_route import SuperQueueTask as WindowSuperQueueTask
 from src.config import config
 from src.core.base_game_task import BaseGameTask
+from src.core.user_data import QUEUE_PLANS_FILE
 from src.data.page import page_claim_popup, page_home, page_login, page_main, page_small_month_card
 from src.patches import startup_patches, task_login_patch
-from src.super_queue.model import Member, Plan
+from src.super_queue.model import Member, Plan, Schedule
+from src.super_queue.store import save_plan, select_plan
 from src.tasks.daily.daily_feature import DailyFeature
 from src.tasks.onetime.claim_daily_task import ClaimDailyTask
 from src.tasks.onetime.commission_daily_task import CommissionDailyTask
@@ -415,8 +419,7 @@ class TestTaskLoginPatch(unittest.TestCase):
                 task.run.assert_not_called()
                 self.assertFalse(task.enabled)
 
-    def _run_controller_start(self, *, connected: bool, task=None, executor=None):
-        ex = executor if executor is not None else _make_executor(paused=True)
+    def _make_controller(self, ex, *, connected: bool):
         device_manager = Mock()
         device_manager.uses_child_session.return_value = False
         device_manager.get_preferred_device.return_value = {"device": "windows", "connected": connected, "nick": "game"}
@@ -437,9 +440,85 @@ class TestTaskLoginPatch(unittest.TestCase):
         self.stack.enter_context(patch.object(start_controller, "execute", return_value=True))
         device_manager.get_exe_path.return_value = "game.exe"
         self.stack.enter_context(patch.object(ex, "_start_thread_locked"))
+        return controller
 
+    def _run_controller_start(self, *, connected: bool, task=None, executor=None):
+        ex = executor if executor is not None else _make_executor(paused=True)
+        controller = self._make_controller(ex, connected=connected)
         self.assertTrue(controller.do_start(task))
         return ex
+
+    def _scheduled_queue(self):
+        self.enterContext(chdir(self.enterContext(TemporaryDirectory())))
+        ex = _make_executor(paused=True)
+        host = self._build_task(WindowSuperQueueTask, ex)
+        ex.onetime_tasks = [host]
+        args = {"task": "cloud.window_route.SuperQueueTask"}
+        self.enterContext(patch.object(og, "ok", SimpleNamespace(args=args)))
+        return self._make_controller(ex, connected=True), host, args
+
+    def test_scheduled_queue_runs_the_selected_saved_plan_without_opening_the_tab(self):
+        controller, host, _ = self._scheduled_queue()
+        plan = Plan((Member("route", "demo", schedule=Schedule()),), production=False)
+        save_plan("other", Plan())
+        save_plan("selected", plan)
+        select_plan("selected")
+        controller.start(host)
+        controller.handler.post.call_args.args[0]()
+        self.assertEqual(host.executor.onetime_task_queue, [host])
+        self.assertEqual(host.pending_plan, plan)
+        select_plan("other")
+        with patch.object(host, "_dispatch") as dispatch:
+            host.run()
+        dispatch.assert_called_once_with()
+        self.assertEqual(host.snapshot.plan, plan)
+        self.assertIsNone(host.pending_plan)
+
+    def test_schedule_rejects_missing_invalid_or_inactive_plans_before_game_launch(self):
+        controller, host, _ = self._scheduled_queue()
+        save_plan("other", Plan())
+        save_plan("disabled", Plan((Member("route", "demo", enabled=False),), production=False))
+        with patch.object(controller, "start_device") as launch:
+            for name in ("", "deleted", "disabled", "broken"):
+                with self.subTest(name=name):
+                    if name:
+                        select_plan(name)
+                    if name == "broken":
+                        QUEUE_PLANS_FILE.write_text("{", encoding="utf-8")
+                    self.mock_communicate.starting_emulator.emit.reset_mock()
+                    self.assertFalse(controller.do_start(host))
+                    self.mock_communicate.starting_emulator.emit.assert_called_once()
+                    self.assertIsNone(host.pending_plan)
+                    self.assertFalse(host.enabled)
+            launch.assert_not_called()
+
+    def test_failed_scheduled_launch_does_not_arm_legacy_or_unrequested_starts(self):
+        controller, host, args = self._scheduled_queue()
+        save_plan("production", Plan())
+        select_plan("production")
+        with patch.object(controller, "start_device", return_value=False) as launch:
+            self.assertFalse(controller.do_start(host))
+            self.assertIsNone(host.pending_plan)
+            for target in (0, 9, "RunRouteTask", "RunPatrolTask"):
+                args["task"] = target
+                self.assertFalse(controller.do_start(host))
+            launch.assert_called_once()
+
+    def test_cancelled_schedule_leaves_manual_trial_in_control(self):
+        controller, host, _ = self._scheduled_queue()
+        save_plan("production", Plan())
+        select_plan("production")
+        self.assertTrue(controller.do_start(host, exit_after=True))
+        self.assertTrue(host.exit_after_task)
+        host.disable()
+        self.assertIsNone(host.pending_plan)
+        draft = Plan((Member("route", "demo"),), production=False)
+        host.pending_plan = draft
+        host.trial = True
+        self.assertTrue(controller.do_start(host))
+        self.assertFalse(host.exit_after_task)
+        self.assertIs(host.pending_plan, draft)
+        self.assertTrue(host.trial)
 
     def test_run_bar_pause_keeps_the_same_live_queue(self):
         ex = _make_executor()

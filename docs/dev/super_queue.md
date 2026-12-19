@@ -4,6 +4,10 @@
 
 [队列页](../../src/gui/super_queue_tab.py)把当前方案交给
 [SuperQueueTask](../../src/tasks/onetime/super_queue_task.py)。
+Windows 计划任务使用任务的完整类名，桌面入口生成 `-t cloud.window_route.SuperQueueTask`。
+[启动补丁](../../src/patches/task_login_patch.py)在拉起游戏前读取上次选中的已保存方案，按正式模式启动。
+方案不可读，或已关闭随队制作且没有启用成员时，取消启动并提示。
+启动失败或取消后清除待运行方案。普通打开程序和旧版数字序号不会触发队列。
 每次启动或试跑，宿主都创建全新的调度器。正式启动时读取定时和冷却记录。
 试跑不读写这些记录，仅保留循环成员，关闭随队制作，执行一轮就结束。运行期间编辑草稿只影响下次启动。
 路线和巡游管理页也通过这个宿主单独运行选中的目标。
@@ -119,9 +123,10 @@ Promise 是本次运行中的回访请求。`Run` 在内存中保存成员、下
 `submit()` 提交的作业也要等当前任务返回。若常驻任务提交另一个作业并等待它的 `future.result()`，双方会互相等待。
 `acquire_exclusive()` 还会禁用已启用的一次性任务，不能拿它做成员之间的切换。
 
-[应用配置](../../src/config.py) 注册 `SuperQueueTab` 和由 Tab 启动的 `SuperQueueTask`。
+[应用配置](../../src/config.py) 注册 `SuperQueueTab` 和 `SuperQueueTask`。
 后者继承 [BaseRouteTask](../../src/route/task.py)，沿用 `BaseGameTask`、导航和逐帧检查能力。
 设置 `visible=False`，避免普通任务列表出现重复入口。
+通过 `support_schedule_task=True` 单独开放计划任务入口。
 运行期间框架的 `current_task` 始终是这个宿主。
 
 ```text

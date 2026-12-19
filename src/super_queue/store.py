@@ -1,6 +1,7 @@
 """Queue plans and per-member scheduling times."""
 
 import json
+import logging
 from dataclasses import asdict
 from pathlib import Path
 
@@ -77,6 +78,16 @@ def selected_plan(path=QUEUE_PLANS_FILE) -> str:
     if not isinstance(data, dict) or not isinstance(data.get("plan"), str):
         raise ValueError("Invalid queue selection")
     return data["plan"]
+
+
+def load_selected_plan(path=QUEUE_PLANS_FILE) -> tuple[str, Plan] | None:
+    """Only restore the last explicit selection. Never substitute another saved plan."""
+    try:
+        if name := selected_plan(path):
+            return name, load_plan(name, path)
+    except (OSError, KeyError, TypeError, AttributeError, ValueError, RuntimeError, OverflowError) as exc:
+        logging.getLogger(__name__).warning("Could not restore the last queue plan: %s", exc)
+    return None
 
 
 def legacy_plans(config_dir, route_file=ROUTE_PLANS_FILE, patrol_file=PATROL_PLANS_FILE, *, skipped=None):
