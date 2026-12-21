@@ -80,6 +80,10 @@ nav:
   - 开发:
     - 快速上手: dev/quickstart.md
     - 开发指南: dev/development.md
+    - 家园操作与调度: dev/home_refactor.md
+    - 家园终端接口: dev/home_terminal_rewrite.md
+    - 家园账本算法: dev/home_terminal_ledger_design.md
+    - 家园终端调用: dev/home_terminal_callers.md
     - 超级队列: dev/super_queue.md
     - 截图状态循环: dev/screen_loops.md
     - 祖赞卡之梯判定分析: dev/jenga_judgment.md

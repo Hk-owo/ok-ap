@@ -128,24 +128,11 @@ class Member:
         ):
             raise ValueError("Invalid folder")
         if self.kind == "order":
-            quantity = self.options.get("quantity", 1)
-            if not self.target.isdecimal():
-                from src.data.home_orders import FOOD_PRIORITIES
+            from src.home.terminal import validate_quantity
 
-                if self.target not in map(str, FOOD_PRIORITIES):
-                    raise ValueError("Invalid order")
-                max_quantity = 99999
-            else:
-                from src.data.home_forging import EQUIPMENT_TARGETS_BY_ID
-
-                max_quantity = 999 if int(self.target) in EQUIPMENT_TARGETS_BY_ID else 99999
-            if (
-                type(quantity) is not int
-                or not 1 <= quantity <= max_quantity
-                or type(self.options.get("kiln", False)) is not bool
-                or type(self.options.get("verify_output", True)) is not bool
-            ):
+            if not self.options.keys() <= {"quantity", "kiln"} or self.target != str(int(self.target)):
                 raise ValueError("Invalid order")
+            validate_quantity(int(self.target), self.options.get("quantity", 1), self.options.get("kiln", False))
 
 
 PRODUCTION = Member("production", "production", id="production")

@@ -242,8 +242,10 @@ class HomeInventory:
             signature = cv2.resize(image[235:919, 260:1320], (144, 90), interpolation=cv2.INTER_AREA)
             if previous is not None and cv2.absdiff(previous, signature).mean() < 1.5:
                 misses += 1
-                if self._last_scroll_bounced or misses >= 3:
+                if self._last_scroll_bounced:
                     return
+                if misses >= 3:
+                    raise HomeReadError(f"Backpack tab {tab} did not move")
                 before_sample = image[241:912:8, 265:1310:8].copy()
                 self._last_scroll_bounced = False
                 self._scroll_page(ticks, after_sleep=0)
@@ -288,8 +290,10 @@ class HomeInventory:
             sig = equip_viewport_signature(image)
             if prev_sig is not None and cv2.absdiff(prev_sig, sig).mean() < 1.5:
                 misses += 1
-                if self._last_scroll_bounced or misses >= 3:
+                if self._last_scroll_bounced:
                     return totals
+                if misses >= 3:
+                    raise HomeReadError(f"Equipment slot {slot} did not move")
                 before_sample = image[241:865:8, 265:1310:8].copy()
                 self._last_scroll_bounced = False
                 self._scroll_page(ticks, after_sleep=0)
@@ -506,9 +510,15 @@ class HomeInventory:
         try:
             if want_particles:
                 self._read_particles(set(PARTICLE_IDS), bag_stock)
+                for key in PARTICLE_IDS:
+                    bag_stock.setdefault(key, 0)
             for tab in bag_tabs:
                 image = self._tab_frame(tab, select=True)
-                self._read_tab(tab, image, set(bag_tab_items(tab)), bag_stock)
+                wanted = set(bag_tab_items(tab))
+                self._read_tab(tab, image, wanted, bag_stock)
+                # Only a completed traversal proves that an absent stack has count zero.
+                for key in wanted:
+                    bag_stock.setdefault(key, 0)
             for slot in EQUIP_TABS:
                 if icons := equip_by_slot.get(slot):
                     image = self._equipment_frame(slot, select=True)

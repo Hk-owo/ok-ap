@@ -16,9 +16,9 @@ from src.home.buildings import BuildingNavigator
 from src.home.production import (
     QUEUE_CAPACITY,
     SCROLL_AFTER_SLEEP,
-    BatchUnconfirmed,
     InsufficientMaterials,
     RecipeNotFoundError,
+    StartedBatch,
     apply_material_choice,
     open_material_picker,
     scroll_views,
@@ -86,11 +86,10 @@ class ForgePanel:
     SETTLE_FRAMES = 3
     SETTLE_INTERVAL = 0.14
 
-    def __init__(self, nav: BuildingNavigator, *, before_start: Callable[[int], None] | None = None) -> None:
+    def __init__(self, nav: BuildingNavigator) -> None:
         self.nav = nav
         self.task = nav.task
         self.building = HomeBuilding.FORGE
-        self.before_start = before_start
 
     def on_building(self, frame: MatLike | None) -> bool:
         return frame is not None and self.nav.on_building(frame, self.building)
@@ -181,10 +180,6 @@ class ForgePanel:
             self.task.sleep(self.SETTLE_INTERVAL)
         raise HomeReadError(f"Timed out waiting for {label}")
 
-    def idle(self) -> bool:
-        _, free, _ = self.read_queue("idle forge queue")
-        return free == QUEUE_CAPACITY
-
     def _scroll_views(
         self,
         scroll: Callable[[], None],
@@ -233,25 +228,27 @@ class ForgePanel:
 
     def open_recipe(self, frame: MatLike, recipe: ForgingRecipe) -> MatLike:
         """Select ``recipe``'s set card and left-aligned difficulty slot, blocking locked ``前往委托``."""
-        if not self.on_recipe(frame, recipe):
-            self._ensure_set_selected(frame, recipe)
-            expected_k, tier_count = difficulty_slot_index(recipe)
-            for current in self.task.loop(5, raise_if_time_out=False):
-                if current is None or not self.on_set(current, recipe):
-                    continue
-                frame = current
-                if self.on_recipe(frame, recipe):
-                    break
-                if active_difficulty_index(frame, tier_count) != expected_k:
-                    self.task.click((1032 + 96 * expected_k) / 1920, 308 / 1080, after_sleep=0.4)
-                elif not forge_quantity_controls_visible(frame):
+        if self.on_recipe(frame, recipe) and forge_quantity_controls_visible(frame):
+            return frame
+        self._ensure_set_selected(frame, recipe)
+        expected_k, tier_count = difficulty_slot_index(recipe)
+        locked = False
+        for current in self.task.loop(5, raise_if_time_out=False):
+            if current is None or not self.on_set(current, recipe):
+                locked = False
+                continue
+            if self.on_recipe(current, recipe):
+                if forge_quantity_controls_visible(current):
+                    return current
+                if locked:
                     raise ForgeRecipeLockedError(f"Forge recipe is locked: {recipe.name}")
-            else:
-                raise HomeReadError(f"Cannot verify {recipe.name} tier {recipe.difficulty}")
-
-        if not forge_quantity_controls_visible(frame):
-            raise ForgeRecipeLockedError(f"Forge recipe is locked: {recipe.name} (difficulty {recipe.difficulty})")
-        return frame
+                locked = True
+                continue
+            locked = False
+            active = active_difficulty_index(current, tier_count)
+            if active is not None and active != expected_k:
+                self.task.click((1032 + 96 * expected_k) / 1920, 308 / 1080, after_sleep=0.4)
+        raise HomeReadError(f"Cannot verify {recipe.name} tier {recipe.difficulty}")
 
     def read_quantity(self, frame: MatLike) -> int | None:
         """Read the integer batch count ``1..4`` from ``FORGE_QUANTITY_BOX``."""
@@ -349,7 +346,7 @@ class ForgePanel:
     ) -> MatLike:
         """Substitute depleted unlocked multi-choice materials; raise ``InsufficientMaterials`` if exhausted."""
         if not forge_quantity_controls_visible(frame):
-            raise ForgeRecipeLockedError(f"Forge recipe is locked: {recipe.name} (difficulty {recipe.difficulty})")
+            raise HomeReadError(f"Cannot verify controls for {recipe.name}")
         if not has_forge_red_ingredient_count(frame):
             return frame
 
@@ -383,9 +380,10 @@ class ForgePanel:
                 previous = None
                 continue
             if not forge_quantity_controls_visible(frame):
-                raise ForgeRecipeLockedError(f"Forge recipe is locked: {recipe.name}")
+                previous = None
+                continue
             if not forge_targeting_unset(frame):
-                raise ForgeTargetingOccupiedError("Forge targeting blueprint slot is not empty")
+                raise ForgeTargetingOccupiedError(self.task.tr("锻造定向槽非空，请清空后再试。"))
             number = 0 if has_forge_red_ingredient_count(frame) else self.read_quantity(frame)
             if number is None:
                 previous = None
@@ -416,20 +414,19 @@ class ForgePanel:
         requested: int,
         free_slots: int,
         *,
-        before_start: Callable[[int], None] | None = None,
         planned_slots: Mapping[int, int] | None = None,
-    ) -> int:
+    ) -> StartedBatch:
         """Verify the requested preview and return the stable number of newly occupied slots."""
         if requested <= 0:
             raise ValueError("Requested forge batch size must be positive")
         if not 1 <= free_slots <= QUEUE_CAPACITY:
             raise ValueError(f"Invalid free_slots count: {free_slots}")
         if not forge_quantity_controls_visible(frame):
-            raise ForgeRecipeLockedError(f"Forge recipe is locked: {recipe.name} (difficulty {recipe.difficulty})")
+            raise HomeReadError(f"Cannot verify controls for {recipe.name}")
         if not forge_targeting_unset(frame):
-            raise ForgeTargetingOccupiedError("Forge targeting blueprint slot is not empty")
+            raise ForgeTargetingOccupiedError(self.task.tr("锻造定向槽非空，请清空后再试。"))
 
-        ui_slots = forge_ui_slots(recipe) if planned_slots else ()
+        ui_slots = forge_ui_slots(recipe)
 
         def planned_ok(current_frame: MatLike) -> bool:
             if not planned_slots:
@@ -449,9 +446,15 @@ class ForgePanel:
         if not planned_ok(ready_frame):
             raise HomeReadError("Forge material selection changed before Start")
 
-        hook = self.before_start if before_start is None else before_start
-        if hook is not None:
-            hook(actual)
+        inputs = []
+        selected_slots = {}
+        for idx, slot in enumerate(ui_slots):
+            selected = selected_forge_option(ready_frame, idx, slot)
+            if selected is None:
+                raise HomeReadError("Unknown forge material")
+            selected_slots[idx] = selected
+            option = slot.options[selected]
+            inputs.append((option.item.item_id, option.count))
         try:
             retry_at = None
             changed = False
@@ -476,7 +479,9 @@ class ForgePanel:
                     previous = state
                     changed |= idle != free_slots
                     if streak >= self.SETTLE_FRAMES and idle < free_slots:
-                        return free_slots - idle
+                        if free_slots - idle > actual:
+                            break
+                        return StartedBatch(free_slots - idle, tuple(inputs))
                     if changed or streak < self.SETTLE_FRAMES or self.task.active_time() < retry_at:
                         self.task.sleep(self.SETTLE_INTERVAL)
                         continue
@@ -485,7 +490,10 @@ class ForgePanel:
                         and forge_quantity_controls_visible(current)
                         and forge_targeting_unset(current)
                         and not has_forge_red_ingredient_count(current)
-                        and planned_ok(current)
+                        and all(
+                            selected_forge_option(current, idx, ui_slots[idx]) == choice
+                            for idx, choice in selected_slots.items()
+                        )
                         and self.read_quantity(current) == actual
                     ):
                         changed = True
@@ -494,6 +502,7 @@ class ForgePanel:
                 retry_at = self.task.active_time() + 2
                 previous = None
                 self.task.sleep(self.SETTLE_INTERVAL)
-        except (HomeReadError, PageNotFoundError, WaitFailedException, TimeoutError) as exc:
-            raise BatchUnconfirmed(f"Could not confirm forge batch of {actual} for {recipe.name}") from exc
-        raise BatchUnconfirmed(f"Could not confirm forge batch of {actual} for {recipe.name}")
+        except (HomeReadError, PageNotFoundError, WaitFailedException, TimeoutError):
+            pass
+        self.task.log_warning(f"Could not confirm forge batch of {actual} for {recipe.name}")
+        return StartedBatch(0, ())

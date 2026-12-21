@@ -17,7 +17,6 @@ from src.home.production import (
     QUALITY_SWITCH,
     QUEUE_CAPACITY,
     SCROLL_AFTER_SLEEP,
-    BatchUnconfirmed,
     ProductionPanel,
     RecipeNotFoundError,
 )
@@ -453,11 +452,10 @@ class ProductionPanelTests(unittest.TestCase):
         panel.has_red_ingredient_count = Mock(return_value=False)
         panel.count_idle_slots = Mock(return_value=3)
         panel._quantity_preview = Mock(return_value=(object(), 2))
-        with self.assertRaises(BatchUnconfirmed):
-            panel.start_batch(HOME_RECIPES[ORNAMENT], 2)
+        self.assertEqual(panel.start_batch(HOME_RECIPES[ORNAMENT], 2, inputs=((1, 1),)).quantity, 0)
         self.assertEqual(self.task.click.call_args_list.count(call(0.820, 0.839)), 1)
 
-    def test_lost_start_reuses_one_pending_record_and_stops_on_first_queue_change(self):
+    def test_lost_start_retries_and_stops_on_first_queue_change(self):
         panel = self.worker
         self.task.loop = Mock(return_value=[3, 3, 3, 3, 2, 3, 3, 2, 2])
         self.task.active_time = Mock(side_effect=range(0, 90, 3))
@@ -469,9 +467,7 @@ class ProductionPanelTests(unittest.TestCase):
         panel.has_red_ingredient_count = Mock(return_value=False)
         panel._quantity = Mock(return_value=1)
         panel.count_idle_slots = Mock(side_effect=lambda frame: frame)
-        pending = Mock()
-        batch = panel.start_batch(HOME_RECIPES[ORNAMENT], 1, before_start=pending)
-        pending.assert_called_once_with(1)
+        batch = panel.start_batch(HOME_RECIPES[ORNAMENT], 1, inputs=((1, 1),))
         self.assertEqual(batch.quantity, 1)
         self.assertEqual(self.task.click.call_count, 3)
 
@@ -485,9 +481,9 @@ class ProductionPanelTests(unittest.TestCase):
         self.task.loop = Mock(return_value=[unchanged, transitioning, stable])
         self.task.sleep = Mock()
         self.task.click = Mock()
-        started = panel.start_batch(HOME_RECIPES["tomato_sauce"], 1)
+        started = panel.start_batch(HOME_RECIPES["tomato_sauce"], 1, inputs=((1, 1),))
         self.assertEqual(started.quantity, 1)
-        self.assertEqual(started.slot, 1)
+        self.assertEqual(started.inputs, ((1, 1),))
         panel._text.assert_not_called()
 
     def test_cancellation_during_confirmation_is_not_a_read_failure(self):
@@ -504,7 +500,7 @@ class ProductionPanelTests(unittest.TestCase):
 
         self.task.loop = Mock(return_value=cancel())
         with self.assertRaises(TaskDisabledException):
-            panel.start_batch(HOME_RECIPES[ORNAMENT], 1)
+            panel.start_batch(HOME_RECIPES[ORNAMENT], 1, inputs=((1, 1),))
         self.assertEqual(self.task.click.call_args_list.count(call(0.820, 0.839)), 1)
 
     def test_workbench_and_workshop_only_search_the_recipe_tab(self):
@@ -599,8 +595,8 @@ class ProductionPanelTests(unittest.TestCase):
         panel.on_recipe = Mock(return_value=True)
         panel.has_red_ingredient_count = Mock(return_value=False)
         panel.count_idle_slots = Mock(side_effect=[HomeReadError("Could not read an occupied queue slot"), 2, 1, 1])
-        result = panel.start_batch(HOME_RECIPES[ORNAMENT], 3, selection_ok=lambda f: f is retry)
-        self.assertEqual((result.quantity, result.slot), (3, 2))
+        result = panel.start_batch(HOME_RECIPES[ORNAMENT], 3, inputs=((1, 1),), selection_ok=lambda f: f is retry)
+        self.assertEqual(result.quantity, 3)
         self.task.loop.assert_called_once()
         self.assertEqual(panel.count_idle_slots.call_args_list[:2], [call(preview), call(retry)])
         self.task.click.assert_called_once_with(0.820, 0.839)
@@ -620,7 +616,7 @@ class ProductionPanelTests(unittest.TestCase):
         panel.on_building = Mock(return_value=True)
 
         with self.assertRaisesRegex(HomeReadError, "same production quantity"):
-            panel.start_batch(HOME_RECIPES[ORNAMENT], 3)
+            panel.start_batch(HOME_RECIPES[ORNAMENT], 3, inputs=((1, 1),))
         panel.count_idle_slots.assert_called_once_with(preview)
         self.task.click.assert_not_called()
 
@@ -687,8 +683,7 @@ class ProductionPanelTests(unittest.TestCase):
                 panel._quantity_preview = Mock(return_value=(3, 8))
                 panel.on_building = Mock(return_value=True)
                 panel.count_idle_slots = Mock(side_effect=lambda frame: frame)
-                with self.assertRaises(BatchUnconfirmed):
-                    panel.start_batch(HOME_RECIPES[ORNAMENT], 8)
+                self.assertEqual(panel.start_batch(HOME_RECIPES[ORNAMENT], 8, inputs=((1, 1),)).quantity, 0)
                 self.task.click.assert_called_once_with(0.820, 0.839)
 
 

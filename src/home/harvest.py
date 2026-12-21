@@ -39,8 +39,12 @@ def claim_home(task):
     frame = task.next_frame()
     if not find_levelup_popup(task, frame):
         # 先核实建筑列表已退出，再按日常任务的节奏进入家园。
-        if frame is not None and task.find_one(FeatureList.home_building_check, frame=frame):
-            BuildingNavigator(task).leave_list()
+        nav = BuildingNavigator(task)
+        if nav.queue_visible(frame):
+            nav.close()
+            nav.leave_list()
+        elif nav.list_visible(frame):
+            nav.leave_list()
         # Keep harvest navigation at the daily task's pace even for fast order scans.
         if not task.ui_goto(page_home, interval=1.5):
             raise TaskDisabledException()

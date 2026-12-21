@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING
 from src.account.context import AccountScope
 from src.account.login import login_account
 from src.account.store import parse_account_list_text, resolve_account_id
-from src.tasks.account_session import prepare_account_switch
 
 if TYPE_CHECKING:
     from src.core.base_game_task import BaseGameTask
@@ -91,8 +90,6 @@ class AccountMixin(BaseGameTask):
         options = ctx.member.options if ctx else {}
         independent = self.config.get("多账户独立配置", False)
         for index, account in enumerate(accounts):
-            # The previous round can have created new crafting requests or reservations.
-            prepare_account_switch(self, ctx)
             username = account["username"]
             self.log_info(
                 self.tr("开始第 {idx}/{total} 个账号({suffix}){log_suffix}").format(

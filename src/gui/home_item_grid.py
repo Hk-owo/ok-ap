@@ -77,10 +77,9 @@ from src.data.home_orders import (
     item_tab,
     output_ids,
 )
+from src.home.terminal import available_stock
 
 KEY = Qt.ItemDataRole.UserRole
-CARD_DATA = KEY + 1
-EQUIP_META = KEY + 2
 _CARD_ICON_LOGICAL = 54
 _COMBO_ICON_LOGICAL = 20
 _ICON_CACHE_LIMIT = 1024
@@ -575,9 +574,6 @@ class _StackRow:
     grade_text: str
     craftable: bool
     count: int | None
-    change: int
-    change_text: str
-    change_role: str
     bottom_text: str
     bottom_role: str
     bottom_size: int
@@ -604,8 +600,6 @@ class _EquipRow:
     known: int | None
     req_qty: int | None
     req_done: int
-    top_left: str
-    top_role: str
     bottom_text: str
     bottom_role: str
     bottom_size: int
@@ -695,8 +689,6 @@ class _StackModel(_BaseCardModel):
             return row.name
         if role == KEY:
             return row.key
-        if role == CARD_DATA:
-            return (row.count, row.change, row.craft_word)
         if role == Qt.ItemDataRole.ToolTipRole:
             title = f"{row.name}  {row.grade_text}" if row.grade_text else row.name
             tip = [title]
@@ -737,18 +729,6 @@ class _EquipModel(_BaseCardModel):
             return row.name
         if role == KEY:
             return row.key
-        if role == CARD_DATA:
-            return (
-                row.known,
-                row.req_qty,
-                row.top_left,
-                row.top_role,
-                row.bottom_text,
-                row.bottom_role,
-                row.bottom_size,
-            )
-        if role == EQUIP_META:
-            return (row.slot_id, row.raw_group, row.localized_group)
         if role == Qt.ItemDataRole.ToolTipRole:
             tip = [
                 row.name,
@@ -796,17 +776,6 @@ class _StackDelegate(QStyledItemDelegate):
             _draw_card_label(
                 painter, self._cache, QRect(box.right() - 24, y + 25, 24, 18), row.grade_text, "warning", 11, True
             )
-        if row.change_text:
-            _draw_card_label(
-                painter,
-                self._cache,
-                QRect(box.x() + 6, y + 5, box.width() // 2, 16),
-                row.change_text,
-                row.change_role,
-                11,
-                True,
-                Qt.AlignmentFlag.AlignLeft,
-            )
         _draw_card_label(painter, self._cache, box.adjusted(5, 59, -5, -27), row.display_name, "text", 13)
         _draw_card_label(
             painter,
@@ -836,15 +805,15 @@ class _EquipDelegate(QStyledItemDelegate):
         painter.save()
         box, y = _paint_card_frame(painter, option, row.icon_path, self._cache, self._store)
         _draw_card_label(painter, self._cache, QRect(box.right() - 21, y + 3, 18, 18), "+", "accent", 16, True)
-        if row.top_left:
+        if row.req_qty is not None:
             _draw_card_label(
                 painter,
                 self._cache,
                 QRect(box.x() + 6, y + 5, box.width() - 30, 16),
-                row.top_left,
-                row.top_role,
+                f"{row.req_done}/{row.req_qty}",
+                "accent",
                 11,
-                row.top_role != "text_secondary",
+                True,
                 Qt.AlignmentFlag.AlignLeft,
             )
         _draw_card_label(painter, self._cache, box.adjusted(5, 59, -5, -27), row.name, "text", 13)
@@ -910,10 +879,6 @@ class _CardGrid(QListView):
     def index_for_key(self, key: int) -> QModelIndex:
         row = self._card_model.row_for_key(key)
         return self._card_model.index(row) if row >= 0 else QModelIndex()
-
-    def row_data(self, key: int):
-        index = self.index_for_key(key)
-        return index.data(CARD_DATA) if index.isValid() else None
 
     def _emit_activated(self, index: QModelIndex) -> None:
         if index.isValid():
@@ -1013,13 +978,10 @@ class ItemGrid(_CardGrid):
     def populate(self, names: dict[int, str], state, craft: str, inventory: str) -> None:
         scroll_pos = self.verticalScrollBar().value()
         rows: list[_StackRow] = []
-        for key in sorted(names, key=lambda k: (-state.stock[k], k not in TERMINAL_RECIPES)):
+        stock = available_stock(state)
+        for key in sorted(names, key=lambda k: (-stock[k], k not in TERMINAL_RECIPES)):
             name = names[key]
-            raw_tab = item_tab(key)
-            norm_tab = 203 if raw_tab in (204, 206) else raw_tab
-            has_count = bool(state.updated or ("bag", norm_tab) in state.tab_updated)
-            count = state.stock[key] if has_count else None
-            change = state.delta[key]
+            count = stock.get(key)
             craftable = key in TERMINAL_RECIPES
             is_priority = key in FOOD_PRIORITIES
             if is_priority:
@@ -1030,12 +992,6 @@ class ItemGrid(_CardGrid):
                 display_name = name
                 grade = BACKPACK_ITEMS[key].grade
                 grade_text = f"{grade}★" if grade else ""
-            if change:
-                change_text = f"{change:+}"
-                change_role = "success" if change > 0 else "warning"
-            else:
-                change_text = ""
-                change_role = ""
             if count or not craftable:
                 bottom_text = f"{count:,}" if count is not None else "—"
                 bottom_role = "text_secondary"
@@ -1054,9 +1010,6 @@ class ItemGrid(_CardGrid):
                     grade_text=grade_text,
                     craftable=craftable,
                     count=count,
-                    change=change,
-                    change_text=change_text,
-                    change_role=change_role,
                     bottom_text=bottom_text,
                     bottom_role=bottom_role,
                     bottom_size=bottom_size,
@@ -1129,14 +1082,12 @@ class EquipmentGrid(_CardGrid):
     def populate(self, names: dict[int, str], state, tr) -> None:
         scroll_pos = self.verticalScrollBar().value()
         req_totals: dict[int, list[int]] = {}
-        for req in state.equip_requests:
-            progress = req.quantity - req.remaining
-            pair = req_totals.get(req.target)
-            if pair is None:
-                req_totals[req.target] = [req.quantity, progress]
-            else:
-                pair[0] += req.quantity
-                pair[1] += progress
+        stock = available_stock(state)
+        for req in state["requests"]:
+            if req["item"] in EQUIPMENT_TARGETS_BY_ID:
+                pair = req_totals.setdefault(req["item"], [0, 0])
+                pair[0] += req["quantity"]
+                pair[1] += req["quantity"] - req["remaining"]
         order_index = {key: idx for idx, key in enumerate(EQUIPMENT_TARGETS_BY_ID)}
         craft = tr("可制作")
         counted_label = tr("上次盘点")
@@ -1145,7 +1096,7 @@ class EquipmentGrid(_CardGrid):
         ordered_keys = sorted(
             EQUIPMENT_TARGETS_BY_ID,
             key=lambda k: (
-                -state.equip_stock.get(k, -1),
+                -stock.get(k, -1),
                 order_index[k],
             ),
         )
@@ -1153,12 +1104,10 @@ class EquipmentGrid(_CardGrid):
         for key in ordered_keys:
             target = EQUIPMENT_TARGETS_BY_ID[key]
             pair = req_totals.get(key)
-            known = state.equip_stock.get(key)
+            known = stock.get(key)
             slot_label = tr(target.slot_name)
             group_label = tr(target.group_name)
             recipe_label = tr(forging_recipe_label(target.candidates[0].recipe))
-            top_left = ""
-            top_role = "text_secondary"
             if known is not None:
                 bottom_text = f"{known:,}"
                 bottom_role = "text_secondary"
@@ -1180,8 +1129,6 @@ class EquipmentGrid(_CardGrid):
                     known=known,
                     req_qty=pair[0] if pair is not None else None,
                     req_done=pair[1] if pair is not None else 0,
-                    top_left=top_left,
-                    top_role=top_role,
                     bottom_text=bottom_text,
                     bottom_role=bottom_role,
                     bottom_size=bottom_size,

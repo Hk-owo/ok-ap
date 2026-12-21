@@ -176,6 +176,7 @@ class DailyTaskRunner:
 
     def _reset_task_status(self):
         self.task_status = _new_task_status(self.task_items)
+        self.home_issued: set[int] = set()
 
     def _sync_task_status_info(self):
         if not self.publish_info:
@@ -266,6 +267,7 @@ class DailyTaskRunner:
                 ctx = vars(self.task).get("queue_context") if not self._is_multi_account() else None
                 if ctx and ctx.checkpoint.get("daily"):
                     self.task_status = {k: list(v) for k, v in ctx.checkpoint["daily"].items()}
+                    self.home_issued.update(ctx.checkpoint.get("home_issued", ()))
                 for index, item in enumerate(self.task_items):
                     if ctx and index < ctx.checkpoint.get("next", 0):
                         continue
@@ -275,9 +277,10 @@ class DailyTaskRunner:
                     if ctx:
                         if key not in self.task_status["skipped"]:
                             self.task.ensure_main(**self.ensure_main_kwargs)
-                        if ctx.boundary(
-                            {"daily": self.task_status, "next": index + 1}, final=index + 1 == len(self.task_items)
-                        ):
+                        checkpoint: dict = {"daily": self.task_status, "next": index + 1}
+                        if self.home_issued:
+                            checkpoint["home_issued"] = sorted(self.home_issued)
+                        if ctx.boundary(checkpoint, final=index + 1 == len(self.task_items)):
                             return
 
                 # 单轮时保持改造前的原文案，多轮才加轮次前缀

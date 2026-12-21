@@ -101,12 +101,6 @@
     "ja_JP": "読み取り専用で取り込みます。元の設定は変更されません。",
     "ko_KR": "읽기 전용으로 가져옵니다. 기존 설정은 유지됩니다."
   },
-  "同时重新绑定家园终端": {
-    "zh_TW": "同時重新綁定家園終端",
-    "en_US": "Also link the Home Terminal to this account",
-    "ja_JP": "農園端末の連携先も変更する",
-    "ko_KR": "홈 터미널 연결 계정도 변경"
-  },
   "启动": {
     "zh_TW": "啓動",
     "en_US": "Start",
@@ -467,12 +461,6 @@
     "ja_JP": "スケジュールタスクを実行する前に、「スーパーキュー」で有効なプランを読み込むか保存してください。",
     "ko_KR": "예약 작업을 실행하기 전에 ‘슈퍼 대기열’에서 유효한 계획을 불러오거나 저장하세요."
   },
-  "请先完成或取消家园待办再重新绑定。": {
-    "zh_TW": "請先完成或取消家園待辦再重新綁定。",
-    "en_US": "Complete or cancel pending home requests before changing accounts.",
-    "ja_JP": "農園の保留中の依頼を完了またはキャンセルしてから連携先を変更してください。",
-    "ko_KR": "대기 중인 홈 요청을 완료하거나 취소한 후 연결 계정을 변경하세요."
-  },
   "请先添加并启用成员。": {
     "zh_TW": "請先添加並啓用成員。",
     "en_US": "Add and enable a member first.",
@@ -484,12 +472,6 @@
     "en_US": "Check which account owns the home terminal.",
     "ja_JP": "アカウントと農園端末の所有者を確認してください。",
     "ko_KR": "계정과 홈 단말기의 소유자를 확인하세요."
-  },
-  "请确认游戏账号。家园终端将从「{old}」切换到「{new}」。各账号使用独立补货规则，切换后请重新盘点。": {
-    "zh_TW": "請確認遊戲帳號。家園終端將從「{old}」切換到「{new}」。各帳號使用獨立補貨規則，切換後請重新盤點。",
-    "en_US": "Confirm the game account. The Home Terminal will switch from “{old}” to “{new}”. Each account has its own restock rules. Scan the inventory again after switching.",
-    "ja_JP": "ゲームアカウントを確認してください。農園端末を「{old}」から「{new}」に切り替えます。補充ルールはアカウントごとに管理されます。切り替え後に在庫を再確認してください。",
-    "ko_KR": "게임 계정을 확인하세요. 홈 터미널이 “{old}”에서 “{new}”(으)로 전환됩니다. 보충 규칙은 계정별로 관리됩니다. 전환 후 재고를 다시 확인하세요."
   },
   "读取方案": {
     "zh_TW": "讀取方案",
@@ -556,12 +538,6 @@
     "en_US": "Scheduled runs and cooldowns are remembered across restarts. Plan changes take effect on the next start.",
     "ja_JP": "再起動してもスケジュールの実行記録とクールダウンは保持されます。実行中に変更したプランは次回の開始時に反映されます。",
     "ko_KR": "다시 시작해도 예약 실행 기록과 대기 시간이 유지됩니다. 실행 중에 수정한 계획은 다음 시작 시 적용됩니다."
-  },
-  "重新绑定家园终端": {
-    "zh_TW": "重新綁定家園終端",
-    "en_US": "Change the Home Terminal account",
-    "ja_JP": "農園端末の連携先を変更",
-    "ko_KR": "홈 터미널 연결 계정 변경"
   },
   "重试次数": {
     "zh_TW": "重試次數",

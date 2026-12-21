@@ -40,7 +40,7 @@ Python 模块文件统一用 `snake_case.py`，`tests/` 中的测试文件用 `t
 | `src/image/` | 图像算法：`rotated_template`（旋转模板匹配）、`stability`（图像指纹）、`frame_processes`、`hsv_config`、`button_detector`（固定 Box 按钮检测，无 OCR）、`glow_target_detector`（可射击光圈，HSV+圆弧拟合）、`treasure_band_detector`（开锁颜色带，HSV+连通域）、`rhythm_detector`（音游音符及长条头尾）、`jenga_detector`（祖赞卡之梯的悬挂图腾与塔顶）、`kibo_pair_detector` 和 `kibo_pair_solver`（奇波好伙伴的棋盘识别和配对规划） |
 | `src/yolo/` | YOLO 模型注册（`models.py`）与 OpenVINO 推理 |
 | `src/tasks/onetime/` | 一次性任务 |
-| `src/home/` | [家园操作与调度](home_refactor.md)。收菜、孵化、背包、建筑导航、生产面板、库存快照、物品规划、批次调度、装备锻造和共用 OCR。每次运行由宿主任务提供取帧、输入和活跃时间 |
+| `src/home/` | [家园操作与调度](home_refactor.md)。收菜、孵化、背包、建筑导航、生产面板、分账号账本、配方展开、批次调度、装备锻造和共用 OCR。每次运行由宿主任务提供取帧、输入和活跃时间 |
 | `src/home/orders/` | 订单看板识别、需求读取和交单确认 |
 | `src/super_queue/` | [超级队列](super_queue.md)的方案、日历、定时与冷却记录和本次运行的调度状态。游戏调用与任务配置隔离放在 `src/tasks/` |
 | `src/route/` | 路线与运行方案存储、分段录制、导航回放、每条路线的配置加载与调度器（刷闪、收集） |
@@ -48,7 +48,7 @@ Python 模块文件统一用 `snake_case.py`，`tests/` 中的测试文件用 `t
 | `src/tasks/trigger/` | 触发式任务 |
 | `src/tasks/test/` | 调试/测试任务 |
 | `src/tasks/daily/` | 多步骤任务的编排（四态统计、失败标记、分账号轮次、汇总报告） |
-| `src/tasks/account_session.py` | 解析家园终端账号归属，切号前检查家园请求并标记库存过期 |
+| `src/tasks/account_session.py` | 解析本次任务的终端账号，核对当前会话与账本账号 |
 | `src/gui/` | 按键映射设置、账号配置、角色管理、战斗方案、家园终端、路线管理和创意工坊页。工坊的网络请求、打包和安装由后台线程处理，界面线程更新控件 |
 | `src/workshop/` | [创意工坊](../workshop.md)的包校验、地图预览、HTTP 客户端与发布签名验证、安装事务、回退、撤销检查和运行时快照 |
 | `src/patches/` | 启动补丁。**是对框架内部实现的猴子补丁，升级 ok-script 前必须逐个复核** |
@@ -334,14 +334,12 @@ uv run --locked python -m unittest discover -s tests -p "test_home*.py"
   仅打开目标装备所属的单个部位子页签（武器、上装、下装、头饰、手饰，无「全部」子页签），
   用 `94×94` 双掩码匹配目标图标，低置信度命中还要与同部位其他图标比对，并按相邻页网格局部块最大差跳过滚动重叠行，
   统计不可堆叠的同名装备总件数。
-- 看板每行最多四张。首次查看缺料的中高级订单时，按等级、数量和图标确定所需物品。普通订单只检查可提交状态。交单后先确认总数减少，再继续下一单。
-- `HomeOrderTask` 开始时调用 `claim_home(task)`。`BoardScan` 只返回缺料订单和提交数。需要补产、处理待办或检查补货规则时，共用这次收集并扫描一次背包。按能完成的整单预留已有物品，向家园终端请求净缺口。「自动开始制作并提交」默认开启，确认入包后回看板核对物品、需求数量与提交按钮，达到计划单数即停。
+- 看板每行最多四张。按等级、需求数量和图标读取中高级订单，包括材料齐备的卡片。普通订单独立处理，仅在开启相应选项时提交。
+- `HomeOrderTask` 复用同账号已有的看板请求。没有请求时盘点库存，
+  按能完成的整单选择卡片并提交 `VirtualRecipe`。开启自动制作时，
+  原料齐备后回看板复核，确认剩余数量恰好减少一单才登记对应行。
 - 「一键日常」最后两项依次是「一键家园订单」「更新背包库存」，默认不勾选。超级队列直接调度或经日常调用这两个任务时，临时关闭相应的自动制作开关，由「随队制作」决定是否排产和回访看板。
-- `TerminalState` 采用 v3 页签级账本：`apply_tab_scan` 支持局部页签增量更新且
-  不覆盖未扫页签，`apply_full_scan`（别名 `snapshot`）提交完整常规五页签与微粒
-  快照。预留、点击开工、读到完成槽位和交单均不直接改写库存，交单调用
-  `mark_stale()` 使快照过期。元素微粒随常规背包微粒弹窗入账，石炉开工前仍按
-  面板复核。
+- `HomeTerminal(account)` 只保存请求、实际库存和批次。调度器将可靠读数一次交给 `apply_scan`，未扫描的物品保留原值。微粒按具体种类计数，开工时核对实际选料。详见[账本算法](home_terminal_ledger_design.md)。
 
 ##### 家园建筑识别与生产
 
@@ -365,8 +363,8 @@ uv run --locked python -m unittest discover -s tests -p "test_home*.py"
 列表按列定位，根据可见区域核对局部明暗和颜色，避免奇波和收获图标主导结果。
 普通生产、装备制作和采集的详情页分别有自己的建筑位置。
 手动请求、自动补货和订单共用 `ProductionPanel.start_batch()` 核验配方、选料、数量和新增槽位。
-点击前持久化待核对记录，确认后标记为制作中。同一轮能并行的槽位统一收集和扫描。
-请求只按背包相对开工前的净增量结算。回访先扫包，仍有缺口时才检查能否安全补做。详见[家园操作与调度](home_refactor.md)。
+确认开工后才记录整批实际耗料和预计时间。回访先收取并扫描，按入包增量和期间已确认消耗结算。
+详见[家园操作与调度](home_refactor.md)。
 
 生产任务在同一帧核对建筑和队列。工作台与防具台共用贴图，详情页按生产类型区分布局。
 风铜、闪锡、镜铁、空铁矿场也共用贴图，列表只能定位候选格，详情页还要核对采集清单的首项。
@@ -387,19 +385,10 @@ uv run --locked python -m unittest discover -s tests -p "test_home*.py"
 `src/patches/cascade_dropdown_patch.py` 供通用多级分组配置使用），
 提供全部 132 件可锻造装备的部位与套装/品质联动筛选、拼音搜索和
 新增制作数量 `+N` 下单。
-点击终端「制作」启动 `HomeProductionTask` → `TerminalScheduler.run()`（或由超级队列随队制作调用
-`TerminalScheduler.advance(include_equipment=True)`）后，
-道具与装备统一由规划器（`src/home/planner.py`）、下单层（`src/home/crafter.py`）、
-核对层（`src/home/verifier.py`）与统一调度器（`src/home/scheduler.py`）协同执行：
-核对模式（`verify_output=True`）经 `HomeVerifier.verify_tabs()` / `HomeInventory.scan_tabs()`
-在单次背包访问中批量盘点目标装备部位子页签与涉及原料/微粒页签，锁定 `baseline` 后按净增量核销，
-缺中间物时自动在常规建筑补制，未解锁时经 `ForgeCrafter` 返回 `RECIPE_LOCKED` 回退下一候选配方；
-不核对模式（`verify_output=False`）跳过中间物展开与扫包
-（仅在原料与订单 `delivery` 重叠时扫描重叠页签），
-确认入队即计入完成。
-`ForgePanel`（`src/home/forge.py`）负责锻造铺 206 像素竖卡网格、左对齐难度胶囊、多选一原料对齐与替代、
-拦截未解锁「前往委托」及强制校验定向槽为空（绝不误耗织造图谱），点击前持久化 `UncertainBatch`、
-确认空槽减少后转为 `RunningBatch`，不做获得弹窗图标识别。
+终端「制作」和超级队列随队制作共用 `src/home/scheduler.py` 的 `run_once`。
+`HomeInventory.scan_tabs()` 在同一次背包访问中读取所需材料、微粒和目标装备，缺少的中间物按普通配方展开。
+`ForgePanel` 负责套装、难度、选料和数量，遇到定向图谱槽占用时停止，确认未解锁时由调度器换下一个候选。
+开工按实测占用的槽数登记锻造次数。实际入包的装备按请求先后分配，同一批计入的总件数受尝试次数限制。
 
 配方和矿场预览图统一为 252×252 RGBA 无损 WebP。提取时启用 `exact=True`，
 并用 OpenCV 与源图逐像素比对，确保全透明像素的 RGB 也不会改变。
@@ -843,16 +832,17 @@ OpenCV 定位单个清晰图标，在同一位置核对蓝紫主体、粉耳和�
 角色头像和绑定在 `char/`，超级队列方案在 `configs/super_queue_plans.json`。旧的路线和巡游方案只供手动导入。
 超级队列的正式运行和试跑各自从头调度。正式运行在 `super_queue/timing.json` 保存定时和冷却记录。
 试跑不读写这些记录。执行进度、重试和让位状态只保存在内存中。
-家园终端账本在 `home/terminal.json`。账号覆盖在
+家园终端账本在 `home/terminal.json`，补货规则在 `home/rules.json`。账号覆盖在
 `configs/account_scoped_overrides.json`，日常任务生成的汇总在 `reports/`。首次访问账号覆盖时，如果新文件尚未建立，
 存储层会迁入原先的 `./configs/account_scoped_overrides.json`。两个文件都存在时优先使用新文件，旧文件保留在原位。
 
 `account_key` 将已登记的账号名解析为稳定 ID，未登记的本机标签按原值处理。账号列表与注册表分开保存，
 删减列表不回收 ID。注册和修改覆盖时用进程内锁和 `QLockFile` 保护读取、合并和原子写入。
-换绑终端时同时核对当前账号和已保存规则的归属，多个标识指向同一账号时拒绝合并。
+终端按账号隔离库存、请求、批次和补货规则，编辑队列方案只更改方案的账号。
 
-`src/account/` 不依赖任务入口、家园、超级队列或 GUI。日常的 `AccountMixin` 在多账号登录前调用
-`prepare_account_switch` 检查家园请求并标记库存过期。默认的 `login_flow` 调用
+`src/account/` 不依赖任务入口、家园、超级队列或 GUI。多账号登录成功后，
+在 `use_account` 作用域中选择对应终端，重新盘点。
+默认的 `login_flow` 调用
 `login_account(task, username)`，账号列表和选中栏都唯一匹配时才允许点击登录。
 在同一账号的登录页仍可见时重试，看到登录完成标志后才返回成功。核对失败时停止后续轮次。
 多账号日常结束后，宿主结束本次队列。
@@ -1117,7 +1107,10 @@ import numpy as np
 from src.audio.matching import SAMPLE_RATE, AudioTemplate, _BINS, _HOP, _WINDOW
 
 template = AudioTemplate.from_wav(
-    "example_cue", Path("cue.wav"), threshold=0.85, cooldown=0.25
+    "example_cue",
+    Path("cue.wav"),
+    threshold=0.85,
+    cooldown=0.25,
 )
 plan_audio = Path("user_data/combat/my_plan/audio")
 plan_audio.mkdir(parents=True, exist_ok=True)
@@ -1172,9 +1165,7 @@ def listen_for_chiyo(combat):
         return None
     try:
         finisher = AudioTemplate.from_fingerprint(PLAN_AUDIO / f"{FINISHER}.npz")
-        charge_two = AudioTemplate.from_fingerprint(
-            PLAN_AUDIO / f"{CHARGE_TWO}.npz"
-        )
+        charge_two = AudioTemplate.from_fingerprint(PLAN_AUDIO / f"{CHARGE_TWO}.npz")
         if (finisher.name, charge_two.name) != (FINISHER, CHARGE_TWO):
             raise ValueError("请按文档设置两个模板的内部名称")
     except (OSError, ValueError) as exc:
@@ -1193,12 +1184,10 @@ def charge_after_normals(chiyo, audio, *, normal_hold, fast_hold):
     max_hold = normal_hold
 
     for _ in chiyo.action_frames(7.0):
-        if (
-            first_press is not None
-            and audio.poll(FINISHER, since=first_press) is not None
-        ):
-            max_hold = fast_hold
-            break
+        if first_press is not None:
+            if audio.poll(FINISHER, since=first_press) is not None:
+                max_hold = fast_hold
+                break
         if attacks_sent >= 14 or chiyo.task.active_time() < next_attack:
             continue
 
@@ -1215,12 +1204,10 @@ def charge_after_normals(chiyo, audio, *, normal_hold, fast_hold):
         attacks_sent += 1
         next_attack = chiyo.task.active_time() + chiyo.ATTACK_INTERVAL
 
-    return chiyo.hold_attack(
-        max_hold,
-        release_when=lambda pressed_at: (
-            audio.poll(CHARGE_TWO, since=pressed_at) is not None
-        ),
-    )
+    def charge_ready(pressed_at):
+        return audio.poll(CHARGE_TWO, since=pressed_at) is not None
+
+    return chiyo.hold_attack(max_hold, release_when=charge_ready)
 ```
 
 `poll()` 只消费新鲜命中，可用 `since` 排除输入确认前开始的声音。
