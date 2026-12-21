@@ -194,6 +194,11 @@ def backpack_item_names(widget, keys: Iterable[int] | None = None) -> dict[int, 
     return {key: backpack_item_name(widget, key) for key in target_keys}
 
 
+def equipment_item_names(widget, keys: Iterable[int] | None = None) -> dict[int, str]:
+    target_keys = EQUIPMENT_TARGETS_BY_ID if keys is None else keys
+    return {key: widget.tr(EQUIPMENT_TARGETS_BY_ID[key].item.name) for key in target_keys}
+
+
 def priority_names(widget) -> dict[int, str]:
     high = widget.tr("优先高品质食材")
     low = widget.tr("优先低品质食材")
@@ -1010,7 +1015,10 @@ class ItemGrid(_CardGrid):
         rows: list[_StackRow] = []
         for key in sorted(names, key=lambda k: (-state.stock[k], k not in TERMINAL_RECIPES)):
             name = names[key]
-            count = state.stock[key] if state.updated else None
+            raw_tab = item_tab(key)
+            norm_tab = 203 if raw_tab in (204, 206) else raw_tab
+            has_count = bool(state.updated or ("bag", norm_tab) in state.tab_updated)
+            count = state.stock[key] if has_count else None
             change = state.delta[key]
             craftable = key in TERMINAL_RECIPES
             is_priority = key in FOOD_PRIORITIES
@@ -1120,7 +1128,15 @@ class EquipmentGrid(_CardGrid):
 
     def populate(self, names: dict[int, str], state, tr) -> None:
         scroll_pos = self.verticalScrollBar().value()
-        req_by_id = {req.item: req for req in state.equip_requests}
+        req_totals: dict[int, list[int]] = {}
+        for req in state.equip_requests:
+            progress = req.quantity - req.remaining
+            pair = req_totals.get(req.target)
+            if pair is None:
+                req_totals[req.target] = [req.quantity, progress]
+            else:
+                pair[0] += req.quantity
+                pair[1] += progress
         order_index = {key: idx for idx, key in enumerate(EQUIPMENT_TARGETS_BY_ID)}
         craft = tr("可制作")
         counted_label = tr("上次盘点")
@@ -1129,15 +1145,15 @@ class EquipmentGrid(_CardGrid):
         ordered_keys = sorted(
             EQUIPMENT_TARGETS_BY_ID,
             key=lambda k: (
-                -(req_by_id[k].current if (k in req_by_id and req_by_id[k].checked) else state.equip_stock.get(k, -1)),
+                -state.equip_stock.get(k, -1),
                 order_index[k],
             ),
         )
         rows: list[_EquipRow] = []
         for key in ordered_keys:
             target = EQUIPMENT_TARGETS_BY_ID[key]
-            req = req_by_id.get(key)
-            known = req.current if (req is not None and req.checked) else state.equip_stock.get(key)
+            pair = req_totals.get(key)
+            known = state.equip_stock.get(key)
             slot_label = tr(target.slot_name)
             group_label = tr(target.group_name)
             recipe_label = tr(forging_recipe_label(target.candidates[0].recipe))
@@ -1162,8 +1178,8 @@ class EquipmentGrid(_CardGrid):
                     raw_group=target.group_name,
                     localized_group=group_label,
                     known=known,
-                    req_qty=req.quantity if req is not None else None,
-                    req_done=req.done if req is not None else 0,
+                    req_qty=pair[0] if pair is not None else None,
+                    req_done=pair[1] if pair is not None else 0,
                     top_left=top_left,
                     top_role=top_role,
                     bottom_text=bottom_text,
@@ -1225,7 +1241,11 @@ def build_recipe_choices(
     for k in keys:
         label = names[k]
         norm_label = _normalize(label)
-        raw = BACKPACK_ITEMS[k].name if k in BACKPACK_ITEMS else ""
+        raw = (
+            BACKPACK_ITEMS[k].name
+            if k in BACKPACK_ITEMS
+            else (EQUIPMENT_TARGETS_BY_ID[k].item.name if k in EQUIPMENT_TARGETS_BY_ID else "")
+        )
         norm_raw = _normalize(raw) if raw else ""
         if norm_raw == norm_label:
             norm_raw = ""

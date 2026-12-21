@@ -134,10 +134,16 @@ class Member:
 
                 if self.target not in map(str, FOOD_PRIORITIES):
                     raise ValueError("Invalid order")
+                max_quantity = 99999
+            else:
+                from src.data.home_forging import EQUIPMENT_TARGETS_BY_ID
+
+                max_quantity = 999 if int(self.target) in EQUIPMENT_TARGETS_BY_ID else 99999
             if (
                 type(quantity) is not int
-                or not 1 <= quantity <= 99999
+                or not 1 <= quantity <= max_quantity
                 or type(self.options.get("kiln", False)) is not bool
+                or type(self.options.get("verify_output", True)) is not bool
             ):
                 raise ValueError("Invalid order")
 

@@ -33,9 +33,11 @@ from src.data.page import Page, PageNotFoundError
 from src.gui.account_config_tab import AccountConfigTab
 from src.gui.home_item_grid import SearchableChoiceBox
 from src.gui.super_queue_tab import MemberDialog, SuperQueueTab
+from src.home.forge import ForgeTargetingOccupiedError
+from src.home.home_terminal import HomeTerminal
 from src.home.orders.board import BoardScan
-from src.home.planner import Order
-from src.home.terminal import Rule, Slot, TerminalStore, terminal_store
+from src.home.planner import Order, item_verify_tabs
+from src.home.terminal import Rule, RunningBatch, TerminalStore, UncertainBatch, terminal_store
 from src.interaction.game_interaction import GameInteraction
 from src.interaction.key import InputReleaseError
 from src.interaction.mouse import InputFocusError
@@ -82,12 +84,13 @@ class QueueFixture(unittest.TestCase):
         self.timing = self.root / "timing.json"
         self.enterContext(patch("src.super_queue.store.QUEUE_TIMING_FILE", self.timing))
         self.home = TerminalStore(self.root / "home.json")
+        self.home_terminal = HomeTerminal(self.home)
         self.enterContext(patch.object(accounts, "_STORE_PATH", str(self.root / "accounts.json")))
         self.enterContext(patch.object(accounts, "_LEGACY_STORE_PATH", str(self.root / "legacy.json")))
         self.enterContext(patch.object(accounts, "_CACHE_MTIME", accounts._UNSET))
         self.enterContext(patch.object(accounts, "_CACHE_DATA", accounts._new_store()))
-        self.enterContext(patch("src.tasks.onetime.super_queue_task.terminal_store", self.home))
-        self.enterContext(patch("src.gui.super_queue_tab.terminal_store", self.home))
+        self.enterContext(patch("src.tasks.onetime.super_queue_task.home_terminal", self.home_terminal))
+        self.enterContext(patch("src.gui.super_queue_tab.home_terminal", self.home_terminal))
         self.executor = Mock(current_task=None, current_job=None, exclusive_owner=None, paused=False, pause_start=None)
         self.executor.device_manager.config = {"preferred": "pc"}
         self.executor.trigger_tasks = []
@@ -230,19 +233,28 @@ class FocusRecoveryCase(QueueFixture):
     def test_ambiguous_start_keeps_reservation_without_replaying_production(self):
         self.host._load(Plan())
 
-        def start_batch(**kwargs):
+        def start_batch(*_args, **_kwargs):
             with self.home.edit() as state:
                 state.snapshot({})
-                state.reserve_start(ITEM, 2)
+                req = state.request(ITEM, 2)
+                state.uncertain.append(
+                    UncertainBatch(
+                        kind="item",
+                        target=ITEM,
+                        recipe_id=ITEM_RECIPES[ITEM].recipe_id,
+                        building=next(iter(ITEM_RECIPES[ITEM].buildings)).value,
+                        quantity=2,
+                        request_ids=[req.id],
+                    )
+                )
             raise self.lost
 
-        with patch("src.tasks.onetime.super_queue_task.TerminalRunner") as runner:
-            runner.return_value.advance.side_effect = start_batch
+        with patch.object(self.home_terminal, "advance", side_effect=start_batch) as advance:
             with self.assertRaisesRegex(ReviewRequired, "开工结果不明"):
                 self.host._run_member(self.host.queue.acquire(PRODUCTION.id, time.time()))
-            runner.return_value.advance.assert_called_once()
+            advance.assert_called_once()
         self.focus.assert_not_called()
-        self.assertEqual(self.home.read().uncertain[ITEM], 2)
+        self.assertEqual(self.home.read().uncertain_count("item", ITEM), 2)
 
     def test_exhausted_map_recovery_uses_fresh_screen_before_member_retry(self):
         self.child.queue_replay_safe = True
@@ -515,8 +527,8 @@ class FocusRecoveryCase(QueueFixture):
         self.host.ui_ensure = Mock(side_effect=self.lost)
         self.executor.next_frame.return_value = "hud"
         with (
-            patch("src.home.scheduler.claim_home"),
-            patch("src.home.scheduler.HomeInventory.scan", return_value={ITEM: 1}) as inventory,
+            patch("src.home.verifier.claim_home"),
+            patch("src.home.verifier.HomeInventory.scan", return_value={ITEM: 1}) as inventory,
             patch("src.home.orders.board.OrderBoard._submit") as submit,
         ):
             self.host._run_member(self.host.queue.acquire(PRODUCTION.id, time.time()))
@@ -750,8 +762,7 @@ class QueueRecoveryCase(QueueFixture):
         q = host.queue
         run = q.acquire(PRODUCTION.id, time.time())
         self.executor.next_frame.return_value = self.detail
-        with patch("src.tasks.onetime.super_queue_task.TerminalRunner") as runner:
-            advance = runner.return_value.advance
+        with patch.object(self.home_terminal, "advance") as advance:
             advance.side_effect = [PageNotFoundError(), SimpleNamespace(blocked=False, progressed=True, check_at=None)]
             host._run_member(run)
             self.assertEqual((run.phase, run.attempts), ("retry", 1))
@@ -959,7 +970,7 @@ class HostCase(QueueFixture):
         daily.ensure_main = Mock()
         daily.home_daily.run = Mock()
         daily.screenshot = Mock()
-        with patch("src.tasks.account_session.terminal_store", self.home):
+        with patch("src.tasks.account_session.home_terminal", self.home_terminal):
             with self.home.edit() as state:
                 state.request(ITEM, 1)
             with self.assertRaises(RuntimeError):
@@ -993,8 +1004,8 @@ class HostCase(QueueFixture):
             state.rules[ITEM] = Rule(1, 1)
         with (
             patch.object(terminal_store, "path", self.home.path),
-            patch("src.home.scheduler.claim_home"),
-            patch("src.home.scheduler.HomeInventory.scan", return_value={}),
+            patch("src.home.verifier.claim_home"),
+            patch("src.home.verifier.HomeInventory.scan", return_value={}),
             self.assertRaisesRegex(RuntimeError, "请先完成或取消家园待办"),
         ):
             daily.run()
@@ -1035,7 +1046,7 @@ class HostCase(QueueFixture):
         with (
             patch.object(terminal_store, "path", self.home.path),
             patch("src.tasks.onetime.home_order_task.claim_home") as order_claim,
-            patch("src.home.scheduler.claim_home") as inventory_claim,
+            patch("src.home.verifier.claim_home") as inventory_claim,
         ):
             for feature in (daily.home_order, daily.home_inventory):
                 with self.subTest(feature=feature.switch_key), self.assertRaisesRegex(RuntimeError, "终端的归属"):
@@ -1053,13 +1064,13 @@ class HostCase(QueueFixture):
         self.assertFalse(self.home.read().stale)
         self.host._load(Plan())
         with (
-            patch("src.home.scheduler.claim_home") as claim,
-            patch("src.home.scheduler.HomeInventory.scan", return_value={wood: 6, board: 70}) as scan,
-            patch("src.home.scheduler.TerminalRunner._index", side_effect=AssertionError("premature production")),
+            patch("src.home.verifier.claim_home") as claim,
+            patch("src.home.verifier.HomeInventory.scan_tabs", return_value=({wood: 6, board: 70}, {})) as scan,
+            patch("src.home.scheduler.TerminalScheduler._index", side_effect=AssertionError("premature production")),
         ):
             self.host._run_member(self.host.queue.acquire(PRODUCTION.id, time.time()))
         claim.assert_called_once_with(self.host)
-        scan.assert_called_once_with()
+        scan.assert_called_once()
         self.assertTrue(self.home.read().ready_to_deliver)
         self.assertEqual(self.home.read().delivery_orders, [card])
 
@@ -1068,15 +1079,15 @@ class HostCase(QueueFixture):
         with self.home.edit() as ledger:
             ledger.snapshot({})
             ledger.order({ITEM: 1}, kiln=False, followup=[card])
-            ledger.stale = True
+            ledger.mark_stale()
         self.host._load(Plan())
         with (
-            patch("src.home.scheduler.claim_home"),
-            patch("src.home.scheduler.HomeInventory.scan", return_value={ITEM: 1}),
+            patch("src.home.verifier.claim_home"),
+            patch("src.home.verifier.HomeInventory.scan_tabs", return_value=({ITEM: 1}, {})),
         ):
             self.host._run_member(self.host.queue.acquire(PRODUCTION.id, time.time()))
         state = self.home.read()
-        self.assertFalse(state.stale)
+        self.assertTrue(state.ready_to_deliver)
         self.assertFalse(state.pending)
         self.assertEqual(state.delivery_orders, [card])
         self.assertEqual(self.host.queue.state.history[PRODUCTION.id].blocked_until, 0)
@@ -1216,8 +1227,8 @@ class HostCase(QueueFixture):
         self.host._load(Plan())
         queue = self.host.queue
         with (
-            patch("src.home.scheduler.claim_home"),
-            patch("src.home.scheduler.HomeInventory.scan", return_value={350000: 1}) as scan,
+            patch("src.home.verifier.claim_home"),
+            patch("src.home.verifier.HomeInventory.scan_tabs", return_value=({350000: 1}, {})) as scan,
         ):
             self.host._run_member(queue.acquire(PRODUCTION.id, time.time()))
             scan.assert_not_called()
@@ -1225,9 +1236,9 @@ class HostCase(QueueFixture):
             self.assertIsNone(queue.select(due - 0.1, production=True))
             self.assertEqual(queue.select(due, production=True), PRODUCTION.id)
             self.host._run_member(queue.acquire(PRODUCTION.id, due))
-            scan.assert_called_once_with()
+            scan.assert_called_once()
         self.assertFalse(self.home.read().pending)
-        self.assertFalse(self.home.read().stale)
+        self.assertTrue(self.home.read().is_tab_fresh(("bag", 33)))
 
     def test_blocked_route_respects_disabled_retries_without_leaving_pending_work(self):
         member = Member("route", "demo")
@@ -1375,9 +1386,9 @@ class HostCase(QueueFixture):
                 self.subTest(production=production),
                 patch("src.tasks.onetime.home_order_task.claim_home"),
                 patch("src.tasks.onetime.home_order_task.OrderBoard") as board,
-                patch("src.home.scheduler.claim_home"),
-                patch("src.home.scheduler.HomeInventory.scan", return_value={card.item: 70}) as scan,
-                patch("src.home.scheduler.TerminalRunner.run") as craft,
+                patch("src.home.verifier.claim_home"),
+                patch("src.home.verifier.HomeInventory.scan", return_value={card.item: 70}) as scan,
+                patch("src.home.scheduler.TerminalScheduler.run") as craft,
             ):
                 board.return_value.scan.return_value = BoardScan([card], 0)
                 self.host._load(Plan((member,), production=production))
@@ -1410,19 +1421,38 @@ class HostCase(QueueFixture):
         self.host._check_home()
         self.assertFalse(self.host.blocked)
 
+    @staticmethod
+    def _running_item(req, quantity: int, *, started: float | None = None, eta: float | None = None) -> RunningBatch:
+        recipe = ITEM_RECIPES[req.target]
+        building = next(iter(recipe.buildings))
+        now = time.time() if started is None else started
+        return RunningBatch(
+            kind="item",
+            target=req.target,
+            recipe_id=recipe.recipe_id,
+            building=building.value,
+            slot=0,
+            quantity=quantity,
+            started_at=now,
+            eta_at=now + recipe.seconds * quantity if eta is None else eta,
+            request_ids=[req.id],
+            verify_output=True,
+            verify_tabs=sorted(item_verify_tabs(req.target)),
+        )
+
     def test_production_wakes_to_reconcile_confirmed_counts_without_slots(self):
         with self.home.edit() as ledger:
             ledger.snapshot({ITEM: 3})
-            ledger.request(ITEM, 2)
-            ledger.running[ITEM] = 200
+            req = ledger.request(ITEM, 2)
+            ledger.running.append(self._running_item(req, 200))
         self.host._load(Plan())
         q = self.host.queue
         self.assertTrue(self.host._check_home())
         self.assertNotIn(PRODUCTION.id, self.host.blocked)
         with (
-            patch("src.home.scheduler.claim_home"),
-            patch("src.home.scheduler.HomeInventory.scan", side_effect=[{ITEM: 4}, {ITEM: 5}]),
-            patch("src.home.scheduler.TerminalRunner._dispatch") as start,
+            patch("src.home.verifier.claim_home"),
+            patch("src.home.verifier.HomeInventory.scan_tabs", side_effect=[({ITEM: 4}, {}), ({ITEM: 5}, {})]),
+            patch("src.home.scheduler.TerminalScheduler._dispatch") as start,
         ):
             run = q.acquire(PRODUCTION.id, time.time())
             self.host._run_member(run)
@@ -1438,15 +1468,16 @@ class HostCase(QueueFixture):
     def test_partial_collections_count_as_progress_across_queue_wakes(self):
         with self.home.edit() as ledger:
             ledger.snapshot({ITEM: 5})
-            ledger.running[ITEM] = 9
-            ledger.request(ITEM, 9)
+            req = ledger.request(ITEM, 9)
+            ledger.running.append(self._running_item(req, 9))
+            ledger.wave_stock = ledger.stock.copy()
         self.host._load(Plan())
         q = self.host.queue
         due = time.time()
         with (
-            patch("src.home.scheduler.claim_home"),
-            patch("src.home.scheduler.HomeInventory.scan", side_effect=[{ITEM: n} for n in range(6, 15)]),
-            patch("src.home.scheduler.TerminalRunner._dispatch") as start,
+            patch("src.home.verifier.claim_home"),
+            patch("src.home.verifier.HomeInventory.scan_tabs", side_effect=[({ITEM: n}, {}) for n in range(6, 15)]),
+            patch("src.home.scheduler.TerminalScheduler._dispatch") as start,
         ):
             for remaining in range(8, -1, -1):
                 run = q.acquire(PRODUCTION.id, due)
@@ -1464,22 +1495,23 @@ class HostCase(QueueFixture):
     def test_slow_partial_collections_reset_the_member_stall_timer(self):
         with self.home.edit() as ledger:
             ledger.snapshot({ITEM: 5})
-            ledger.running[ITEM] = 9
-            ledger.request(ITEM, 9)
+            req = ledger.request(ITEM, 9)
+            ledger.running.append(self._running_item(req, 9))
+            ledger.wave_stock = ledger.stock.copy()
         now = 0
         self.host.active_time = lambda: now
         self.host._load(Plan())
         q = self.host.queue
         due = time.time()
 
-        def collect():
+        def collect(*_args, **_kwargs):
             nonlocal now
             now += 115
-            return {ITEM: 5 + now // 115}
+            return {ITEM: 5 + now // 115}, {}
 
         with (
-            patch("src.home.scheduler.claim_home"),
-            patch("src.home.scheduler.HomeInventory.scan", side_effect=collect),
+            patch("src.home.verifier.claim_home"),
+            patch("src.home.verifier.HomeInventory.scan_tabs", side_effect=collect),
         ):
             for _ in range(9):
                 run = q.acquire(PRODUCTION.id, due)
@@ -1493,14 +1525,17 @@ class HostCase(QueueFixture):
     def test_queue_only_reports_a_new_best_shortfall_as_progress(self):
         with self.home.edit() as ledger:
             ledger.snapshot({ITEM: 5})
-            ledger.running[ITEM] = 4
-            ledger.request(ITEM, 4)
+            req = ledger.request(ITEM, 4)
+            ledger.running.append(self._running_item(req, 4))
+            ledger.wave_stock = ledger.stock.copy()
         self.host._load(Plan())
         q = self.host.queue
         due = time.time()
         with (
-            patch("src.home.scheduler.claim_home"),
-            patch("src.home.scheduler.HomeInventory.scan", side_effect=[{ITEM: n} for n in (5, 6, 6, 5, 6, 7)]),
+            patch("src.home.verifier.claim_home"),
+            patch(
+                "src.home.verifier.HomeInventory.scan_tabs", side_effect=[({ITEM: n}, {}) for n in (5, 6, 6, 5, 6, 7)]
+            ),
             patch.object(MemberSession, "progress") as progress,
         ):
             for calls in (0, 1, 1, 1, 1, 2):
@@ -1510,20 +1545,18 @@ class HostCase(QueueFixture):
                 due = run.due
 
     def test_production_checks_backpack_before_future_eta_or_unchanged_slots(self):
-        building = next(iter(ITEM_RECIPES[ITEM].buildings))
         with self.home.edit() as ledger:
             ledger.snapshot({ITEM: 3})
-            ledger.request(ITEM, 2)
-            ledger.running[ITEM] = 200
-            ledger.slots = [Slot(building.value, 0, ITEM, 200, ledger.updated, ledger.updated)]
+            req = ledger.request(ITEM, 2)
+            ledger.running.append(self._running_item(req, 200, started=ledger.updated, eta=time.time() + 7200))
             ledger.next_check = time.time() + 7200
         self.host._load(Plan())
         q = self.host.queue
         with (
-            patch("src.home.scheduler.TerminalRunner._index") as locate,
-            patch("src.home.scheduler.claim_home") as collect,
-            patch("src.home.scheduler.HomeInventory.scan", return_value={ITEM: 5}),
-            patch("src.home.scheduler.TerminalRunner._dispatch") as start,
+            patch("src.home.scheduler.TerminalScheduler._index") as locate,
+            patch("src.home.verifier.claim_home") as collect,
+            patch("src.home.verifier.HomeInventory.scan_tabs", return_value=({ITEM: 5}, {})),
+            patch("src.home.scheduler.TerminalScheduler._dispatch") as start,
         ):
             self.host._run_member(q.acquire(PRODUCTION.id, time.time()))
         locate.assert_not_called()
@@ -1535,22 +1568,23 @@ class HostCase(QueueFixture):
     def test_delayed_surplus_after_repeated_wakes_finishes_without_isolating_or_restarting(self):
         with self.home.edit() as ledger:
             ledger.snapshot({ITEM: 3})
-            ledger.running[ITEM] = 2
-            ledger.request(ITEM, 2)
+            req = ledger.request(ITEM, 2)
+            ledger.running.append(self._running_item(req, 2))
+            ledger.wave_stock = ledger.stock.copy()
         self.host._load(Plan())
         q = self.host.queue
         due = time.time()
         with (
-            patch("src.home.scheduler.claim_home"),
-            patch("src.home.scheduler.HomeInventory.scan", side_effect=[{ITEM: 3}] * 8 + [{ITEM: 6}]),
-            patch("src.home.scheduler.TerminalRunner._dispatch") as start,
+            patch("src.home.verifier.claim_home"),
+            patch("src.home.verifier.HomeInventory.scan_tabs", side_effect=[({ITEM: 3}, {})] * 8 + [({ITEM: 6}, {})]),
+            patch("src.home.scheduler.TerminalScheduler._dispatch") as start,
         ):
             for _ in range(8):
                 run = q.acquire(PRODUCTION.id, due)
                 self.host._run_member(run)
                 self.assertEqual(run.phase, "waiting")
                 self.assertEqual(self.home.read().stock[ITEM], 3)
-                self.assertEqual(self.home.read().running, {ITEM: 2})
+                self.assertEqual(self.home.read().running_count("item", ITEM), 2)
                 due = run.due
             self.host._run_member(q.acquire(PRODUCTION.id, due))
         start.assert_not_called()
@@ -1565,8 +1599,8 @@ class HostCase(QueueFixture):
         member = Member("task", "src.tasks.onetime.home_order_task.HomeOrderTask")
         with self.home.edit() as ledger:
             ledger.snapshot({})
-            ledger.request(ITEM, 1)
-            ledger.running[ITEM] = 1
+            req = ledger.request(ITEM, 1)
+            ledger.running.append(self._running_item(req, 1))
         self.host._load(Plan((member,)))
         self.assertTrue(self.host._check_home())
         self.assertIn(member.id, self.host.blocked)
@@ -1574,10 +1608,10 @@ class HostCase(QueueFixture):
         self.host._check_home()
         self.assertNotIn(member.id, self.host.blocked)
         with (
-            patch("src.home.scheduler.claim_home"),
-            patch("src.home.scheduler.HomeInventory.scan", return_value={ITEM: 1}),
+            patch("src.home.verifier.claim_home"),
+            patch("src.home.verifier.HomeInventory.scan", return_value={ITEM: 1}),
             patch("src.tasks.onetime.home_order_task.OrderBoard") as board,
-            patch("src.home.scheduler.TerminalRunner._dispatch") as start,
+            patch("src.home.scheduler.TerminalScheduler._dispatch") as start,
         ):
             board.return_value.scan.return_value = BoardScan([], 0)
             self.host._run_member(self.host.queue.acquire(member.id, time.time()))
@@ -1589,11 +1623,19 @@ class HostCase(QueueFixture):
     def test_production_does_not_retry_an_uncertain_start(self):
         with self.home.edit() as ledger:
             ledger.snapshot({})
-            ledger.uncertain[ITEM] = 1
+            ledger.uncertain.append(
+                UncertainBatch(
+                    kind="item",
+                    target=ITEM,
+                    recipe_id=ITEM_RECIPES[ITEM].recipe_id,
+                    building=next(iter(ITEM_RECIPES[ITEM].buildings)).value,
+                    quantity=1,
+                )
+            )
         self.host._load(Plan())
         with self.assertRaisesRegex(ReviewRequired, "开工结果不明"):
             self.host._check_home()
-        self.assertEqual(self.home.read().uncertain, {ITEM: 1})
+        self.assertEqual(self.home.read().uncertain_count("item", ITEM), 1)
 
     def test_stopping_mid_task_then_launching_same_or_edited_plan_starts_fresh(self):
         other = Member("task", self.member.target, options={"count": 7})
@@ -1698,12 +1740,12 @@ class HostCase(QueueFixture):
         with self.home.edit() as state:
             state.snapshot({353016: 35})
             state.order({353016: 35}, kiln=False, followup=[Order(353016, 35)])
-            state.stale = True
+            state.mark_stale()
         self.host._load(Plan())
         with (
             patch("src.tasks.onetime.super_queue_task.OrderBoard") as board,
-            patch("src.home.scheduler.claim_home"),
-            patch("src.home.scheduler.HomeInventory.scan", return_value={353016: 5}) as scan,
+            patch("src.home.verifier.claim_home"),
+            patch("src.home.verifier.HomeInventory.scan", return_value={353016: 5}) as scan,
         ):
             self.host._run_member(self.host.queue.acquire(PRODUCTION.id, time.time()))
             board.assert_not_called()
@@ -1860,24 +1902,164 @@ class HostCase(QueueFixture):
             ctx.check()
         self.assertEqual(run.active, 905)
 
-    def test_equipment_blocks_multi_account_daily_without_scheduling_production(self):
+    def test_equipment_schedules_production_and_blocks_multi_account_daily(self):
         self.executor.onetime_tasks.append(DailyTask(self.executor, self.app))
         member = Member("task", "src.tasks.onetime.daily_task.DailyTask", options={"多账户模式": True})
         self.host._load(Plan((member,), production=True, account="first"))
         with self.home.edit() as state:
             state.account = "first"
             state.request_equipment(50016, 3)
-        self.assertFalse(self.host._check_home())
+        self.assertTrue(self.host._check_home())
         self.assertIn(member.id, self.host.blocked)
         with self.home.edit() as state:
             req = state.equip_requests[0]
-            req.baseline, req.current, req.checked, req.done = 10, 11, True, 1
-        self.assertFalse(self.host._check_home())
+            state.equip_stock[50016] = 11
+            req.baseline, req.awaiting_baseline, req.done = 10, False, 1
+        self.assertTrue(self.host._check_home())
         self.assertIn(member.id, self.host.blocked)
         with self.home.edit() as state:
             state.cancel_pending()
         self.host._check_home()
         self.assertNotIn(member.id, self.host.blocked)
+
+    def test_legacy_v2_ledger_upgrades_and_binds_on_super_queue_load(self):
+        self.home.path.parent.mkdir(parents=True, exist_ok=True)
+        self.home.path.write_text(json.dumps({"version": 2, "updated": 123, "stale": False}), encoding="utf-8")
+        self.host._load(Plan(account="acc_new"))
+        loaded = self.home.read()
+        self.assertEqual(loaded.account, accounts.account_key("acc_new"))
+        self.assertTrue(loaded.stale)
+        self.assertEqual(json.loads(self.home.path.read_text(encoding="utf-8"))["version"], 3)
+
+    def test_stale_deliver_after_with_blocked_equip_scans_board_tab_and_delivers(self):
+        card_item = 1000001  # tab 31
+        card = Order(card_item, 5)
+        with self.home.edit() as state:
+            state.snapshot({card_item: 5})
+            state.order({card_item: 5}, kiln=False, followup=[card])
+            state.request_equipment(50045, 1, verify_output=True)
+        # Restart with deliver_after and any pending request (including equipment) marks the ledger stale
+        # so PRODUCTION rescans tab 31 before delivering without triggering a 60s backoff.
+        self.host._load(Plan())
+        self.assertTrue(self.home.read().stale)
+        self.assertFalse(self.home.read().ready_to_deliver)
+
+        q = self.host.queue
+        seen_tabs: list[set[tuple[str, int]]] = []
+
+        def fake_scan(tabs, equip_targets=()):
+            seen_tabs.append(set(tabs))
+            return {card_item: 5}, {t.item.item_id: 0 for t in equip_targets}
+
+        with (
+            patch("src.home.verifier.claim_home"),
+            patch("src.home.verifier.HomeInventory.scan_tabs", side_effect=fake_scan),
+        ):
+            self.host._run_member(q.acquire(PRODUCTION.id, time.time()))
+        self.assertTrue(any(("bag", 31) in t for t in seen_tabs))
+        self.assertTrue(self.home.read().ready_to_deliver)
+        self.assertEqual(q.state.history[PRODUCTION.id].blocked_until, 0)
+
+        with patch("src.tasks.onetime.super_queue_task.OrderBoard") as board:
+            board.return_value.scan.side_effect = lambda *, planned, on_delivery: (
+                on_delivery(card),
+                BoardScan([], 1),
+            )[1]
+            self.host._run_member(q.acquire(PRODUCTION.id, time.time()))
+        self.assertEqual(self.home.read().delivery_orders, [])
+        self.assertEqual(self.home.read().deliver_after, 0)
+
+        # Restart with deliver_after > 0 AND an active running batch marks delivery tabs stale without dropping running.
+        with self.home.edit() as state:
+            state.snapshot({card_item: 5, 351000: 0})
+            state.order({card_item: 5, 351000: 1}, kiln=False, followup=[card, Order(351000, 1)])
+            req = next(r for r in state.item_requests if r.target == 351000)
+            state.running.append(self._running_item(req, 1))
+        self.host._load(Plan())
+        reloaded = self.home.read()
+        self.assertEqual(len(reloaded.running), 1)
+        self.assertFalse(reloaded.is_tab_fresh(("bag", 31)))
+        self.assertFalse(reloaded.is_tab_fresh(("bag", 33)))
+
+    def test_active_forge_batch_does_not_block_tasks_when_production_disabled(self):
+        order_task = HomeOrderTask(self.executor, self.app)
+        self.executor.onetime_tasks.append(order_task)
+        order_member = Member("task", "src.tasks.onetime.home_order_task.HomeOrderTask")
+        with self.home.edit() as ledger:
+            req = ledger.request_equipment(50045, 1, verify_output=True)
+            ledger.running.append(
+                RunningBatch(
+                    kind="equip",
+                    target=50045,
+                    recipe_id=7,
+                    building="forge",
+                    slot=0,
+                    quantity=1,
+                    started_at=time.time(),
+                    eta_at=time.time() + 60,
+                    request_ids=[req.id],
+                    verify_output=True,
+                )
+            )
+        self.host._load(Plan((order_member, self.member), production=False))
+        self.host._check_home()
+        self.assertNotIn(order_member.id, self.host.blocked)
+        self.assertNotIn(self.member.id, self.host.blocked)
+
+    def test_probabilistic_forge_mid_wave_consumption_resets_super_queue_stalls(self):
+        with self.home.edit() as ledger:
+            ledger.snapshot({702: 200, 313011: 5, 353002: 5, 353007: 16, 353012: 8})
+            req = ledger.request_equipment(50045, 1, verify_output=True)
+            req.baseline = 5
+            req.awaiting_baseline = False
+            ledger.running.append(
+                RunningBatch(
+                    kind="equip",
+                    target=50045,
+                    recipe_id=7,
+                    building="forge",
+                    slot=0,
+                    quantity=1,
+                    started_at=time.time(),
+                    eta_at=time.time() + 60,
+                    request_ids=[req.id],
+                    verify_output=True,
+                    verify_tabs=[("bag", 10), ("bag", 33), ("equip", 5)],
+                    consumed_snapshot={702: 200},
+                )
+            )
+        self.host._load(Plan())
+        q = self.host.queue
+        due = time.time()
+        with (
+            patch("src.home.verifier.claim_home"),
+            patch(
+                "src.home.verifier.HomeInventory.scan_tabs",
+                side_effect=[({702: 0}, {50045: 5}), ({702: 0}, {50045: 5})],
+            ),
+            patch("src.home.scheduler.TerminalScheduler._idle_replan_clear", return_value=False),
+            patch.object(MemberSession, "progress") as progress,
+        ):
+            run1 = q.acquire(PRODUCTION.id, due)
+            self.host._run_member(run1)
+            self.assertEqual(progress.call_count, 1)
+            self.assertNotIn("stalls", run1.checkpoint)
+            run2 = q.acquire(PRODUCTION.id, run1.due)
+            self.host._run_member(run2)
+            self.assertEqual(progress.call_count, 1)
+            self.assertEqual(run2.checkpoint.get("stalls"), 1)
+
+    def test_forge_targeting_occupied_raises_review_required(self):
+        self.host._load(Plan())
+        with (
+            patch.object(
+                self.home_terminal,
+                "advance",
+                side_effect=ForgeTargetingOccupiedError("锻造定向槽非空，请清空后再试。"),
+            ),
+            self.assertRaisesRegex(ReviewRequired, "锻造定向槽非空"),
+        ):
+            self.host._run_member(self.host.queue.acquire(PRODUCTION.id, time.time()))
 
     def test_account_mismatch_leaves_old_ledger_intact(self):
         with self.home.edit() as state:
@@ -2519,3 +2701,61 @@ class GuiCase(QueueFixture):
         with patch("src.core.queue_plans.os.replace", side_effect=OSError), self.assertRaises(OSError):
             save_plan("a", self.tab.plan, path, overwrite=True)
         self.assertEqual(load_plan("a", path), original)
+
+    def test_order_member_supports_equipment_and_verify_output_end_to_end(self):
+        # 1. Model validation: equipment allows 1..999 and bool verify_output; >999 or non-bool rejected.
+        eq_member = Member("order", "50045", options={"quantity": 2, "verify_output": False})
+        self.assertEqual(eq_member.target, "50045")
+        with self.assertRaises(ValueError):
+            Member("order", "50045", options={"quantity": 1000})
+        with self.assertRaises(ValueError):
+            Member("order", "50045", options={"quantity": 1, "verify_output": "no"})
+
+        # 2. SuperQueueTab order choices & MemberDialog support equipment + verify_output + kiln hiding.
+        choices = self.tab.choices("order")
+        self.assertIn("50045", choices)
+        dlg = MemberDialog(self.tab)
+        self.addCleanup(dlg.deleteLater)
+        dlg.open()
+        dlg.kind.setCurrentIndex(dlg.kind.findData("order"))
+        self.qt_app.processEvents()
+        self.assertTrue(dlg.verify_output.isVisible())
+        self.assertTrue(dlg.verify_output.isChecked())
+        self.assertTrue(dlg.kiln.isVisible())
+        # Unchecking verify_output hides kiln even for ordinary items.
+        dlg.verify_output.setChecked(False)
+        self.qt_app.processEvents()
+        self.assertFalse(dlg.kiln.isVisible())
+        dlg.verify_output.setChecked(True)
+        self.qt_app.processEvents()
+        self.assertTrue(dlg.kiln.isVisible())
+
+        # Selecting equipment hides kiln, caps quantity at 999, and preserves verify_output option.
+        dlg.target.select_key("50045")
+        self.qt_app.processEvents()
+        self.assertFalse(dlg.kiln.isVisible())
+        self.assertEqual(dlg.quantity.spin_box.maximum(), 999)
+        dlg.quantity.setValue(3)
+        dlg.verify_output.setChecked(False)
+        dlg.ok_button.click()
+        self.assertTrue(dlg.result())
+        assert dlg.member is not None
+        self.assertEqual(dlg.member.kind, "order")
+        self.assertEqual(dlg.member.target, "50045")
+        self.assertEqual(dlg.member.options, {"quantity": 3, "kiln": False, "verify_output": False})
+
+        # 3. Executing the member queues an equipment request with source="queue" and verify_output=False.
+        self.host.pending_plan = Plan((dlg.member,), production=False)
+        self.host.trial = True
+        self.host.run()
+        reqs = self.home.read().equip_requests
+        self.assertEqual(len(reqs), 1)
+        self.assertEqual(
+            (reqs[0].kind, reqs[0].target, reqs[0].quantity, reqs[0].source, reqs[0].verify_output, reqs[0].owner),
+            ("equip", 50045, 3, "queue", False, dlg.member.id),
+        )
+        # Running a second time while still pending does not duplicate the equipment request.
+        self.host.pending_plan = Plan((dlg.member,), production=False)
+        self.host.trial = True
+        self.host.run()
+        self.assertEqual(len(self.home.read().equip_requests), 1)

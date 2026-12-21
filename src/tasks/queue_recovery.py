@@ -55,7 +55,7 @@ class MemberRecovery:
             raise ReviewRequired(self.ctx.pending_review)
         if self.member == PRODUCTION:
             with self.ctx.recovery():
-                state = self.host._retry_storage(self.host.home_store.read)
+                state = self.host._retry_storage(self.host.home_terminal.read)
             if state.uncertain:
                 raise ReviewRequired(self.host.tr("上次开工结果不明，请核对生产槽后更新背包库存。"))
 

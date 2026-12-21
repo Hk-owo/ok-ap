@@ -22,7 +22,7 @@ from src.home.buildings import BuildingNavigator
 from src.home.inventory import COMPASS_NAMES, PARTICLE_DISMISS_POS, HomeInventory
 from src.home.orders.board import BoardScan, OrderBoard
 from src.home.planner import PARTICLES, Batch, Order, plan_orders
-from src.home.production import BatchUnconfirmed, ProductionPanel
+from src.home.production import BatchUnconfirmed, InsufficientMaterials, ProductionPanel
 from src.home.reading import HomeReadError
 from src.home.workshop import Running, Workshop
 from src.image.home_inventory import (
@@ -489,7 +489,7 @@ class ScheduleTests(unittest.TestCase):
         reserve.assert_called_once_with(1)
         self.assertEqual([c.args for c in task.click.call_args_list], [(0.820, 0.839)])
 
-    def test_fixed_batch_checks_every_slot_and_zero_chance_even_when_product_matches(self):
+    def test_fixed_batch_checks_every_slot_and_product_grade(self):
         frame = fixture_frame("stew1111.png", 1250, 350)
         changed = fixture_frame("stew5111.png", 1250, 350)
         panel = Mock()
@@ -498,11 +498,9 @@ class ScheduleTests(unittest.TestCase):
         job = Batch(9001401, 1, ((1400501, 2), (1400401, 4), (1400301, 2), (400601, 2)))
         Workshop(panel).enqueue(job)
         verify = panel.start_batch.call_args.kwargs["selection_ok"]
-        panel.no_upgrade_chance.return_value = True
         self.assertFalse(verify(changed))
         self.assertTrue(verify(frame))
-        panel.no_upgrade_chance.return_value = False
-        self.assertFalse(verify(frame))
+        panel.no_upgrade_chance.assert_not_called()
 
     def test_game_priority_resets_stale_manual_selection_and_accepts_promotion(self):
         frame = fixture_frame("stew5111.png", 1250, 350)
@@ -593,6 +591,106 @@ class ScheduleTests(unittest.TestCase):
         with self.assertRaisesRegex(HomeReadError, "queue changed"):
             Workshop(panel).enqueue(Batch(351000, 3, ((301000, 3),)))
         task.click.assert_not_called()
+
+    def test_workshop_auto_substitute_keeps_default_and_substitutes_red_wood_and_herb(self):
+        # 1. Direct wood (350006, empty inputs, auto_substitute=True): keeps default when not red; swaps when red.
+        task = Mock()
+        panel = Mock()
+        panel.task = task
+        panel.building = HomeBuilding.FURNACE
+        dummy = object()
+        panel.read_queue.return_value = (dummy, 2)
+        panel.open_recipe.return_value = dummy
+        panel.start_batch.return_value = Mock(quantity=1, slot=0, started=1.0)
+        worker = Workshop(panel)
+
+        with (
+            patch("src.home.workshop.has_red_ingredient_count", return_value=False),
+            patch.object(worker, "_picker") as picker,
+        ):
+            res = worker.enqueue(Batch(350006, 1, ()), auto_substitute=True)
+        self.assertIsNotNone(res)
+        picker.assert_not_called()
+
+        with (
+            patch("src.home.workshop.has_red_ingredient_count", return_value=True),
+            patch.object(worker, "_picker", return_value=dummy) as picker,
+            patch("src.home.workshop.picker_option_has_red_count", side_effect=[True, False]),
+            patch("src.home.workshop.apply_material_choice", return_value=dummy) as apply_choice,
+        ):
+            worker.enqueue(Batch(350006, 1, ()), auto_substitute=True)
+        picker.assert_called_once()
+        self.assertEqual(apply_choice.call_args.args[2], 1027)
+
+        # 2. Direct herb (2020001, empty inputs, auto_substitute=True): keeps default when not red; swaps/raises when red.
+        with (
+            patch("src.home.workshop.has_red_ingredient_count", return_value=False),
+            patch.object(worker, "_picker") as picker,
+        ):
+            res = worker.enqueue(Batch(2020001, 1, ()), auto_substitute=True)
+        self.assertIsNotNone(res)
+        picker.assert_not_called()
+
+        with (
+            patch("src.home.workshop.has_red_ingredient_count", return_value=True),
+            patch.object(worker, "_picker", return_value=dummy) as picker,
+            patch("src.home.workshop.picker_option_has_red_count", side_effect=[True, False]),
+            patch("src.home.workshop.apply_material_choice", return_value=dummy) as apply_choice,
+        ):
+            worker.enqueue(Batch(2020001, 1, ()), auto_substitute=True)
+        # Herb UI slot index is 0 (MATERIAL_CENTERS[0]), NOT recipe.ingredients index 1!
+        picker.assert_called_once_with(ITEM_RECIPES[2020001], 0)
+        self.assertEqual(apply_choice.call_args.args[2], 772)
+
+        with (
+            patch("src.home.workshop.has_red_ingredient_count", return_value=True),
+            patch.object(worker, "_picker", return_value=dummy),
+            patch.object(worker, "_scroll_options", return_value=dummy),
+            patch("src.home.workshop.picker_option_has_red_count", return_value=True),
+            patch("src.home.workshop.apply_material_choice", return_value=dummy),
+            self.assertRaises(InsufficientMaterials),
+        ):
+            worker.enqueue(Batch(2020001, 1, ()), auto_substitute=True)
+
+        # 3. Verified & partial-input 2020002 with two distinct herbs selects UI slots 0 and 1 without collapsing.
+        for inputs in (
+            ((306004, 10), (307000, 5), (307001, 5)),
+            ((307000, 5), (307001, 5)),
+        ):
+            with (
+                self.subTest(inputs=inputs),
+                patch.object(worker, "_choose_herb") as choose_herb,
+            ):
+                worker.enqueue(Batch(2020002, 1, inputs))
+            self.assertEqual(
+                [c.args for c in choose_herb.call_args_list],
+                [(0, 307000, ITEM_RECIPES[2020002]), (1, 307001, ITEM_RECIPES[2020002])],
+            )
+
+        # 4. Unverified exact-grade flour (1400103, 3★) with empty inputs selects same-star (3★) and blocks on red.
+        panel.refresh_quality.return_value = dummy
+        with (
+            patch("src.home.workshop.ingredient_grade", side_effect=[5, 3]),
+            patch.object(worker, "_picker", return_value=dummy) as picker,
+            patch("src.home.workshop.detail_area", return_value=dummy),
+            patch("src.home.workshop.item_score", return_value=0.9),
+            patch("src.home.workshop.picker_option_has_red_count", return_value=False),
+            patch.object(worker, "_select", return_value=dummy) as select_mock,
+        ):
+            worker.enqueue(Batch(1400103, 1, ()), auto_substitute=True)
+        picker.assert_called_once_with(ITEM_RECIPES[1400103], 0)
+        self.assertEqual(select_mock.call_args.args[0], 953)
+
+        with (
+            patch("src.home.workshop.ingredient_grade", return_value=5),
+            patch.object(worker, "_picker", return_value=dummy),
+            patch("src.home.workshop.detail_area", return_value=dummy),
+            patch("src.home.workshop.item_score", return_value=0.9),
+            patch("src.home.workshop.picker_option_has_red_count", return_value=True),
+            patch("src.home.workshop.apply_material_choice", return_value=dummy),
+            self.assertRaises(InsufficientMaterials),
+        ):
+            worker.enqueue(Batch(1400103, 1, ()), auto_substitute=True)
 
     def test_no_double_count_on_overlapping_backpack_pages(self):
         f = fixture_frame("inventory.jpg", 167, 160)

@@ -37,6 +37,7 @@ from PySide6.QtWidgets import (
 from src.account.store import account_key, account_label, get_account_list_text, parse_account_list_text
 from src.core.queue_plans import plan_names
 from src.core.user_data import QUEUE_PLANS_FILE
+from src.data.home_forging import EQUIPMENT_TARGETS_BY_ID
 from src.data.home_orders import ITEM_RECIPES
 from src.data.lang import get_lang_accessor
 from src.gui.home_item_grid import (
@@ -44,12 +45,14 @@ from src.gui.home_item_grid import (
     SearchableChoiceBox,
     backpack_item_names,
     build_recipe_choices,
+    equipment_item_names,
     format_graded_name,
     priority_names,
     warm_pinyin_async,
 )
 from src.gui.queue_plan_dialogs import choose_plan_name, confirm_overwrite
-from src.home.terminal import terminal_store
+from src.home.home_terminal import home_terminal
+from src.home.terminal import MAX_EQUIP_QUANTITY, MAX_QUANTITY
 from src.patrol.store import patrol_store
 from src.route.registry import route_labels
 from src.route.store import RouteStore, route_store
@@ -138,17 +141,21 @@ class MemberDialog(Dialog):
             empty_text=self.tr("没有匹配的物品"),
         )
         self.label = QLineEdit(m.label)
-        self.enabled = _check(self.tr("启用"), m.enabled)
-        self.quantity = _number(m.options.get("quantity", 1) if m.kind == "order" else 1, 1, 99999)
+        self.quantity = _number(m.options.get("quantity", 1) if m.kind == "order" else 1, 1, MAX_QUANTITY)
+        self.verify_output = _check(
+            self.tr("核对产物"), m.options.get("verify_output", True) if m.kind == "order" else True
+        )
         self.kiln = _check(self.tr("使用元素石炉转换"), m.kind == "order" and m.options.get("kiln", False))
         self.options = QPlainTextEdit()
         self.options.setMaximumHeight(115)
+        self.enabled = _check(self.tr("启用"), m.enabled)
         self.hint = Label("", "secondary", word_wrap=True)
         self.hint.setTextFormat(Qt.TextFormat.PlainText)
         form.addRow(self.tr("类型"), self.kind)
         form.addRow(self.tr("目标"), self.target)
         form.addRow(self.tr("备注"), self.label)
         form.addRow(self.tr("下单数量"), self.quantity)
+        form.addRow("", self.verify_output)
         form.addRow("", self.kiln)
         form.addRow(self.tr("参数覆盖（JSON）"), self.options)
         form.addRow("", self.enabled)
@@ -211,6 +218,7 @@ class MemberDialog(Dialog):
         self.body.addWidget(self.error)
         self.kind.currentIndexChanged.connect(self._targets)
         self.target.selection_changed.connect(self._hint)
+        self.verify_output.stateChanged.connect(lambda _=None: self._sync_order_fields())
         self.options.textChanged.connect(self._clear_error)
         self._targets()
         self.pages.stack.installEventFilter(self)
@@ -268,12 +276,20 @@ class MemberDialog(Dialog):
             else:
                 self.target.setCurrentIndex(-1)
         self.target.setEnabled(bool(self.target.choice_model.rowCount()))
-        self.form.setRowVisible(self.quantity, is_order)
-        self.form.setRowVisible(self.kiln, is_order)
         self.form.setRowVisible(self.options, kind == "task")
         self._hint()
 
+    def _sync_order_fields(self):
+        is_order = self.kind.currentData() == "order"
+        key = self.target.currentData()
+        is_equip = is_order and isinstance(key, str) and key.isdecimal() and int(key) in EQUIPMENT_TARGETS_BY_ID
+        self.quantity.setRange(1, MAX_EQUIP_QUANTITY if is_equip else MAX_QUANTITY)
+        self.form.setRowVisible(self.quantity, is_order)
+        self.form.setRowVisible(self.verify_output, is_order)
+        self.form.setRowVisible(self.kiln, is_order and not is_equip and self.verify_output.isChecked())
+
     def _hint(self):
+        self._sync_order_fields()
         key = self.target.currentData()
         kind = self.kind.currentData()
         self.ok_button.setEnabled(bool(key))
@@ -310,7 +326,13 @@ class MemberDialog(Dialog):
             kind = self.kind.currentData()
             options = {}
             if kind == "order":
-                options = {"quantity": self.quantity.value(), "kiln": self.kiln.isChecked()}
+                is_equip = isinstance(target, str) and target.isdecimal() and int(target) in EQUIPMENT_TARGETS_BY_ID
+                verify = self.verify_output.isChecked()
+                options = {
+                    "quantity": self.quantity.value(),
+                    "kiln": False if (is_equip or not verify) else self.kiln.isChecked(),
+                    "verify_output": verify,
+                }
             elif kind == "task":
                 options = json.loads(self.options.toPlainText().strip() or "{}")
                 if not isinstance(options, dict):
@@ -485,6 +507,7 @@ class SuperQueueTab(CustomTab):
             return cached
         names = backpack_item_names(self, ITEM_RECIPES)
         names.update(priority_names(self))
+        names.update(equipment_item_names(self))
         cached = build_recipe_choices(names, names, key_transform=str, include_icons=True)
         self._order_choices = cached
         return cached
@@ -616,7 +639,7 @@ class SuperQueueTab(CustomTab):
     def _rebind(self, account):
         self._require_idle()
         account = account_key(account)
-        ledger = terminal_store.read()
+        ledger = home_terminal.read()
         old = ledger.account
         if old == account:
             return True
@@ -635,7 +658,7 @@ class SuperQueueTab(CustomTab):
                 return False
         finally:
             dialog.deleteLater()
-        with terminal_store.edit() as current:
+        with home_terminal.edit() as current:
             try:
                 resolve_ledger_accounts(current)
             except ValueError as exc:

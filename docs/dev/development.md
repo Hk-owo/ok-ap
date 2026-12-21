@@ -337,7 +337,11 @@ uv run --locked python -m unittest discover -s tests -p "test_home*.py"
 - 看板每行最多四张。首次查看缺料的中高级订单时，按等级、数量和图标确定所需物品。普通订单只检查可提交状态。交单后先确认总数减少，再继续下一单。
 - `HomeOrderTask` 开始时调用 `claim_home(task)`。`BoardScan` 只返回缺料订单和提交数。需要补产、处理待办或检查补货规则时，共用这次收集并扫描一次背包。按能完成的整单预留已有物品，向家园终端请求净缺口。「自动开始制作并提交」默认开启，确认入包后回看板核对物品、需求数量与提交按钮，达到计划单数即停。
 - 「一键日常」最后两项依次是「一键家园订单」「更新背包库存」，默认不勾选。超级队列直接调度或经日常调用这两个任务时，临时关闭相应的自动制作开关，由「随队制作」决定是否排产和回访看板。
-- `TerminalState.snapshot` 只接收完整背包扫描结果。物品变化取相邻快照的有符号差值。预留、点击开工、读到完成槽位和交单均不改写库存。交单使快照过期，下一次需要使用时再更新。元素微粒属于货币，在元素石炉选料页单独核对。
+- `TerminalState` 采用 v3 页签级账本：`apply_tab_scan` 支持局部页签增量更新且
+  不覆盖未扫页签，`apply_full_scan`（别名 `snapshot`）提交完整常规五页签与微粒
+  快照。预留、点击开工、读到完成槽位和交单均不直接改写库存，交单调用
+  `mark_stale()` 使快照过期。元素微粒随常规背包微粒弹窗入账，石炉开工前仍按
+  面板复核。
 
 ##### 家园建筑识别与生产
 
@@ -383,24 +387,19 @@ uv run --locked python -m unittest discover -s tests -p "test_home*.py"
 `src/patches/cascade_dropdown_patch.py` 供通用多级分组配置使用），
 提供全部 132 件可锻造装备的部位与套装/品质联动筛选、拼音搜索和
 新增制作数量 `+N` 下单。
-点击终端「制作」启动 `HomeProductionTask` → `TerminalRunner.run()` 后，
-若仅存在装备请求则直接跳过常规五页签背包扫描进入装备锻造阶段
-（超级队列的 `TerminalRunner.advance()` 仅处理常规道具波次）。
-`ForgeRunner`（`src/home/forge.py`）先调用 `claim_home` 在家园主界面一键收取已完成建筑产物，
-再调用 `HomeInventory.count_equipment` 盘点背包对应部位子页签中的件数，
-锁定起始基准 `baseline`。之后持久化最近一次盘点数 `current`，
-按 `min(quantity, max(0, current - baseline))` 重算 `done`。
-新增入包量 `done` 已满请求数量 `quantity` 时直接完成并从 `equip_requests`
-移除（全程不进入建筑管理或锻造铺）。
-未满时进入锻造铺核验空闲槽位稳定，按候选配方优先级
-（掉率降序、元素微粒消耗升序、难度升序）选择配方。
-`ForgePanel` 针对锻造铺 206 像素竖卡网格、左对齐难度胶囊、左多选一右固定的 4 格原料槽及数量控件防呆
-（拦截未解锁时的「前往委托」且不消耗定向织造图谱；配方未解锁或缺料时自动回退下一候选配方），
-每波按空闲槽位排产后只读观察。出现首个可收取的篮子、队列已空或到达复查时间时，
-退回 `page_home` 经 `claim_home` 一键收取并回背包对应部位重数，
-通过 `on_progress` 实时写回 `TerminalStore` 的 `equip_stock` 与 `equip_requests`，不做获得弹窗图标识别。
-第一次收取前将常规库存标为过期。每批单独扫描与订单预留重叠的原料，按当前选料的可支配量限制开工数量。
-点击前先持久化「批次待核对」，确认空槽减少后才改为「制作中」。未确认的批次需在终端人工核对后续跑。
+点击终端「制作」启动 `HomeProductionTask` → `TerminalScheduler.run()`（或由超级队列随队制作调用
+`TerminalScheduler.advance(include_equipment=True)`）后，
+道具与装备统一由规划器（`src/home/planner.py`）、下单层（`src/home/crafter.py`）、
+核对层（`src/home/verifier.py`）与统一调度器（`src/home/scheduler.py`）协同执行：
+核对模式（`verify_output=True`）经 `HomeVerifier.verify_tabs()` / `HomeInventory.scan_tabs()`
+在单次背包访问中批量盘点目标装备部位子页签与涉及原料/微粒页签，锁定 `baseline` 后按净增量核销，
+缺中间物时自动在常规建筑补制，未解锁时经 `ForgeCrafter` 返回 `RECIPE_LOCKED` 回退下一候选配方；
+不核对模式（`verify_output=False`）跳过中间物展开与扫包
+（仅在原料与订单 `delivery` 重叠时扫描重叠页签），
+确认入队即计入完成。
+`ForgePanel`（`src/home/forge.py`）负责锻造铺 206 像素竖卡网格、左对齐难度胶囊、多选一原料对齐与替代、
+拦截未解锁「前往委托」及强制校验定向槽为空（绝不误耗织造图谱），点击前持久化 `UncertainBatch`、
+确认空槽减少后转为 `RunningBatch`，不做获得弹窗图标识别。
 
 配方和矿场预览图统一为 252×252 RGBA 无损 WebP。提取时启用 `exact=True`，
 并用 OpenCV 与源图逐像素比对，确保全透明像素的 RGB 也不会改变。

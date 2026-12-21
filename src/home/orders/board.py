@@ -6,8 +6,8 @@ from dataclasses import dataclass
 
 import cv2
 
+from src.data.home_tabs import Order
 from src.data.page import page_home_order
-from src.home.planner import Order
 from src.home.reading import HomeReadError, clean, ratio, recognize
 from src.image.home_items import reference_frame
 from src.image.home_order_board import board_row

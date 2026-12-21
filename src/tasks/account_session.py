@@ -1,7 +1,7 @@
 """Account ownership of the shared home inventory."""
 
 from src.account.store import account_key, load_overrides
-from src.home.terminal import terminal_store
+from src.home.home_terminal import home_terminal
 
 
 def resolve_ledger_accounts(ledger):
@@ -23,10 +23,9 @@ def check_terminal_account(task, ledger):
 
 def prepare_account_switch(task, ctx):
     """A scripted login invalidates the current backpack counts."""
-    store = ctx.host.home_store if ctx else terminal_store
-    ledger = store.read()
+    terminal = ctx.host.home_terminal if ctx else home_terminal
+    ledger = terminal.read()
     if ledger.unsettled:
         raise RuntimeError(task.tr("请先完成或取消家园待办再重新绑定。"))
-    if ledger.updated:
-        with store.edit() as current:
-            current.stale = True
+    if ledger.updated or ledger.tab_updated:
+        terminal.mark_stale()
