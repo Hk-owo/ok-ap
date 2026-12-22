@@ -11,6 +11,7 @@ from src.data.home_tabs import Order
 from src.home import optimization as opt
 from src.home import planner
 from src.home.building_session import BuildingObservation
+from src.home.optimization.balance import BalanceResult
 from src.home.planner import plan
 from src.home.scheduler import max_craftable, preview_request, select_orders
 
@@ -142,6 +143,40 @@ class PlanningTests(unittest.TestCase):
             self.assertEqual(result.degradation, 2)
             self.assertEqual([s.runs for s in result.steps], [1])
         self.assertFalse(plan(snapshot, observations={}).steps)
+
+    def test_order_graph_timeout_preserves_cause(self):
+        with (
+            patch.object(planner, "_graph", side_effect=planner._BudgetExpired),
+            self.assertRaisesRegex(TimeoutError, "Order selection timed out") as error,
+        ):
+            select_orders(state({}), [Order(350000, 1)], False)
+        self.assertIsInstance(error.exception.__cause__, planner._BudgetExpired)
+
+    def test_order_solver_timeout_requires_feasible_selection(self):
+        def stop_solver(groups, stock, limit, **kwargs):
+            limit.stopped = True
+            return result
+
+        for result in (
+            None,
+            BalanceResult({}, Counter(), (), "optimal"),
+            BalanceResult({}, Counter({300000: 1}), (0,), "optimal"),
+        ):
+            with (
+                self.subTest(result=result),
+                patch.object(opt, "solve_balance", side_effect=stop_solver),
+                self.assertRaisesRegex(TimeoutError, "Order selection timed out"),
+            ):
+                select_orders(state({}), [Order(350000, 1)], False)
+
+        result = BalanceResult({}, Counter(), (0,), "feasible")
+        with patch.object(opt, "solve_balance", side_effect=stop_solver):
+            selected = select_orders(state({350000: 1}), [Order(350000, 1)], False)
+            self.assertEqual(selected.ingredients, ((350000, 1),))
+
+    def test_order_selection_without_available_stock(self):
+        with patch.object(opt, "TimeLimit", return_value=opt.TimeLimit()):
+            self.assertIsNone(select_orders(state({}), [Order(350000, 1)], False))
 
     def test_order_balance_tie_and_existing_reservations(self):
         snapshot = state({300000: 9}, (350000, 1))
