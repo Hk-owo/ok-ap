@@ -131,6 +131,12 @@ def solve_balance(
         g = groups[pos]
         item = g.item
         needed = demand[g.restricted][item]
+        # The pool below settles this demand. Keep only pending reservations
+        # for later capacity bounds, without changing sibling branches.
+        if needed:
+            demand = list(demand)
+            demand[g.restricted] = demand[g.restricted].copy()
+            del demand[g.restricted][item]
         amount = max(g.target, needed - pool[item])
         if not amount:
             pool = pool.copy()

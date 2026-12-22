@@ -841,6 +841,12 @@
     "ja_JP": "装備鍛造",
     "ko_KR": "장비 단조"
   },
+  "计划计算未完成，材料缺口未知。": {
+    "zh_TW": "計畫計算未完成，材料缺口未知。",
+    "en_US": "Planning is incomplete. Material shortages are unknown.",
+    "ja_JP": "計画の計算が完了していないため、素材の不足数は不明です。",
+    "ko_KR": "계획 계산이 완료되지 않아 재료 부족량을 알 수 없습니다."
+  },
   "订单未全部确认交付，请核对看板和终端请求。": {
     "zh_TW": "訂單尚未全部確認交付，請核對看板和終端請求。",
     "en_US": "Some deliveries are unconfirmed. Check the board and terminal requests.",

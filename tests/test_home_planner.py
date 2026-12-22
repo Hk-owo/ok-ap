@@ -192,6 +192,23 @@ class PlanningTests(unittest.TestCase):
         self.assertEqual(bricks.end, box.start)
         self.assertLess(box.start, 255)
 
+    def test_capacity_cut_reserves_only_unsettled_inputs(self):
+        for settled in (True, False):
+            with self.subTest(settled=settled):
+                reserved = opt.BalanceGroup("B", 0, (), restricted=True)
+                choice = opt.BalanceGroup("C", 2, (Counter(X=1), Counter(B=1)))
+                groups = [
+                    opt.BalanceGroup("A", 1, (Counter(B=1, Z=1),), restricted=True),
+                    *([reserved, choice] if settled else [choice, reserved]),
+                    opt.BalanceGroup("B", 0, ()),
+                    opt.BalanceGroup("X", 0, ()),
+                    opt.BalanceGroup("Z", 0, (), restricted=True),
+                ]
+                # Z forces the non-exact pass. One B and one X remain for C.
+                result = opt.solve_balance(groups, Counter(B=2, X=1), opt.TimeLimit())
+                assert result is not None
+                self.assertEqual(result.missing, {"Z": 1})
+
     def test_balance_minimizes_runs_and_reports_truncation(self):
         groups = [
             opt.BalanceGroup("A", 1, (Counter(B=1), Counter(C=1))),

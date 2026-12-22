@@ -5,7 +5,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
 from functools import cache
 from graphlib import TopologicalSorter
-from itertools import pairwise, product
+from itertools import groupby, pairwise, product
 from math import ceil
 
 from src.data.home_buildings import HomeBuilding
@@ -121,16 +121,26 @@ def _requests(snapshot, include_equipment):
 
 def ready_forging(snapshot, locked, *, limit=None):
     """Yield immediately affordable batches in request and candidate order, ignoring future supply."""
-    stock = available_stock(snapshot)
+    available = available_stock(snapshot)
     active = {key for b in snapshot["batches"] if "attempts" in b for key in batch_outputs(b)}
-    quantities = Counter()
-    first: dict[int, int] = {}
-    for row in snapshot["requests"]:
-        item = row["item"]
-        if item in EQUIPMENT_TARGETS_BY_ID and item not in active:
-            first.setdefault(item, row["id"])
-            quantities[item] += row["remaining"]
-    for item, quantity in quantities.items():
+    # Combining non-adjacent orders would let later runs jump the queue.
+    requests = sorted(snapshot["requests"], key=lambda r: r["id"])
+    for item, rows in groupby(requests, key=lambda r: r["item"]):
+        if item not in EQUIPMENT_TARGETS_BY_ID or item in active:
+            continue
+        orders = list(rows)
+        first_id = orders[0]["id"]
+        quantity = sum(r["remaining"] for r in orders)
+        stock = available.copy()
+        earlier = [r for r in requests if r["id"] < first_id]
+        if earlier:
+            prefix = plan({**snapshot, "requests": earlier}, unavailable=locked, lightweight=True, limit=limit)
+            if prefix.incomplete:
+                return
+            # Reserve even inputs of steps blocked on slots or other materials.
+            for pending in prefix.steps:
+                for key, cost in pending.inputs:
+                    stock[key] -= cost * pending.runs
         for candidate in EQUIPMENT_TARGETS_BY_ID[item].candidates:
             recipe = candidate.recipe
             if limit is not None and limit.reached():
@@ -141,7 +151,7 @@ def ready_forging(snapshot, locked, *, limit=None):
             for inputs in _forge_parts(recipe):
                 if limit is not None and limit.reached():
                     return
-                step = Step(item, recipe, 1, inputs, first[item])
+                step = Step(item, recipe, 1, inputs, first_id)
                 runs = min(quantity, FORGE_VISIT_LIMIT, *(stock[k] // cost for k, cost in step.costs().items()))
                 if runs > 0 and (best is None or runs > best.runs):
                     best = replace(step, runs=runs)
@@ -152,10 +162,7 @@ def ready_forging(snapshot, locked, *, limit=None):
 def plan_crafting(snapshot, *, include_equipment=True):
     """Return outstanding runs keyed by game recipe ID (or virtual ID), and missing material counts."""
     result = plan(snapshot, include_equipment, lightweight=True)
-    runs = Counter()
-    for step in result.steps:
-        runs[step.key] += step.runs
-    return runs, result.missing
+    return result.recipe_runs(), result.missing
 
 
 def preview_request(snapshot, item, quantity, *, kiln=False):
@@ -207,6 +214,16 @@ class Plan:
     @property
     def degraded(self):
         return bool(self.degradation)
+
+    @property
+    def incomplete(self):
+        return self.status == "unknown" or self.degraded
+
+    def recipe_runs(self):
+        runs = Counter()
+        for step in self.steps:
+            runs[step.key] += step.runs
+        return runs
 
 
 def _direct_fallback(snapshot, rows):

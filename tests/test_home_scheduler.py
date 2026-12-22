@@ -233,6 +233,11 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(max_craftable(snapshot({**stock, 353005: 30}), 50133), 5)
         self.assertEqual(max_craftable(snapshot({**stock, 353012: 24}), 50133), 5)
 
+    def test_later_forge_runs_cannot_jump_an_intervening_order(self):
+        stock = {313011: 10, 353002: 10, 702: 400, 353012: 16}
+        state = snapshot(stock, (50045, 1), (1200019, 1), (50045, 1))
+        self.assertEqual(next(planner.ready_forging(state, set())).runs, 1)
+
     def test_single_forge_batch_covers_two_possible_targets(self):
         state = snapshot({313011: 10, 353002: 10, 702: 400, 353012: 16}, (50045, 2), (50028, 1))
         self.assertEqual(plan_crafting(state), ({7: 2}, {}))
@@ -474,6 +479,26 @@ class SchedulingTests(unittest.TestCase):
         self.panel.start_batch.assert_called_once()
         self.panel.read_queue.return_value = (None, 0)
         self.assertEqual(self.once(), ("waiting", 103))
+
+    def setup_shared_ingots(self, ingots):
+        self.t.add_request(1200019, 1)  # Occupied workshop needs five ingots.
+        self.t.add_request(50045, 1)
+        stock = dict.fromkeys(required_items(self.t.read()), 0)
+        self.load({**stock, 303004: 15, 300000: 5, 313011: 5, 353002: ingots, 702: 200, 353012: 8})
+        self.panel.read_queue.return_value = (None, 0)
+        self.forge.start_batch.return_value = StartedBatch(1, ((313011, 5), (353002, 5), (702, 200), (353012, 8)))
+
+    def test_forge_gap_reserves_ingots_for_full_workshop(self):
+        self.setup_shared_ingots(5)
+        self.assertEqual(self.once()[0], "waiting")
+        self.panel.read_queue.assert_called()
+        self.forge.start_batch.assert_not_called()
+
+    def test_forge_gap_uses_surplus_ingots(self):
+        self.setup_shared_ingots(10)
+        self.assertEqual(self.once()[0], "waiting")
+        self.forge.start_batch.assert_called_once()
+        self.assertEqual(available_stock(self.t.read())[353002], 5)
 
     def setup_gap(self):
         self.t.add_request(350000, 1)
