@@ -101,9 +101,21 @@ class TestBuildingSession(TestCase):
                 self.session.leave()
                 self.assertEqual(self.nav.method_calls[-2:], [call.close(), call.leave_to_home()])
                 self.assertIsNone(self.session.nav)
-                self.assertFalse(self.session.indexed)
                 self.assertFalse(self.session.locations)
                 self.assertEqual(self.session.page, 0)
+
+    def test_leave_clears_state_on_close_or_exit_error(self):
+        for operation in (self.nav.close, self.nav.leave_to_home):
+            self.session.probe_all({FORGE}, keep_last_open=True)
+            operation.side_effect = TimeoutError
+            with self.assertRaises(TimeoutError):
+                self.session.leave()
+            operation.side_effect = None
+            self.assertIsNone(self.session.nav)
+            self.assertIsNone(self.session.current)
+            self.assertFalse(self.session._needs_close)
+            self.assertFalse(self.session.locations)
+            self.assertEqual(self.session.page, 0)
 
     def test_navigation_failure_allows_leave(self):
         for method in ("index_buildings", "seek", "open", "close"):

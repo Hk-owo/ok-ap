@@ -5,7 +5,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
 from functools import cache
 from graphlib import TopologicalSorter
-from itertools import combinations_with_replacement, product
+from itertools import pairwise, product
 from math import ceil
 
 from src.data.home_buildings import HomeBuilding
@@ -60,9 +60,13 @@ def _key_order(key):
     return isinstance(key, str), key
 
 
-@cache
-def _food_choices(item):
+_food_cache = {}
+
+
+def _food_choices(item, limit=None):
     """A slot selects one stack for the entire batch. Unstarred sides have no weight."""
+    if item in _food_cache:
+        return _food_cache[item]
     recipe = TERMINAL_RECIPES[item]
     priority = FOOD_PRIORITIES.get(item)
     target = None if priority else BACKPACK_ITEMS[item].grade
@@ -71,12 +75,15 @@ def _food_choices(item):
     ]
     choices = []
     for ingredients in product(*groups):
+        _check_limit(limit)
         if target and sum((o.grade - target) * o.count for o in ingredients):
             continue  # A fractional average can promote the output to another backpack ID.
         choices.append(ingredients)
     if target:
         choices.sort(key=lambda row: sum(abs(o.grade - target) * o.count for o in row))
-    return tuple(choices)
+    _check_limit(limit)
+    _food_cache[item] = tuple(choices)
+    return _food_cache[item]
 
 
 @cache
@@ -88,321 +95,19 @@ def _mill_input(item):
     return None
 
 
-def _constrained_mixture(rows, limits, needed):
-    """Choose a row and bound how often it can be used in a complete plan."""
-    capacities = [min(limits[o.item.item_id] for o in row) for row in rows]
-    chosen, minimum, rank = 0, 0, None
-    for slot in zip(*rows, strict=True):
-        partners = defaultdict(list)
-        for i, option in enumerate(slot):
-            partners[option.item.item_id].append(i)
-        spare = sum(limits[key] for key in partners) - needed
-        if spare < 0:
-            return None
-        for key, matches in partners.items():
-            # Even using every other grade in the slot leaves this many
-            # servings that must use this grade. Prefer its scarcest matches.
-            required = limits[key] - spare
-            if required <= 0:
-                continue
-            slack = sum(capacities[i] for i in matches) - required
-            if slack < 0:
-                return None
-            if rank is None or (len(matches), slack) < rank:
-                rank = len(matches), slack
-                chosen = matches[0]
-                minimum = max(0, capacities[chosen] - slack)
-    return chosen, minimum, capacities[chosen]
+class _BudgetExpired(Exception):
+    pass
 
 
-def _food_batches(item, quantity, available):
-    """Choose whole batches on a copy. Only the common expansion books the actual costs."""
-    choices = _food_choices(item)
-    priority = item in FOOD_PRIORITIES
-    stock = Counter(available)
-
-    def cost(row, runs):
-        # A crop can be needed both directly and as flour in the same dish.
-        costs = Counter()
-        for option in row:
-            key = option.item.item_id
-            needed = runs * option.count
-            if stock[key] < needed and (raw := _mill_input(key)):
-                costs[raw.item.item_id] += (needed - stock[key]) * raw.count
-                needed = stock[key]
-            costs[key] += needed
-        return costs
-
-    def fits(row, runs):
-        return all(stock[key] >= n for key, n in cost(row, runs).items())
-
-    def servings(option):
-        key = option.item.item_id
-        raw = _mill_input(key)
-        extra = stock[raw.item.item_id] // raw.count if raw else 0
-        return (stock[key] + extra) // option.count
-
-    def capacity(row, limit):
-        limit = min(limit, min(map(servings, row)))
-        if fits(row, limit):
-            return limit
-        # Only a crop shared between slots can reduce this upper bound.
-        if limit == 1 or not fits(row, 1):
-            return 0
-        low, high = 1, limit - 1
-        while low < high:
-            middle = (low + high + 1) // 2
-            if fits(row, middle):
-                low = middle
-            else:
-                high = middle - 1
-        return low
-
-    if priority:
-        # Consume ready stacks in game order. Don't make more flour of the
-        # first grade while another ready stack could supply the next batch.
-        batches = []
-        while quantity:
-            best = None
-            selected, limit = choices[0], quantity
-            for row in choices:
-                short = sum(max(0, n - stock[k]) for k, n in cost(row, 1).items())
-                ready = [stock[o.item.item_id] // o.count for o in row]
-                rank = short, ready.count(0)
-                if best is None or rank < best:
-                    best, selected = rank, row
-                    limit = min(quantity, min((n for n in ready if n), default=quantity))
-                if rank == (0, 0):
-                    break
-            count = capacity(selected, limit) or quantity
-            batches.append((selected, count))
-            stock.subtract(cost(selected, count))
-            quantity -= count
-        return batches
-
-    # Try the same grade first, then mixtures needing the least extra milling.
-    # Taking the maximum from one row can strand two complementary mixtures.
-    rows = sorted(
-        (row for row in choices if fits(row, 1)),
-        key=lambda row: (row != choices[0], sum(max(0, o.count - stock[o.item.item_id]) for o in row)),
-    )
-    batches = []
-    remaining = quantity
-    for row in rows:
-        if runs := capacity(row, remaining):
-            batches.append((row, runs))
-            remaining -= runs
-            if not remaining:
-                return batches
-            stock.subtract(cost(row, runs))
-
-    # A greedy split failed. If a slot has room for 20 servings and needs
-    # all 20, each grade in it must be used. Resolve the grades with the
-    # fewest partners first instead of enumerating all distributions.
-    stock = Counter(available)
-    options = {o.item.item_id: o for row in rows for o in row}
-
-    def allocate(candidates, needed):
-        nonlocal checks
-        checks -= 1
-        limits = {k: min(needed, servings(o)) for k, o in options.items()}
-        viable = [row for row in candidates if all(limits[o.item.item_id] for o in row)]
-        if not viable or not (bounds := _constrained_mixture(viable, limits, needed)):
-            return None
-        index, minimum, maximum = bounds
-        chosen = viable.pop(index)
-        for runs in range(capacity(chosen, maximum), minimum - 1, -1):
-            if runs == needed:
-                return [(chosen, runs)]
-            if not checks or not viable:
-                return None
-            debit = cost(chosen, runs)
-            stock.subtract(debit)
-            rest = allocate(viable, needed - runs)
-            stock.update(debit)
-            if rest:
-                return [(chosen, runs), *rest] if runs else rest
-        return None
-
-    if len(rows) > 1:
-        # Bound backtracking on the GUI thread. If the first search exhausted
-        # its budget, reverse tie breaks to explore a different allocation.
-        for candidates in (rows, rows[::-1]):
-            checks = 2048
-            if alternative := allocate(candidates, quantity):
-                return alternative
-            if checks:
-                break
-    # Report missing materials at the requested grade. Never lower it.
-    return [*batches, (choices[0], remaining)]
+def _check_limit(limit):
+    if limit is not None and limit.reached():
+        raise _BudgetExpired
 
 
-def _choices(recipe, item, runs, stock):
-    """Split a batch only where an actual selected ingredient changes."""
-    if len(recipe.products) > 1:
-        for row, n in _food_batches(item, runs, stock):
-            selected = iter(row)
-            options = [next(selected) if s.affects_quality else s.options[0] for s in recipe.ingredients]
-            yield n, tuple((o.item.item_id, o.count) for o in options)
-        return
-    while runs:
-        n = runs
-        costs = Counter()
-        inputs = []
-        for slot in recipe.ingredients:
-            choices = slot.options
-            if choices[0].item.item_type == 10:
-                choices = sorted(choices, key=lambda o: -stock[o.item.item_id])
-            option = next((o for o in choices if stock[o.item.item_id] >= costs[o.item.item_id] + o.count), choices[0])
-            key = option.item.item_id
-            inputs.append((key, option.count))
-            costs[key] += option.count
-            if len(choices) > 1 and stock[key] >= costs[key]:
-                n = min(n, stock[key] // costs[key])
-        yield n, tuple(inputs)
-        runs -= n
-        for key, cost in costs.items():
-            stock[key] -= cost * n
-
-
-def _expand(snapshot, rows, forging):
-    """Merge all parent costs before expanding a material. P − A is already in unassigned."""
-    batches = snapshot["batches"]
-    _, unassigned = allocate_batches(rows, batches)
-    supply = available_stock(snapshot)
-    for batch in batches:
-        if "remaining" in batch:
-            supply[batch["item"]] += batch["remaining"]
-    targets, kiln_targets = Counter(), Counter()
-    demand, kiln_demand = Counter(), Counter()
-    first: dict[int | str, int] = {}
-    recipes = {}
-    for row in rows:
-        item = row["item"]
-        if item not in forging and not unassigned.get(row["id"]):
-            continue
-        first.setdefault(item, row["id"])
-        if "recipe" in row:
-            recipes[item] = row
-        if n := unassigned.get(row["id"], 0):
-            targets[item] += n
-            if row.get("kiln"):
-                kiln_targets[item] += n
-
-    # Each material waits for all its parents, including any virtual recipe.
-    # Independent fixed costs must be known before assigning interchangeable stacks.
-    graph = TopologicalSorter()
-    seen = set()
-
-    def visit(item):
-        if item in seen:
-            return
-        seen.add(item)
-        graph.add(item)
-        if item in recipes:
-            children = {k for k, _ in remaining_inputs(recipes[item]).values()}
-        elif item in forging:
-            children = {k for _, inputs in forging[item][1] for k, _ in inputs}
-        elif recipe := TERMINAL_RECIPES.get(item):
-            recipes[item] = recipe
-            children = {o.item.item_id for s in recipe.ingredients for o in s.options}
-        else:
-            return
-        for key in children:
-            graph.add(key, item)
-            visit(key)
-
-    for item in first:
-        visit(item)
-    graph.prepare()
-
-    steps, missing = [], Counter()
-
-    def reserve(item, recipe, runs, inputs, permitted):
-        steps.append(Step(item, recipe, runs, inputs, first[item]))
-        for key, cost in inputs:
-            demand[key] += runs * cost
-            kiln_demand[key] += permitted * cost
-            first[key] = min(first.get(key, first[item]), first[item])
-
-    def ordering(item):
-        recipe = recipes.get(item)
-        flexible = isinstance(recipe, HomeRecipe) and any(s.material_group for s in recipe.ingredients)
-        return bool(flexible), item in FOOD_PRIORITIES, first.get(item, float("inf")), _key_order(item)
-
-    ready = set()
-    while graph.is_active():
-        ready.update(graph.get_ready())
-        item = min(ready, key=ordering)
-        ready.remove(item)
-        graph.done(item)
-        if item in forging:
-            recipe, parts = forging[item]
-            for n, inputs in parts:
-                reserve(item, recipe, n, inputs, 0)
-            continue
-        shortage = demand[item] - supply[item]
-        quantity = max(0, targets[item], shortage)
-        if not quantity:
-            continue
-        recipe = recipes.get(item)
-        if not recipe:
-            missing[item] += quantity
-            continue
-        # The unlicensed share can use stock, WIP and explicit requests, but cannot authorize conversions.
-        permitted = max(kiln_targets[item], min(kiln_demand[item], shortage))
-        if isinstance(recipe, dict):
-            reserve(item, recipe, 1, tuple(remaining_inputs(recipe).values()), permitted)
-            continue
-        if HomeBuilding.ELEMENTAL_KILN in recipe.buildings:
-            allowed = max(targets[item], permitted)
-            if quantity > allowed:
-                missing[item] += quantity - allowed
-                quantity = allowed
-        if not quantity:
-            continue
-        size = recipe.products[0].count
-        runs = (quantity + size - 1) // size
-        permitted = (permitted + size - 1) // size
-        remaining = Counter({k: max(0, supply[k] + targets[k] - demand[k]) for k in seen})
-        for n, inputs in _choices(recipe, item, runs, remaining):
-            reserve(item, recipe, n, inputs, min(n, permitted))
-            permitted = max(0, permitted - n)
-    steps.sort(key=lambda s: (s.first_request, _key_order(s.key)))
-    return steps, missing
-
-
-def _forge_parts(recipe, runs, stock):
-    """At most four attempts per visit. Enumerate the possible slot splits, including mixed batches."""
-    rows = [
-        tuple((o.item.item_id, o.count) for o in opts) for opts in product(*(s.options for s in recipe.ingredients))
-    ]
-    if runs > FORGE_VISIT_LIMIT and len(rows) > 1:
-        # The catalog has independent raw-gem and craftable-ingot slots. Allocate the
-        # gems once per stack. Try each ingot split against the common expansion.
-        columns = []
-        for slot in recipe.ingredients:
-            options = [(o.item.item_id, o.count) for o in slot.options]
-            if len(options) == 1:
-                columns.append([options * runs])
-            elif any(key in TERMINAL_RECIPES for key, _ in options):
-                a, b = options
-                ready = min(runs, stock[a[0]] // a[1])
-                splits = sorted(range(runs + 1), key=lambda k: abs(ready - k))
-                columns.append([a] * n + [b] * (runs - n) for n in splits)
-            else:
-                stacks = []
-                for key, cost in options:
-                    n = min(runs - len(stacks), stock[key] // cost)
-                    stacks.extend([(key, cost)] * n)
-                if len(stacks) != runs:
-                    return
-                columns.append([stacks])
-        for selection in product(*columns):
-            yield [(n, inputs) for inputs, n in Counter(zip(*selection, strict=True)).items()]
-        return
-    for choices in combinations_with_replacement(rows, runs):
-        yield [(n, inputs) for inputs, n in Counter(choices).items()]
+def _forge_parts(recipe, limit=None):
+    for opts in product(*(s.options for s in recipe.ingredients)):
+        _check_limit(limit)
+        yield tuple((o.item.item_id, o.count) for o in opts)
 
 
 def _requests(snapshot, include_equipment):
@@ -414,67 +119,7 @@ def _requests(snapshot, include_equipment):
     ]
 
 
-def _translate(snapshot, include_equipment, unavailable=(), *, capacity_item=None, executing=False):
-    rows = _requests(snapshot, include_equipment)
-    active = {key for b in snapshot["batches"] if "attempts" in b for key in batch_outputs(b)}
-    equipment = Counter()
-    if include_equipment:
-        for r in rows:
-            if r["item"] in EQUIPMENT_TARGETS_BY_ID:
-                equipment[r["item"]] += r["remaining"]
-    forging = {}
-    shortfall = Counter()
-    # Probe candidates against the same expansion and inventory as ordinary requests.
-    for item, quantity in equipment.items():
-        capacity = item == capacity_item
-        if item in active:
-            continue
-        index = next(i for i, row in enumerate(rows) if row["item"] == item)
-        target, earlier = rows[index], rows[:index]
-        previous, baseline = _expand(snapshot, earlier, forging)
-        stock = available_stock(snapshot)
-        for step in previous:
-            stock.subtract({k: n * step.runs for k, n in step.costs().items()})
-        conflicts = active if executing else active & equipment.keys()
-        best, fallback = None, None
-        for candidate in EQUIPMENT_TARGETS_BY_ID[item].candidates:
-            recipe = candidate.recipe
-            pool = {p.item.item_id for p in recipe.possible_products}
-            if recipe.recipe_id in unavailable or pool & conflicts:
-                continue
-            for runs in [quantity] if capacity else range(min(quantity, FORGE_VISIT_LIMIT), 0, -1):
-                for parts in _forge_parts(recipe, runs, +stock):
-                    trial = {**forging, item: (recipe, parts)}
-                    steps, missing = _expand(snapshot, [*earlier, target], trial)
-                    rank = ((missing - baseline).total(), sum(s.runs for s in steps if s.item != item))
-                    if runs == 1 and fallback is None:
-                        fallback = recipe, parts
-                    if not rank[0] and (best is None or rank < best[0]):
-                        best = rank, (recipe, parts)
-                        if capacity:
-                            break
-                if best:
-                    break
-            if best:
-                break
-        if capacity and not best:
-            return [], Counter({item: quantity})
-        if best:
-            forging[item] = best[1]
-            active.update(p.item.item_id for p in best[1][0].possible_products)
-        elif fallback:
-            if executing:
-                shortfall[item] += 1
-            else:
-                forging[item] = fallback
-    steps, missing = _expand(snapshot, rows, forging)
-    if executing:
-        # Expand the entire graph first so processed ingredients stay in the ordinary plan.
-        steps = [s for s in steps if not isinstance(s.recipe, ForgingRecipe)]
-    return steps, missing + shortfall
-
-
-def ready_forging(snapshot, locked):
+def ready_forging(snapshot, locked, *, limit=None):
     """Yield immediately affordable batches in request and candidate order, ignoring future supply."""
     stock = available_stock(snapshot)
     active = {key for b in snapshot["batches"] if "attempts" in b for key in batch_outputs(b)}
@@ -488,12 +133,15 @@ def ready_forging(snapshot, locked):
     for item, quantity in quantities.items():
         for candidate in EQUIPMENT_TARGETS_BY_ID[item].candidates:
             recipe = candidate.recipe
+            if limit is not None and limit.reached():
+                return
             if recipe.recipe_id in locked or any(p.item.item_id in active for p in recipe.possible_products):
                 continue
             best = None
-            for parts in _forge_parts(recipe, 1, stock):
-                ((n, inputs),) = parts
-                step = Step(item, recipe, n, inputs, first[item])
+            for inputs in _forge_parts(recipe):
+                if limit is not None and limit.reached():
+                    return
+                step = Step(item, recipe, 1, inputs, first[item])
                 runs = min(quantity, FORGE_VISIT_LIMIT, *(stock[k] // cost for k, cost in step.costs().items()))
                 if runs > 0 and (best is None or runs > best.runs):
                     best = replace(step, runs=runs)
@@ -520,17 +168,26 @@ def max_craftable(snapshot, item, *, kiln=False):
     equip = item in EQUIPMENT_TARGETS_BY_ID
     if equip and any(item in batch_outputs(b) for b in snapshot["batches"]):
         return 0
-    before = plan(snapshot, lightweight=True).missing
+    # Share one deadline across all binary-search probes. A single difficult
+    # ingot split may need more time than a routine preview.
+    budget = opt.TimeLimit(500)
+    before = plan(snapshot, lightweight=True, limit=budget).missing
 
     def fits(n):
+        if budget.reached():
+            return False
         trial = preview_request(snapshot, item, n, kiln=kiln)
-        result = plan(trial, lightweight=True, capacity_item=item if equip else None)
-        return not (result.missing - before) and (not equip or any(s.item == item for s in result.steps))
+        try:
+            graph = _graph(trial, _requests(trial, True), (), item if equip else None, budget)
+            result = _settle_balance(trial, graph, budget, allowance=before)
+            return result is not None and (not equip or any(graph.groups[p].item == item for p, _ in result.counts))
+        except _BudgetExpired:
+            return False
 
     if not fits(1):
         return 0
     lo, hi = 1, MAX_EQUIP_QUANTITY if equip else MAX_QUANTITY
-    while lo < hi:
+    while lo < hi and not budget.stopped:
         mid = (lo + hi + 1) // 2
         if fits(mid):
             lo = mid
@@ -552,42 +209,20 @@ class Plan:
         return bool(self.degradation)
 
 
-class _Model:
-    def __init__(self, stock):
-        self.stock = stock
-        self.tasks = []
-        self.resources = []
-        self.starts = defaultdict(dict)
-        self.ends = defaultdict(dict)
-
-    def add(self, task):
-        index = len(self.tasks)
-        self.tasks.append(task)
-        return index
-
-    def production(self, step, task, *, balance_only=False):
-        index = self.add(task)
-        costs = self.ends if balance_only else self.starts
-        for key, count in step.costs().items():
-            costs[key][index] = -count * step.runs
-        if isinstance(step.recipe, HomeRecipe):
-            self.ends[step.item][index] = step.recipe.products[0].count * step.runs
-        return index
-
-    def solve(self, limit, nodes):
-        reservoirs = tuple(
-            opt.Reservoir(self.stock[k], starts=self.starts[k], ends=self.ends[k])
-            for k in sorted(self.starts.keys() | self.ends.keys(), key=_key_order)
-        )
-        return opt.solve(
-            opt.Problem(tuple(self.tasks), tuple(self.resources), reservoirs), limit=limit, node_limit=nodes
-        )
-
-
-def production_steps(snapshot, include_equipment, unavailable):
-    """Expand actual demand before visiting buildings, without solving a schedule."""
-    steps, _ = _translate(snapshot, include_equipment, unavailable, executing=True)
-    return [step for step in steps if not isinstance(step.recipe, dict)]
+def _direct_fallback(snapshot, rows):
+    # After cancellation do not restart recursive expansion. Only try the
+    # first request, with fixed costs and no unconfirmed intermediate goods.
+    if not rows:
+        return []
+    row = rows[0]
+    item = row["item"]
+    recipe = TERMINAL_RECIPES.get(item)
+    if not recipe or any(len(slot.options) != 1 for slot in recipe.ingredients):
+        return []
+    if not allocate_batches([row], snapshot["batches"])[1].get(row["id"]):
+        return []
+    inputs = tuple((s.options[0].item.item_id, s.options[0].count) for s in recipe.ingredients)
+    return [Step(item, recipe, 1, inputs, row["id"])]
 
 
 def _locations(step, observations, excluded):
@@ -600,80 +235,6 @@ def _locations(step, observations, excluded):
         for o in observations
         if o.building in step.recipe.buildings and o.free_slots > 0 and (step.key, o.building, o.number) not in excluded
     ]
-
-
-def _schedule(snapshot, steps, shortage, observations, now, limit, lightweight, excluded):
-    model = _Model(available_stock(snapshot))
-    for batch in snapshot["batches"]:
-        if "remaining" not in batch:
-            continue
-        delay = ceil(batch.get("eta_at", now) - now)
-        if delay <= 0:
-            model.stock[batch["item"]] += batch["remaining"]
-        else:
-            i = model.add(opt.Task((opt.Mode(f"wip:{batch['id']}", delay),), deadline=delay))
-            model.ends[batch["item"]][i] = batch["remaining"]
-
-    machines = {}
-    jobs = {}
-    groups = defaultdict(dict)
-    for step in steps:
-        locations = _locations(step, observations, excluded)
-        if not locations:
-            return None, "infeasible"
-        virtual = isinstance(step.recipe, dict)
-        seconds = 1 if virtual else max(1, step.recipe.seconds)
-        size = ceil(step.runs / len(locations))
-        if not virtual and not lightweight:
-            size = min(size, step.recipe.batch_limit or size)
-        for offset in range(0, step.runs, size):
-            if limit.reached():
-                return None, "unknown"
-            part = replace(step, runs=min(size, step.runs - offset))
-            modes = []
-            for building, number in locations:
-                machine = f"{building}:{number}" if not lightweight else f"preview:{len(jobs)}"
-                machines[machine] = building, number
-                modes.append(opt.Mode(machine, seconds * part.runs))
-            i = model.production(part, opt.Task(tuple(modes)))
-            jobs[i] = part
-            if not virtual:
-                groups[tuple(locations)][i] = 1
-    for locations, demands in groups.items():
-        capacity = (
-            len(demands)
-            if observations is None
-            else sum(o.free_slots for o in observations if (o.building, o.number) in locations)
-        )
-        model.resources.append(opt.Cumulative(capacity, demands))
-
-    # Fixed ingredient choices bound each deficit exactly. One optional purchase
-    # per stack avoids enumerating individual units even for 99999-run previews.
-    slack = {}
-    missing = Counter()
-    for item, amount in shortage.items():
-        if item not in model.starts:
-            # Unavailable forge attempts have no material consumption event.
-            missing[item] = amount
-            continue
-        i = model.add(opt.Task((opt.Mode(f"missing:{item}", 1),), optional=True, reward=(-10000 * amount, -1)))
-        model.starts[item][i] = amount
-        slack[i] = item, amount
-    result = model.solve(limit, 64 if lightweight else 3000)
-    if result.status in ("unknown", "infeasible"):
-        return None, result.status
-    for i, (item, amount) in slack.items():
-        if result.intervals[i] is not None:
-            missing[item] += amount
-    scheduled = []
-    for i, part in jobs.items():
-        interval = result.intervals[i]
-        building, number = machines[interval.machine]
-        scheduled.append(replace(part, building=building, number=number, start=interval.start, end=interval.end))
-    if not lightweight:
-        scheduled.sort(key=lambda s: (s.start, s.first_request))
-    ready = min((now + s.start for s in scheduled), default=None)
-    return Plan(tuple(scheduled), missing, result.status, ready), result.status
 
 
 def plan(
@@ -694,27 +255,54 @@ def plan(
     if observations is not None:
         observations = tuple(observations.values())
     rows = _requests(snapshot, include_equipment)
-    options = {"capacity_item": capacity_item, "executing": executing}
-    steps, shortage = _translate(snapshot, include_equipment, unavailable, **options)
-    budget = limit or opt.TimeLimit(20 if lightweight else 150)
-    # Reserve part of the wall-clock budget for a smaller model.
-    primary = budget
-    if len(rows) > 1 and not lightweight and budget.deadline is not None:
-        remaining_ms = max(0, budget.deadline - time.monotonic_ns()) / 1_000_000
-        primary = opt.TimeLimit(remaining_ms * 0.8, cancel=budget.reached)
-    result, status = _schedule(snapshot, steps, shortage, observations, now, primary, lightweight, excluded)
-    if result:
-        return result
-    # Keep the complete accounting for capacity queries even when only a
-    # prefix can be scheduled. Never reset a caller's cancellation/deadline.
-    if len(rows) > 1 and not lightweight and not budget.reached():
-        prefix = {**snapshot, "requests": rows[: min(3, len(rows) // 2)]}
-        subset, gaps = _translate(prefix, include_equipment, unavailable, **options)
-        result, status = _schedule(prefix, subset, gaps, observations, now, budget, lightweight, excluded)
-        if result and result.steps:
-            return replace(result, degradation=1, missing=shortage)
+    budget = limit or opt.TimeLimit(150)
+    shortage = Counter()
+    steps = []
+    status = "unknown"
+    for level in range(2):
+        if level and (lightweight or len(rows) < 2 or budget.reached()):
+            break
+        if level and executing and steps and not shortage:
+            # A separately balanced prefix can consume another request's inputs.
+            break
+        primary = budget
+        if not level and len(rows) > 1 and not lightweight and budget.deadline is not None:
+            primary = opt.TimeLimit(
+                max(0, budget.deadline - time.monotonic_ns()) / 1_000_000 * 0.8, cancel=budget.reached
+            )
+        try:
+            current = rows[: min(3, len(rows) // 2)] if level else rows
+            graph = _graph(snapshot, current, unavailable, capacity_item, primary)
+            accounting = primary
+            if not lightweight and primary.deadline is not None:
+                accounting = opt.TimeLimit(
+                    max(0, primary.deadline - time.monotonic_ns()) / 2_000_000, cancel=primary.reached
+                )
+            result, counts = _balance(snapshot, graph, accounting)
+            if not result:
+                continue
+            if not level:
+                shortage = result.missing
+                steps = result.steps
+            if lightweight:
+                return result
+            scheduled, status = _schedule(
+                snapshot, graph, result, counts, observations, now, primary, excluded, executing
+            )
+            if scheduled and (not level or scheduled.steps):
+                return replace(scheduled, degradation=level, missing=shortage)
+        except _BudgetExpired:
+            continue
     if lightweight:
-        return Plan(tuple(steps), shortage, status, None, 2)
+        return Plan((), shortage, status, None, 2)
+    if executing:
+        steps = [step for step in steps if isinstance(step.recipe, HomeRecipe)]
+    return single_step(
+        snapshot, steps or _direct_fallback(snapshot, rows), observations, excluded, shortage, status, now
+    )
+
+
+def single_step(snapshot, steps, observations, excluded, shortage, status, now):
     stock = available_stock(snapshot)
     for step in steps:
         locations = _locations(step, observations, excluded)
@@ -726,62 +314,405 @@ def plan(
     return Plan((), shortage, status, None, 2)
 
 
-def select_orders(snapshot, cards, kiln):
-    """Reserve prior requests, then optimize whole cards against residual inventory."""
-    cards = tuple(cards)
-    if not cards:
-        return None
-    base, _ = _translate(snapshot, False)
+def _variants(item, recipe, limit):
+    mill = _mill_input(item)
+    if mill:
+        yield ((mill.item.item_id, mill.count),)
+    elif len(recipe.products) > 1:
+        for row in _food_choices(item, limit):
+            _check_limit(limit)
+            selected = iter(row)
+            options = [next(selected) if s.affects_quality else s.options[0] for s in recipe.ingredients]
+            yield tuple((o.item.item_id, o.count) for o in options)
+    else:
+        for options in product(*(s.options for s in recipe.ingredients)):
+            _check_limit(limit)
+            yield tuple((o.item.item_id, o.count) for o in options)
+
+
+@dataclass
+class _Graph:
+    groups: list[opt.BalanceGroup]
+    variants: list[tuple[Step, ...]]
+
+
+def _graph(snapshot, rows, unavailable, capacity_item, limit, cards=(), kiln=False):
+    """Collect legal variants and their dependencies without consulting inventory."""
+    _, outstanding = allocate_batches(rows, snapshot["batches"])
+    active = {key for b in snapshot["batches"] if "attempts" in b for key in batch_outputs(b)}
+    targets = Counter()
+    virtual = {}
+    edges = TopologicalSorter()
+    variants = {}
+    locks = {}
+
+    def visit(item, restricted, rid):
+        _check_limit(limit)
+        node = item, restricted
+        if node in variants:
+            return
+        edges.add(node)
+        choices = []
+        if item in virtual:
+            row = virtual[item]
+            choices.append(Step(item, row["recipe"], 1, tuple(remaining_inputs(row).values()), rid))
+        elif item in EQUIPMENT_TARGETS_BY_ID:
+            pools = []
+            for candidate in EQUIPMENT_TARGETS_BY_ID[item].candidates:
+                recipe = candidate.recipe
+                pool = frozenset(p.item.item_id for p in recipe.possible_products)
+                if recipe.recipe_id in unavailable or pool & active:
+                    continue
+                for inputs in _forge_parts(recipe, limit):
+                    choices.append(Step(item, recipe, 1, inputs, rid))
+                    pools.append(pool)
+            locks[node] = tuple(pools)
+        elif home := TERMINAL_RECIPES.get(item):
+            if not restricted or HomeBuilding.ELEMENTAL_KILN not in home.buildings:
+                choices.extend(Step(item, home, 1, inputs, rid) for inputs in _variants(item, home, limit))
+        variants[node] = tuple(choices)
+        for key in dict.fromkeys(k for step in choices for k, _ in step.inputs):
+            edges.add((key, restricted), node)
+            visit(key, restricted, rid)
+
+    for row in rows:
+        _check_limit(limit)
+        item = row["item"]
+        equip = item in EQUIPMENT_TARGETS_BY_ID
+        n = row["remaining"] if equip else outstanding.get(row["id"], 0)
+        if not n or item in active:
+            continue
+        if "recipe" in row:
+            virtual[item] = row
+        recipe = TERMINAL_RECIPES.get(item)
+        restricted = not row.get("kiln") and not (recipe and HomeBuilding.ELEMENTAL_KILN in recipe.buildings)
+        node = item, restricted
+        targets[node] += n
+        if equip and item != capacity_item:
+            targets[node] = min(targets[node], FORGE_VISIT_LIMIT)
+        visit(item, restricted, row["id"])
+    for key, _ in cards:
+        visit(key, not kiln, snapshot["revision"] + 1)
+    for item, restricted in variants:
+        if not restricted and (item, True) in variants:
+            edges.add((item, False), (item, True))
+    graph = _Graph([], [])
+    for node in edges.static_order():
+        _check_limit(limit)
+        item, restricted = node
+        choices = variants[node]
+        if item in EQUIPMENT_TARGETS_BY_ID and not choices:
+            continue
+        graph.groups.append(
+            opt.BalanceGroup(item, targets[node], tuple(s.costs() for s in choices), restricted, locks.get(node, ()))
+        )
+        graph.variants.append(choices)
+    return graph
+
+
+def _settle_balance(snapshot, graph, limit, cards=(), kiln=False, allowance=None):
     stock = available_stock(snapshot)
     for batch in snapshot["batches"]:
+        _check_limit(limit)
         if "remaining" in batch:
             stock[batch["item"]] += batch["remaining"]
-    for step in base:
-        stock.subtract({k: n * step.runs for k, n in step.costs().items()})
-        if isinstance(step.recipe, HomeRecipe):
-            stock[step.item] += step.runs * step.recipe.products[0].count
-    stock = +stock
-    model = _Model(stock)
+    if allowance is not None:
+        stock.update(allowance)
+    return opt.solve_balance(
+        graph.groups,
+        stock,
+        limit,
+        cards=cards,
+        licensed=kiln,
+        balance_only=True,
+        exact_only=allowance is not None,
+        first_feasible=allowance is not None,
+    )
+
+
+def _balance(snapshot, graph, limit):
+    result = _settle_balance(snapshot, graph, limit)
+    if result is None:
+        return None, {}
+    steps = [replace(graph.variants[p][i], runs=result.counts[p, i]) for p, i in sorted(result.counts)]
+    steps.sort(key=lambda s: (s.first_request, _key_order(s.key)))
+    return Plan(tuple(steps), result.missing, result.status, None), result.counts
+
+
+def select_orders(snapshot, cards, kiln):
     lines = tuple((card.item, card.quantity) for card in cards)
-    consumer = "home.submit_orders"
-    row = request_row(snapshot["revision"] + 1, VirtualRecipe(lines, consumer), 1, kiln=kiln)
-    residual = {"batches": [], "stock": {k: {"last_count": n, "consumed": 0} for k, n in stock.items()}}
-    candidates, _ = _expand(residual, [row], {})
-    # A rejected card must not reserve the only usable interchangeable stack.
-    # Include choices from each card alone as well as the shared expansion.
-    variants = {(s.item, s.inputs): s for s in candidates if isinstance(s.recipe, HomeRecipe)}
-    if len(lines) > 1 and any(
-        len(s.recipe.products) > 1 or any(len(slot.options) > 1 for slot in s.recipe.ingredients)
-        for s in variants.values()
-    ):
-        for line in dict.fromkeys(lines):
-            single = {**row, "recipe": {**row["recipe"], "ingredients": (line,)}}
-            alternatives, _ = _expand(residual, [single], {})
-            for step in alternatives:
-                if isinstance(step.recipe, HomeRecipe):
-                    key = step.item, step.inputs
-                    if key not in variants or variants[key].runs < step.runs:
-                        variants[key] = step
-    # All events settle at t=1. The recipe graph is acyclic, so final balances
-    # suffice for selection. Actual execution uses the timed model above.
-    for i, (item, count) in enumerate(lines):
-        task = opt.Task((opt.Mode(f"card:{i}", 1),), optional=True, reward=(1, 1 << (len(lines) - i - 1)))
-        model.ends[item][model.add(task)] = -count
-    products = {s.item for s in variants.values()}
-    for step in variants.values():
-        left = step.runs
-        for item, cost in step.costs().items():
-            if item not in products:
-                left = min(left, stock[item] // cost)
-        chunk = 1
-        while left:
-            n = min(left, chunk)
-            # A positive last column lets solve certify an all-present seed.
-            # It cannot change which cards win either board objective.
-            task = opt.Task((opt.Mode(f"make:{len(model.tasks)}", 1),), optional=True, reward=(0, 0, 1))
-            model.production(replace(step, runs=n), task, balance_only=True)
-            left -= n
-            chunk *= 2
-    result = model.solve(opt.TimeLimit(500), 50000)
-    chosen = tuple(line for line, interval in zip(lines, result.intervals, strict=False) if interval is not None)
-    return VirtualRecipe(chosen, consumer) if chosen else None
+    if not lines:
+        return None
+    limit = opt.TimeLimit(500)
+    try:
+        graph = _graph(snapshot, _requests(snapshot, False), (), None, limit, lines, kiln)
+        result = _settle_balance(snapshot, graph, limit, lines, kiln)
+    except _BudgetExpired:
+        return None
+    if result and result.selected and (not result.missing or result.status == "optimal"):
+        return VirtualRecipe(tuple(lines[i] for i in result.selected), "home.submit_orders")
+    return None
+
+
+def production_steps(snapshot, include_equipment, unavailable, *, limit=None):
+    result = plan(snapshot, include_equipment, unavailable, executing=True, limit=limit)
+    return [step for step in result.steps if isinstance(step.recipe, HomeRecipe)]
+
+
+def _resize(problem, index, old, new):
+    def scaled(changes):
+        if index not in changes:
+            return changes
+        return {**changes, index: changes[index] // old * new}
+
+    reservoirs = tuple(replace(r, starts=scaled(r.starts), ends=scaled(r.ends)) for r in problem.reservoirs)
+    task = problem.tasks[index]
+    modes = tuple(replace(m, duration=m.duration // old * new) for m in task.modes)
+    tasks = list(problem.tasks)
+    tasks[index] = replace(task, modes=modes)
+    return replace(problem, tasks=tuple(tasks), reservoirs=reservoirs)
+
+
+def _close_gaps(problem, intervals, limit):
+    # Keep machine order. The earliest feasible start is a release, an
+    # arrival or a producer completion. Check all consumers after each move.
+    free = Counter()
+    events = {t for r in problem.reservoirs for t in r.arrivals}
+    for i, job in sorted(intervals.items(), key=lambda pair: pair[1].start):
+        _check_limit(limit)
+        ready = free[job.machine]
+        for start in sorted({ready} | {t for t in events if ready < t < job.start}):
+            if start >= job.start:
+                break
+            _check_limit(limit)
+            earlier = replace(job, start=start, end=start + job.end - job.start)
+            if opt.delays(problem, intervals | {i: earlier}) is None:
+                intervals[i] = earlier
+                break
+        free[job.machine] = intervals[i].end
+        events.add(intervals[i].end)
+
+
+def _schedule(snapshot, graph, balance, chosen, observations, now, limit, excluded, executing):
+    stock = available_stock(snapshot)
+    arrivals = defaultdict(Counter)
+    for batch in snapshot["batches"]:
+        _check_limit(limit)
+        if "remaining" not in batch:
+            continue
+        delay = ceil(batch.get("eta_at", now) - now)
+        item = batch["item"]
+        if delay > 0:
+            arrivals[item][delay] += batch["remaining"]
+        else:
+            stock[item] += batch["remaining"]
+    tasks = []
+    certified = []
+    starts = defaultdict(dict)
+    ends = defaultdict(dict)
+    jobs = {}
+    machines = {}
+    caps = []
+    restricted_items = {g.item for g in graph.groups if g.restricted}
+    dual = restricted_items & {g.item for g in graph.groups if not g.restricted}
+    # The preview may buy only the deficits certified by terminal balance.
+    # Never introduce these events in an execution problem.
+    if not executing:
+        for item, n in balance.missing.items():
+            starts[item][len(tasks)] = n
+            if item in dual:
+                starts[item, True][len(tasks)] = n
+            tasks.append(opt.Task((opt.Mode(f"missing:{item}", 1),), optional=True, reward=(0, -n)))
+    need = Counter()
+    forge_keys = {}
+    for step in balance.steps:
+        if isinstance(step.recipe, ForgingRecipe):
+            forge_keys[step.item] = step.key
+    bounds = {}
+    locations = {}
+    sinks = set()
+    # Upper bounds ignore future arrivals. Alternative inputs are mutually
+    # exclusive per run, so propagate the maximum, not their sum.
+    for p, g in enumerate(graph.groups):
+        _check_limit(limit)
+        if not g.variants:
+            continue
+        sample = graph.variants[p][0]
+        if g.exclusive and g.item not in forge_keys:
+            continue
+        available = stock[g.item]
+        if not g.restricted and g.item in dual:
+            available = max(0, available - need[g.item, True])
+        qty = max(g.target, need[g.item, g.restricted] - available)
+        if not qty:
+            continue
+        bounds[p] = qty
+        # Forge visits and delivery happen outside ordinary machines. Model
+        # them as demand sinks so their inputs compete for the same inventory.
+        locations[p] = [] if g.exclusive else _locations(sample, observations, excluded)
+        if g.exclusive or isinstance(sample.recipe, dict) or (g.target and not locations[p]):
+            sinks.add(p)
+            locations[p] = [(None, p)]
+        costs = Counter()
+        for variant in g.variants:
+            costs |= variant
+        for k, n in costs.items():
+            need[k, g.restricted] += n * qty
+    # An optimistic material ceiling removes impossible modes, without
+    # reserving any stock or selecting a supplier.
+    possible = stock.copy()
+    for item, events in arrivals.items():
+        possible[item] += events.total()
+    if not executing:
+        possible.update(balance.missing)
+    capacities = {}
+    for p in reversed(bounds):
+        if not locations[p]:
+            continue
+        g = graph.groups[p]
+        for i, costs in enumerate(g.variants):
+            _check_limit(limit)
+            if g.exclusive and graph.variants[p][i].key != forge_keys[g.item]:
+                continue
+            cap = min([bounds[p], *(possible[k] // n for k, n in costs.items())])
+            # A prefix of the certified mix leaves a feasible remainder.
+            if executing and not balance.missing and len(g.variants) > 1:
+                cap = min(cap, chosen.get((p, i), 0))
+            if cap:
+                capacities[p, i] = cap
+                if p not in sinks:
+                    possible[g.item] += cap
+    for p, qty in bounds.items():
+        g = graph.groups[p]
+        group = {}
+        target = g.target
+        for i, step in enumerate(graph.variants[p]):
+            cap = capacities.get((p, i), 0)
+            if not cap:
+                continue
+            locs = locations[p]
+            virtual = p in sinks
+            seconds = 1 if virtual else max(1, step.recipe.seconds)
+            batch = cap if virtual else step.recipe.batch_limit or cap
+            size = min(batch, ceil(cap / len(locs)))
+            # Include the residual after confirmed arrivals as a separate
+            # block so the solver can choose either supply path.
+            residual = chosen.get((p, i), 0)
+            cuts = sorted({0, cap, min(cap, residual), min(cap, target)})
+            if not target and arrivals[g.item]:
+                remaining = qty
+                for delay in sorted(arrivals[g.item]):
+                    _check_limit(limit)
+                    remaining -= arrivals[g.item][delay]
+                    if remaining <= 0:
+                        break
+                    if remaining < cap:
+                        cuts.append(remaining)
+                cuts = sorted(set(cuts))
+            for left, right in pairwise(cuts):
+                for offset in range(left, right, size):
+                    _check_limit(limit)
+                    n = min(size, right - offset)
+                    modes = []
+                    for building, number in locs:
+                        machine = f"{building}:{number}"
+                        machines[machine] = building, number
+                        modes.append(opt.Mode(machine, seconds * n))
+                    j = len(tasks)
+                    if offset < residual:
+                        certified.append(j)
+                    reward = (n,) if target and offset < target else ()
+                    tasks.append(
+                        opt.Task(tuple(modes), optional=executing or not reward or len(g.variants) > 1, reward=reward)
+                    )
+                    if not virtual or (not executing and isinstance(step.recipe, dict)):
+                        jobs[j] = replace(step, runs=n)
+                    group[j] = n
+                    for k, cost in g.variants[i].items():
+                        starts[k][j] = -cost * n
+                        if g.restricted and k in dual:
+                            starts[(k, True)][j] = -cost * n
+                    if not virtual:
+                        ends[g.item][j] = n
+                        if g.restricted and g.item in dual:
+                            ends[(g.item, True)][j] = n
+        rewarded = {i: -n for i, n in group.items() if tasks[i].reward}
+        if -sum(rewarded.values()) > target and target < qty:
+            caps.append(opt.Reservoir(target, starts=rewarded))
+        if sum(group.values()) > qty:
+            caps.append(opt.Reservoir(qty, starts={i: -n for i, n in group.items()}))
+    for key in starts.keys() | ends.keys():
+        item = key[0] if isinstance(key, tuple) else key
+        caps.append(opt.Reservoir(stock[item], starts=starts[key], ends=ends[key], arrivals=arrivals[item]))
+    _check_limit(limit)
+    problem = opt.Problem(tuple(tasks), reservoirs=tuple(caps))
+    hint = {}
+    if executing and not balance.missing and any(len(g.variants) > 1 for g in graph.groups):
+        # Consumer-first groups reversed give a serial supplier-first incumbent.
+        # solve validates the complete hint, including unavailable machines.
+        hint = dict.fromkeys(range(len(tasks)))
+        cursor = max((max(events, default=0) for events in arrivals.values()), default=0)
+        for j in reversed(certified):
+            _check_limit(limit)
+            mode = tasks[j].modes[0]
+            hint[j] = opt.Interval(mode.machine, cursor, cursor + mode.duration)
+            cursor += mode.duration
+    search_limit = limit
+    if limit.deadline is not None:
+        # Leave time to verify and trim the incumbent even on a search timeout.
+        search_limit = opt.TimeLimit(
+            max(0, limit.deadline - time.monotonic_ns()) / 1_000_000 * 0.9, cancel=limit.reached
+        )
+    result = opt.solve(problem, limit=search_limit, node_limit=3000, hint=hint)
+    if result.status in ("unknown", "infeasible"):
+        return None, result.status
+    return _finalize(problem, result, jobs, machines, balance, now, limit)
+
+
+def _finalize(problem, result, jobs, machines, balance, now, limit):
+    # Drop unused producers from the sinks backwards, including zero-cost
+    # ties on parallel machines. Validate the entire inventory timeline.
+    intervals = {i: job for i, job in enumerate(result.intervals) if job is not None}
+    changed = False
+    for i in sorted(intervals, key=lambda j: intervals[j].end, reverse=True):
+        _check_limit(limit)
+        if problem.tasks[i].reward:
+            continue
+        job = intervals.pop(i)
+        if opt.delays(problem, intervals) is None:
+            changed = True
+            continue
+        intervals[i] = job
+        if i not in jobs or jobs[i].runs == 1:
+            continue
+        # At fixed start, more output by the original end can only help
+        # consumers. Smaller runs free inputs and shorten machine occupancy.
+        part = jobs[i]
+        low, high = 1, part.runs
+        base = problem
+        while low < high:
+            _check_limit(limit)
+            n = (low + high) // 2
+            trial = _resize(base, i, part.runs, n)
+            shorter = replace(job, end=job.start + (job.end - job.start) // part.runs * n)
+            if opt.delays(trial, intervals | {i: shorter}) is None:
+                high = n
+                changed = True
+                problem = trial
+                intervals[i] = shorter
+                jobs[i] = replace(part, runs=n)
+            else:
+                low = n + 1
+    if changed:
+        _close_gaps(problem, intervals, limit)
+    scheduled = []
+    for i, part in jobs.items():
+        _check_limit(limit)
+        interval = intervals.get(i)
+        if not interval:
+            continue
+        building, number = machines[interval.machine]
+        scheduled.append(replace(part, building=building, number=number, start=interval.start, end=interval.end))
+    scheduled.sort(key=lambda s: (s.start, s.first_request))
+    ready = min((now + s.start for s in scheduled), default=None)
+    return Plan(tuple(scheduled), balance.missing, result.status, ready), result.status

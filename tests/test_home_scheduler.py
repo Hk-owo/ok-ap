@@ -23,7 +23,7 @@ from src.home.scheduler import (
     run_once,
 )
 from src.home.terminal import CONSUMERS, HomeTerminal, RevisionChanged, VirtualRecipe, available_stock
-from src.tasks.onetime.home_inventory_task import read_rules, save_rule, update_inventory
+from src.tasks.onetime.home_inventory_task import read_rules, run_production, save_rule, update_inventory
 from src.tasks.onetime.home_order_task import HomeOrderTask
 
 
@@ -114,7 +114,7 @@ class PlanTests(unittest.TestCase):
         steps = self.plan(stock, (9004202, 2))
         self.assertEqual(sum((s.costs() for s in steps), Counter()), Counter(stock) - Counter({400702: 1}))
 
-    def test_tight_four_slot_inventory_uses_all_twenty_exact_servings(self):
+    def tight_stock(self):
         stock = {}
         for base, cost, counts in (
             (1400500, 2, (3, 5, 5, 2, 5)),
@@ -123,6 +123,30 @@ class PlanTests(unittest.TestCase):
             (400600, 2, (3, 3, 2, 6, 6)),
         ):
             stock.update({base + i: cost * n for i, n in enumerate(counts, 1) if n})
+        return stock
+
+    def test_tight_four_slot_execution_preserves_remaining_mix(self):
+        stock = Counter(self.tight_stock())
+        building = TERMINAL_RECIPES[9001403].buildings[0]
+        obs = {(building, 0): scheduler.BuildingObservation(building, 0, 0, Mock(), 4)}
+        done = 0
+        while done < 20:
+            result = planner.plan(snapshot(stock, (9001403, 20 - done)), executing=True, observations=obs)
+            self.assertFalse(result.missing)
+            self.assertEqual(sum(s.runs for s in result.steps), 20 - done)
+            cursor = 0
+            for step in result.steps[:4]:
+                self.assertEqual(step.item, 9001403)
+                self.assertEqual(step.start, cursor)
+                cursor = step.end
+                stock.subtract({k: n * step.runs for k, n in step.costs().items()})
+                self.assertTrue(all(n >= 0 for n in stock.values()))
+                done += step.runs
+        self.assertEqual(done, 20)
+        self.assertFalse(stock.total())
+
+    def test_tight_four_slot_inventory_uses_all_twenty_exact_servings(self):
+        stock = self.tight_stock()
         steps = self.plan(stock, (9001403, 20))
         used = Counter()
         for step in steps:
@@ -280,21 +304,93 @@ class SchedulingTests(unittest.TestCase):
         self.assertEqual(options["observations"][building, 0].free_slots, 4)
         self.nav.open.assert_called_once()
 
+    def test_material_wake_uses_real_supply_for_one_run_and_full_delivery(self):
+        building = HomeBuilding.WORKBENCH
+        session = scheduler.ProductionSession(self.task, self.t, set(), True, Mock(), ProductionMemory(self.t.account))
+        self.t.add_request(VirtualRecipe(((350000, 2), (350000, 1), (351000, 1)), "test"), 1)
+        self.load({350000: 1})
+        session.snapshot = self.t.read()
+        session.snapshot["batches"] = [
+            {"id": i, "item": item, "remaining": 1, "eta_at": eta, "building": building}
+            for i, (item, eta) in enumerate([(350000, 400), (351000, 280), (350000, 130), (350000, 120)])
+        ]
+        self.assertEqual(min(session._wake_times([])), 280)
+        session.snapshot["requests"].clear()
+        step = planner.Step(351001, TERMINAL_RECIPES[350000], 5, ((350000, 3), (351000, 1)), 1)
+        session.demand = [step]
+        self.assertEqual(min(session._wake_times([])), 280)
+        session.demand = [replace(step, inputs=((350000, 3),))]
+        self.assertEqual(min(session._wake_times([])), 130)
+        session.demand = [replace(step, inputs=((350000, 5),))]
+        self.assertEqual(min(session._wake_times([])), 400)
+        session.snapshot["batches"].append({"attempts": 1, "eta_at": 160})
+        self.assertEqual(min(session._wake_times([])), 160)
+        self.assertEqual(min(session._wake_times([110])), 110)
+
+    def test_mixed_queue_keeps_own_release_and_external_probe(self):
+        building = self.setup_wood(5)
+        session = scheduler.ProductionSession(self.task, self.t, set(), False, Mock(), ProductionMemory(self.t.account))
+        session.snapshot = self.t.read()
+        session.snapshot["batches"] = [
+            {"id": 2, "item": 350000, "remaining": 1, "eta_at": 110, "building": building},
+            {"id": 3, "item": 351000, "remaining": 1, "eta_at": 500, "building": HomeBuilding.FURNACE},
+        ]
+        session.observations[building, 0] = scheduler.BuildingObservation(building, 0, 0, Mock(), 0)
+        session.demand = [planner.Step(350000, TERMINAL_RECIPES[350000], 1, ((300000, 3),), 1)]
+        session.current_plan = planner.Plan((), Counter(), "optimal", None)
+        with patch("src.home.scheduler.time.time", return_value=100):
+            for eta, wake in ((110, 110), (300, 220)):
+                session.memory.stall_count.clear()
+                session.snapshot["batches"][0]["eta_at"] = eta
+                self.assertEqual(session.wait(), scheduler.State.WAIT)
+                self.assertEqual(session.wake_at, wake)
+
+    def test_full_own_queue_wakes_on_first_slot(self):
+        building = self.setup_wood(5)
+        for eta in (130, 160, 190, 220):
+            self.t.confirm_start(
+                self.t.read()["revision"], 350000, TERMINAL_RECIPES[350000], building, 1, {300000: 3}, eta
+            )
+        self.panel.read_queue.return_value = (None, 0)
+        self.assertEqual(self.once(), ("waiting", 130))
+        self.panel.start_batch.assert_not_called()
+
+    def test_manual_wait_rechecks_unsettled_batch_after_cooldown(self):
+        now = [100]
+        self.task.sleep.side_effect = lambda delay: now.__setitem__(0, now[0] + delay)
+        batch = {"id": 7, "eta_at": 102}
+        calls = []
+
+        def advance(*args, **kwargs):
+            calls.append(now[0])
+            return ("done", None) if len(calls) == 3 else ("waiting", 150)
+
+        with (
+            patch.object(self.t, "read", return_value={"batches": [batch]}),
+            patch("src.tasks.onetime.home_inventory_task.time.time", side_effect=lambda: now[0]),
+            patch("src.tasks.onetime.home_inventory_task.run_once", side_effect=advance),
+        ):
+            self.assertTrue(run_production(self.task, self.t, set()))
+        self.assertEqual(calls, [100, 102, 117])
+        cooldowns = {7: 132}
+        self.assertFalse(scheduler.due_for_collection([], 118, cooldowns))
+        self.assertEqual(cooldowns, {})
+
     def test_parallel_instances_accumulate_independent_tails(self):
         self.setup_wood(2000, 2)
-        self.assertEqual(self.once(), ("waiting", 1600))
+        self.assertEqual(self.once(), ("waiting", 3100))
         self.assertEqual([c.args[1] for c in self.nav.open.call_args_list], [0, 1, 0])
         self.assertCountEqual([b["eta_at"] for b in self.t.read()["batches"]], [1600, 1600, 3100, 3100])
         self.t.add_request(350000, 2)
         self.load({300000: 6})
-        self.assertEqual(self.once(), ("waiting", 1600))
+        self.assertEqual(self.once(), ("waiting", 3103))
         self.assertEqual([b["eta_at"] for b in self.t.read()["batches"]][-2:], [3103, 3103])
 
     def test_full_during_dispatch_replans_remaining_work(self):
         self.setup_wood(2, 2)
         self.panel.read_queue.side_effect = [(None, n) for n in (4, 4, 4, 0, 3)]
         with patch.object(scheduler, "plan", wraps=planner.plan) as solve:
-            self.assertEqual(self.once(), ("waiting", 103))
+            self.assertEqual(self.once(), ("waiting", 106))
         self.assertEqual(solve.call_count, 2)
         self.assertEqual([b["eta_at"] for b in self.t.read()["batches"]], [103, 106])
         self.assertEqual([c.args[1] for c in self.nav.open.call_args_list], [0, 1, 0, 1])
@@ -348,13 +444,33 @@ class SchedulingTests(unittest.TestCase):
         self.assertEqual(self.once(), ("waiting", 220))
         self.panel.start_batch.assert_not_called()
 
-    def test_wait_uses_remaining_start_and_earlier_ledger_eta(self):
+    def test_missing_wood_does_not_delay_ready_workbench_job(self):
+        self.setup_wood()
+        self.t.add_request(1200029, 1)
+        self.load({300000: 0, 302026: 5, 1200029: 0})
+        status, wake = self.once()
+        self.assertEqual(status, "waiting")
+        (batch,) = self.t.read()["batches"]
+        self.assertEqual((batch["item"], batch["eta_at"]), (1200029, wake))
+        self.panel.start_batch.assert_called_once()
+
+    def test_unfunded_wake_falls_back_or_blocks(self):
+        building = self.setup_wood()
+        later = planner.Step(350000, TERMINAL_RECIPES[350000], 1, ((300000, 3),), 1, building, 0, 6, 9)
+        with patch.object(scheduler, "plan", return_value=planner.Plan((later,), Counter(), "optimal", 106)):
+            self.load({300000: 0})
+            self.assertEqual(self.once()[0], "blocked")
+            self.load({300000: 3})
+            self.assertEqual(self.once(), ("waiting", 103))
+        self.panel.start_batch.assert_called_once()
+
+    def test_wait_ignores_speculative_start_before_ledger_eta(self):
         building = self.setup_wood(2)
         step = planner.Step(350000, TERMINAL_RECIPES[350000], 1, ((300000, 3),), 1, building, 0, 0, 3)
         later = replace(step, start=2, end=5)
         result = planner.Plan((step, later), Counter(), "optimal", 100)
         with patch.object(scheduler, "plan", return_value=result):
-            self.assertEqual(self.once(), ("waiting", 102))
+            self.assertEqual(self.once(), ("waiting", 103))
         self.panel.start_batch.assert_called_once()
         self.panel.read_queue.return_value = (None, 0)
         self.assertEqual(self.once(), ("waiting", 103))
@@ -403,6 +519,60 @@ class SchedulingTests(unittest.TestCase):
         self.forge.start_batch.assert_not_called()
         self.nav.leave_to_home.assert_called_once()
 
+    def test_yield_without_batches_has_no_synthetic_wake(self):
+        self.t.add_request(50045, 1)
+        self.load(dict.fromkeys(required_items(self.t.read()), 1000))
+        self.assertEqual(self.once(should_yield=lambda: True), ("yielded", None))
+        self.forge.start_batch.assert_not_called()
+
+    def test_forge_refresh_preserves_ordinary_backoff(self):
+        self.setup_gap()
+        self.panel.read_queue.return_value = (None, 0)
+        self.forge.read_queue.return_value = (None, 3, 1)
+        self.scan.return_value = (dict.fromkeys(required_items(self.t.read()), 1000), {})
+        self.assertEqual(self.once(should_yield=lambda: self.scan.called), ("waiting", 220))
+        self.assertFalse(self.t.read()["batches"])
+        self.claim.assert_called_once()
+
+    def test_excluded_forge_recipe_does_not_hide_next_target(self):
+        self.t.add_request(50133, 1)
+        self.t.add_request(50045, 1)
+        self.load(dict.fromkeys(required_items(self.t.read()), 1000))
+        self.forge.open_recipe.side_effect = [RecipeNotFoundError("missing"), object()]
+        self.forge.start_batch.return_value = StartedBatch(1, ((313011, 5), (353002, 5), (702, 200), (353012, 8)))
+        self.assertEqual(self.once()[0], "waiting")
+        self.assertEqual([c.args[1].recipe_id for c in self.forge.open_recipe.call_args_list], [16, 7])
+        self.assertEqual([b["item"] for b in self.t.read()["batches"]], [50045])
+
+    def test_repeated_forge_shortage_skips_to_next_target(self):
+        self.t.add_request(50133, 1)
+        self.t.add_request(50045, 1)
+        counts = dict.fromkeys(required_items(self.t.read()), 1000)
+        self.load(counts)
+        self.scan.return_value = (counts, {})
+        self.forge.open_recipe.side_effect = [InsufficientMaterials("red"), InsufficientMaterials("red"), object()]
+        self.forge.start_batch.return_value = StartedBatch(1, ((313011, 5), (353002, 5), (702, 200), (353012, 8)))
+        self.assertEqual(self.once()[0], "waiting")
+        self.claim.assert_called_once()
+        self.assertEqual([c.args[1].recipe_id for c in self.forge.open_recipe.call_args_list], [16, 16, 7])
+        self.assertEqual([b["item"] for b in self.t.read()["batches"]], [50045])
+
+    def test_forge_cleanup_preserves_original_error(self):
+        self.setup_gap()
+        self.forge.open_recipe.side_effect = ForgeTargetingOccupiedError("occupied")
+        self.nav.leave_to_home.side_effect = TimeoutError("secondary")
+        with self.assertRaisesRegex(ForgeTargetingOccupiedError, "occupied"):
+            self.once()
+        self.task.logger.exception.assert_called_once()
+
+    def test_dispatch_cleanup_preserves_original_error(self):
+        self.setup_wood()
+        self.panel.start_batch.side_effect = RuntimeError("original")
+        self.nav.close.side_effect = TimeoutError("secondary")
+        with self.assertRaisesRegex(RuntimeError, "original"):
+            self.once()
+        self.task.logger.exception.assert_called_once()
+
     def test_forge_occupied_propagates_and_leaves(self):
         self.setup_gap()
         self.forge.open_recipe.side_effect = ForgeTargetingOccupiedError("occupied")
@@ -434,9 +604,31 @@ class SchedulingTests(unittest.TestCase):
         self.assertEqual(self.nav.index_buildings.call_count, 2)
         self.forge.start_batch.assert_called_once()
 
-    def test_cancellation_and_timeout_leave_open_panels(self):
+    def test_cancel_during_probe_planning_never_opens_building(self):
         self.setup_wood()
         self.task.executor.check_enabled.side_effect = RuntimeError("cancel")
+        with self.assertRaisesRegex(RuntimeError, "cancel"):
+            self.once()
+        self.nav.open.assert_not_called()
+        self.nav.leave_to_home.assert_not_called()
+
+    def test_first_visit_verifies_inventory_before_delivery(self):
+        self.t.add_request(VirtualRecipe(((350000, 1),), "test"), 1)
+        self.load({350000: 1, 300000: 0})
+        self.scanned.clear()
+        self.scan.return_value = ({350000: 0, 300000: 0}, {})
+        self.assertEqual(self.once()[0], "blocked")
+        self.scan.assert_called_once()
+        self.consume.assert_not_called()
+
+    def test_cancellation_and_timeout_leave_open_panels(self):
+        self.setup_wood()
+
+        def cancel_after_open():
+            if self.nav.open.called:
+                raise RuntimeError("cancel")
+
+        self.task.executor.check_enabled.side_effect = cancel_after_open
         with self.assertRaisesRegex(RuntimeError, "cancel"):
             self.once()
         self.nav.leave_to_home.assert_called_once()
@@ -681,7 +873,10 @@ class SchedulingTests(unittest.TestCase):
         self.load({300000: 9, 350000: 4})
         rid = self.t.add_request(350000, 1)
         self.panel.start_batch.return_value = StartedBatch(1, ((300000, 3),))
-        with patch.object(self.t, "confirm_start", side_effect=RevisionChanged), self.assertRaises(RevisionChanged):
+        with (
+            patch.object(self.t, "confirm_start", side_effect=RevisionChanged),
+            self.assertRaises(scheduler.CommitConflictError),
+        ):
             self.once()
         self.panel.start_batch.assert_called_once()
         self.t.cancel_request(rid)
@@ -689,11 +884,19 @@ class SchedulingTests(unittest.TestCase):
         self.consume.side_effect = lambda task, inputs, confirm: confirm([0])
         with (
             patch.object(self.t, "confirm_consumption", side_effect=RevisionChanged),
-            self.assertRaises(RevisionChanged),
+            self.assertRaises(scheduler.CommitConflictError),
         ):
             self.once()
         self.consume.assert_called_once()
         self.assertEqual(available_stock(self.t.read()), {300000: 9, 350000: 4})
+
+    def test_manual_conflict_requests_review(self):
+        self.setup_wood()
+        with patch.object(self.t, "confirm_start", side_effect=RevisionChanged):
+            self.assertFalse(run_production(self.task, self.t, self.scanned))
+        self.assertEqual(self.task.info_set.call_args.args[0], "待核对")
+        self.assertIn("账本", self.task.log_warning.call_args.args[0])
+        self.panel.start_batch.assert_called_once()
 
     def test_first_relevant_request_excludes_already_covered_work(self):
         self.load({300000: 18, 350000: 0, 300001: 12, 350001: 0})
@@ -744,8 +947,6 @@ class SchedulingTests(unittest.TestCase):
         self.assertEqual([r["item"] for r in self.t.read()["requests"]], [350000])
 
     def test_run_production_finishes_own_request_despite_unrelated_blocked_request(self):
-        from src.tasks.onetime.home_inventory_task import run_production
-
         self.load({300000: 0, 350000: 0, 301000: 0, 351000: 2})
         self.t.add_request(350000, 1)
         rid = self.t.add_request(VirtualRecipe(((351000, 2),), "test"), 1)

@@ -35,9 +35,10 @@ class Budget:
 def _balances(problem: Problem):
     for r in problem.reservoirs:
         weights = {i: -r.starts.get(i, 0) - r.ends.get(i, 0) for i in r.starts.keys() | r.ends.keys()}
-        yield r.initial - r.minimum, weights
+        level = r.initial + sum(r.arrivals.values())
+        yield level - r.minimum, weights
         if r.maximum is not None:
-            yield r.maximum - r.initial, {i: -w for i, w in weights.items()}
+            yield r.maximum - level, {i: -w for i, w in weights.items()}
 
 
 def assignments(

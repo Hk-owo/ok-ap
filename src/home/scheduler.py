@@ -1,5 +1,6 @@
 """从一次账本快照展开配方。只有 refresh_inventory 和 run_once 操作游戏。"""
 
+import sys
 import time
 from collections import Counter
 from collections.abc import Callable
@@ -36,6 +37,7 @@ from src.home.planner import (
     production_steps,
     ready_forging,
     select_orders,
+    single_step,
 )
 from src.home.production import QUEUE_CAPACITY, InsufficientMaterials, ProductionPanel, RecipeNotFoundError
 from src.home.reading import HomeReadError
@@ -54,7 +56,9 @@ if TYPE_CHECKING:
     from src.core.base_game_task import BaseGameTask
 
 __all__ = [
+    "CommitConflictError",
     "ProductionMemory",
+    "due_for_collection",
     "max_craftable",
     "plan_crafting",
     "preview_request",
@@ -137,7 +141,7 @@ def refresh_inventory(task, terminal, items=None, *, scanned=None, collected_at=
         return updated
 
 
-class _CommitConflict(RevisionChanged):
+class CommitConflictError(RevisionChanged):
     """The game may already have applied this input. Never replay it."""
 
 
@@ -163,7 +167,7 @@ def _consume(task, terminal, revision, row):
         try:
             revision = terminal.confirm_consumption(revision, row["id"], {i: inputs[i] for i in indices})
         except RevisionChanged as exc:
-            raise _CommitConflict from exc
+            raise CommitConflictError(task.tr("游戏操作已生效，但账本已变更。请核对库存和制作请求后再继续。")) from exc
         confirmed.update(indices)
 
     with terminal.execution() as current:
@@ -241,7 +245,7 @@ def _commit(task, terminal, snapshot, step, machine_eta, start):
         try:
             batch_id = terminal.confirm_start(revision, step.item, recipe, building, result.quantity, consumed, eta)
         except RevisionChanged as exc:
-            raise _CommitConflict from exc
+            raise CommitConflictError(task.tr("游戏操作已生效，但账本已变更。请核对库存和制作请求后再继续。")) from exc
         machine_eta[location] = eta
         return "progress", (batch_id, result.quantity)
 
@@ -265,6 +269,29 @@ def _due_items(snapshot, batches, now):
     return items
 
 
+def due_for_collection(batches, now, cooldowns, *, include_equipment=True):
+    """One sweep covers all due batches. Keep cooldowns local to this visit."""
+    active = {b["id"] for b in batches}
+    for key in cooldowns.keys() - active:
+        del cooldowns[key]
+    due = False
+    for batch in batches:
+        if not include_equipment and "attempts" in batch:
+            continue
+        key = batch["id"]
+        if batch["eta_at"] <= now and now >= cooldowns.get(key, 0):
+            cooldowns[key] = now + 15
+            due = True
+    return due
+
+
+def _order_costs(row):
+    costs = Counter()
+    for item, count in remaining_inputs(row).values():
+        costs[item] += count
+    return costs
+
+
 class State(Enum):
     SYNC_INVENTORY = auto()
     CONSUME_READY = auto()
@@ -272,6 +299,7 @@ class State(Enum):
     PLAN = auto()
     DISPATCH = auto()
     WAIT = auto()
+    YIELDED = auto()
     DONE = auto()
     BLOCKED = auto()
 
@@ -326,7 +354,6 @@ class ProductionSession:
     snapshot: dict = field(default_factory=dict)
     demand: list[Step] = field(default_factory=list)
     current_plan: Plan | None = None
-    planned_at: float = 0
     failure: tuple | None = None
     wake_at: float | None = None
     should_yield: Callable[[], bool] | None = None
@@ -372,10 +399,7 @@ class ProductionSession:
         for row in self.snapshot["requests"]:
             if "recipe" not in row or row["recipe"]["consumer"] not in CONSUMERS:
                 continue
-            costs = Counter()
-            for item, count in remaining_inputs(row).values():
-                costs[item] += count
-            if costs <= stock:
+            if _order_costs(row) <= stock:
                 self.session.leave()
                 self.scanned.clear()
                 status, detail = _consume(self.task, self.terminal, self.snapshot["revision"], row)
@@ -385,8 +409,13 @@ class ProductionSession:
                 return State.SYNC_INVENTORY
         return State.PROBE_BUILDINGS
 
+    def _production_steps(self):
+        return production_steps(
+            self.snapshot, self.include_equipment, self.locked, limit=opt.TimeLimit(150, cancel=self._cancelled)
+        )
+
     def probe_buildings(self):
-        self.demand = production_steps(self.snapshot, self.include_equipment, self.locked)
+        self.demand = self._production_steps()
         stock = available_stock(self.snapshot)
         targets = dict.fromkeys(b for step in self.demand for b in step.recipe.buildings)
         if targets and any(step.costs() <= stock for step in self.demand):
@@ -409,14 +438,13 @@ class ProductionSession:
         return False
 
     def make_plan(self):
-        self.planned_at = time.time()
         self.current_plan = plan(
             self.snapshot,
             self.include_equipment,
             self.locked,
             observations=self.observations.copy(),
             excluded=self.excluded,
-            now=self.planned_at,
+            now=time.time(),
             limit=opt.TimeLimit(150, cancel=self._cancelled),
             executing=True,
         )
@@ -478,23 +506,19 @@ class ProductionSession:
         # enqueued when its ingredients are on hand and a queue slot is free.
         steps.sort(key=lambda s: (s.building, s.number) != self.session.current)
         queued = {}
-        pending = [s for s in result.steps if isinstance(s.recipe, dict)]
         for step in steps:
             self.task.executor.check_enabled()
             assert step.building is not None and step.number is not None
             location = step.building, step.number
             if step.start > 0 and step.start != queued.get(location):
-                pending.append(step)
                 continue
             obs = self.observations[location]
             if not obs.free_slots:
-                pending.append(step)
                 continue
             stock = available_stock(self.snapshot)
             planned = step.runs
             runs = min([planned, *(stock[k] // n for k, n in step.costs().items())])
             if not runs:
-                pending.append(step)
                 continue
             if transition := self._submit(step, runs):
                 self.current_plan = None
@@ -505,8 +529,7 @@ class ProductionSession:
         if queued:
             if result.degraded:
                 return State.SYNC_INVENTORY
-            self.demand = production_steps(self.snapshot, self.include_equipment, self.locked)
-        self.current_plan = replace(result, steps=tuple(pending))
+            self.demand = self._production_steps()
         return State.WAIT
 
     def _collect_forge(self):
@@ -517,9 +540,56 @@ class ProductionSession:
         self.collected = True
         return self._refresh(required_items(self.snapshot))
 
-    def forge_gap(self, times):
+    def _leave(self):
+        error = sys.exception()
+        try:
+            self.session.leave()
+        except BaseException:
+            if error is None:
+                raise
+            self.task.logger.exception("Failed to leave building during production cleanup")
+
+    def _wake_times(self, backoffs):
+        times = list(backoffs)
+        ordinary = []
+        for batch in self.snapshot["batches"]:
+            if "attempts" in batch:
+                times.append(batch["eta_at"])
+            else:
+                ordinary.append(batch)
+        if not ordinary:
+            return times
+
+        # One run can start a partial batch. Delivery needs every remaining slot.
+        ordinary.sort(key=lambda b: b["eta_at"])
+        stock = available_stock(self.snapshot)
+        costs = [step.costs() for step in self.demand]
+        costs.extend(
+            _order_costs(row)
+            for row in self.snapshot["requests"]
+            if "recipe" in row and row["recipe"]["consumer"] in CONSUMERS
+        )
+        for cost in costs:
+            missing = cost - stock
+            if not missing:
+                continue
+            for batch in ordinary:
+                item = batch["item"]
+                if item not in missing:
+                    continue
+                missing[item] -= batch["remaining"]
+                if missing[item] <= 0:
+                    del missing[item]
+                if not missing:
+                    times.append(batch["eta_at"])
+                    break
+        # Settle outstanding batches even if no downstream step is funded.
+        times.append(ordinary[-1]["eta_at"])
+        return times
+
+    def forge_gap(self, backoffs):
         """Use only the gap before the next ordinary wake-up. Never wait inside the forge."""
-        deadline = min(times, default=None)
+        deadline = min(self._wake_times(backoffs), default=None)
         building = HomeBuilding.FORGE
         changed_recipe = False
 
@@ -527,17 +597,20 @@ class ProductionSession:
             if (deadline is not None and time.time() >= deadline) or (self.should_yield and self.should_yield()):
                 if not self.snapshot["requests"] and not self.snapshot["batches"]:
                     return State.DONE
-                self.wake_at = min(times, default=time.time())
-                return State.WAIT
+                self.wake_at = min(self._wake_times(backoffs), default=None)
+                return State.WAIT if self.wake_at is not None else State.YIELDED
             return None
 
         def resync():
             self._read()
-            times[:] = [b["eta_at"] for b in self.snapshot["batches"]]
+            now = time.time()
+            backoffs[:] = [t for t in backoffs if t > now]
             return checkpoint() or State.SYNC_INVENTORY
 
-        step = next(ready_forging(self.snapshot, self.locked), None)
-        if step is None:
+        def ready():
+            return ready_forging(self.snapshot, self.locked, limit=opt.TimeLimit(150, cancel=self._cancelled))
+
+        if next(ready(), None) is None:
             return None
         try:
             if stop := checkpoint():
@@ -552,14 +625,17 @@ class ProductionSession:
             for _ in self.task.loop(time_out=600, yield_frame=False):
                 if stop := checkpoint():
                     return stop
-                candidates = [o for loc, o in self.observations.items() if (step.key, *loc) not in self.excluded]
-                if not candidates:
-                    return None
-                obs = next((o for o in candidates if o.free_slots), None)
-                if obs is None:
-                    if not any("attempts" in b for b in self.snapshot["batches"]):
-                        self._backoff((building,), times)
-                    return None
+                occupied = False
+                for step in ready():
+                    candidates = [o for loc, o in self.observations.items() if (step.key, *loc) not in self.excluded]
+                    obs = next((o for o in candidates if o.free_slots), None)
+                    if obs is not None:
+                        break
+                    occupied |= bool(candidates)
+                else:
+                    if occupied and not any("attempts" in b for b in self.snapshot["batches"]):
+                        self._backoff((building,), backoffs)
+                    return State.SYNC_INVENTORY if changed_recipe else None
                 step = replace(step, building=building, number=obs.number)
                 try:
                     transition = self._submit(step, min(step.runs, obs.free_slots), _start_forge)
@@ -571,16 +647,14 @@ class ProductionSession:
                         return transition
                     if transition == State.SYNC_INVENTORY:
                         return resync()
-                    if transition is None:
-                        times.append(self.machine_eta[building, obs.number])
-                        if stop := checkpoint():
-                            return stop
-                step = next(ready_forging(self.snapshot, self.locked), None)
-                if step is None:
-                    return State.SYNC_INVENTORY if changed_recipe else None
+                    if transition == State.PLAN:
+                        continue
+                    if stop := checkpoint():
+                        return stop
             raise TimeoutError("Loop time out.")
         finally:
-            self.session.leave()
+            self.observations.clear()
+            self._leave()
 
     def _backoff(self, key, times):
         count = self.memory.stall_count.get(key, 0)
@@ -594,10 +668,7 @@ class ProductionSession:
         result = self.current_plan
         assert result is not None
         batches = self.snapshot["batches"]
-        times = [b["eta_at"] for b in batches]
-        if result.next_ready_at is not None and result.next_ready_at > self.planned_at:
-            times.append(result.next_ready_at)
-        times.extend(self.planned_at + step.start for step in result.steps if step.start > 0)
+        backoffs = []
         stock = available_stock(self.snapshot)
         stalled = set()
         for step in self.demand:
@@ -611,16 +682,39 @@ class ProductionSession:
             ]
             if not candidates or any(o.free_slots for o in candidates) or not step.costs() <= stock:
                 continue
-            occupied = sum(b.get("attempts", 1) for b in batches if b["building"] in buildings)
-            if occupied < QUEUE_CAPACITY * len(candidates):
+            locations = {(o.building, o.number) for o in candidates}
+            types = {o.building for o in candidates}
+            occupied = [
+                b
+                for b in batches
+                if b["building"] in types
+                and (b["id"] not in self.memory.locations or self.memory.locations[b["id"]] in locations)
+            ]
+            if sum(b.get("attempts", 1) for b in occupied) < QUEUE_CAPACITY * len(candidates):
                 stalled.add(tuple(buildings))
+            if occupied:
+                # Keep the release deadline when forge_gap replaces observations.
+                backoffs.append(min(b["eta_at"] for b in occupied))
         for key in stalled:
-            self._backoff(key, times)
+            self._backoff(key, backoffs)
+        if not batches and not backoffs:
+            fallback = single_step(
+                self.snapshot,
+                self.demand,
+                self.observations.values(),
+                self.excluded,
+                result.missing,
+                result.status,
+                time.time(),
+            )
+            if fallback.steps:
+                self.current_plan = fallback
+                return State.DISPATCH
         if self.include_equipment and any(r["item"] in EQUIPMENT_TARGETS_BY_ID for r in self.snapshot["requests"]):
-            transition = self.forge_gap(times)
+            transition = self.forge_gap(backoffs)
             if transition:
                 return transition
-        if times:
+        if times := self._wake_times(backoffs):
             self.wake_at = min(times)
             return State.WAIT
         if any("recipe" in r and r["recipe"]["consumer"] not in CONSUMERS for r in self.snapshot["requests"]):
@@ -655,13 +749,15 @@ class ProductionSession:
             for _ in self.task.loop(time_out=600, yield_frame=False):
                 try:
                     self.state = handlers[self.state]()
-                except _CommitConflict:
+                except CommitConflictError:
                     raise
                 except RevisionChanged:
                     self.current_plan = None
                     self.state = State.SYNC_INVENTORY
                 if self.state == State.DONE:
                     return "done", None
+                if self.state == State.YIELDED:
+                    return "yielded", None
                 if self.state == State.BLOCKED:
                     return "blocked", self.failure
                 if self.wake_at is not None:
@@ -669,7 +765,7 @@ class ProductionSession:
             raise TimeoutError("Loop time out.")
         finally:
             self.observations.clear()
-            self.session.leave()
+            self._leave()
 
 
 # Manual callers share instance tails and backoff only while their terminal lives.

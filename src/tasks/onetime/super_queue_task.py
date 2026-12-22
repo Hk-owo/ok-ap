@@ -11,7 +11,7 @@ from src.core.local_meta import local_package
 from src.core.subroute_settings import runnable_subroutes, subroute_settings
 from src.data.page import Page
 from src.home.forge import ForgeTargetingOccupiedError
-from src.home.scheduler import ProductionMemory, run_once
+from src.home.scheduler import CommitConflictError, ProductionMemory, due_for_collection, run_once
 from src.home.terminal import HomeTerminal
 from src.image.bond_level_up import bond_level_up_visible
 from src.image.map_location import locate_player
@@ -21,7 +21,7 @@ from src.route.base_scheduler import RoutePause
 from src.route.store import Route, route_store
 from src.route.task import BaseRouteTask
 from src.super_queue.model import PRODUCTION, Plan
-from src.super_queue.scheduler import Defer, Done, Scheduler, State
+from src.super_queue.scheduler import Defer, Done, Scheduler, State, Yield
 from src.super_queue.store import TimingStore, load_selected_plan
 from src.tasks.account_session import check_terminal_account
 from src.tasks.onetime.daily_task import DailyTask
@@ -388,6 +388,7 @@ class SuperQueueTask(BaseRouteTask):
             self._clear_production_memory()
             self._production_memory = ProductionMemory(terminal.account)
         scanned = set()
+        cooldowns = {}
         wake_at = None
         queue = ctx.queue
 
@@ -407,7 +408,7 @@ class SuperQueueTask(BaseRouteTask):
                 delay = wake_at - now
                 if ready is not None or delay > queue.state.plan.threshold:
                     return Defer(wake_at if delay > 0 else now + 1, {})
-                if delay > 0:
+                if delay > 0 and not due_for_collection(terminal.read()["batches"], now, cooldowns):
                     self.sleep(min(delay, 1.0))
                     continue
             ctx.replay_checkpoint = None
@@ -416,6 +417,9 @@ class SuperQueueTask(BaseRouteTask):
                 status, detail = run_once(
                     self, terminal, scanned=scanned, memory=self._production_memory, should_yield=ctx.should_yield
                 )
+            except CommitConflictError as exc:
+                queue.fail(ctx.run, time.time(), exc, permanent=True)
+                raise ReviewRequired(str(exc)) from exc
             except ForgeTargetingOccupiedError as exc:
                 raise ReviewRequired(str(exc)) from exc
             except RuntimeError:
@@ -425,6 +429,8 @@ class SuperQueueTask(BaseRouteTask):
             after = terminal.read()
             if (after["requests"], after["batches"]) != (before["requests"], before["batches"]):
                 ctx.progress()
+            if status == "yielded":
+                return Defer(time.time() + 5, {}) if self.skip_id == ctx.run.id else Yield({})
             if status == "waiting":
                 wake_at = detail
             elif status == "blocked":

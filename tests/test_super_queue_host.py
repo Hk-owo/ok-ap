@@ -38,7 +38,7 @@ from src.gui.super_queue_tab import MemberDialog, SuperQueueTab
 from src.home.forge import ForgeTargetingOccupiedError
 from src.home.production import StartedBatch
 from src.home.scheduler import ProductionMemory, required_items
-from src.home.terminal import HomeTerminal, VirtualRecipe
+from src.home.terminal import CONSUMERS, HomeTerminal, RevisionChanged, VirtualRecipe
 from src.interaction.game_interaction import GameInteraction
 from src.interaction.key import InputReleaseError
 from src.interaction.mouse import InputFocusError
@@ -1243,6 +1243,13 @@ class HostCase(QueueFixture):
         self.assertEqual(len(self.home.read()["batches"]), 2)
         self.assertEqual(len(self.host._production_memory.locations), 2)
 
+    def test_forge_yield_without_deadline_returns_control_to_queue(self):
+        self.host._load(Plan())
+        queue = self.host.queue
+        ctx = MemberSession(self.host, queue, queue.acquire(PRODUCTION.id, 100))
+        with patch("src.tasks.onetime.super_queue_task.run_once", return_value=("yielded", None)):
+            self.assertEqual(self.host._produce(ctx), Yield({}))
+
     def test_skip_during_forge_commits_one_batch_and_leaves_before_deferring(self):
         self.host._load(Plan())
         queue = self.host.queue
@@ -1382,6 +1389,26 @@ class HostCase(QueueFixture):
         with patch("src.tasks.onetime.super_queue_task.run_once", return_value=("waiting", eta)):
             self.assertEqual(self.host._produce(ctx), Defer(eta, {}))
         ctx.progress.assert_not_called()
+
+    def test_short_wait_collects_due_batch_after_priority_check(self):
+        self.host._load(Plan(threshold=120))
+        ctx = MemberSession(self.host, self.host.queue, self.host.queue.acquire(PRODUCTION.id, time.time()))
+        now = [100.0]
+        self.host.sleep.side_effect = lambda dt: now.__setitem__(0, now[0] + dt)
+        data = {"requests": [], "batches": [{"id": 7, "eta_at": 102}]}
+        with (
+            patch.object(self.host.home_terminal, "read", return_value=data),
+            patch("src.tasks.onetime.super_queue_task.time.time", side_effect=lambda: now[0]),
+            patch("src.tasks.onetime.super_queue_task.run_once", side_effect=[("waiting", 150), ("done", None)]),
+        ):
+            self.assertEqual(self.host._produce(ctx), Done())
+            self.assertEqual(now[0], 102)
+            with (
+                patch.object(ctx.queue, "select", return_value=object()),
+                patch("src.tasks.onetime.super_queue_task.run_once", return_value=("waiting", 150)) as run,
+            ):
+                self.assertEqual(self.host._produce(ctx), Defer(150, {}))
+                run.assert_called_once()
 
     def test_production_short_wait_reuses_scanned_and_skip_defers(self):
         self.host._load(Plan(threshold=120))
@@ -1620,6 +1647,40 @@ class HostCase(QueueFixture):
         self.assertIn(member.id, self.host.blocked)
         self.host._load(Plan((member,), production=False))
         self.assertFalse(self.host._check_home())
+
+    def test_confirmed_input_conflicts_isolate_production_past_cooldown(self):
+        nav = Mock(task=self.host)
+        nav.index_buildings.return_value = SimpleNamespace(locations={HomeBuilding.WORKBENCH: [(0, 1)]}, page=0)
+        panel = Mock()
+        panel.read_queue.return_value = (None, 4)
+        panel.start_batch.return_value = StartedBatch(1, ((300000, 3),))
+        consume = Mock(side_effect=lambda task, inputs, confirm: confirm([0]))
+        with (
+            patch.dict(CONSUMERS, test=consume),
+            patch("src.home.scheduler.claim_home"),
+            patch("src.home.scheduler.HomeInventory") as inventory,
+            patch("src.home.scheduler.BuildingNavigator", return_value=nav),
+            patch("src.home.scheduler.ProductionPanel", return_value=panel),
+            patch("src.home.building_session.ProductionPanel", return_value=panel),
+        ):
+            inventory.return_value.scan_tabs.return_value = ({300000: 3, 350000: 1}, {})
+            for method, target in (
+                ("confirm_start", 350000),
+                ("confirm_consumption", VirtualRecipe(((350000, 1),), "test")),
+            ):
+                self.host._load(Plan())
+                queue = self.host.queue
+                rid = self.home.add_request(target, 1)
+                with (
+                    patch.object(HomeTerminal, method, side_effect=RevisionChanged),
+                    self.assertRaisesRegex(ReviewRequired, "账本"),
+                ):
+                    self.host._run_member(queue.acquire(PRODUCTION.id, time.time()))
+                self.assertTrue(queue.state.history[PRODUCTION.id].isolated)
+                self.assertIsNone(queue.select(time.time() + 86400, production=True))
+                self.home.cancel_request(rid)
+        panel.start_batch.assert_called_once()
+        consume.assert_called_once()
 
     def test_forge_targeting_occupied_raises_review_required(self):
         self.host._load(Plan())

@@ -35,6 +35,8 @@ def _check(problem: Problem, fixed: Mapping[int, Interval | None]):
             or (r.maximum is not None and (type(r.maximum) is not int or r.initial > r.maximum))
         ):
             raise ValueError("invalid initial reservoir level or bounds")
+        if any(type(t) is not int or t < 0 or type(n) is not int or n < 0 for t, n in r.arrivals.items()):
+            raise ValueError("invalid fixed arrival")
         maps.extend((r.starts, r.ends))
     if any(type(v) is not int for m in maps for v in m.values()):
         raise ValueError("non-integer reservoir delta")
@@ -236,6 +238,7 @@ def solve(
     choices = list(_choices(problem, pins))
     if limit.reached():
         return best or Solution("unknown", (), (), 0)
+    last_arrival = max((max(r.arrivals, default=0) for r in problem.reservoirs), default=0)
     for assignment, probe in assignments(problem, choices, budget, incumbent, hints):
         active = {i: m for i, m in enumerate(assignment) if m is not None}
         local = {i: k for k, i in enumerate(active)}
@@ -276,7 +279,7 @@ def solve(
         for m in modes:
             loads[m.machine] += m.duration
         lower = max(loads.values(), default=0)
-        horizon = max((t.release for t in subset), default=0) + sum(m.duration for m in modes)
+        horizon = last_arrival + max((t.release for t in subset), default=0) + sum(m.duration for m in modes)
         stack: list[tuple[tuple[tuple[int, int], ...], tuple[int, ...]]] = [((), tuple(t.release for t in subset))]
         seen = set()
         first = True

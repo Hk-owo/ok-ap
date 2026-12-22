@@ -32,15 +32,9 @@ class BuildingSession:
         self._navigator = navigator
         self.nav: BuildingNavigator | None = None
         self.locations: dict[HomeBuilding, list[tuple[int, Box]]] = {}
-        self.indexed: set[HomeBuilding] = set()
         self.page = 0
         self.current: tuple[HomeBuilding, int] | None = None
         self._needs_close = False
-
-    def ensure_indexed(self, targets: set[HomeBuilding]) -> None:
-        missing = targets - self.indexed
-        if missing:
-            self._index(missing)
 
     def _index(self, targets: set[HomeBuilding]) -> None:
         if self.nav is None:
@@ -53,7 +47,6 @@ class BuildingSession:
         result = self.nav.index_buildings(targets, exhaustive=True)
         for building in targets:
             self.locations[building] = result.locations.get(building, [])
-        self.indexed.update(targets)
         self.page = result.page
 
     def open(self, building: HomeBuilding, number: int, target_page: int, card: Box) -> None:
@@ -102,18 +95,20 @@ class BuildingSession:
         return observations
 
     def close_panel(self) -> None:
-        if self._needs_close:
-            assert self.nav is not None
+        try:
+            if self._needs_close:
+                assert self.nav is not None
+                self.nav.close()
+        finally:
             self.current = None
-            self.nav.close()
             self._needs_close = False
 
     def leave(self) -> None:
-        if self.nav is None:
-            return
-        self.close_panel()
-        self.nav.leave_to_home()
-        self.nav = None
-        self.locations.clear()
-        self.indexed.clear()
-        self.page = 0
+        try:
+            self.close_panel()
+            if self.nav is not None:
+                self.nav.leave_to_home()
+        finally:
+            self.nav = None
+            self.locations.clear()
+            self.page = 0

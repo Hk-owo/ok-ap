@@ -32,7 +32,7 @@ def delays(problem: Problem, jobs: dict[int, Interval]) -> list[tuple[int, int]]
                 return [(k, until) for k in sorted(active, reverse=True)]
 
     for reservoir in problem.reservoirs:
-        events = []
+        events = [(t, n, -1) for t, n in reservoir.arrivals.items()]
         for mapping, at_end in ((reservoir.starts, False), (reservoir.ends, True)):
             for i, delta in mapping.items():
                 if delta and i in jobs:
@@ -55,7 +55,7 @@ def delays(problem: Problem, jobs: dict[int, Interval]) -> list[tuple[int, int]]
                 return []
             floors: dict[int, int] = {}
             for t, delta, i in events:
-                if t <= time and delta * sign > 0:
+                if i >= 0 and t <= time and delta * sign > 0:
                     bound = jobs[i].start + next_time - t
                     floors[i] = min(floors.get(i, bound), bound)
             return list(floors.items())
@@ -71,7 +71,7 @@ def impossible(
         for sign, bound in ((1, r.minimum), (-1, r.maximum)):
             if bound is None:
                 continue
-            changes: dict[int, int] = {}
+            changes = {t: sign * n for t, n in r.arrivals.items()}
             for mapping, at_end in ((r.starts, False), (r.ends, True)):
                 for i, delta in mapping.items():
                     if i not in local or not delta:
