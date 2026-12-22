@@ -11,7 +11,7 @@ from src.core.local_meta import local_package
 from src.core.subroute_settings import runnable_subroutes, subroute_settings
 from src.data.page import Page
 from src.home.forge import ForgeTargetingOccupiedError
-from src.home.scheduler import CommitConflictError, ProductionMemory, due_for_collection, run_once
+from src.home.scheduler import run_once
 from src.home.terminal import HomeTerminal
 from src.image.bond_level_up import bond_level_up_visible
 from src.image.map_location import locate_player
@@ -21,7 +21,7 @@ from src.route.base_scheduler import RoutePause
 from src.route.store import Route, route_store
 from src.route.task import BaseRouteTask
 from src.super_queue.model import PRODUCTION, Plan
-from src.super_queue.scheduler import Defer, Done, Scheduler, State, Yield
+from src.super_queue.scheduler import Defer, Done, Scheduler, State
 from src.super_queue.store import TimingStore, load_selected_plan
 from src.tasks.account_session import check_terminal_account
 from src.tasks.onetime.daily_task import DailyTask
@@ -49,7 +49,6 @@ class SuperQueueTask(BaseRouteTask):
         self._capturing = False
         self._preparing_member = False
         self._queue = None
-        self._production_memory: ProductionMemory | None = None
         self._home_terminal: HomeTerminal | None = None
         self._timing: TimingStore | None = None
         self.snapshot: State | None = None
@@ -217,13 +216,7 @@ class SuperQueueTask(BaseRouteTask):
             return False
         return member.options.get("多账户模式", (task.config or task.default_config).get("多账户模式", False))
 
-    def _clear_production_memory(self):
-        if self._production_memory is not None:
-            self._production_memory.clear()
-            self._production_memory = None
-
     def _load(self, plan):
-        self._clear_production_memory()
         if self.trial:
             plan = replace(plan, production=False, members=tuple(m for m in plan.members if not m.schedule))
         plan = replace(plan, account=account_key(plan.account))
@@ -264,7 +257,6 @@ class SuperQueueTask(BaseRouteTask):
                 self.trial = False
 
     def _finish_queue(self, failure):
-        self._clear_production_memory()
         state = self.queue.state
         reason = (str(failure) or type(failure).__name__) if failure is not None else ""
         now = time.time()
@@ -383,55 +375,31 @@ class SuperQueueTask(BaseRouteTask):
 
     def _produce(self, ctx):
         self._prepare_member()
-        terminal = self.home_terminal
-        if self._production_memory is None or self._production_memory.account != terminal.account:
-            self._clear_production_memory()
-            self._production_memory = ProductionMemory(terminal.account)
+        check_terminal_account(self, self.home_terminal)
         scanned = set()
-        cooldowns = {}
-        wake_at = None
-        queue = ctx.queue
-
+        wake_at = 0
         for _ in self.loop(time_out=math.inf, yield_frame=False):
             self.executor.check_enabled()
-            try:
-                check_terminal_account(self, terminal)
-            except RuntimeError:
-                self._clear_production_memory()
-                raise
-            if wake_at is not None:
-                # run_once committed the wave and left the building before returning.
-                now = time.time()
+            delay = wake_at - time.time()
+            if delay > 0:
                 if self.skip_id == ctx.run.id:
-                    return Defer(now + 5, {})
-                ready = queue.select(now, production=True, blocked=self.blocked, above=queue.priority(PRODUCTION.id))
-                delay = wake_at - now
-                if ready is not None or delay > queue.state.plan.threshold:
-                    return Defer(wake_at if delay > 0 else now + 1, {})
-                if delay > 0 and not due_for_collection(terminal.read()["batches"], now, cooldowns):
-                    self.sleep(min(delay, 1.0))
-                    continue
+                    return Defer(time.time() + 5, {})
+                self.sleep(min(delay, 1.0))
+                continue
             ctx.replay_checkpoint = None
-            before = terminal.read()
+            before = self.home_terminal.read()
             try:
-                status, detail = run_once(
-                    self, terminal, scanned=scanned, memory=self._production_memory, should_yield=ctx.should_yield
-                )
-            except CommitConflictError as exc:
-                queue.fail(ctx.run, time.time(), exc, permanent=True)
-                raise ReviewRequired(str(exc)) from exc
+                status, detail = run_once(self, self.home_terminal, scanned=scanned)
             except ForgeTargetingOccupiedError as exc:
                 raise ReviewRequired(str(exc)) from exc
-            except RuntimeError:
-                if account_key(self.current_account_id) != terminal.account:
-                    self._clear_production_memory()
-                raise
-            after = terminal.read()
+            after = self.home_terminal.read()
             if (after["requests"], after["batches"]) != (before["requests"], before["batches"]):
                 ctx.progress()
-            if status == "yielded":
-                return Defer(time.time() + 5, {}) if self.skip_id == ctx.run.id else Yield({})
             if status == "waiting":
+                if self.skip_id == ctx.run.id:
+                    return Defer(time.time() + 5, {})
+                if detail - time.time() > ctx.queue.state.plan.threshold:
+                    return Defer(detail, {})
                 wake_at = detail
             elif status == "blocked":
                 reason, message = detail

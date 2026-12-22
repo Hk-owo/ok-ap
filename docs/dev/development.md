@@ -389,9 +389,9 @@ uv run --locked python -m unittest discover -s tests -p "test_home*.py"
 终端「制作」和超级队列随队制作共用 `src/home/scheduler.py` 的 `run_once`。
 `planner.py` 展开需求并调用 `optimization/` 求解，`building_session.py` 管理建筑实例探测和面板复用。
 `ProductionSession` 在内存中依次同步、消耗、探测、规划、派发和等待。
-`ProductionMemory` 按账号保留批次实例、满槽退避与配方锁定信息。
-普通排程保留锻造备料，本波全部入队后才检查让位。等待期间由 `forge_gap` 单独下单，
-每批落账和收菜刷新后检查主生产期限、跳过及高优先级成员。
+同一终端实例保留批次对应的建筑实例和满槽退避次数，每次调用重新判断配方锁定状态。
+普通排程保留锻造备料。等待期间由 `forge_gap` 单独下单，
+每批落账和收菜刷新后检查主生产唤醒时间。
 详见[调度流程](home_terminal_rewrite.md#4-调度流程)。
 `HomeInventory.scan_tabs()` 在同一次背包访问中读取所需材料、微粒和目标装备，缺少的中间物按普通配方展开。
 `ForgePanel` 负责套装、难度、选料和数量，遇到定向图谱槽占用时停止，确认未解锁时由调度器换下一个候选。

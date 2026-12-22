@@ -252,3 +252,10 @@ class PlanningTests(unittest.TestCase):
         data = state({300000: 20000, 300001: 50000}, (350006, 99999))
         self.assertEqual(plan(data, lightweight=True).missing.total(), 29999)
         self.assertLess(perf_counter() - start, 1)
+
+    def test_plan_incomplete_marks_unproven_shortfall_feasible(self):
+        self.assertFalse(planner.Plan((), Counter(), "feasible", None).incomplete)
+        self.assertTrue(planner.Plan((), Counter({300000: 1}), "feasible", None).incomplete)
+        self.assertFalse(planner.Plan((), Counter({300000: 1}), "optimal", None).incomplete)
+        self.assertTrue(planner.Plan((), Counter(), "unknown", None).incomplete)
+        self.assertTrue(planner.Plan((), Counter(), "optimal", None, degradation=1).incomplete)

@@ -3,7 +3,6 @@
 import sys
 import time
 from collections import Counter
-from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from enum import Enum, auto
 from threading import get_ident
@@ -57,7 +56,6 @@ if TYPE_CHECKING:
 
 __all__ = [
     "CommitConflictError",
-    "ProductionMemory",
     "due_for_collection",
     "max_craftable",
     "plan_crafting",
@@ -299,7 +297,6 @@ class State(Enum):
     PLAN = auto()
     DISPATCH = auto()
     WAIT = auto()
-    YIELDED = auto()
     DONE = auto()
     BLOCKED = auto()
 
@@ -308,8 +305,8 @@ Location = tuple[HomeBuilding, int]
 
 
 @dataclass
-class ProductionMemory:
-    """Account-bound facts retained across visits within one queue run."""
+class _ProductionMemory:
+    """Batch locations and backoff for one live terminal."""
 
     account: str
     locations: dict[int, Location] = field(default_factory=dict)
@@ -344,7 +341,7 @@ class ProductionSession:
     scanned: set
     include_equipment: bool
     session: BuildingSession
-    memory: ProductionMemory
+    memory: _ProductionMemory
     state: State = State.SYNC_INVENTORY
     rescanned: set = field(default_factory=set)
     collected: bool = False
@@ -356,7 +353,6 @@ class ProductionSession:
     current_plan: Plan | None = None
     failure: tuple | None = None
     wake_at: float | None = None
-    should_yield: Callable[[], bool] | None = None
 
     def __post_init__(self):
         if self.memory.account != self.terminal.account:
@@ -594,11 +590,11 @@ class ProductionSession:
         changed_recipe = False
 
         def checkpoint():
-            if (deadline is not None and time.time() >= deadline) or (self.should_yield and self.should_yield()):
+            if deadline is not None and time.time() >= deadline:
                 if not self.snapshot["requests"] and not self.snapshot["batches"]:
                     return State.DONE
                 self.wake_at = min(self._wake_times(backoffs), default=None)
-                return State.WAIT if self.wake_at is not None else State.YIELDED
+                return State.WAIT if self.wake_at is not None else State.SYNC_INVENTORY
             return None
 
         def resync():
@@ -756,8 +752,6 @@ class ProductionSession:
                     self.state = State.SYNC_INVENTORY
                 if self.state == State.DONE:
                     return "done", None
-                if self.state == State.YIELDED:
-                    return "yielded", None
                 if self.state == State.BLOCKED:
                     return "blocked", self.failure
                 if self.wake_at is not None:
@@ -772,13 +766,10 @@ class ProductionSession:
 _manual_memory = WeakKeyDictionary()
 
 
-def run_once(
-    task, terminal, *, scanned=None, include_equipment=True, memory: ProductionMemory | None = None, should_yield=None
-):
+def run_once(task, terminal, *, scanned=None, include_equipment=True):
     """Advance production until the host must wait or resolve a blocker."""
-    if memory is None:
-        memory = _manual_memory.setdefault(terminal, ProductionMemory(terminal.account))
-        memory.locked.clear()
+    memory = _manual_memory.setdefault(terminal, _ProductionMemory(terminal.account))
+    memory.locked.clear()
     return ProductionSession(
         task,
         terminal,
@@ -786,5 +777,4 @@ def run_once(
         include_equipment,
         _BuildingSession(task),
         memory,
-        should_yield=should_yield,
     ).run()

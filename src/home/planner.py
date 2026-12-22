@@ -217,7 +217,7 @@ class Plan:
 
     @property
     def incomplete(self):
-        return self.status == "unknown" or self.degraded
+        return self.status == "unknown" or self.degraded or (self.status == "feasible" and bool(self.missing))
 
     def recipe_runs(self):
         runs = Counter()

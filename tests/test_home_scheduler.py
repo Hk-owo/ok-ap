@@ -14,7 +14,6 @@ from src.home.forge import ForgeRecipeLockedError, ForgeTargetingOccupiedError
 from src.home.production import InsufficientMaterials, RecipeNotFoundError, StartedBatch
 from src.home.reading import HomeReadError
 from src.home.scheduler import (
-    ProductionMemory,
     max_craftable,
     plan_crafting,
     preview_request,
@@ -311,7 +310,9 @@ class SchedulingTests(unittest.TestCase):
 
     def test_material_wake_uses_real_supply_for_one_run_and_full_delivery(self):
         building = HomeBuilding.WORKBENCH
-        session = scheduler.ProductionSession(self.task, self.t, set(), True, Mock(), ProductionMemory(self.t.account))
+        session = scheduler.ProductionSession(
+            self.task, self.t, set(), True, Mock(), scheduler._ProductionMemory(self.t.account)
+        )
         self.t.add_request(VirtualRecipe(((350000, 2), (350000, 1), (351000, 1)), "test"), 1)
         self.load({350000: 1})
         session.snapshot = self.t.read()
@@ -334,7 +335,9 @@ class SchedulingTests(unittest.TestCase):
 
     def test_mixed_queue_keeps_own_release_and_external_probe(self):
         building = self.setup_wood(5)
-        session = scheduler.ProductionSession(self.task, self.t, set(), False, Mock(), ProductionMemory(self.t.account))
+        session = scheduler.ProductionSession(
+            self.task, self.t, set(), False, Mock(), scheduler._ProductionMemory(self.t.account)
+        )
         session.snapshot = self.t.read()
         session.snapshot["batches"] = [
             {"id": 2, "item": 350000, "remaining": 1, "eta_at": 110, "building": building},
@@ -415,16 +418,16 @@ class SchedulingTests(unittest.TestCase):
         self.assertEqual(self.nav.index_buildings.call_count, 2)
         self.panel.start_batch.assert_called_once()
 
-    def test_resume_rescans_inventory_and_reprobes_full_building(self):
+    def test_same_terminal_rescans_inventory_and_reprobes_full_building(self):
         building = self.setup_wood()
-        memory = ProductionMemory("")
         self.scan.return_value = ({300000: 3, 350000: 0}, {})
         self.panel.read_queue.return_value = (None, 0)
         for eta in (220, 400):
-            self.assertEqual(run_once(self.task, self.t, memory=memory), ("waiting", eta))
+            self.assertEqual(run_once(self.task, self.t), ("waiting", eta))
+        memory = scheduler._manual_memory[self.t]
         self.assertEqual(memory.stall_count, {tuple(ITEM_RECIPES[350000].buildings): 2})
         self.panel.read_queue.return_value = (None, 1)
-        self.assertEqual(run_once(self.task, self.t, memory=memory), ("waiting", 103))
+        self.assertEqual(run_once(self.task, self.t), ("waiting", 103))
         self.assertFalse(memory.stall_count)
         self.assertEqual(memory.locations, {self.t.read()["revision"]: (building, 0)})
         self.assertEqual(self.scan.call_count, 3)
@@ -433,10 +436,11 @@ class SchedulingTests(unittest.TestCase):
 
     def test_memory_changes_account_before_using_scan_or_locations(self):
         building = self.setup_wood()
-        memory = ProductionMemory("other", {42: (building, 0)}, {(building,): 2}, {"locked"})
+        memory = scheduler._ProductionMemory("other", {42: (building, 0)}, {(building,): 2}, {"locked"})
+        scheduler._manual_memory[self.t] = memory
         self.scan.return_value = ({300000: 0, 350000: 0}, {})
-        self.assertEqual(self.once(memory=memory)[0], "blocked")
-        self.assertEqual(memory, ProductionMemory(""))
+        self.assertEqual(self.once()[0], "blocked")
+        self.assertEqual(memory, scheduler._ProductionMemory(""))
         self.scan.assert_called_once()
         self.panel.start_batch.assert_not_called()
 
@@ -524,38 +528,22 @@ class SchedulingTests(unittest.TestCase):
         self.forge.start_batch.assert_called_once()
         self.nav.leave_to_home.assert_called_once()
 
-    def test_forge_yields_after_commit_and_before_second_pool(self):
-        self.setup_gap()
-
-        def interrupt():
-            return any("attempts" in b for b in self.t.read()["batches"])
-
-        self.assertEqual(self.once(should_yield=interrupt), ("waiting", 103))
-        self.forge.start_batch.assert_called_once()
-        self.assertIsNotNone(next(planner.ready_forging(self.t.read(), set())))
-        self.nav.leave_to_home.assert_called_once()
-
-    def test_forge_yields_after_basket_refresh(self):
-        self.setup_gap()
-        self.forge.read_queue.return_value = (None, 3, 1)
-        self.scan.return_value = (dict.fromkeys(required_items(self.t.read()), 1000), {})
-        self.assertEqual(self.once(should_yield=lambda: self.scan.called)[0], "waiting")
-        self.claim.assert_called_once()
-        self.forge.start_batch.assert_not_called()
-        self.nav.leave_to_home.assert_called_once()
-
-    def test_yield_without_batches_has_no_synthetic_wake(self):
-        self.t.add_request(50045, 1)
-        self.load(dict.fromkeys(required_items(self.t.read()), 1000))
-        self.assertEqual(self.once(should_yield=lambda: True), ("yielded", None))
-        self.forge.start_batch.assert_not_called()
-
     def test_forge_refresh_preserves_ordinary_backoff(self):
         self.setup_gap()
-        self.panel.read_queue.return_value = (None, 0)
         self.forge.read_queue.return_value = (None, 3, 1)
         self.scan.return_value = (dict.fromkeys(required_items(self.t.read()), 1000), {})
-        self.assertEqual(self.once(should_yield=lambda: self.scan.called), ("waiting", 220))
+        session = scheduler.ProductionSession(
+            self.task,
+            self.t,
+            self.scanned,
+            True,
+            scheduler._BuildingSession(self.task),
+            scheduler._ProductionMemory(""),
+        )
+        session._read()
+        backoffs = [220]
+        self.assertEqual(session.forge_gap(backoffs), scheduler.State.SYNC_INVENTORY)
+        self.assertEqual(backoffs, [220])
         self.assertFalse(self.t.read()["batches"])
         self.claim.assert_called_once()
 
@@ -853,9 +841,8 @@ class SchedulingTests(unittest.TestCase):
         self.t.add_request(50045, 1)
         self.load(dict.fromkeys(required_items(self.t.read()), 1000))
         self.forge.open_recipe.side_effect = ForgeRecipeLockedError("locked")
-        memory = ProductionMemory("")
-        self.assertEqual(self.once(memory=memory)[1][0], "locked")
-        self.assertEqual(memory.locked, {7, 8, 19, 6})
+        self.assertEqual(self.once()[1][0], "locked")
+        self.assertEqual(scheduler._manual_memory[self.t].locked, {7, 8, 19, 6})
         self.assertEqual([call.args[1].recipe_id for call in self.forge.open_recipe.call_args_list], [7, 8, 19, 6])
         self.forge.start_batch.assert_not_called()
         self.nav.index_buildings.assert_called_once()
