@@ -6,6 +6,7 @@ from unittest.mock import patch
 from ok.feature.Box import Box
 
 from src.data.home_buildings import HomeBuilding
+from src.data.home_orders import FOOD_PRIORITIES, output_ids
 from src.data.home_tabs import Order
 from src.home import optimization as opt
 from src.home import planner
@@ -28,6 +29,15 @@ def state(stock, *requests):
 
 
 class PlanningTests(unittest.TestCase):
+    def test_stew_priority_when_either_grade_covers_the_whole_batch(self):
+        stock = {1400503: 4, 1400404: 8, 1400402: 8, 1400303: 4, 400605: 4, 400604: 4}
+        for priority, sauce, cabbage in (("high", 1400404, 400605), ("low", 1400402, 400604)):
+            with self.subTest(priority=priority):
+                item = next(k for k, v in FOOD_PRIORITIES.items() if v == priority and 9001401 in output_ids(k))
+                (step,) = plan(state(stock, (item, 2)), executing=True).steps
+                self.assertEqual(step.runs, 2)
+                self.assertEqual(step.inputs, ((1400503, 2), (sauce, 4), (1400303, 2), (cabbage, 2)))
+
     def test_timed_inventory_and_slack(self):
         snapshot = state({300000: 8}, (1200001, 1))
         snapshot["batches"].append({"item": 350000, "id": 2, "remaining": 2, "eta_at": 150})
