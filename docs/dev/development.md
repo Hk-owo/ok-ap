@@ -41,6 +41,7 @@ Python 模块文件统一用 `snake_case.py`，`tests/` 中的测试文件用 `t
 | `src/yolo/` | YOLO 模型注册（`models.py`）与 OpenVINO 推理 |
 | `src/tasks/onetime/` | 一次性任务 |
 | `src/home/` | [家园操作与调度](home_refactor.md)。收菜、孵化、背包、建筑导航、生产面板、分账号账本、配方展开、批次调度、装备锻造和共用 OCR。每次运行由宿主任务提供取帧、输入和活跃时间 |
+| `src/home/optimization/` | 通用约束建模与求解，不依赖家园数据、游戏操作或任务入口 |
 | `src/home/orders/` | 订单看板识别、需求读取和交单确认 |
 | `src/super_queue/` | [超级队列](super_queue.md)的方案、日历、定时与冷却记录和本次运行的调度状态。游戏调用与任务配置隔离放在 `src/tasks/` |
 | `src/route/` | 路线与运行方案存储、分段录制、导航回放、每条路线的配置加载与调度器（刷闪、收集） |
@@ -386,6 +387,12 @@ uv run --locked python -m unittest discover -s tests -p "test_home*.py"
 提供全部 132 件可锻造装备的部位与套装/品质联动筛选、拼音搜索和
 新增制作数量 `+N` 下单。
 终端「制作」和超级队列随队制作共用 `src/home/scheduler.py` 的 `run_once`。
+`planner.py` 展开需求并调用 `optimization/` 求解，`building_session.py` 管理建筑实例探测和面板复用。
+`ProductionSession` 在内存中依次同步、消耗、探测、规划、派发和等待。
+`ProductionMemory` 按账号保留批次实例、满槽退避与配方锁定信息。
+普通排程保留锻造备料，本波全部入队后才检查让位。等待期间由 `forge_gap` 单独下单，
+每批落账和收菜刷新后检查主生产期限、跳过及高优先级成员。
+详见[调度流程](home_terminal_rewrite.md#4-调度流程)。
 `HomeInventory.scan_tabs()` 在同一次背包访问中读取所需材料、微粒和目标装备，缺少的中间物按普通配方展开。
 `ForgePanel` 负责套装、难度、选料和数量，遇到定向图谱槽占用时停止，确认未解锁时由调度器换下一个候选。
 开工按实测占用的槽数登记锻造次数。实际入包的装备按请求先后分配，同一批计入的总件数受尝试次数限制。

@@ -1,3 +1,4 @@
+import gc
 import json
 import time
 import unittest
@@ -28,12 +29,15 @@ from src.core.base_game_task import BaseGameTask
 from src.core.base_mixin.runtime_mixin import FocusRecoveryFailed
 from src.core.user_data import queue_selection_file
 from src.data.feature_list import FeatureList
+from src.data.home_buildings import HomeBuilding
 from src.data.home_orders import FOOD_PRIORITIES, ITEM_RECIPES
 from src.data.page import Page, PageNotFoundError
 from src.gui.account_config_tab import AccountConfigTab
 from src.gui.home_item_grid import SearchableChoiceBox
 from src.gui.super_queue_tab import MemberDialog, SuperQueueTab
 from src.home.forge import ForgeTargetingOccupiedError
+from src.home.production import StartedBatch
+from src.home.scheduler import ProductionMemory, required_items
 from src.home.terminal import HomeTerminal, VirtualRecipe
 from src.interaction.game_interaction import GameInteraction
 from src.interaction.key import InputReleaseError
@@ -1208,6 +1212,155 @@ class HostCase(QueueFixture):
         self.assertTrue(self.host._check_home())
         self.assertEqual(self.host.blocked, {member.id})
 
+    def test_skip_during_first_start_waits_for_entire_wave_and_leave(self):
+        self.host._load(Plan())
+        queue = self.host.queue
+        ctx = MemberSession(self.host, queue, queue.acquire(PRODUCTION.id, 100))
+        self.home.add_request(350000, 600)
+        building = ITEM_RECIPES[350000].buildings[0]
+        nav = Mock(task=self.host)
+        nav.index_buildings.return_value = SimpleNamespace(locations={building: [(0, 1)]}, page=0)
+        panel = Mock()
+        panel.read_queue.return_value = (None, 4)
+
+        def start(recipe, runs, **kwargs):
+            self.host.skip_id = ctx.run.id
+            nav.leave_to_home.assert_not_called()
+            return StartedBatch(runs, kwargs["inputs"])
+
+        panel.start_batch.side_effect = start
+        with (
+            patch("src.home.scheduler.time.time", return_value=100),
+            patch("src.home.scheduler.claim_home"),
+            patch("src.home.scheduler.HomeInventory") as inventory,
+            patch("src.home.scheduler.BuildingNavigator", return_value=nav),
+            patch("src.home.scheduler.ProductionPanel", return_value=panel),
+            patch("src.home.building_session.ProductionPanel", return_value=panel),
+        ):
+            inventory.return_value.scan_tabs.return_value = ({300000: 1800, 350000: 0}, {})
+            self.assertEqual(self.host._produce(ctx), Defer(105, {}))
+        nav.leave_to_home.assert_called_once()
+        self.assertEqual(len(self.home.read()["batches"]), 2)
+        self.assertEqual(len(self.host._production_memory.locations), 2)
+
+    def test_skip_during_forge_commits_one_batch_and_leaves_before_deferring(self):
+        self.host._load(Plan())
+        queue = self.host.queue
+        ctx = MemberSession(self.host, queue, queue.acquire(PRODUCTION.id, 100))
+        self.home.add_request(50045, 1)
+        self.home.add_request(50133, 1)
+        nav = Mock(task=self.host)
+        nav.index_buildings.return_value = SimpleNamespace(locations={HomeBuilding.FORGE: [(0, 1)]}, page=0)
+        forge = Mock()
+        forge.read_queue.return_value = (None, 4, [])
+
+        def start(*args, **kwargs):
+            self.host.skip_id = ctx.run.id
+            return StartedBatch(1, ((313011, 5), (353002, 5), (702, 200), (353012, 8)))
+
+        forge.start_batch.side_effect = start
+        with (
+            patch("src.home.scheduler.time.time", return_value=100),
+            patch("src.home.scheduler.claim_home"),
+            patch("src.home.scheduler.HomeInventory") as inventory,
+            patch("src.home.scheduler.BuildingNavigator", return_value=nav),
+            patch("src.home.scheduler.ForgePanel", return_value=forge),
+            patch("src.home.building_session.ForgePanel", return_value=forge),
+        ):
+            inventory.return_value.scan_tabs.return_value = (dict.fromkeys(required_items(self.home.read()), 1000), {})
+            self.assertEqual(self.host._produce(ctx), Defer(105, {}))
+        forge.start_batch.assert_called_once()
+        nav.leave_to_home.assert_called_once()
+        self.assertEqual([b["attempts"] for b in self.home.read()["batches"]], [1])
+
+    def test_ready_member_interrupts_wait_then_production_resumes_with_fresh_scan(self):
+        self.host._load(Plan((self.member,)))
+        queue = self.host.queue
+        other = queue.acquire(self.member.id, 99)
+        queue.apply(other, Defer(101, {}), 99)
+        ctx = MemberSession(self.host, queue, queue.acquire(PRODUCTION.id, 100))
+        now = [100]
+        self.host.sleep.side_effect = lambda dt: now.__setitem__(0, now[0] + dt)
+        building = ITEM_RECIPES[350000].buildings[0]
+        expected = ProductionMemory("", {42: (building, 0)}, {(building,): 1}, {"locked"})
+
+        def advance(task, terminal, *, scanned, memory, should_yield):
+            self.assertFalse(should_yield())
+            self.assertFalse(scanned)
+            scanned.add(350000)
+            if now[0] == 100:
+                memory.locations.update(expected.locations)
+                memory.stall_count.update(expected.stall_count)
+                memory.locked.update(expected.locked)
+                return "waiting", 110
+            self.assertEqual(memory, expected)
+            return "done", None
+
+        with (
+            patch("src.tasks.onetime.super_queue_task.time.time", side_effect=lambda: now[0]),
+            patch("src.tasks.onetime.super_queue_task.run_once", side_effect=advance) as run,
+        ):
+            result = self.host._produce(ctx)
+            self.assertEqual(result, Defer(110, {}))
+            self.assertEqual(now[0], 101)
+            queue.apply(ctx.run, result, 101)
+            self.assertEqual(queue.select(101, production=True), self.member.id)
+            queue.apply(queue.acquire(self.member.id, 101), Done(), 102)
+            now[0] = 110
+            resumed = MemberSession(self.host, queue, queue.acquire(PRODUCTION.id, 110))
+            self.assertEqual(self.host._produce(resumed), Done())
+        memory = run.call_args.kwargs["memory"]
+        self.assertIs(memory, run.call_args_list[0].kwargs["memory"])
+        self.host._finish_queue(RuntimeError("stop"))
+        self.assertIsNone(self.host._production_memory)
+        self.assertEqual(memory, ProductionMemory(""))
+        for path in self.root.glob("*.json"):
+            self.assertNotIn("stall_count", path.read_text(encoding="utf-8"))
+
+    def test_schedule_due_at_wave_end_or_final_sleep_tick_preempts_production(self):
+        timed = replace(self.member, schedule=Schedule(clock="00:02"))
+        due = 1_704_067_200 + 120  # 2024-01-01 00:02 UTC
+        for start in (due, due - 1):
+            with self.subTest(start=start):
+                self.host._load(Plan((timed,), offset=0))
+                queue = self.host.queue
+                ctx = MemberSession(self.host, queue, queue.acquire(PRODUCTION.id, start))
+                now = [start]
+                self.host.sleep.side_effect = lambda dt: now.__setitem__(0, now[0] + dt)
+                with (
+                    patch("src.tasks.onetime.super_queue_task.time.time", side_effect=lambda: now[0]),
+                    patch("src.tasks.onetime.super_queue_task.run_once", return_value=("waiting", start + 1)) as run,
+                ):
+                    result = self.host._produce(ctx)
+                run.assert_called_once()
+                self.assertEqual(result, Defer(due + 1, {}))
+                queue.apply(ctx.run, result, now[0])
+                self.assertEqual(queue.select(now[0], production=True), timed.id)
+
+    def test_skip_arriving_during_short_sleep_defers_before_next_wave(self):
+        self.host._load(Plan())
+        queue = self.host.queue
+        ctx = MemberSession(self.host, queue, queue.acquire(PRODUCTION.id, 100))
+        self.host.sleep.side_effect = lambda dt: setattr(self.host, "skip_id", ctx.run.id)
+        with (
+            patch("src.tasks.onetime.super_queue_task.time.time", return_value=100),
+            patch("src.tasks.onetime.super_queue_task.run_once", return_value=("waiting", 102)) as run,
+        ):
+            self.assertEqual(self.host._produce(ctx), Defer(105, {}))
+        self.host.sleep.assert_called_once_with(1)
+        run.assert_called_once()
+
+    def test_production_account_mismatch_discards_memory(self):
+        self.host._load(Plan())
+        queue = self.host.queue
+        ctx = MemberSession(self.host, queue, queue.acquire(PRODUCTION.id, 100))
+        memory = self.host._production_memory = ProductionMemory("", locked={"locked"})
+        self.host.current_account_id = "other"
+        with self.assertRaises(RuntimeError):
+            self.host._produce(ctx)
+        self.assertIsNone(self.host._production_memory)
+        self.assertEqual(memory, ProductionMemory(""))
+
     def test_production_progress_and_waiting_defer(self):
         self.host._load(Plan(threshold=120))
         ctx = MemberSession(self.host, self.host.queue, self.host.queue.acquire(PRODUCTION.id, time.time()))
@@ -1661,6 +1814,10 @@ class GuiCase(QueueFixture):
     @classmethod
     def setUpClass(cls):
         cls.qt_app = QApplication.instance() or QApplication(["queue", "-platform", "offscreen"])
+        # Earlier suites may have queued widget deletion. Drain it before
+        # installing a new global touch filter and refreshing application themes.
+        gc.collect()
+        cls.qt_app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
     def close_tab(self, tab):
         # CustomTab installs an application-wide touch filter. Destroy its owner

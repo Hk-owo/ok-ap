@@ -26,7 +26,9 @@
 | 文件 | 职责 | 主要接口 |
 |---|---|---|
 | `src/home/terminal.py` | 管理制作请求，更新库存，记录开工和完成数量，保存账本 | `HomeTerminal` 类、`VirtualRecipe` 数据类、`allocate_batches()` 函数 |
-| `src/home/scheduler.py` | 计算制作计划，更新背包库存，选择下一批要做的配方 | `plan_crafting()`、`refresh_inventory()`、`run_once()` |
+| `src/home/planner.py` 和 `src/home/optimization/` | 展开需求、构建和求解排程，计算预览和上限 | `plan()`、`plan_crafting()`、`max_craftable()` |
+| `src/home/building_session.py` | 管理建筑索引、实例观测和面板退出 | `BuildingSession` |
+| `src/home/scheduler.py` | 执行状态机、收菜盘点、确认落账与锻造让位 | `ProductionSession`、`refresh_inventory()`、`run_once()` |
 
 ```mermaid
 flowchart TB
@@ -35,20 +37,22 @@ flowchart TB
     sources -->|添加或取消制作请求| terminal
     host["手动制作 · 家园订单 · 超级队列"] -->|调度一次| run["run_once()"]
     run -->|读取账本| terminal
-    run -->|计算制作计划| plan["plan_crafting()"]
+    run -->|计算制作计划| plan["plan(executing=True)"]
     run -->|需要更新库存| refresh["refresh_inventory()"]
     refresh -->|收取产物、扫描背包| game["游戏"]
     refresh -->|提交库存快照| terminal
     run -->|选择配方和实际用料| execute{"原料齐备，执行配方"}
-    execute -->|建筑配方| game
+    execute -->|普通建筑| game
+    run -->|普通波次结束| gap["forge_gap()"]
+    gap -->|材料齐备且有空隙| game
     execute -->|按 consumer 查找函数| consume["consume(task, inputs, confirm)"]
     consume -->|核验并消耗原料| game
     consume -->|确认耗料，最后一笔同时确认产出| terminal
     run -->|仅在建筑确认开工后记录批次| terminal
-    run -->|有进展、等待中、无法制作或已完成| host
+    run -->|等待中、无法制作或已完成| host
 ```
 
-`HomeTerminal` 是唯一的业务类，直接管理账本。调度器只使用终端的公开方法。配方
+`HomeTerminal` 直接管理账本。调度器只使用终端的公开方法。配方
 表提供原料、产物和制作时间。背包识别、建筑操作只负责读取和操作游戏界面。
 
 这两个文件都重新实现。旧账本直接废弃，首次更新背包时建立库存快照。没有格式迁
@@ -305,37 +309,28 @@ Consume = Callable[[BaseGameTask, Inputs, Confirm], None]
 
 ### run_once() 执行一次调度
 
-`run_once(task, terminal, *, scanned=None, include_equipment=True)` 返回
-`(结果, 详情)`。传入 `include_equipment=False` 时跳过装备锻造，其他配方正常展
-开和执行。手动制作和随队制作用同一个函数，分别决定如何处理
-[等待、让位和失败](home_terminal_callers.md#4-手动制作怎样持续执行)。
+`run_once(task, terminal, *, scanned=None, include_equipment=True, memory=None,
+should_yield=None)` 每次新建 `ProductionSession`。状态由 `task.loop` 驱动，只在内存
+中推进。
 
-```text
-循环读取账本
-  批次到期或库存需要更新       → 离开建筑，调用 refresh_inventory()，重新读取
-  调用 plan_crafting() 计算制作计划
-  按请求顺序选择能实际投料的配方，复核物品、数量、账号和修订号
-    虚拟配方                   → 离开建筑，按 consumer 查找并调用一次消耗函数，确认后继续重算
-    配方通过建筑执行            → 复用建筑列表和已打开的生产面板，选择空闲槽尝试开工
-      确认成功                 → 调用 confirm_start() 一次，留在建筑会话中继续下一批
-      未开工                   → 不写开工记录，按本次操作的原因处理
-  本轮已无更多可执行配方，离开建筑
-  仍有批次制作中               → 返回等待中和最近的预计完成时间
-  仍有未完成请求且无法推进     → 返回缺料、建筑不可用或消耗未完成等原因
-  本次范围内无请求也无批次     → 返回已完成
-```
+1. `SYNC_INVENTORY` 重读账本，补扫未盘点物品和到期批次。范围内请求、批次均为空时
+   返回 `("done", None)`。
+2. `CONSUME_READY` 检查虚拟配方。能消耗时退出建筑并调用已注册函数，按确认结果回
+   到同步或报告阻塞。
+3. `PROBE_BUILDINGS` 用 `production_steps` 确定普通建筑，
+   `BuildingSession.probe_all` 按实例读取空槽。
+4. `PLAN` 调用 `plan(executing=True)`。先展开装备所需中间物，再去掉锻造工序。求
+   解预算不足或不可行时尝试请求前缀、单步降级。
+5. `DISPATCH` 优先复用当前面板，逐批复核实际库存、空槽、账号和修订号。按实际结果
+   确认开工，数量或版本变化时重新同步。本波可入队的普通批次全部入队后才检查让位。
+6. `WAIT` 汇总批次到期、后续步骤就绪和满槽退避时间。在最早唤醒时间前调用锻造空隙
+   执行器。无普通待办时也可锻造。退出建筑后返回 `("waiting", wake_at)`，无法推进
+   且无后续唤醒时返回 `("blocked", (reason, message))`。
 
-一次调度会在单次访问内连续排完所有当前可开工的批次与可执行的消耗函数，每次确认
-后立刻重读账本并重算剩余步骤，避免重复退出建筑管理或重复翻页扫建筑。若某次建筑
-开工未确认或消耗函数仅确认了部分行，立即离开建筑并返回 `blocked` 和具体原因，
-不自动重试。异常原样传播。
-
-第一座建筑开工后，只要材料和生产槽允许，第二座建筑就能接着开工。制作中的产物可
-以减少后续制作量，实际投料只能用当前库存。
-
-多个配方同时可做时，优先处理最早的相关请求，再按稳定的配方键排序。整数 ID 和字
-符串 ID 分组比较。某座建筑已满就尝试其他候选。同一次调度不重复尝试已经失败的候
-选。每次确认开工后，都按实际数量重新计算下一批。
+`ProductionMemory` 按账号保留批次实例、满槽退避次数和锁定配方。超级队列同一轮恢
+复时复用，换号或结束时清理。面板位置、当前计划和状态游标不持久化。
+独立订单传 `include_equipment=False`，过滤装备请求和锻造批次，也不为它们备料。
+[手动制作和队列宿主](home_terminal_callers.md#4-手动制作怎样持续执行)各自处理等待和失败。
 
 ## 5. 什么时候操作游戏
 
@@ -438,8 +433,7 @@ sequenceDiagram
 - **估算时间。** 优先用能可靠读取的完成时间。没有可靠倒计时时，先按同一建筑串
   行、不同建筑并行估算。
   `eta_at = max(确认开工时刻, 该建筑排在前面的最后完成时刻) + 实际次数 × 配方秒数`。
-  按所有未结批次中最早的时间回访。若无法分辨同名建筑，可按同类型建筑最晚时间保
-  守估算，不持久化屏幕位置。
+  按所有未结批次中最早的时间回访。旧批次缺少实例号时，仅在同类建筑唯一时归入该实例，不持久化屏幕位置。
 - **提前更新背包。** 早于预计时间就收到产物，立即计进度。已收完的批次直接删
   除。没收完就保留剩余量和原时间。到了预计时间再按正常盘点处理，绝不为了判断是
   否需要补做而逐个回查旧槽。
@@ -451,8 +445,13 @@ sequenceDiagram
 
 ## 6. 装备从下单到入包
 
-同一个 `HomeTerminal` 和 `run_once()` 处理道具、装备以及锻造所需的中间材料。装
-备与普通制作的差别只出现在选择配方、点击开工、计算进度这几步。
+离线预览保留锻造步骤。运行时 `ProductionSession.forge_gap` 按请求顺序从
+`ready_forging` 选择现货足够的候选，跳过已锁配方和与在制批次产物池相交的配方。只
+观测待收篮子，退出后统一收菜扫包。遇到锁定记入 `memory.locked` 并换候选，定向槽
+占用向上传播，由超级队列转为 `ReviewRequired`。
+
+每批确认落账和收菜刷新后检查主生产期限及 `should_yield()`。到点交回主生产，跳过或
+更高优先级成员就绪时交回队列。正常返回、取消和异常都通过 `finally` 离开建筑。
 
 | 问题 | 普通制作 | 装备锻造 |
 |---|---|---|
