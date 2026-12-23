@@ -1,17 +1,14 @@
 """Data, single-frame vision, backpack equipment counting, and wave runner tests for HomeBuilding.FORGE."""
 
-import json
 import unittest
 from collections import Counter
 from functools import cache
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from unittest.mock import Mock, call, patch
 
 import cv2
 import numpy as np
 from cv2.typing import MatLike
-from ok import TaskDisabledException
 from ok.feature.Box import Box
 from ok.feature.FeatureSet import FeatureSet
 
@@ -38,6 +35,7 @@ from src.data.home_forging import (
 )
 from src.data.home_orders import BACKPACK_ITEMS
 from src.data.home_recipes import FORGING_RECIPES_BY_ID, RECIPES_BY_BUILDING, ForgingRecipe
+from src.data.home_tabs import equip_tab_items, item_tab_key
 from src.data.lang import get_lang_accessor
 from src.home.buildings import BuildingNavigator
 from src.home.forge import (
@@ -49,31 +47,16 @@ from src.home.forge import (
     FORGE_START_POS,
     ForgePanel,
     ForgeRecipeLockedError,
-    ForgeRunner,
-    ForgeRunResult,
-    ForgeStatus,
+    ForgeTargetingOccupiedError,
+    planned_slot_targets,
 )
 from src.home.inventory import SCROLL_CHUNK_SLEEP, SCROLL_CHUNK_TICKS, HomeInventory
-from src.home.planner import Order
 from src.home.production import (
     PICKER_CLOSE_POS,
     PICKER_USE_POS,
-    QUEUE_CAPACITY,
-    BatchUnconfirmed,
     InsufficientMaterials,
 )
 from src.home.reading import HomeReadError
-from src.home.scheduler import TerminalRunner
-from src.home.terminal import (
-    MAX_EQUIP_QUANTITY,
-    MAX_EQUIP_TARGET,
-    MIN_EQUIP_QUANTITY,
-    MIN_EQUIP_TARGET,
-    EquipRequest,
-    Rule,
-    TerminalState,
-    TerminalStore,
-)
 from src.image.home_forge import (
     FORGE_IDLE_SLOT_BOX,
     FORGE_INGREDIENT_COUNTS,
@@ -92,17 +75,16 @@ from src.image.home_forge import (
 )
 from src.image.home_inventory import (
     COLUMNS,
-    EQUIP_MATCH_THRESHOLD,
     EQUIP_TABS,
     TABS,
+    _equip_templates,
     active_equip_tab,
     active_tab,
     detect_overlap_rows,
-    equip_cell_score,
     equip_rows,
     equip_scroll_ticks,
     grid,
-    match_equip_cells,
+    match_equip_slot,
 )
 from src.image.home_recipes import material_choice_info, material_slot_selected
 from tests.test_home_fixtures import fixture_frame
@@ -479,11 +461,9 @@ class ForgeImageRecognitionTests(unittest.TestCase):
         shifted_down[220:248, 260:1320] = page1[220:221, 260:1320]
         self.assertEqual(equip_rows(shifted_down), [265, 398, 531, 663, 796])
         self.assertEqual(equip_scroll_ticks(shifted_down), 20)
-        dagger_icon = EQUIPMENT_TARGETS["equip_50021"].item.icon
-        assert dagger_icon is not None
         self.assertEqual(
-            len(match_equip_cells(shifted_down, dagger_icon, rows=[796])),
-            len(match_equip_cells(page1, dagger_icon, rows=[768])),
+            match_equip_slot(shifted_down, 1, rows=[796]),
+            match_equip_slot(page1, 1, rows=[768]),
         )
         # Full 9-column last row clamped at y=722 leaves an empty grey margin above y=865 -> stop immediately.
         clamped_full = page1.copy()
@@ -492,24 +472,42 @@ class ForgeImageRecognitionTests(unittest.TestCase):
         self.assertEqual(equip_scroll_ticks(clamped_full, [324, 456, 589, 722]), 0)
 
         # Verify dual-mask rescue when badges/portraits drop full-mask score into [0.22, 0.43).
-        spear = EQUIPMENT_TARGETS["equip_50131"]  # 暗华缭乱 (diagonal spear extending into top-right badge)
-        assert spear.item.icon is not None
         heavy_occluded = page1.copy()
         # Paint stronger top-right lock/tier badge, top-left element badge, and bottom-right avatar inside badge zones
         card_face = heavy_occluded[237 : 237 + 94, 313 - 47 : 313 + 47]
         card_face[:20, :20] = (20, 40, 210)
         card_face[:18, 56:] = (210, 30, 190)
         card_face[64:, 58:] = (30, 80, 30)
-        self.assertGreaterEqual(equip_cell_score(heavy_occluded, 313, 237, spear.item.icon), EQUIP_MATCH_THRESHOLD)
+        self.assertEqual(match_equip_slot(heavy_occluded, 1, rows=[237])[50131], 2)
+        # Whole-slot matcher also recovers heavily occluded & +3px shifted cards and ignores non-forgeable art.
+        shifted_occluded = page1.copy()
+        shifted_occluded[237 : 237 + 94, 313 - 47 : 313 + 47] = 235
+        shifted_occluded[240 : 237 + 94, 313 - 44 : 313 + 47] = page1[237 : 237 + 91, 313 - 47 : 313 + 44]
+        shifted_face = shifted_occluded[237 : 237 + 94, 313 - 47 : 313 + 47]
+        shifted_face[:20, :20] = (20, 40, 210)
+        shifted_face[:18, 56:] = (210, 30, 190)
+        shifted_face[64:, 58:] = (30, 80, 30)
+        # Replace cell (432, 237) with a synthetic unindexed non-forgeable green shape.
+        shifted_occluded[237 : 237 + 94, 432 - 47 : 432 + 47] = 235
+        cv2.circle(shifted_occluded, (432, 237 + 47), 22, (60, 175, 70), -1)
+        row0_counts = match_equip_slot(shifted_occluded, 1, rows=[237])
+        self.assertEqual(row0_counts[50131], 2)
+        self.assertEqual(row0_counts[50144], 2)
+        self.assertEqual(sum(row0_counts.values()), 8)
 
         # Verify multi-page overlap deduplication across resolutions (including full 9-item identical-ID rows!).
-        expected_counts = {
-            "equip_50131": 4,  # 暗华缭乱 (+12 & equipped portrait cards across p1 and p2)
-            "equip_50144": 6,  # 无瑕重刃
-            "equip_50021": 35,  # 卓行先锋之匕 (3 full 9-card rows + partial rows, 2 rows overlapped)
-            "equip_50016": 6,  # 历战勇士之剑
-            "equip_50132": 0,  # 旷野烈阳 (absent rival weapon)
-            "equip_50147": 0,  # Similar silhouette to 50131, absent from both pages.
+        expected_slot1_all = {
+            50016: 6,  # 历战勇士之剑
+            50021: 35,  # 卓行先锋之匕 (3 full 9-card rows + partial rows, 2 rows overlapped)
+            50030: 2,  # 裂空之击
+            50031: 2,  # 逐风惊岚
+            50036: 1,  # 承启黎明
+            50037: 1,  # 燃铁之响
+            50050: 1,  # 深庭箴言
+            50051: 1,  # 洪流之怒
+            50130: 1,  # 破晓之光
+            50131: 4,  # 暗华缭乱 (+12 & equipped portrait cards across p1 and p2)
+            50144: 6,  # 无瑕重刃
         }
         for height in (720, 1080, 1089, 1143, 1323, 1440):
             s1 = cv2.resize(page1, (height * 16 // 9, height), interpolation=cv2.INTER_AREA)
@@ -519,13 +517,19 @@ class ForgeImageRecognitionTests(unittest.TestCase):
             overlap_k = detect_overlap_rows(s1, sr1, s2, sr2)
             with self.subTest(height=height):
                 self.assertEqual(overlap_k, 3)
-                for key, expected in expected_counts.items():
-                    icon = EQUIPMENT_TARGETS[key].item.icon
-                    assert icon is not None
-                    total = len(match_equip_cells(s1, icon, rows=sr1)) + len(
-                        match_equip_cells(s2, icon, rows=sr2[overlap_k:])
-                    )
-                    self.assertEqual(total, expected, key)
+                slot_totals = match_equip_slot(s1, 1, rows=sr1) + match_equip_slot(s2, 1, rows=sr2[overlap_k:])
+                self.assertEqual(dict(slot_totals), expected_slot1_all)
+                # Absent rival weapons (50132, 50147) never produce false positives.
+                self.assertEqual(slot_totals[50132], 0)
+                self.assertEqual(slot_totals[50147], 0)
+
+        # Template cache must hold all 132 forgeable equipment icons without thrashing on 37-item slots (4 and 5).
+        self.assertGreaterEqual(_equip_templates.cache_info().maxsize or 0, len(EQUIPMENT_TARGETS))
+        self.assertEqual(item_tab_key(50045), ("equip", 5))
+        self.assertEqual(item_tab_key(350000), ("bag", 33))
+        self.assertEqual(len(equip_tab_items(1)), 24)
+        self.assertEqual(len(equip_tab_items(4)), 37)
+        self.assertEqual(len(equip_tab_items(5)), 37)
 
         # Verify 9-item identical-icon row with different right-cap quality hues of equal mean brightness
         # (精良 BGR=(189, 165, 132) mean=162 vs 史诗 BGR=(199, 133, 151) mean=161) is NEVER misclassified as overlap!
@@ -626,7 +630,7 @@ class ForgeAutomationTests(unittest.TestCase):
             self.assertNotIn((round(ex / 1920, 4), round(190 / 1080, 4)), self.clicks)
         self.assertTrue(set(TABS).isdisjoint(set(EQUIP_TABS)))
 
-        # 2) HomeInventory.count_equipment() opens ONLY the single target slot subtab, deduplicates pages, and exits.
+        # 2) HomeInventory.scan_tabs({("equip", 1)}) opens ONLY slot 1, deduplicates pages, counts all 24 items, and exits.
         self.clicks.clear()
         self.scrolls.clear()
         self.send_key_mock.reset_mock()
@@ -654,9 +658,11 @@ class ForgeAutomationTests(unittest.TestCase):
                 menu_settled,  # _close_backpack() sees page_menu settled
             ]
         )
-        dagger = EQUIPMENT_TARGETS["equip_50021"]  # 卓行先锋之匕 (slot=1, 35 pieces across overlapping pages)
-        counted = bag.count_equipment(dagger)
-        self.assertEqual(counted, 35)
+        equip_counts = bag.scan_tabs({("equip", 1)})
+        self.assertEqual(set(equip_counts), equip_tab_items(1))
+        self.assertEqual(equip_counts[50021], 35)
+        self.assertEqual(equip_counts[50131], 4)
+        self.assertEqual(equip_counts[50132], 0)
         self.assertEqual(self.clicks, [(round(187 / 1920, 4), round(463 / 1080, 4))])
         self.assertEqual(len(self.scrolls), 1)
         self.assertIn(self.scrolls[0][2], (-19, -20))
@@ -665,9 +671,10 @@ class ForgeAutomationTests(unittest.TestCase):
         )
         # Two unchanged backpack frames simulate missed Esc presses before the menu appears.
         self.assertEqual(self.send_key_mock.call_args_list, [call("esc", after_sleep=0.4)] * 3)
+        with self.assertRaises(ValueError):
+            bag.scan_tabs({("equip", 99)})
 
     def test_home_inventory_confirms_boundary_on_elastic_bounce_and_retries_swallowed_wheel(self) -> None:
-        from collections import Counter
 
         page = fixture_frame("inventory.jpg", 167, 160)
         bounced = page.copy()
@@ -686,7 +693,7 @@ class ForgeAutomationTests(unittest.TestCase):
         self.scroll_relative_mock.reset_mock()
         self._replay_frames([page] * 30)
         stock = Counter()
-        with patch("src.home.inventory.recognize", return_value=["10"]):
+        with patch("src.home.inventory.recognize", return_value=["10"]), self.assertRaises(HomeReadError):
             bag._read_tab(33, page, {300000, 999999}, stock)
         self.assertEqual(self.scroll_relative_mock.call_count, 3)
 
@@ -694,17 +701,19 @@ class ForgeAutomationTests(unittest.TestCase):
         eq_page = _paste_fixture("equip_slot1_p1.webp", 167, 160)
         eq_bounced = eq_page.copy()
         eq_bounced[241:865, 265:1310] = np.roll(eq_page[241:865, 265:1310], -30, axis=0)
-        dagger = EQUIPMENT_TARGETS["equip_50021"]
-        assert dagger.item.icon is not None
 
         self.scroll_relative_mock.reset_mock()
         self._replay_frames([eq_bounced, eq_page, eq_page, eq_page, eq_page])
-        self.assertEqual(bag._read_equip_tab(1, eq_page, dagger.item.icon), 24)
+        counts = bag._read_equip_tab(1, eq_page)
+        self.assertEqual(set(counts), equip_tab_items(1))
+        self.assertEqual(counts[50021], 24)
+        self.assertEqual(counts[50132], 0)
         self.assertEqual(self.scroll_relative_mock.call_count, 1)
 
         self.scroll_relative_mock.reset_mock()
         self._replay_frames([eq_page] * 30)
-        self.assertEqual(bag._read_equip_tab(1, eq_page, dagger.item.icon), 24)
+        with self.assertRaises(HomeReadError):
+            bag._read_equip_tab(1, eq_page)
         self.assertEqual(self.scroll_relative_mock.call_count, 3)
 
     def test_building_navigator_ensure_list_closes_forge_detail_when_queue_occluded(self) -> None:
@@ -780,34 +789,6 @@ class ForgeAutomationTests(unittest.TestCase):
         self.assertEqual(len(self.box_clicks), 1)
         self.assertNotIn((round(FORGE_START_POS[0], 4), round(FORGE_START_POS[1], 4)), self.clicks)
 
-    def test_enter_forge_checks_current_page_and_scrolls_down_without_rewinding_top_first(self) -> None:
-        dummy = np.zeros((10, 10, 3), np.uint8)
-        target_box = Box(400, 300, 120, 120, name="forge")
-        self.panel.on_building = Mock(return_value=False)
-
-        runner = ForgeRunner(self.task)
-        self._replay_frames([dummy] * 4)
-        runner.nav.list_visible = Mock(return_value=False)
-        runner.nav.queue_visible = Mock(return_value=False)
-        runner.nav.ensure_list = Mock()
-        runner.nav.cards = Mock(side_effect=[{}, {(1, 0): target_box}])
-        runner.nav.scroll = Mock(return_value=False)
-        runner.nav.open = Mock()
-
-        self.assertTrue(runner._enter_forge(self.panel))
-        runner.nav.scroll.assert_called_once_with(down=True)
-        runner.nav.open.assert_called_once_with(HomeBuilding.FORGE, target_box)
-
-        # Reused mid-list view: scans down to boundary first, then rewinds to top and finds FORGE on page 0.
-        runner.nav.list_visible = Mock(return_value=True)
-        runner.nav.cards = Mock(side_effect=[{}, {(0, 0): target_box}])
-        runner.nav.scroll = Mock(side_effect=lambda *, down: True)
-        runner.nav.open.reset_mock()
-
-        self.assertTrue(runner._enter_forge(self.panel))
-        self.assertEqual(runner.nav.scroll.call_args_list, [call(down=True), call(down=False)])
-        runner.nav.open.assert_called_once_with(HomeBuilding.FORGE, target_box)
-
     def test_ensure_materials_substitutes_alternative_and_closes_picker_when_all_depleted(self) -> None:
         recipe = FORGING_RECIPES["blazing_flame_guard_4"]
         red_detail = _paste_fixture("detail_lieyan_4_max4.webp", 965, 268)
@@ -854,7 +835,8 @@ class ForgeAutomationTests(unittest.TestCase):
         self._replay_frames([detail] * 8)
 
         actual = self.panel.start_batch(detail, recipe, requested=2, free_slots=4)
-        self.assertEqual(actual, 2)
+        self.assertEqual(actual.quantity, 2)
+        self.assertEqual(len(actual.inputs), 4)
         self.assertEqual(
             self.clicks,
             [
@@ -868,8 +850,7 @@ class ForgeAutomationTests(unittest.TestCase):
         self.panel.count_idle_slots = Mock(return_value=4)
         self._replay_frames([detail] * 80)
 
-        with self.assertRaises(BatchUnconfirmed):
-            self.panel.start_batch(detail, recipe, requested=4, free_slots=4)
+        self.assertEqual(self.panel.start_batch(detail, recipe, requested=4, free_slots=4).quantity, 0)
 
         start_coord = (round(FORGE_START_POS[0], 4), round(FORGE_START_POS[1], 4))
         max_coord = (round(FORGE_MAX_POS[0], 4), round(FORGE_MAX_POS[1], 4))
@@ -884,901 +865,148 @@ class ForgeAutomationTests(unittest.TestCase):
         self.panel.count_idle_slots = Mock(side_effect=[4, 3, 3, 3])
         self.panel.count_claim_baskets = Mock(return_value=0)
         self._replay_frames([detail] * 8)
-        self.assertEqual(self.panel.start_batch(detail, recipe, requested=4, free_slots=4), 1)
+        self.assertEqual(self.panel.start_batch(detail, recipe, requested=4, free_slots=4).quantity, 1)
         self.assertEqual(len(self.clicks), 1)
 
-    def test_runner_initial_claim_home_and_count_completes_without_entering_forge(self) -> None:
-        target_equip = EQUIPMENT_TARGETS["equip_50144"]  # 无瑕重刃
-        runner = ForgeRunner(self.task)
-        runner._enter_forge = Mock()
-        events: list[str] = []
-
-        with (
-            patch("src.home.forge.claim_home", side_effect=lambda _t: events.append("claim_home")) as claim_mock,
-            patch.object(
-                HomeInventory,
-                "count_equipment",
-                side_effect=lambda _eq: (events.append("count_equipment"), 6)[1],
-            ) as count_mock,
-        ):
-            result = runner.run(target_equip, 6)
-
-        self.assertEqual(events, ["claim_home", "count_equipment"])
-        claim_mock.assert_called_once_with(self.task)
-        count_mock.assert_called_once_with(target_equip)
-        runner._enter_forge.assert_not_called()
-        self.assertIsInstance(result, ForgeRunResult)
-        self.assertEqual(result.status, ForgeStatus.COMPLETED)
-        self.assertEqual(result.current_count, 6)
-        self.assertTrue(result.checked)
-        self.assertEqual(result.started, 0)
-        self.assertEqual(result.claimed_batches, 0)
-
-        checked_states: list[tuple[int, bool, ForgeStatus]] = []
-        with (
-            patch("src.home.forge.claim_home", side_effect=HomeReadError("claim failed")),
-        ):
-            failed_before_count = runner.run(
-                target_equip,
-                2,
-                on_progress=lambda r: checked_states.append((r.current_count, r.checked, r.status)),
-            )
-        self.assertFalse(failed_before_count.checked)
-        self.assertEqual(
-            checked_states,
-            [
-                (0, False, ForgeStatus.IN_PROGRESS),
-                (0, False, ForgeStatus.READ_FAILED),
-            ],
-        )
-
-        with (
-            patch("src.home.forge.claim_home", side_effect=TaskDisabledException()),
-            self.assertRaises(TaskDisabledException),
-        ):
-            runner.run(target_equip, 6)
-
-    def test_runner_busy_queue_observes_read_only_claims_on_home_and_caps_consecutive_busy_rounds(self) -> None:
-        target_equip = EQUIPMENT_TARGETS["equip_50026"]  # 流光之音
-        primary_seconds = target_equip.candidates[0].recipe.seconds
-        dummy = np.zeros((10, 10, 3), np.uint8)
-        self._replay_frames([dummy] * 80)
-
-        runner = ForgeRunner(self.task)
-        runner._enter_forge = Mock(return_value=True)
-        runner._leave_forge = Mock()
-        start_tick = self.tick
-
-        # 1) Forge initially has 0 free slots and 0 baskets (all 4 busy). The first basket
-        #    triggers a recount without waiting for the other slots or clicking inside the forge.
-        #    and recounts backpack -> reaches 3 -> COMPLETED!
-        with (
-            patch("src.home.forge.claim_home") as claim_mock,
-            patch.object(HomeInventory, "count_equipment", side_effect=[2, 3]) as count_mock,
-            patch.object(ForgePanel, "on_building", return_value=True),
-            patch.object(ForgePanel, "count_idle_slots", return_value=0),
-            patch.object(ForgePanel, "count_claim_baskets", side_effect=[0, 0, 0, 0, 1, 1, 1, 1]),
-            patch.object(ForgePanel, "start_batch") as start_mock,
-        ):
-            result = runner.run(target_equip, 3)
-
-        self.assertEqual(result.status, ForgeStatus.COMPLETED)
-        self.assertEqual(result.current_count, 3)
-        self.assertEqual(result.started, 0)
-        self.assertLess(self.tick - start_tick, primary_seconds)
-        self.assertEqual(claim_mock.call_count, 2)
-        self.assertEqual(count_mock.call_count, 2)
-        self.assertEqual(self.box_clicks, [])  # Never clicked any basket inside the forge!
-        runner._leave_forge.assert_called_once()
-        start_mock.assert_not_called()
-
-        # 2) Consecutive free_slots == 0 exceeding QUEUE_CAPACITY rounds returns ForgeStatus.BUSY.
-        runner._enter_forge.reset_mock()
-        runner._leave_forge.reset_mock()
-        with (
-            patch("src.home.forge.claim_home") as claim_busy_mock,
-            patch.object(HomeInventory, "count_equipment", return_value=0),
-            patch.object(ForgePanel, "read_queue", return_value=(dummy, 0, 1)),
-            patch.object(ForgePanel, "start_batch") as start_busy_mock,
-        ):
-            busy_res = runner.run(target_equip, 1)
-
-        self.assertEqual(busy_res.status, ForgeStatus.BUSY)
-        self.assertEqual(runner._enter_forge.call_count, QUEUE_CAPACITY + 1)
-        self.assertEqual(runner._leave_forge.call_count, QUEUE_CAPACITY)
-        self.assertEqual(claim_busy_mock.call_count, 1 + QUEUE_CAPACITY)
-        self.assertEqual(self.box_clicks, [])
-        start_busy_mock.assert_not_called()
-
-    def test_runner_multi_wave_observes_kibo_accelerated_slots_read_only_then_claims_home_and_recounts(self) -> None:
-        # Shared gold weapon 旷野烈阳 has 2 candidates: azure_thunder_guard_4 (thunder) -> torrent_guard_4 (water)
-        shared_gold = EQUIPMENT_TARGETS["equip_50132"]
-        cand0, cand1 = shared_gold.candidates
-        dummy = np.zeros((10, 10, 3), np.uint8)
-        self._replay_frames([dummy] * 120)
-
-        runner = ForgeRunner(self.task)
-        runner._enter_forge = Mock(return_value=True)
-        runner._leave_forge = Mock()
-        snapshots: list[tuple[int, int, int, str | None, ForgeStatus]] = []
-
-        # Initial: claim_home -> have=0 (<2).
-        # Wave 1: 1 prior busy slot (free_slots=3, baskets=0); cand0 queues actual=2 (say 1 idle left) ->
-        #         observes (idle=1, baskets=2) still crafting 1 slot -> leaves without clicking baskets
-        #         -> claim_home -> recounts have=1!
-        # Wave 2: 0 prior busy slots (free_slots=4, baskets=0); cand0 out of thunder particles -> falls back to cand1,
-        #         queues actual=4 -> first basket is ready -> claim_home -> have=2, finishes early.
-        wave1_done = False
-
-        def ensure_side_effect(frame: MatLike, recipe: ForgingRecipe) -> MatLike:
-            if wave1_done and recipe.recipe_id == cand0.recipe.recipe_id:
-                raise InsufficientMaterials("Thunder particles exhausted")
-            return frame
-
-        def start_side_effect(_frame: MatLike, recipe: ForgingRecipe, requested: int, free: int) -> int:
-            nonlocal wave1_done
-            if recipe.recipe_id == cand0.recipe.recipe_id:
-                self.assertEqual((requested, free), (3, 3))
-                wave1_done = True
-                return 2
-            self.assertEqual((requested, free), (4, 4))
-            return 4
-
-        # Queue readings across Wave 1 & Wave 2:
-        # Wave 1 enter: read_queue -> (3, 0) [3 frames]
-        # The next visit finds the forge idle. The second harvest meets the target with three slots busy.
-        queue_pairs = iter([(3, 0)] * 3 + [(1, 2)] + [(4, 0)] * 3 + [(0, 1)])
-        current_pair = (0, 4)
-
-        def next_idle(_frame: MatLike | None) -> int:
-            nonlocal current_pair
-            current_pair = next(queue_pairs, (0, 4))
-            return current_pair[0]
-
-        def same_baskets(_frame: MatLike | None) -> int:
-            return current_pair[1]
-
-        t0 = self.tick
-        with (
-            patch("src.home.forge.claim_home") as claim_mock,
-            patch.object(HomeInventory, "count_equipment", side_effect=[0, 1, 2]) as count_mock,
-            patch.object(ForgePanel, "on_building", return_value=True),
-            patch.object(ForgePanel, "count_idle_slots", side_effect=next_idle),
-            patch.object(ForgePanel, "count_claim_baskets", side_effect=same_baskets),
-            patch.object(ForgePanel, "open_recipe", return_value=dummy),
-            patch.object(ForgePanel, "ensure_materials", side_effect=ensure_side_effect),
-            patch.object(ForgePanel, "start_batch", side_effect=start_side_effect) as start_mock,
-        ):
-            result = runner.run(
-                shared_gold,
-                2,
-                on_progress=lambda r: snapshots.append(
-                    (r.current_count, r.started, r.in_flight, r.active_recipe_key, r.status)
-                ),
-            )
-
-        self.assertLess(self.tick - t0, cand0.recipe.seconds + cand1.recipe.seconds)
-        self.assertEqual(current_pair, (0, 1))
-        self.assertEqual(self.box_clicks, [])  # Zero basket clicks inside the forge!
-        self.assertEqual(result.status, ForgeStatus.COMPLETED)
-        self.assertEqual(result.current_count, 2)
-        self.assertEqual(result.started, 6)
-        self.assertEqual(result.in_flight, 0)
-        self.assertEqual(result.claimed_batches, 2)
-        self.assertEqual(result.active_recipe_key, "torrent_guard_4")
-        self.assertEqual(claim_mock.call_count, 3)  # 1 initial + 2 post-wave claims on page_home
-        self.assertEqual(count_mock.call_count, 3)
-        self.assertEqual(runner._leave_forge.call_count, 2)
-        self.assertEqual(
-            [c.args[1].recipe_id for c in start_mock.call_args_list],
-            [cand0.recipe.recipe_id, cand1.recipe.recipe_id],
-        )
-        # While wave 1 was in flight, current_count stayed 0 until claim_home + count_equipment updated it to 1
-        self.assertIn((0, 2, 2, "azure_thunder_guard_4", ForgeStatus.IN_PROGRESS), snapshots)
-        self.assertEqual(snapshots[-1], (2, 6, 0, "torrent_guard_4", ForgeStatus.COMPLETED))
-
-        # Now test tier downgrade when tier III & IV are locked -> falls back to tier II (torrent_guard_2)!
-        purple = EQUIPMENT_TARGETS[
-            "equip_50026"
-        ]  # candidates: torrent_guard_3, stone_shield_4, torrent_guard_4, torrent_guard_2
-        runner._leave_forge.reset_mock()
-
-        def open_tier2_only(frame: MatLike, recipe: ForgingRecipe) -> MatLike:
-            if recipe.difficulty > 2:
-                raise ForgeRecipeLockedError(f"Tier {recipe.difficulty} locked")
-            return frame
-
-        with (
-            patch("src.home.forge.claim_home"),
-            patch.object(HomeInventory, "count_equipment", side_effect=[0, 1]),
-            patch.object(ForgePanel, "read_queue", side_effect=[(dummy, 4, 0), (dummy, 0, 4)]),
-            patch.object(ForgePanel, "on_building", return_value=True),
-            patch.object(ForgePanel, "count_idle_slots", return_value=0),
-            patch.object(ForgePanel, "count_claim_baskets", return_value=4),
-            patch.object(ForgePanel, "open_recipe", side_effect=open_tier2_only),
-            patch.object(ForgePanel, "ensure_materials", return_value=dummy),
-            patch.object(ForgePanel, "start_batch", return_value=4) as tier2_start,
-        ):
-            res_downgrade = runner.run(purple, 1)
-
-        self.assertEqual(res_downgrade.status, ForgeStatus.COMPLETED)
-        self.assertEqual(res_downgrade.active_recipe_key, "torrent_guard_2")
-        tier2_start.assert_called_once_with(dummy, FORGING_RECIPES["torrent_guard_2"], 4, 4)
-
-    def test_reserved_alternatives_follow_the_selected_icon_and_recheck_at_start(self) -> None:
+    def test_forge_panel_select_planned_materials_and_targeting_guard(self) -> None:
         recipe = FORGING_RECIPES["gale_guard_4"]
         frame = _paste_fixture("detail_changfeng_4.webp", 965, 268)
         slot = forge_ui_slots(recipe)[1]
         self.assertEqual(selected_forge_option(frame, 1, slot), 0)
-        self.panel.surplus = {353002: 39, 353005: 20}
-        self.assertEqual(self.panel.protect_reservations(frame, recipe, 4)[1], 1)
-        with self.assertRaises(InsufficientMaterials):
-            self.panel.protect_reservations(np.zeros_like(frame), recipe, 4)
 
-        self.panel.surplus[353002] = 0
+        # Already matches preferred option 0 -> no switch needed.
+        with patch.object(self.panel, "_switch_slot_material") as switch:
+            self.panel.select_planned_materials(frame, recipe, {slot.options[0].item.item_id})
+        switch.assert_not_called()
+
+        # Planner selected alternative option 1 (e.g. option 0 reserved for board) -> switches slot 1 to index 1.
+        self.panel.read_quantity = Mock(return_value=1)
         with (
             patch.object(self.panel, "_reset_to_min_quantity", return_value=frame),
             patch.object(self.panel, "_switch_slot_material", return_value=frame) as switch,
-            patch("src.home.forge.selected_forge_option", side_effect=[0, 1]),
         ):
-            self.assertEqual(self.panel.protect_reservations(frame, recipe, 4)[1], 2)
-            switch.assert_called_once_with(recipe, 1, 2)
-        # A delayed UI change back to the reserved stack must prevent the click.
-        with (
-            patch.object(self.panel, "_quantity_preview", return_value=(frame, 2)),
-            patch.object(self.panel, "count_idle_slots", return_value=4),
-            self.assertRaises(InsufficientMaterials),
-        ):
-            self.panel.start_batch(frame, recipe, 2, 4)
-        self.assertNotIn(FORGE_START_POS, self.clicks)
+            self.panel.select_planned_materials(frame, recipe, {slot.options[1].item.item_id})
+        switch.assert_called_once_with(recipe, 1, 2, preferred_index=1)
 
-    def test_runner_all_candidates_unavailable_prioritizes_out_of_materials_over_locked(self) -> None:
-        purple = EQUIPMENT_TARGETS["equip_50026"]
-        dummy = np.zeros((10, 10, 3), np.uint8)
-        self._replay_frames([dummy] * 20)
-        runner = ForgeRunner(self.task)
-        runner._enter_forge = Mock(return_value=True)
-        runner._leave_forge = Mock()
-
-        # Case 1: Tier III/IV locked, Tier II unlocked but out of materials -> OUT_OF_MATERIALS
-        def open_only_tier2(frame: MatLike, recipe: ForgingRecipe) -> MatLike:
-            if recipe.difficulty > 2:
-                raise ForgeRecipeLockedError("Locked")
-            return frame
-
-        with (
-            patch("src.home.forge.claim_home"),
-            patch.object(HomeInventory, "count_equipment", return_value=0),
-            patch.object(ForgePanel, "read_queue", return_value=(dummy, 4, 0)),
-            patch.object(ForgePanel, "open_recipe", side_effect=open_only_tier2),
-            patch.object(ForgePanel, "ensure_materials", side_effect=InsufficientMaterials("No topaz")),
-            patch.object(ForgePanel, "start_batch") as start_mock,
-        ):
-            shortage_res = runner.run(purple, 2)
-
-        start_mock.assert_not_called()
-        runner._leave_forge.assert_called_once()
-        self.assertEqual(shortage_res.status, ForgeStatus.OUT_OF_MATERIALS)
-        self.assertEqual(shortage_res.in_flight, 0)
-
-        # Case 2: Every candidate is locked -> RECIPE_LOCKED
-        with (
-            patch("src.home.forge.claim_home"),
-            patch.object(HomeInventory, "count_equipment", return_value=0),
-            patch.object(ForgePanel, "read_queue", return_value=(dummy, 4, 0)),
-            patch.object(ForgePanel, "open_recipe", side_effect=ForgeRecipeLockedError("Locked")),
-            patch.object(ForgePanel, "start_batch") as start_mock_2,
-        ):
-            locked_res = runner.run(purple, 2)
-
-        start_mock_2.assert_not_called()
-        self.assertEqual(runner._leave_forge.call_count, 2)
-        self.assertEqual(locked_res.status, ForgeStatus.RECIPE_LOCKED)
-        self.assertEqual(locked_res.started, 0)
-
-    def test_runner_leave_forge_closes_detail_exits_management_and_ensures_home(self) -> None:
-        self.task.executor.feature_set = _templates()
-        forge_sprite = cv2.imread(str(ROOT / "tests/fixtures/home_buildings/forge.png"))
-        assert forge_sprite is not None
-        detail_frame = np.zeros((1080, 1920, 3), np.uint8)
-        detail_frame[420 : 420 + forge_sprite.shape[0], 88 : 88 + forge_sprite.shape[1]] = forge_sprite
-        self._replay_frames([detail_frame])
-
-        runner = ForgeRunner(self.task)
-        runner.nav.close = Mock()
-        runner.nav.leave_list = Mock()
-        ui_ensure_mock = Mock(return_value=True)
-        self.task.ui_ensure = ui_ensure_mock
-
-        runner._leave_forge(self.panel)
-        runner.nav.close.assert_called_once_with()
-        ui_ensure_mock.assert_called_once()
-        runner.nav.leave_list.assert_called_once_with()
-
-
-class TerminalEquipmentBackendTests(unittest.TestCase):
-    def setUp(self) -> None:
-        temp = TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        self.store = TerminalStore(Path(temp.name) / "home" / "terminal.json")
-        self.task = Mock(config={}, tr=str)
-        self.task.loop.side_effect = lambda *_a, **_k: range(20)
-        self.task.active_time.return_value = 1.0
-
-    def _forge_ui(self, counts: list[int]) -> None:
-        """Replay the game boundaries while keeping the runner, progress writes and ledger real."""
-        self.claim = self.enterContext(patch("src.home.forge.claim_home"))
-        self.scheduler_claim = self.enterContext(patch("src.home.scheduler.claim_home"))
-        self.scan = self.enterContext(patch.object(HomeInventory, "scan", return_value=Counter()))
-        self.count = self.enterContext(patch.object(HomeInventory, "count_equipment", side_effect=counts))
-        self.enter = self.enterContext(patch.object(ForgeRunner, "_enter_forge", return_value=True))
-        self.leave = self.enterContext(patch.object(ForgeRunner, "_leave_forge"))
-        self.observe = self.enterContext(patch.object(ForgeRunner, "_observe_wave_on_forge"))
-        self.queue = self.enterContext(patch.object(ForgePanel, "read_queue", return_value=(None, 4, 0)))
-        self.enterContext(patch.object(ForgePanel, "open_recipe"))
-        self.materials = self.enterContext(patch.object(ForgePanel, "ensure_materials"))
-        self.runner = TerminalRunner(self.task, self.store)
-
-    def test_forge_rescans_shared_stock_each_wave_and_preserves_board_delivery(self) -> None:
-        bronze = 353016
-        with self.store.edit() as state:
-            state.snapshot({bronze: 65})
-            state.order(Counter({bronze: 35}), kiln=False, followup=[Order(bronze, 35)])
-            state.request_equipment(50016, 2)
-        self._forge_ui([0, 1])
-        self.scan.side_effect = [Counter({bronze: 45}), Counter({bronze: 35}), Counter({bronze: 35})]
-        self.claim.side_effect = lambda _task: self.assertTrue(self.store.read().stale)
-        with patch.object(ForgePanel, "start_batch", return_value=1) as start:
-            self.runner.run()
-        self.assertEqual(self.scan.call_args_list, [call({bronze}), call({bronze}), call()])
-        start.assert_called_once()
-        self.assertEqual(start.call_args.args[1:], (FORGING_RECIPES["azure_thunder_guard_1"], 1, 4))
-        state = self.store.read()
-        self.assertFalse(state.stale)
-        self.assertEqual(state.delivery, {bronze: 35})
-        self.assertEqual(state.stock[bronze], 35)
-        self.assertEqual(state.equip_requests[0].status, ForgeStatus.OUT_OF_MATERIALS.value)
-        self.assertEqual(state.equip_requests[0].done, 1)
-
-    def test_interrupted_first_claim_invalidates_ordinary_inventory_without_scanning(self) -> None:
-        with self.store.edit() as state:
-            state.snapshot({353016: 40})
-            state.request_equipment(50016, 1)
-        self._forge_ui([])
-        self.claim.side_effect = TaskDisabledException()
-        with self.assertRaises(TaskDisabledException):
-            self.runner.run()
-        self.assertTrue(self.store.read().stale)
-        self.scan.assert_not_called()
-
-    def test_smelt_and_reacquisition_recompute_net_progress_against_the_same_baseline(self) -> None:
-        with self.store.edit() as state:
-            state.equip_requests.append(EquipRequest(50016, 3, done=2, baseline=0, current=2, checked=True))
-        self._forge_ui([0, 1, 3])
-        self.enter.side_effect = TaskDisabledException()
-        for count in (0, 1):
-            with self.assertRaises(TaskDisabledException):
-                TerminalRunner(self.task, self.store).run()
-            req = self.store.read().equip_requests[0]
-            self.assertEqual((req.done, req.current, req.baseline), (count, count, 0))
-        TerminalRunner(self.task, self.store).run()
-        self.assertFalse(self.store.read().equip_requests)
-        self.assertEqual(self.enter.call_count, 2)
-        self.scan.assert_not_called()
-
-    def test_interrupted_start_is_saved_before_click_and_blocks_retries(self) -> None:
-        with self.store.edit() as state:
-            state.request_equipment(50016, 3)
-        self._forge_ui([0])
-
-        def click(x: float, y: float, **_kwargs: object) -> None:
-            if (x, y) == FORGE_START_POS:
-                pending = self.store.read().equip_requests[0]
-                self.assertTrue(pending.needs_review)
-                self.assertEqual((pending.in_flight, pending.recipe), (2, "azure_thunder_guard_1"))
-                raise TaskDisabledException()
-
-        self.task.click.side_effect = click
+        # Occupied targeting blueprint slot raises ForgeTargetingOccupiedError (never spends Weaving Patterns).
         with (
             patch("src.home.forge.forge_quantity_controls_visible", return_value=True),
-            patch("src.home.forge.forge_targeting_unset", return_value=True),
-            patch.object(ForgePanel, "_quantity_preview", return_value=(None, 2)),
-            patch.object(ForgePanel, "count_idle_slots", return_value=4),
-            self.assertRaises(TaskDisabledException),
+            patch("src.home.forge.forge_targeting_unset", return_value=False),
+            self.assertRaises(ForgeTargetingOccupiedError),
         ):
-            self.runner.run()
-        for idle in (2, 4):
-            self.queue.return_value = (None, idle, 0)
-            with self.assertRaisesRegex(HomeReadError, ForgeStatus.UNCONFIRMED.value):
-                TerminalRunner(self.task, self.store).run()
-        self.claim.assert_called_once()
-        self.assertEqual(self.store.read().equip_requests[0].in_flight, 2)
+            self.panel.start_batch(frame, recipe, requested=1, free_slots=4)
 
-    def test_resume_recounts_before_starting_more_with_occupied_slots(self) -> None:
-        with self.store.edit() as state:
-            state.equip_requests.append(EquipRequest(50016, 1, baseline=0, checked=True, started=2))
-        self._forge_ui([0, 1])
-        self.queue.return_value = (None, 2, 0)
-        with patch.object(ForgePanel, "start_batch") as start:
-            self.runner.run()
-        start.assert_not_called()
-        self.observe.assert_called_once()
-        self.assertEqual(self.claim.call_count, 2)
-        self.assertFalse(self.store.read().equip_requests)
+    def test_locked_slots_prevent_substitution_and_start_batch_rejects_drifted_selection(self) -> None:
+        gale = FORGING_RECIPES["gale_guard_4"]
+        self.assertEqual(planned_slot_targets(gale, {353005}), {1: 1})
+        self.assertEqual(planned_slot_targets(gale, {353002}), {1: 0})
+        self.assertEqual(planned_slot_targets(gale, set()), {})
 
-    def test_deleted_or_replaced_request_does_not_restart_or_get_cleared(self) -> None:
-        self._forge_ui([0, 0])
-        for change in ("delete", "increase"):
-            with self.subTest(change=change), self.store.edit() as state:
-                state.request_equipment(50016, 2)
+        # Locked multi-choice slot showing red raises InsufficientMaterials directly without opening picker.
+        recipe = FORGING_RECIPES["blazing_flame_guard_4"]
+        red_detail = _paste_fixture("detail_lieyan_4_max4.webp", 965, 268)
+        _draw_red_ratio(red_detail, *FORGE_INGREDIENT_COUNTS[0])
+        self.panel.on_building = Mock(return_value=True)
+        self.panel.read_quantity = Mock(return_value=1)
+        with (
+            patch.object(self.panel, "_switch_slot_material") as switch,
+            self.assertRaises(InsufficientMaterials),
+        ):
+            self.panel.ensure_materials(red_detail, recipe, locked_slots={0})
+        switch.assert_not_called()
 
-            def replace_request(*_args: object) -> int:
-                with self.store.edit() as state:
-                    state.remove_equipment_request(50016)
-                    if change == "increase":
-                        state.request_equipment(50016, 20)
+        changfeng = _paste_fixture("detail_changfeng_4.webp", 965, 268)
+        self.clicks.clear()
+        self.panel.count_idle_slots = Mock(return_value=4)
+        self.panel.read_quantity = Mock(return_value=1)
+        self._replay_frames([changfeng] * 5)
+        with self.assertRaisesRegex(HomeReadError, "material selection changed"):
+            self.panel.start_batch(
+                changfeng,
+                gale,
+                requested=1,
+                free_slots=4,
+                planned_slots={1: 1},
+            )
+        self.assertNotIn((round(FORGE_START_POS[0], 4), round(FORGE_START_POS[1], 4)), self.clicks)
+
+    def test_quantity_preview_accepts_game_clamped_max_and_stalled_plus(self) -> None:
+        recipe = FORGING_RECIPES["blazing_flame_guard_4"]
+        detail = _paste_fixture("detail_lieyan_4_max4.webp", 965, 268)
+        self.panel.on_building = Mock(return_value=True)
+        self.panel.count_claim_baskets = Mock(return_value=0)
+        max_coord = (round(FORGE_MAX_POS[0], 4), round(FORGE_MAX_POS[1], 4))
+        plus_coord = (round(FORGE_PLUS_POS[0], 4), round(FORGE_PLUS_POS[1], 4))
+        start_coord = (round(FORGE_START_POS[0], 4), round(FORGE_START_POS[1], 4))
+
+        # 1. MAX jumps from 1 to game-clamped 2 (< limit 4) without red digits -> accept 2 and start.
+        self.clicks.clear()
+        self.panel.read_quantity = Mock(side_effect=[1, 2, 2])
+        self.panel.count_idle_slots = Mock(side_effect=[4, 4, 2, 2, 2])
+        self._replay_frames([detail] * 10)
+        actual = self.panel.start_batch(detail, recipe, requested=4, free_slots=4)
+        self.assertEqual(actual.quantity, 2)
+        self.assertEqual(self.clicks, [max_coord, start_coord])
+
+        # 2. MAX stays capped at 1 -> device-rejected click does not count; accept 1 after 3 sent clicks.
+        self.clicks.clear()
+        reject_first = iter([False, True, True, True, True])
+
+        def click_with_rejection(x: float = -1, y: float = -1, **kwargs: object) -> bool:
+            if next(reject_first, True) is False:
+                return False
+            return self._record_click(x, y, **kwargs)
+
+        with patch.object(self.task, "click", side_effect=click_with_rejection):
+            self.panel.read_quantity = Mock(return_value=1)
+            self.panel.count_idle_slots = Mock(side_effect=[4, 4, 3, 3, 3])
+            self._replay_frames([detail] * 25)
+            actual = self.panel.start_batch(detail, recipe, requested=4, free_slots=4)
+        self.assertEqual(actual.quantity, 1)
+        self.assertEqual(self.clicks, [max_coord, max_coord, max_coord, start_coord])
+
+        # 3. PLUS climbs 1 -> 2 (< limit 3) then stalls across 3 clicks -> accept 2 after retry_at settles.
+        self.clicks.clear()
+        self.panel.read_quantity = Mock(side_effect=[1] + [2] * 30)
+        self.panel.count_idle_slots = Mock(side_effect=[4, 4, 2, 2, 2])
+        self._replay_frames([detail] * 30)
+        actual = self.panel.start_batch(detail, recipe, requested=3, free_slots=4)
+        self.assertEqual(actual.quantity, 2)
+        self.assertEqual(self.clicks, [plus_coord, plus_coord, plus_coord, plus_coord, start_coord])
+
+        # 4. Delayed 3rd stalled PLUS lands inside retry_at window -> wait out retry_at and observe 3 instead of 2.
+        self.clicks.clear()
+        reads_after_third = 0
+
+        def delayed_read(_frame: MatLike) -> int:
+            nonlocal reads_after_third
+            if not self.clicks:
                 return 1
+            if len(self.clicks) < 4:
+                return 2
+            reads_after_third += 1
+            return 2 if reads_after_third <= 2 else 3
 
-            with patch.object(ForgePanel, "start_batch", side_effect=replace_request) as start:
-                with self.assertRaisesRegex(HomeReadError, "运行记录已变化"):
-                    self.runner.run()
-                start.assert_called_once()
-            remaining = self.store.read().equip_requests
-            self.assertEqual([r.quantity for r in remaining], [] if change == "delete" else [20])
+        self.panel.read_quantity = Mock(side_effect=delayed_read)
+        self.panel.count_idle_slots = Mock(side_effect=[4, 4, 1, 1, 1])
+        self._replay_frames([detail] * 30)
+        actual = self.panel.start_batch(detail, recipe, requested=3, free_slots=4)
+        self.assertEqual(actual.quantity, 3)
+        self.assertEqual(self.clicks, [plus_coord, plus_coord, plus_coord, plus_coord, start_coord])
 
-    def test_shortage_leaves_forge_before_next_request_collects(self) -> None:
-        with self.store.edit() as state:
-            state.request_equipment(50016, 1)
-            state.request_equipment(50144, 1)
-        self._forge_ui([0, 5])
-        self.materials.side_effect = InsufficientMaterials()
-        visits = Mock()
-        visits.attach_mock(self.claim, "claim")
-        visits.attach_mock(self.leave, "leave")
-        self.runner.run()
-        self.assertEqual([c[0] for c in visits.mock_calls], ["claim", "leave", "claim", "leave"])
-        self.assertEqual(self.store.read().equip_stock, {50016: 0, 50144: 5})
+        # 5. Late quantity input lands between clamped preview (2) and Start -> still record observed 3 (<= desired 4).
+        self.clicks.clear()
+        self.panel.read_quantity = Mock(side_effect=[1, 2, 2])
+        self.panel.count_idle_slots = Mock(side_effect=[4, 4, 1, 1, 1])
+        self._replay_frames([detail] * 10)
+        actual = self.panel.start_batch(detail, recipe, requested=4, free_slots=4)
+        self.assertEqual(actual.quantity, 3)
+        self.assertEqual(self.clicks, [max_coord, start_coord])
 
-    def test_terminal_state_equipment_requests_plus_n_semantics_rebind_and_cancel(self) -> None:
-        self.assertEqual(MIN_EQUIP_QUANTITY, 1)
-        self.assertEqual(MAX_EQUIP_QUANTITY, 999)
-        self.assertEqual(MIN_EQUIP_TARGET, MIN_EQUIP_QUANTITY)
-        self.assertEqual(MAX_EQUIP_TARGET, MAX_EQUIP_QUANTITY)
-
-        wood, board = 300000, 350000
-        bracelet = 50045  # 云霞涌
-        sword = 50144  # 无瑕重刃
-        state = TerminalState(account="acc_1")
-        state.rules[board] = Rule(5, 2)
-
-        for bad_item, bad_qty in (
-            (wood, 1),
-            (99999, 1),
-            (50045.0, 1),
-            (True, 1),
-            (bracelet, 0),
-            (bracelet, MAX_EQUIP_QUANTITY + 1),
-            (bracelet, True),
-            (bracelet, 2.0),
-        ):
-            with self.assertRaises(ValueError):
-                state.request_equipment(bad_item, bad_qty)  # ty: ignore[invalid-argument-type]
-
-        state.request_equipment(bracelet, 5)
-        self.assertEqual(
-            state.equip_requests,
-            [EquipRequest(item=bracelet, quantity=5, done=0, baseline=None, current=0, checked=False)],
-        )
-        self.assertEqual(state.equip_requests[0].remaining, 5)
-
-        # Updating when 0 < done < new quantity preserves existing baseline & done progress!
-        state.equip_requests[0].baseline = 12
-        state.equip_requests[0].done = 3
-        state.equip_requests[0].started = 4
-        state.equip_requests[0].in_flight = 2
-        state.equip_requests[0].status = ForgeStatus.OUT_OF_MATERIALS.value
-        state.equip_stock[bracelet] = 15
-        state.request_equipment(bracelet, 8)
-        self.assertEqual(len(state.equip_requests), 1)
-        self.assertEqual(
-            state.equip_requests[0],
-            EquipRequest(
-                item=bracelet,
-                quantity=8,
-                done=3,
-                baseline=12,
-                current=15,
-                checked=True,
-                started=4,
-                in_flight=0,
-                status="",
-            ),
-        )
-        self.assertEqual(state.equip_requests[0].remaining, 5)
-
-        # Updating with quantity <= done resets done=0 and baseline=None for a fresh +quantity round!
-        state.request_equipment(bracelet, 2)
-        self.assertEqual(state.equip_requests[0].quantity, 2)
-        self.assertEqual(state.equip_requests[0].done, 0)
-        self.assertIsNone(state.equip_requests[0].baseline)
-        self.assertEqual(state.equip_requests[0].remaining, 2)
-
-        # New request for an item already in equip_stock pre-fills current & checked=True, but keeps baseline=None!
-        state.equip_stock[sword] = 6
-        state.request_equipment(sword, 4)
-        self.assertEqual(
-            state.equip_requests[1],
-            EquipRequest(item=sword, quantity=4, done=0, baseline=None, current=6, checked=True),
-        )
-
-        # Ordinary snapshot never clears or overwrites equip_stock or equip_requests
-        state.snapshot({wood: 20})
-        self.assertEqual(state.equip_stock, {bracelet: 15, sword: 6})
-        self.assertEqual([r.item for r in state.equip_requests], [bracelet, sword])
-
-        # Account rebind is blocked while equip_requests is non-empty
-        with self.assertRaises(ValueError):
-            state.rebind("acc_2")
-
-        state.remove_equipment_request(bracelet)
-        self.assertEqual([r.item for r in state.equip_requests], [sword])
-
-        # cancel_pending clears equip_requests while preserving observed equip_stock and rules
-        state.cancel_pending()
-        self.assertEqual(state.equip_requests, [])
-        self.assertEqual(state.equip_stock, {bracelet: 15, sword: 6})
-        self.assertIn(board, state.rules)
-        self.assertTrue(state.stale)
-
-        # Once requests are cleared, rebind clears both equip_stock and equip_requests
-        state.rebind("acc_2")
-        self.assertEqual(state.account, "acc_2")
-        self.assertEqual(state.equip_stock, {})
-        self.assertEqual(state.equip_requests, [])
-
-    def test_terminal_store_backward_compatibility_and_strict_equipment_validation(self) -> None:
-        bracelet = 50045
-        sword = 50144
-        with self.store.edit() as state:
-            state.snapshot({300000: 12})
-            state.equip_stock[bracelet] = 15
-            state.request_equipment(bracelet, 3)
-            state.equip_requests[0].baseline = 15
-            state.equip_requests[0].done = 1
-            state.request_equipment(sword, MAX_EQUIP_QUANTITY)
-
-        reloaded = TerminalStore(self.store.path).read()
-        self.assertEqual(reloaded.equip_stock, {bracelet: 15})
-        self.assertEqual(
-            reloaded.equip_requests,
-            [
-                EquipRequest(item=bracelet, quantity=3, done=1, baseline=15, current=15, checked=True),
-                EquipRequest(item=sword, quantity=MAX_EQUIP_QUANTITY, done=0, baseline=None, current=0, checked=False),
-            ],
-        )
-        self.assertEqual(reloaded.equip_requests[0].remaining, 2)
-
-        # Legacy v2 file without equip_stock / equip_requests loads seamlessly
-        raw = json.loads(self.store.path.read_text(encoding="utf-8"))
-        legacy = {k: v for k, v in raw.items() if k not in ("equip_stock", "equip_requests")}
-        self.store.path.write_text(json.dumps(legacy), encoding="utf-8")
-        legacy_state = self.store.read()
-        self.assertEqual(legacy_state.equip_stock, {})
-        self.assertEqual(legacy_state.equip_requests, [])
-
-        invalid_payloads = (
-            {"equip_stock": []},
-            {"equip_stock": {"300000": 1}},
-            {"equip_stock": {"50045": -1}},
-            {"equip_stock": {"50045": True}},
-            {"equip_stock": {"050045": 1, "50045": 2}},
-            {"equip_stock": {"bad": 1}},
-            {"equip_requests": {}},
-            {"equip_requests": ["not_a_dict"]},
-            {"equip_requests": [{"item": 300000, "quantity": 1}]},
-            {"equip_requests": [{"item": bracelet, "quantity": 0}]},
-            {"equip_requests": [{"item": bracelet, "quantity": MAX_EQUIP_QUANTITY + 1}]},
-            {"equip_requests": [{"item": bracelet, "quantity": 3, "done": -1}]},
-            {"equip_requests": [{"item": bracelet, "quantity": 3, "done": 4}]},
-            {"equip_requests": [{"item": bracelet, "quantity": 3, "done": True}]},
-            {"equip_requests": [{"item": bracelet, "quantity": 3, "baseline": -1}]},
-            {"equip_requests": [{"item": bracelet, "quantity": 3, "baseline": True}]},
-            {"equip_requests": [{"item": bracelet, "quantity": 3, "baseline": "15"}]},
-            {"equip_requests": [{"item": bracelet, "quantity": 2, "in_flight": 5}]},
-            {"equip_requests": [{"item": bracelet, "quantity": 2, "in_flight": -1}]},
-            {"equip_requests": [{"item": bracelet, "quantity": 2, "checked": 1}]},
-            {"equip_requests": [{"item": bracelet, "quantity": 2, "current": -1}]},
-            {"equip_requests": [{"item": bracelet, "quantity": 2, "started": -1}]},
-            {"equip_requests": [{"item": bracelet, "quantity": 2, "recipe": 123}]},
-            {"equip_requests": [{"item": bracelet, "quantity": 2, "status": None}]},
-            {"equip_requests": [{"item": bracelet, "quantity": 2}, {"item": bracelet, "quantity": 5}]},
-        )
-        for invalid in invalid_payloads:
-            with self.subTest(invalid=invalid):
-                self.store.path.write_text(json.dumps(raw | invalid), encoding="utf-8")
-                with self.assertRaises(ValueError):
-                    self.store.read()
-
-    def test_forge_runner_plus_n_baseline_survives_smelting_and_terminal_resume(self) -> None:
-        bracelet = 50045
-        target_obj = EQUIPMENT_TARGETS_BY_ID[bracelet]
-        dummy = np.zeros((10, 10, 3), np.uint8)
-
-        # 1) Fresh +3 request when player already has 15 in backpack:
-        #    locks baseline=15, target=18; wave 1 drops +2 -> have=17 (done=2, remaining=1); then user stops!
-        with self.store.edit() as state:
-            state.equip_stock[bracelet] = 10  # stale historical cache, must NOT become baseline!
-            state.request_equipment(bracelet, 3)
-
-        observed_before_count: list[tuple[dict[int, int], EquipRequest]] = []
-        stop_after_wave1 = False
-
-        def count_side_effect_run1(_eq: EquipmentTarget) -> int:
-            nonlocal stop_after_wave1
-            if not stop_after_wave1:
-                stop_after_wave1 = True
-                return 15
-            return 17
-
-        enter_calls = 0
-
-        def enter_then_stop(_panel: ForgePanel) -> bool:
-            nonlocal enter_calls
-            enter_calls += 1
-            if enter_calls == 2:
-                raise TaskDisabledException()
-            return True
-
-        self.task.next_frame = Mock(return_value=dummy)
-        runner = TerminalRunner(self.task, self.store)
-        with (
-            patch("src.home.scheduler.HomeInventory") as ordinary_inv_cls,
-            patch("src.home.scheduler.claim_home") as ordinary_claim,
-            patch("src.home.forge.claim_home"),
-            patch.object(HomeInventory, "count_equipment", side_effect=count_side_effect_run1),
-            patch.object(ForgeRunner, "_enter_forge", side_effect=enter_then_stop),
-            patch.object(ForgeRunner, "_leave_forge"),
-            patch.object(ForgeRunner, "_observe_wave_on_forge", return_value=(dummy, 0, 4)),
-            patch.object(ForgePanel, "read_queue", return_value=(dummy, 4, 0)),
-            patch.object(ForgePanel, "open_recipe", return_value=dummy),
-            patch.object(ForgePanel, "ensure_materials", return_value=dummy),
-            patch.object(ForgePanel, "start_batch", return_value=4),
-        ):
-            # advance() ignores equipment requests completely
-            self.assertFalse(runner.advance().progressed)
-            with self.store.edit() as s:
-                s.updated = 0
-                s.stale = True
-            ordinary_inv_cls.reset_mock()
-            ordinary_claim.reset_mock()
-
-            # Intercept first store edit to verify checked=False preserves cached stock=10 and baseline=None
-            orig_edit = self.store.edit
-
-            def spy_edit():
-                cm = orig_edit()
-                if len(observed_before_count) == 1:
-                    snap = self.store.read()
-                    observed_before_count.append((dict(snap.equip_stock), snap.equip_requests[0]))
-                elif not observed_before_count:
-                    observed_before_count.append(({}, EquipRequest(item=bracelet, quantity=3)))
-                return cm
-
-            with patch.object(self.store, "edit", side_effect=spy_edit), self.assertRaises(TaskDisabledException):
-                runner.run()
-
-        ordinary_inv_cls.return_value.scan.assert_not_called()
-        ordinary_claim.assert_not_called()
-        self.assertEqual(observed_before_count[1][0], {bracelet: 10})
-        self.assertIsNone(observed_before_count[1][1].baseline)
-
-        paused = self.store.read()
-        self.assertEqual(paused.equip_stock, {bracelet: 17})
-        self.assertEqual(len(paused.equip_requests), 1)
-        paused_req = paused.equip_requests[0]
-        self.assertEqual((paused_req.baseline, paused_req.done, paused_req.remaining), (15, 2, 1))
-        self.assertEqual(
-            (paused_req.current, paused_req.started, paused_req.in_flight, paused_req.status), (17, 4, 0, "")
-        )
-
-        # 2) Player smelts 4 old duplicates while paused (have drops 17 -> 13 < 15 + 2), then resumes!
-        #    Even 14 pieces are below the original baseline. Only 18 completes the request.
-        with (
-            patch("src.home.forge.claim_home"),
-            patch.object(HomeInventory, "count_equipment", side_effect=[13, 14, 18]),
-            patch.object(ForgeRunner, "_enter_forge", return_value=True),
-            patch.object(ForgeRunner, "_leave_forge"),
-            patch.object(ForgeRunner, "_observe_wave_on_forge", return_value=(dummy, 2, 2)),
-            patch.object(ForgePanel, "read_queue", return_value=(dummy, 4, 0)),
-            patch.object(ForgePanel, "open_recipe", return_value=dummy),
-            patch.object(ForgePanel, "ensure_materials", return_value=dummy),
-            patch.object(ForgePanel, "start_batch", return_value=2) as resume_start,
-        ):
-            runner.run()
-
-        self.assertEqual(resume_start.call_count, 2)
-        resumed_done = self.store.read()
-        self.assertEqual(resumed_done.equip_stock, {bracelet: 18})
-        self.assertEqual(resumed_done.equip_requests, [])
-
-        # 3) Resumed request where prior wave finished offline (baseline=15, quantity=2, done=0, observed have=17):
-        #    completes immediately after claim_home + count_equipment without entering forge!
-        with self.store.edit() as s:
-            s.equip_requests.append(EquipRequest(item=bracelet, quantity=2, baseline=15, done=0))
-
-        with (
-            patch("src.home.forge.claim_home") as claim_zero_start,
-            patch.object(HomeInventory, "count_equipment", return_value=17) as count_zero_start,
-            patch.object(ForgeRunner, "_enter_forge") as enter_zero_start,
-        ):
-            runner.run()
-
-        claim_zero_start.assert_called_once()
-        count_zero_start.assert_called_once_with(target_obj)
-        enter_zero_start.assert_not_called()
-        self.assertEqual(self.store.read().equip_stock[bracelet], 17)
-        self.assertEqual(self.store.read().equip_requests, [])
-
-    def test_terminal_runner_mixed_blocked_items_multi_equip_continuation_errors_and_stop_cleanup(self) -> None:
-        board = 350000
-        purple = 50026  # 流光之音
-        locked_gold = 50132  # 旷野烈阳
-        sword = 50144  # 无瑕重刃
-
-        with self.store.edit() as state:
-            state.snapshot({})  # 0 wood -> board request will be blocked in Phase 1
-            state.request(board, 2)
-            state.request_equipment(purple, 3)
-            state.request_equipment(locked_gold, 1)
-            state.request_equipment(sword, 2)
-
-        def multi_forge_side_effect(
-            equip: EquipmentTarget,
-            target_count: int = 0,
-            *,
-            additional: int | None = None,
-            baseline: int | None = None,
-            done: int = 0,
-            on_progress: object = None,
-        ) -> ForgeRunResult:
-            self.assertIsNotNone(additional)
-            self.assertIsNone(baseline)
-            self.assertEqual(done, 0)
-            assert additional is not None and callable(on_progress)
-            if equip.item.item_id == purple:
-                res = ForgeRunResult(
-                    equipment=equip,
-                    target=additional,
-                    current_count=0,
-                    checked=True,
-                    baseline=0,
-                    done=0,
-                    active_recipe_key="torrent_guard_3",
-                    status=ForgeStatus.OUT_OF_MATERIALS,
-                )
-                on_progress(res)
-                return res
-            if equip.item.item_id == locked_gold:
-                res = ForgeRunResult(
-                    equipment=equip,
-                    target=5 + additional,
-                    current_count=5,
-                    checked=True,
-                    baseline=5,
-                    done=0,
-                    active_recipe_key="azure_thunder_guard_4",
-                    status=ForgeStatus.RECIPE_LOCKED,
-                )
-                on_progress(res)
-                return res
-            res = ForgeRunResult(
-                equipment=equip,
-                target=6 + additional,
-                current_count=6 + additional,
-                checked=True,
-                baseline=6,
-                done=additional,
-                active_recipe_key=equip.candidates[0].recipe_key,
-                status=ForgeStatus.COMPLETED,
-            )
-            on_progress(res)
-            return res
-
-        runner = TerminalRunner(self.task, self.store)
-        with (
-            patch("src.home.scheduler.HomeInventory") as inv_cls,
-            patch("src.home.scheduler.claim_home"),
-            patch("src.home.scheduler.ForgeRunner") as forge_cls,
-        ):
-            inv_cls.return_value.scan.return_value = Counter()
-            forge_cls.return_value.run.side_effect = multi_forge_side_effect
-            runner.run()
-
-        after_mixed = self.store.read()
-        # Ordinary blocked request preserved, completed sword removed, shortage & locked requests kept!
-        self.assertEqual(len(after_mixed.pending), 1)
-        self.assertEqual(after_mixed.equip_stock, {purple: 0, locked_gold: 5, sword: 8})
-        self.assertEqual([r.item for r in after_mixed.equip_requests], [purple, locked_gold])
-        self.assertEqual(after_mixed.equip_requests[0].status, ForgeStatus.OUT_OF_MATERIALS.value)
-        self.assertEqual(after_mixed.equip_requests[0].baseline, 0)
-        self.assertTrue(after_mixed.equip_requests[0].checked)
-        self.assertEqual(after_mixed.equip_requests[1].status, ForgeStatus.RECIPE_LOCKED.value)
-        self.assertEqual(after_mixed.equip_requests[1].baseline, 5)
-
-        # User Stop (TaskDisabledException) mid-wave resets in_flight=0 and IN_PROGRESS status=""
-        with self.store.edit() as s:
-            s.requests.clear()
-            s.equip_requests.clear()
-            s.request_equipment(sword, 10)
-
-        def stop_mid_wave(
-            equip: EquipmentTarget,
-            target_count: int = 0,
-            *,
-            additional: int | None = None,
-            baseline: int | None = None,
-            done: int = 0,
-            on_progress: object = None,
-        ) -> ForgeRunResult:
-            assert additional is not None and callable(on_progress)
-            on_progress(
-                ForgeRunResult(
-                    equipment=equip,
-                    target=6 + additional,
-                    current_count=8,
-                    checked=True,
-                    baseline=6,
-                    done=2,
-                    started=4,
-                    in_flight=4,
-                    active_recipe_key=equip.candidates[0].recipe_key,
-                    status=ForgeStatus.IN_PROGRESS,
-                )
-            )
-            raise TaskDisabledException()
-
-        with patch("src.home.scheduler.ForgeRunner") as forge_cls:
-            forge_cls.return_value.run.side_effect = stop_mid_wave
-            with self.assertRaises(TaskDisabledException):
-                runner.run()
-
-        stopped = self.store.read().equip_requests[0]
-        self.assertEqual((stopped.baseline, stopped.done, stopped.remaining), (6, 2, 8))
-        self.assertEqual(stopped.current, 8)
-        self.assertTrue(stopped.checked)
-        self.assertEqual(stopped.started, 4)
-        self.assertEqual(stopped.in_flight, 0)
-        self.assertEqual(stopped.status, "")
-
-        # Retain the quantity when the click outcome is unknown.
-        for err_status in (
-            ForgeStatus.BUSY,
-            ForgeStatus.READ_FAILED,
-            ForgeStatus.BUILDING_NOT_FOUND,
-            ForgeStatus.UNCONFIRMED,
-        ):
-            with (
-                self.subTest(err_status=err_status),
-                patch("src.home.scheduler.ForgeRunner") as forge_cls,
-            ):
-                forge_cls.return_value.run.return_value = ForgeRunResult(
-                    equipment=EQUIPMENT_TARGETS_BY_ID[sword],
-                    target=16,
-                    current_count=8,
-                    checked=True,
-                    baseline=6,
-                    done=2,
-                    started=2,
-                    in_flight=2,
-                    status=err_status,
-                )
-                with self.assertRaises(HomeReadError) as ctx:
-                    runner.run()
-                self.assertEqual(str(ctx.exception), err_status.value)
-                saved_req = self.store.read().equip_requests[0]
-                self.assertEqual(saved_req.in_flight, 2 if err_status is ForgeStatus.UNCONFIRMED else 0)
-                self.assertEqual(saved_req.status, err_status.value)
-
-
-if __name__ == "__main__":
-    unittest.main()
+        # Exceeding the caller's desired ceiling (3 > requested 2) is still rejected.
+        self.clicks.clear()
+        self.panel.read_quantity = Mock(side_effect=[1, 2, 2])
+        self.panel.count_idle_slots = Mock(side_effect=[4, 4, 1, 1, 1])
+        self._replay_frames([detail] * 10)
+        actual = self.panel.start_batch(detail, recipe, requested=2, free_slots=4)
+        self.assertEqual(actual.quantity, 0)

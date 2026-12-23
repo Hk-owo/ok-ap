@@ -10,9 +10,9 @@ from src.core.game_window import capture_manual_frame
 from src.core.local_meta import local_package
 from src.core.subroute_settings import runnable_subroutes, subroute_settings
 from src.data.page import Page
-from src.home.orders.board import OrderBoard
-from src.home.scheduler import TerminalRunner
-from src.home.terminal import terminal_store
+from src.home.forge import ForgeTargetingOccupiedError
+from src.home.scheduler import run_once
+from src.home.terminal import HomeTerminal
 from src.image.bond_level_up import bond_level_up_visible
 from src.image.map_location import locate_player
 from src.patrol import Patrol, PatrolPoint, PatrolScheduler
@@ -21,12 +21,10 @@ from src.route.base_scheduler import RoutePause
 from src.route.store import Route, route_store
 from src.route.task import BaseRouteTask
 from src.super_queue.model import PRODUCTION, Plan
-from src.super_queue.scheduler import Defer, Done, Entry, Scheduler, State, Yield
+from src.super_queue.scheduler import Defer, Done, Scheduler, State
 from src.super_queue.store import TimingStore, load_selected_plan
-from src.tasks.account_session import resolve_ledger_accounts
+from src.tasks.account_session import check_terminal_account
 from src.tasks.onetime.daily_task import DailyTask
-from src.tasks.onetime.home_inventory_task import HomeInventoryTask
-from src.tasks.onetime.home_order_task import submit_reserved_orders
 from src.tasks.queue_members import InvalidMember, MemberSession, ReviewRequired, registered, task_options
 from src.tasks.queue_recovery import MemberRecovery
 
@@ -51,6 +49,7 @@ class SuperQueueTask(BaseRouteTask):
         self._capturing = False
         self._preparing_member = False
         self._queue = None
+        self._home_terminal: HomeTerminal | None = None
         self._timing: TimingStore | None = None
         self.snapshot: State | None = None
         self._tasks = {}
@@ -160,8 +159,10 @@ class SuperQueueTask(BaseRouteTask):
         self.queue.dirty = False
 
     @property
-    def home_store(self):
-        return terminal_store
+    def home_terminal(self):
+        if self._home_terminal is None:
+            raise RuntimeError("No active queue plan")
+        return self._home_terminal
 
     def _member_tasks(self):
         if not any(m.kind == "task" for m in self.queue.members.values()):
@@ -180,54 +181,34 @@ class SuperQueueTask(BaseRouteTask):
         state = self.queue.state
         if not self._uses_home():
             return False
-        ledger = self.home_store.read()
-        if ledger.account != state.plan.account:
-            raise ReviewRequired(self.tr("请核对账号与家园终端的归属。"))
+        snapshot = self.home_terminal.read()
         self.blocked.clear()
+        owners = {r.get("owner") for r in snapshot["requests"]}
+        work = bool(snapshot["requests"] or snapshot["batches"])
+        for key, member in self.queue.members.items():
+            if member.kind == "order" and f"queue/{state.plan.id}/{key}" in owners and key not in state.runs:
+                self.blocked.add(key)
+                if not member.schedule and state.history[key].result != "pending":
+                    self.queue.note(key, time.time(), "pending")
         for key, task in self._tasks.items():
-            m = self.queue.members[key]
-            # Without a production member, only a task that reconciles inventory
-            # can take over a confirmed wave. Keep unrelated tasks off the backpack.
-            waiting = ledger.running or ledger.uncertain
-            if ledger.running and not state.plan.production and self._checks_inventory(m, task):
-                waiting = False
-            if (
-                (waiting and not m.target.endswith(".TestScreenshotTask"))
-                or (
-                    state.plan.production and ledger.deliver_after and self._checks_inventory(m, task, orders_only=True)
-                )
-                or ((ledger.unsettled or state.runs.keys() - {m.id}) and self._multi_account(m, task))
+            member = self.queue.members[key]
+            if ((work or state.runs.keys() - {key}) and self._multi_account(member, task)) or (
+                "home.orders" in owners and self._selects_orders(member, task)
             ):
-                self.blocked.add(m.id)
-        if ledger.uncertain and not ledger.running:
-            self.blocked.add(PRODUCTION.id)
-            if state.plan.production:
-                raise ReviewRequired(self.tr("上次开工结果不明，请核对生产槽后更新背包库存。"))
-        for req in ledger.pending:
-            if req.owner in self.queue.members and req.owner not in state.runs:
-                m = self.queue.members[req.owner]
-                if m.kind == "order":
-                    self.blocked.add(req.owner)
-                    if not m.schedule and state.history[req.owner].result != "pending":
-                        self.queue.note(req.owner, time.time(), "pending")
-        return bool(ledger.pending or ledger.running or ledger.deliver_after)
+                self.blocked.add(key)
+        return state.plan.production and work
 
-    def _checks_inventory(self, member, task, *, orders_only=False):
+    def _selects_orders(self, member, task):
         if not isinstance(task, DailyTask):
-            return getattr(task, "submits_home_orders", False) or (
-                not orders_only and isinstance(task, HomeInventoryTask)
-            )
-        keys = {task.home_order.switch_key}
-        if not orders_only:
-            keys.add(task.home_inventory.switch_key)
+            return getattr(task, "submits_home_orders", False)
         run = self.queue.state.runs.get(member.id)
-        if run and "daily" in run.checkpoint:
-            keys.intersection_update(run.checkpoint["daily"]["all"])
+        if run and "daily" in run.checkpoint and task.home_order.switch_key not in run.checkpoint["daily"]["all"]:
+            return False
         try:
             options = task_options(task, member.options, self.queue.state.plan.account)
-            return any(options[key] for key in keys)
+            return options[task.home_order.switch_key]
         except InvalidMember:
-            return False  # Let normal member validation report the error.
+            return False
 
     @staticmethod
     def _multi_account(member, task):
@@ -246,21 +227,7 @@ class SuperQueueTask(BaseRouteTask):
         self.blocked.clear()
         self.skip_id = ""
         self.wait_message = ""
-        ledger = self.home_store.read() if self._uses_home() else None
-        if ledger and ledger.account != plan.account:
-            try:
-                with self.home_store.edit() as ledger:
-                    resolve_ledger_accounts(ledger)
-                    if ledger.account != plan.account:
-                        ledger.bind_empty(plan.account)
-            except ValueError as exc:
-                raise ReviewRequired(self.tr("请核对账号与家园终端的归属。")) from exc
-        # Queued orders bypass HomeOrderTask on restart. Invalidate only the inherited
-        # snapshot so a scan by another member in this run can still be shared.
-        if plan.production and ledger and ledger.deliver_after and ledger.pending and not ledger.running:
-            with self.home_store.edit(account=plan.account) as current:
-                if current.updated == ledger.updated and current.deliver_after:
-                    current.stale = True
+        self._home_terminal = HomeTerminal(plan.account)
         self._publish()
 
     def run(self):
@@ -283,6 +250,7 @@ class SuperQueueTask(BaseRouteTask):
                     self._finish_queue(failure)
             finally:
                 self._queue = None
+                self._home_terminal = None
                 self._timing = None
                 self._tasks.clear()
                 self.single_kind = ""
@@ -372,11 +340,13 @@ class SuperQueueTask(BaseRouteTask):
     def _execute(self, ctx):
         m = ctx.member
         if m.kind == "order":
-            with terminal_store.edit() as state:
-                added = state.queue_order(
-                    m.id, int(m.target), m.options.get("quantity", 1), kiln=m.options.get("kiln", False)
-                )
-            return Done() if added else Done("pending")
+            self.home_terminal.add_request(
+                int(m.target),
+                m.options.get("quantity", 1),
+                owner=f"queue/{self.queue.state.plan.id}/{m.id}",
+                kiln=m.options.get("kiln", False),
+            )
+            return Done()
         if m.kind == "task":
             return ctx.task()
         if m == PRODUCTION:
@@ -404,42 +374,40 @@ class SuperQueueTask(BaseRouteTask):
         return ctx.result or Done()
 
     def _produce(self, ctx):
-        state = terminal_store.read()
         self._prepare_member()
-        if state.ready_to_deliver:
-            ctx.replay_checkpoint = None
-            submit_reserved_orders(self, OrderBoard(self), terminal_store)
-            return Done()
-        visit = TerminalRunner(self, terminal_store).advance(
-            threshold=ctx.queue.state.plan.threshold,
-            should_yield=ctx.should_yield,
-        )
-        if visit.blocked or (not visit.progressed and not visit.check_at and state.deliver_after):
-            # Gathering and harvest can change the backpack without updating the ledger.
-            # Recheck once after backoff, unless another member already supplied a fresh scan.
-            with terminal_store.edit() as current:
-                if current.ready_to_deliver:
-                    # The new scan satisfied the reservation. Leave it valid for the board visit.
-                    return Done()
-                if not current.running and not current.uncertain:
-                    current.stale = True
-            ctx.queue.state.history[PRODUCTION.id].blocked_until = time.time() + 60
-            return Done("materials")
-        if visit.check_at:
-            progress = {}
-            if visit.remaining:
-                previous = ctx.checkpoint.get("remaining")
-                progress["remaining"] = visit.remaining if previous is None else min(previous, visit.remaining)
-                if previous is not None and visit.remaining < previous:
-                    ctx.progress()
-                elif ctx.entry == Entry.WAKE and previous is not None:
-                    stalls = ctx.checkpoint.get("stalls", 0) + 1
-                    if stalls >= 6:
-                        return Defer(max(visit.check_at, time.time() + 120), {**progress, "stalls": 6})
-                    progress["stalls"] = stalls
-            if visit.yielded:
+        check_terminal_account(self, self.home_terminal)
+        scanned = set()
+        wake_at = 0
+        for _ in self.loop(time_out=math.inf, yield_frame=False):
+            self.executor.check_enabled()
+            delay = wake_at - time.time()
+            if delay > 0:
                 if self.skip_id == ctx.run.id:
-                    return Defer(max(time.time() + 5, visit.check_at), progress)
-                return Yield(progress)
-            return Defer(max(visit.check_at, time.time() + 1), progress)
-        return Done()
+                    return Defer(time.time() + 5, {})
+                self.sleep(min(delay, 1.0))
+                continue
+            ctx.replay_checkpoint = None
+            before = self.home_terminal.read()
+            try:
+                status, detail = run_once(self, self.home_terminal, scanned=scanned)
+            except ForgeTargetingOccupiedError as exc:
+                raise ReviewRequired(str(exc)) from exc
+            after = self.home_terminal.read()
+            if (after["requests"], after["batches"]) != (before["requests"], before["batches"]):
+                ctx.progress()
+            if status == "waiting":
+                if self.skip_id == ctx.run.id:
+                    return Defer(time.time() + 5, {})
+                if detail - time.time() > ctx.queue.state.plan.threshold:
+                    return Defer(detail, {})
+                wake_at = detail
+            elif status == "blocked":
+                reason, message = detail
+                if reason == "materials":
+                    ctx.queue.state.history[PRODUCTION.id].blocked_until = time.time() + 60
+                    return Done("materials")
+                raise RuntimeError(message)
+            elif status == "done":
+                return Done()
+            else:
+                raise ValueError(status)

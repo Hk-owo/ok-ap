@@ -53,11 +53,6 @@ class MemberRecovery:
     def _check_review(self):
         if self.ctx.pending_review:
             raise ReviewRequired(self.ctx.pending_review)
-        if self.member == PRODUCTION:
-            with self.ctx.recovery():
-                state = self.host._retry_storage(self.host.home_store.read)
-            if state.uncertain:
-                raise ReviewRequired(self.host.tr("上次开工结果不明，请核对生产槽后更新背包库存。"))
 
     def _restore(self, error):
         """任何成员都要先核实输入环境，不能重入的成员也可以安全交接。"""

@@ -1,574 +1,782 @@
-"""Dispatch independent production batches and reconcile them with a single shared scan."""
+"""从一次账本快照展开配方。只有 refresh_inventory 和 run_once 操作游戏。"""
 
-import math
+import sys
 import time
-from collections import Counter, defaultdict
-from dataclasses import dataclass, replace
+from collections import Counter
+from dataclasses import dataclass, field, replace
+from enum import Enum, auto
+from threading import get_ident
+from types import MappingProxyType
+from typing import TYPE_CHECKING
+from weakref import WeakKeyDictionary
 
 from src.data.home_buildings import HomeBuilding
 from src.data.home_forging import EQUIPMENT_TARGETS_BY_ID
-from src.data.home_orders import FOOD_PRIORITIES, TERMINAL_RECIPES, output_ids
-from src.data.page import page_home
+from src.data.home_orders import (
+    BACKPACK_ITEMS,
+    TERMINAL_RECIPES,
+    output_ids,
+)
+from src.data.home_recipes import ForgingRecipe
+from src.data.home_tabs import item_tab_key
+from src.home import optimization as opt
+from src.home.building_session import BuildingObservation, BuildingSession
 from src.home.buildings import BuildingNavigator
-from src.home.forge import ForgeRunner, ForgeRunResult, ForgeStatus
+from src.home.forge import ForgePanel, ForgeRecipeLockedError, planned_slot_targets
 from src.home.harvest import claim_home
 from src.home.inventory import HomeInventory
+from src.home.orders.board import consume_home_orders
 from src.home.planner import (
-    PARTICLES,
-    Batch,
-    forging_direct_intermediates,
-    max_forging_quantity,
-    max_ready_forging_quantity,
-    plan_orders,
+    Plan,
+    Step,
+    max_craftable,
+    plan,
+    plan_crafting,
+    preview_request,
+    production_steps,
+    ready_forging,
+    select_orders,
+    single_step,
 )
-from src.home.production import ProductionPanel
+from src.home.production import QUEUE_CAPACITY, InsufficientMaterials, ProductionPanel, RecipeNotFoundError
 from src.home.reading import HomeReadError
-from src.home.terminal import MAX_QUANTITY, EquipRequest, Slot, terminal_store
+from src.home.terminal import (
+    CONSUMERS,
+    HomeTerminal,
+    RevisionChanged,
+    available_stock,
+    batch_outputs,
+    remaining_inputs,
+)
 from src.home.workshop import Workshop
-from src.image.home_buildings import building_scroll_distance
-from src.interaction.cloud_game import CloudInteraction
+from src.tasks.account_session import check_terminal_account
+
+if TYPE_CHECKING:
+    from src.core.base_game_task import BaseGameTask
+
+__all__ = [
+    "CommitConflictError",
+    "due_for_collection",
+    "max_craftable",
+    "plan_crafting",
+    "preview_request",
+    "refresh_inventory",
+    "required_items",
+    "run_once",
+    "select_orders",
+]
+
+if CONSUMERS.setdefault("home.submit_orders", consume_home_orders) is not consume_home_orders:
+    raise ValueError("Duplicate home consumer")
 
 
-@dataclass(frozen=True)
-class Visit:
-    check_at: float = 0
-    yielded: bool = False
-    progressed: bool = False
-    blocked: bool = False
-    remaining: int = 0
+def required_items(snapshot, *, include_equipment=True):
+    """Real IDs only. Include alternate materials so a stale snapshot cannot decide recipe selection."""
+    wanted, visited = set(), set()
 
-
-def estimated_check(slots):
-    # Jobs on one building are serial. Buildings work in parallel.
-    ends = {}
-    for slot in slots:
-        batch = Batch(slot.item, slot.quantity, ())
-        ends[slot.building] = max(ends.get(slot.building, 0), slot.started) + batch.seconds
-    return max(ends.values(), default=0)
-
-
-class TerminalRunner:
-    def __init__(self, task, store=terminal_store):
-        self.store = store
-        self.issued = set()
-        self.task = task
-        self.nav = BuildingNavigator(task)
-        self.locations = defaultdict(list)
-        self.page = 0
-        self.current = None
-
-    def _index(self, jobs, *, exhaustive=False):
-        needed = {b for job in jobs for b in job.recipe.buildings}
-        self.nav.ensure_list()
-        visible = Counter()
-        cloud = isinstance(getattr(getattr(self.task, "executor", None), "interaction", None), CloudInteraction)
-        previous = None
-        seen = defaultdict(list)
-        offset = 0
-        for page in range(self.nav.MAX_SCROLLS):
-            if page and self.nav.scroll(down=True):
-                break
-            self.page = page
-            frame = self.nav.list_frame()
-            # The cloud client can advance just 34 px per wheel event. A single
-            # workshop must not become several matching candidates on resume.
-            if cloud:
-                if previous is not None:
-                    distance = building_scroll_distance(previous, frame)
-                    if distance is None:
-                        seen.clear()
-                        offset = 0
-                    else:
-                        offset += distance
-                previous = frame.copy()
-            for building in needed:
-                cards = self.nav.cards(building, frame)
-                # Overlapping pages may show the same card twice. Count only simultaneous matches.
-                visible[building] = max(visible[building], len(cards))
-                for target in cards.values():
-                    if cloud:
-                        x, y = target.center()
-                        y += offset
-                        if any(abs(x - a) < 12 and abs(y - b) < 14 for a, b in seen[building]):
-                            continue
-                        seen[building].append((x, y))
-                    self.locations[building].append((page, target))
-            if not exhaustive and all(any(b in self.locations for b in j.recipe.buildings) for j in jobs):
-                break
-        self.task.log_info(f"Terminal building positions: { {b.value: len(v) for b, v in self.locations.items()} }")
-        return visible
-
-    def _close(self):
-        if self.current:
-            self.nav.close()
-            self.current = None
-
-    def _open(self, building, *, location=None):
-        if location is None and self.current and self.current.building == building:
-            return self.current
-        self._close()
-        page, target = location if location is not None else self.locations[building][0]
-        self.nav.seek(self.page, page)
-        self.page = page
-        self.nav.open(building, target)
-        self.current = Workshop(ProductionPanel(self.nav, building))
-        return self.current
-
-    def _finish_visit(self):
-        self._close()
-        self.nav.leave_list()
-        if self.task.ui_ensure(page_home) is False:
-            raise HomeReadError("Could not leave production")
-        self.locations.clear()
-        self.page = 0
-
-    def refresh(self, *, collected=False, replenish=True):
-        """A manual refresh always collects and reads the current backpack once."""
-        state = self.store.read()
-        if not collected and not state.has_item_work:
-            self.issued.clear()
-        current, _ = self._scan(state, collected=collected, replenish=replenish)
-        return current
-
-    def _scan(self, state, *, collected=False, replenish=True):
-        def check_wave(current):
-            if (
-                current.updated != state.updated
-                or current.stock != state.stock
-                or current.wave_stock != state.wave_stock
-                or current.running != state.running
-                or current.running_buildings != state.running_buildings
-                or current.slots != state.slots
-                or current.uncertain != state.uncertain
-            ):
-                raise HomeReadError(self.task.tr("运行记录已变化，请重新核对。"))
-
-        with self.store.edit(account=state.account) as current:
-            check_wave(current)
-            current.stale = True
-            self.issued.update(current.issued)
-            self.issued.update(r.item for r in current.pending if r.source == "rule")
-        if not collected:
-            claim_home(self.task)
-        counts = HomeInventory(self.task).scan()
-        with self.store.edit(account=state.account) as current:
-            check_wave(current)
-            missing = current.snapshot(counts)
-            if replenish:
-                current.replenish(self.issued)
-            # A backpack refresh can settle the last blocked request without a running wave.
-            # Keep the runner's in-memory set until this operation itself returns.
-            current.issued = sorted(self.issued) if current.has_item_work else []
-        return current, missing
-
-    def _particles(self, plan):
-        if HomeBuilding.ELEMENTAL_KILN not in self.locations:
-            return 0
-        job = next(j for j in plan.jobs if any(k == PARTICLES for k, _ in j.inputs))
-        return self._open(HomeBuilding.ELEMENTAL_KILN).particle_stock(job.recipe, plan.used[PARTICLES])
-
-    def fulfil_orders(self, orders, *, kiln, followup=False):
-        """The board has already harvested and submitted ready cards. Share its one baseline scan."""
-        state = self.refresh(collected=True, replenish=False)
-        if state.running:
-            return 0
-        if state.uncertain:
-            raise HomeReadError(self.task.tr("上次开工结果不明，请核对生产槽后更新背包库存。"))
-        accepted, plan = plan_orders(orders, state.stock, kiln=kiln)
-        if plan.jobs:
-            self._index(plan.jobs)
-            stock = state.stock.copy()
-            if plan.used[PARTICLES]:
-                stock[PARTICLES] = self._particles(plan)
-            if PARTICLES in stock or any(self.locations.keys().isdisjoint(j.recipe.buildings) for j in plan.jobs):
-                accepted, plan = plan_orders(orders, stock, kiln=kiln, buildings=self.locations.keys())
-            self._finish_visit()
-        with self.store.edit() as state:
-            state.order(plan.targets + plan.kept, kiln=kiln, followup=accepted if followup else ())
-            state.replenish(self.issued)
-        return len(accepted)
-
-    def _reserve_start(self, item, count):
-        with self.store.edit() as state:
-            state.reserve_start(item, count)
-
-    def _dispatch(self, jobs, available, visible):
-        """Use only inputs physically present in this snapshot. Fill free slots before scanning again."""
-        # Never consume and produce the same item between two scans. Only its
-        # net change would be observable, hiding completed batches.
-        fixed = [j for j in jobs if j.item not in FOOD_PRIORITIES]
-        products = {j.item for j in fixed}
-        pending = [j for j in fixed if all(key not in products for key, _ in j.inputs)]
-        # Native priorities operate on the game's entire stock. Run competing
-        # fixed batches first, then replan after collection. Keep the planned
-        # order when a priority request spans several ingredient grades.
-        occupied = products | {key for job in fixed for key, _ in job.inputs}
-        for job in jobs:
-            if job.item not in FOOD_PRIORITIES:
-                continue
-            affected = set(output_ids(job.item))
-            affected.update(o.item.item_id for s in job.recipe.ingredients if s.affects_quality for o in s.options)
-            if occupied.isdisjoint(affected):
-                pending.append(job)
-            occupied.update(affected)
-        active = defaultdict(list)
-        full = set()
-        for _ in self.task.loop(3600, yield_frame=False):
-            choices = [
-                (j, [b for b in j.recipe.buildings if b in self.locations and b not in full])
-                for j in pending
-                if j.available(available)
-            ]
-            choices = [(j, bs) for j, bs in choices if bs]
-            if not choices:
-                return active
-            job, buildings = min(choices, key=lambda pair: (len(pair[1]), -pair[0].seconds))
-            building = min(buildings, key=lambda b: (len(active.get(b, ())), sum(b in bs for _, bs in choices), b))
-            quantity = min(MAX_QUANTITY, job.available(available))
-            if (limit := job.recipe.batch_limit) is not None:
-                quantity = min(quantity, limit)
-            worker = self._open(building)
-            running = worker.enqueue(
-                replace(job, quantity=quantity),
-                before_start=lambda n, item=job.item: self._reserve_start(item, n),
-            )
-            if running is None:
-                # Keep concurrent batches of the same building type on one queue.
-                if building not in active and len(self.locations[building]) > 1:
-                    self._close()
-                    self.locations[building].pop(0)
-                else:
-                    full.add(building)
-                continue
-            count = running.batch.quantity
-            with self.store.edit() as state:
-                state.uncertain -= Counter({job.item: count})
-                state.running[job.item] += count
-                state.running_buildings.setdefault(job.item, {})[building.value] = visible[building]
-                state.slots.append(Slot(building.value, running.slot, job.item, count, time.time(), state.updated))
-                # Bound the first visit even for a very long production queue.
-                state.next_check = min(estimated_check(state.slots), time.time() + 300)
-                state.issued = sorted(self.issued)
-            active[building].append(running)
-            for key, cost in job.inputs:
-                available[key] -= cost * count
-            pending.remove(job)
-            if job.quantity > count:
-                pending.append(replace(job, quantity=job.quantity - count))
-        return active
-
-    def _can_replan(self, state):
-        """Only inspect queues to prevent a duplicate start for an outstanding shortage."""
-        jobs = [job for job in state.schedule().jobs if job.item in state.running]
-        if not state.running.keys() <= {job.item for job in jobs}:
-            return False
-        visible = self._index(jobs, exhaustive=True)
-        try:
-            for job in jobs:
-                # With no surviving slot or building record, any eligible type could have been used.
-                required = state.running_buildings.get(job.item) or dict.fromkeys(job.recipe.buildings, 1)
-                if any(visible[b] < count for b, count in required.items()):
-                    return False
-            for building, locations in self.locations.items():
-                for location in locations:
-                    if not self._open(building, location=location).idle():
-                        return False
-            return True
-        finally:
-            self._finish_visit()
-
-    def _finish_wave(self, state, *, started=False, threshold=math.inf, should_yield=None):
-        """Always scan on return, even if the original slots or ETA say work is outstanding."""
-        if started:
-            self._finish_visit()
-            delay = state.next_check - time.time()
-            if delay > threshold:
-                return Visit(state.next_check)
-            if should_yield and should_yield():
-                return Visit(state.next_check, yielded=True)
-            if delay > 0:
-                self.task.sleep(min(10, delay))
-
-        best = None
-        stalls = 0
-        for _ in self.task.loop(86400, yield_frame=False, raise_if_time_out=False):
-            self.task.executor.check_enabled()
-            state, missing = self._scan(state)
-            if state.uncertain:
-                raise HomeReadError(self.task.tr("上次开工结果不明，请核对生产槽后更新背包库存。"))
-            if not missing:
-                return Visit(progressed=True)
-            if self._can_replan(state):
-                with self.store.edit(account=state.account) as current:
-                    if (
-                        current.updated != state.updated
-                        or current.running != state.running
-                        or current.running_buildings != state.running_buildings
-                        or current.uncertain
-                    ):
-                        raise HomeReadError(self.task.tr("运行记录已变化，请重新核对。"))
-                    current.running.clear()
-                    current.running_buildings.clear()
-                    current.wave_stock = None
-                return Visit(progressed=True)
-
-            remaining = missing.total()
-            interval = max(5, min(120, max(Batch(k, n, ()).seconds for k, n in missing.items()) / 2))
-            self.task.log_info(f"Backpack shortfall: {dict(missing)}, recheck interval {interval:g}s")
-            if should_yield:
-                return Visit(time.time() + interval, remaining=remaining)
-            if best is None or remaining < best:
-                if best is not None and (session := vars(self.task).get("queue_context")):
-                    session.progress()
-                best, stalls = remaining, 0
-            else:
-                stalls += 1
-                if stalls >= 6:
-                    break
-            self.task.sleep(interval)
-        self.task.log_info(self.task.tr("已停止。下次运行时会继续处理已开工的批次。"))
-        return Visit(remaining=state.running.total())
-
-    def advance(self, *, threshold=math.inf, should_yield=None, refresh=False, allow_equip_prep=False):
-        """Visit at most one production wave. A later visit rebuilds all UI coordinates."""
-        state = self.store.read()
-        if state.running:
-            visit = self._finish_wave(state, threshold=threshold, should_yield=should_yield)
-            if not allow_equip_prep:
-                self._clear_equip_prep()
-            return visit
-        if not allow_equip_prep:
-            self._clear_equip_prep()
-            state = self.store.read()
-        self.issued.update(state.issued)
-        if refresh or (not state.uncertain and (not state.updated or state.stale)):
-            state = self.refresh()
-        if state.uncertain:
-            raise HomeReadError(self.task.tr("上次开工结果不明，请核对生产槽后更新背包库存。"))
-        plan = state.schedule()
-        if not plan.jobs:
-            if state.pending:
-                self.task.log_warning(self.task.tr("原料不足，已保留请求。"))
-            return Visit(blocked=bool(state.pending))
-        visible = self._index(plan.jobs)
-        available = state.stock - state.delivery
-        if plan.used[PARTICLES]:
-            available[PARTICLES] = self._particles(plan)
-            plan = state.schedule(available[PARTICLES])
-        active = self._dispatch(plan.jobs, available, visible)
-        if not active:
-            self._finish_visit()
-            raise HomeReadError(self.task.tr("没有可用的建筑、空位或原料，已保留请求。"))
-        return self._finish_wave(self.store.read(), started=True, threshold=threshold, should_yield=should_yield)
-
-    def _forge_one(self, req: EquipRequest, reserved: Counter[int]) -> ForgeRunResult:
-        target = EQUIPMENT_TARGETS_BY_ID[req.item]
-        expected = req
-
-        def save(result: ForgeRunResult, *, final: bool = False) -> None:
-            nonlocal expected
-            with self.store.edit() as state:
-                entry = next((r for r in state.equip_requests if r.item == req.item), None)
-                if entry is None or entry != expected or state.delivery != reserved:
-                    raise HomeReadError(self.task.tr("运行记录已变化，请重新核对。"))
-                # The initial notification precedes claim_home. Even an interrupted
-                # forge can change the ordinary backpack and its next delta.
-                state.stale = True
-                if result.checked:
-                    entry.current = state.equip_stock[req.item] = result.current_count
-                    entry.checked = True
-                if final and result.status is ForgeStatus.COMPLETED:
-                    state.remove_equipment_request(req.item)
-                    return
-                if result.baseline is not None:
-                    entry.baseline = result.baseline
-                entry.done = min(entry.quantity, max(0, result.done))
-                entry.started = req.started + result.started
-                entry.in_flight = result.in_flight if not final or result.status is ForgeStatus.UNCONFIRMED else 0
-                entry.recipe = result.active_recipe_key or ""
-                entry.status = result.status.value
-                expected = replace(entry)
-
-        result = None
-        try:
-            result = ForgeRunner(self.task, reserved=reserved).run(
-                target,
-                (req.baseline or 0) + req.quantity,
-                additional=req.quantity,
-                baseline=req.baseline,
-                done=req.done,
-                on_progress=save,
-            )
-            save(result, final=True)
-            return result
-        finally:
-            if result is None and expected.status == ForgeStatus.IN_PROGRESS.value:
-                with self.store.edit() as state:
-                    for entry in state.equip_requests:
-                        if entry == expected:
-                            entry.in_flight = 0
-                            entry.status = ""
-                            break
-
-    @staticmethod
-    def _has_craftable_equipment_intermediates(entry: EquipRequest, skip_recipes: set[str]) -> bool:
-        target = EQUIPMENT_TARGETS_BY_ID[entry.item]
-        for cand in target.candidates:
-            if cand.recipe_key in skip_recipes:
-                continue
-            for slot in cand.recipe.ingredients:
+    def add(item, kiln=False, *, target=False):
+        wanted.update(output_ids(item))
+        if item in TERMINAL_RECIPES:
+            recipe = TERMINAL_RECIPES[item]
+            if not target and not kiln and HomeBuilding.ELEMENTAL_KILN in recipe.buildings:
+                return
+            recipes = (recipe,)
+        elif item in EQUIPMENT_TARGETS_BY_ID:
+            recipes = (c.recipe for c in EQUIPMENT_TARGETS_BY_ID[item].candidates)
+        else:
+            return
+        if (item, kiln) in visited:
+            return
+        visited.add((item, kiln))
+        for recipe in recipes:
+            for slot in recipe.ingredients:
                 for option in slot.options:
-                    if option.item.item_id in TERMINAL_RECIPES:
-                        return True
+                    add(option.item.item_id, kiln)
+
+    for r in snapshot["requests"]:
+        kiln = r.get("kiln", False)
+        if "recipe" in r:
+            if r["recipe"]["consumer"] in CONSUMERS:
+                for key, _ in remaining_inputs(r).values():
+                    add(key, kiln)
+        elif include_equipment or r["item"] not in EQUIPMENT_TARGETS_BY_ID:
+            add(r["item"], kiln, target=True)
+    for b in snapshot["batches"]:
+        if include_equipment or "attempts" not in b:
+            wanted.update(output_ids(b["item"]))
+    return wanted
+
+
+def refresh_inventory(task, terminal, items=None, *, scanned=None, collected_at=None):
+    """One collection, one backpack visit and one commit, including explicit zeroes."""
+    wanted = set(BACKPACK_ITEMS if items is None else items)
+    if not wanted.issubset(BACKPACK_ITEMS.keys() | EQUIPMENT_TARGETS_BY_ID.keys()):
+        raise ValueError("Only real inventory IDs can be scanned")
+    tabs = {item_tab_key(k) for k in wanted}
+    for _ in task.loop(time_out=300, yield_frame=False):
+        check_terminal_account(task, terminal)
+        snapshot = terminal.read()
+        if not wanted:
+            return snapshot
+        if collected_at is None:
+            collected_at = time.time()
+            claim_home(task)
+            if scanned is not None:
+                # Collection may deliver any in-flight batch output (including cross-slot forge drops).
+                for batch in snapshot["batches"]:
+                    scanned.difference_update(batch_outputs(batch))
+        counts = HomeInventory(task).scan_tabs(tabs)
+        check_terminal_account(task, terminal)
+        if not counts:
+            raise HomeReadError("No verified inventory counts")
+        try:
+            updated = terminal.apply_scan(snapshot["revision"], counts, collected_at)
+        except RevisionChanged:
+            collected_at = None
+            continue
+        if scanned is not None:
+            scanned.update(counts)
+        if not wanted.issubset(counts):
+            raise HomeReadError(f"Incomplete inventory scan: {wanted - counts.keys()}")
+        return updated
+
+
+class CommitConflictError(RevisionChanged):
+    """The game may already have applied this input. Never replay it."""
+
+
+def _consume(task, terminal, revision, row):
+    inputs = remaining_inputs(row)
+    consume = CONSUMERS[row["recipe"]["consumer"]]
+    confirmed = set()
+    active = True
+    thread = get_ident()
+
+    def confirm(slots):
+        nonlocal revision
+        indices = tuple(slots)
+        if (
+            not active
+            or get_ident() != thread
+            or not indices
+            or len(set(indices)) != len(indices)
+            or any(type(i) is not int or i not in inputs or i in confirmed for i in indices)
+        ):
+            raise ValueError("Invalid or expired consumption confirmation")
+        check_terminal_account(task, terminal)
+        try:
+            revision = terminal.confirm_consumption(revision, row["id"], {i: inputs[i] for i in indices})
+        except RevisionChanged as exc:
+            raise CommitConflictError(task.tr("游戏操作已生效，但账本已变更。请核对库存和制作请求后再继续。")) from exc
+        confirmed.update(indices)
+
+    with terminal.execution() as current:
+        if current != revision:
+            return "changed", None
+        check_terminal_account(task, terminal)
+        try:
+            consume(task, MappingProxyType(inputs), confirm)
+        finally:
+            active = False
+    if len(confirmed) != len(inputs):
+        return "blocked", ("consumption", task.tr("配方原料未全部确认消耗。"))
+    return "progress", revision
+
+
+def _start(nav, terminal, snapshot, step, runs, expected_free, machine_eta):
+    building = step.building
+    recipe = step.recipe
+    panel = ProductionPanel(nav, building)
+    frame, free = panel.read_queue("free production slots")
+    if not free or free < expected_free:
+        return "full", free
+    frame = panel.open_recipe(frame, recipe)
+    verify = Workshop(panel).select_materials(frame, recipe, step.item, step.inputs)
+
+    def start():
+        return panel.start_batch(
+            recipe,
+            min(runs, recipe.batch_limit or runs),
+            inputs=step.inputs,
+            selection_ok=verify,
+            expected_free=free,
+        )
+
+    return _commit(nav.task, terminal, snapshot, step, machine_eta, start)
+
+
+def _start_forge(nav, terminal, snapshot, step, runs, expected_free, machine_eta):
+    recipe = step.recipe
+    forge = ForgePanel(nav)
+    frame, free, baskets = forge.read_queue()
+    if baskets:
+        return "collect", None
+    if not free or free < expected_free:
+        return "full", free
+    frame = forge.open_recipe(frame, recipe)
+    preferred = set(step.costs())
+    slots = planned_slot_targets(recipe, preferred)
+    frame = forge.select_planned_materials(frame, recipe, preferred)
+    frame = forge.ensure_materials(frame, recipe, locked_slots=slots)
+
+    def start():
+        return forge.start_batch(frame, recipe, min(runs, free), free, planned_slots=slots)
+
+    return _commit(nav.task, terminal, snapshot, step, machine_eta, start)
+
+
+def _commit(task, terminal, snapshot, step, machine_eta, start):
+    recipe = step.recipe
+    building = step.building
+    location = building, step.number
+    revision = snapshot["revision"]
+    with terminal.execution() as current:
+        if current != revision:
+            return "changed", None
+        check_terminal_account(task, terminal)
+        result = start()
+        if not result.quantity:
+            return "blocked", ("start", task.tr("未确认开工，已停止本次制作。"))
+        check_terminal_account(task, terminal)
+        consumed = Counter()
+        for key, cost in result.inputs:
+            consumed[key] += result.quantity * cost
+        eta = max(time.time(), machine_eta.get(location, 0)) + recipe.seconds * result.quantity
+        try:
+            batch_id = terminal.confirm_start(revision, step.item, recipe, building, result.quantity, consumed, eta)
+        except RevisionChanged as exc:
+            raise CommitConflictError(task.tr("游戏操作已生效，但账本已变更。请核对库存和制作请求后再继续。")) from exc
+        machine_eta[location] = eta
+        return "progress", (batch_id, result.quantity)
+
+
+class _BuildingSession(BuildingSession):
+    def __init__(self, task):
+        super().__init__(task, BuildingNavigator)
+
+
+def _due_items(snapshot, batches, now):
+    items = set()
+    for batch in batches:
+        if batch["eta_at"] > now:
+            continue
+        items.update(output_ids(batch["item"]))
+        if "attempts" in batch:
+            pool = batch_outputs(batch)
+            items.update(r["item"] for r in snapshot["requests"] if r["item"] in pool)
+    if items:
+        items.update(k for k, entry in snapshot["stock"].items() if entry["consumed"])
+    return items
+
+
+def due_for_collection(batches, now, cooldowns, *, include_equipment=True):
+    """One sweep covers all due batches. Keep cooldowns local to this visit."""
+    active = {b["id"] for b in batches}
+    for key in cooldowns.keys() - active:
+        del cooldowns[key]
+    due = False
+    for batch in batches:
+        if not include_equipment and "attempts" in batch:
+            continue
+        key = batch["id"]
+        if batch["eta_at"] <= now and now >= cooldowns.get(key, 0):
+            cooldowns[key] = now + 15
+            due = True
+    return due
+
+
+def _order_costs(row):
+    costs = Counter()
+    for item, count in remaining_inputs(row).values():
+        costs[item] += count
+    return costs
+
+
+class State(Enum):
+    SYNC_INVENTORY = auto()
+    CONSUME_READY = auto()
+    PROBE_BUILDINGS = auto()
+    PLAN = auto()
+    DISPATCH = auto()
+    WAIT = auto()
+    DONE = auto()
+    BLOCKED = auto()
+
+
+Location = tuple[HomeBuilding, int]
+
+
+@dataclass
+class _ProductionMemory:
+    """Batch locations and backoff for one live terminal."""
+
+    account: str
+    locations: dict[int, Location] = field(default_factory=dict)
+    stall_count: dict[tuple, int] = field(default_factory=dict)
+    locked: set = field(default_factory=set)
+
+    def clear(self):
+        self.locations.clear()
+        self.stall_count.clear()
+        self.locked.clear()
+
+    def tails(self, batches, observations):
+        active = {b["id"] for b in batches}
+        self.locations = {i: loc for i, loc in self.locations.items() if i in active}
+        tails = {}
+        for batch in batches:
+            location = self.locations.get(batch["id"])
+            if location is None:
+                # Old ledger entries have no instance number. Only a unique match is unambiguous.
+                matches = [loc for loc in observations if loc[0] == batch["building"]]
+                if len(matches) != 1:
+                    continue
+                location = matches[0]
+            tails[location] = max(tails.get(location, 0), batch["eta_at"])
+        return tails
+
+
+@dataclass
+class ProductionSession:
+    task: "BaseGameTask"
+    terminal: HomeTerminal
+    scanned: set
+    include_equipment: bool
+    session: BuildingSession
+    memory: _ProductionMemory
+    state: State = State.SYNC_INVENTORY
+    rescanned: set = field(default_factory=set)
+    collected: bool = False
+    excluded: set = field(default_factory=set)
+    observations: dict[Location, BuildingObservation] = field(default_factory=dict)
+    machine_eta: dict[Location, float] = field(default_factory=dict)
+    snapshot: dict = field(default_factory=dict)
+    demand: list[Step] = field(default_factory=list)
+    current_plan: Plan | None = None
+    failure: tuple | None = None
+    wake_at: float | None = None
+
+    def __post_init__(self):
+        if self.memory.account != self.terminal.account:
+            self.memory.clear()
+            self.memory.account = self.terminal.account
+            self.scanned.clear()
+
+    @property
+    def locked(self):
+        return self.memory.locked
+
+    def _read(self):
+        data = self.terminal.read()
+        if not self.include_equipment:
+            data["requests"] = [r for r in data["requests"] if r["item"] not in EQUIPMENT_TARGETS_BY_ID]
+            data["batches"] = [b for b in data["batches"] if "attempts" not in b]
+        self.snapshot = data
+
+    def _refresh(self, items):
+        self.session.leave()
+        self.observations.clear()
+        items.update(_due_items(self.snapshot, self.snapshot["batches"], float("inf")))
+        refresh_inventory(self.task, self.terminal, items, scanned=self.scanned)
+        return State.SYNC_INVENTORY
+
+    def sync_inventory(self):
+        self._read()
+        batches = self.snapshot["batches"]
+        if not self.snapshot["requests"] and not batches:
+            self.memory.stall_count.clear()
+            return State.DONE
+        wanted = required_items(self.snapshot) - self.scanned
+        wanted.update(_due_items(self.snapshot, batches, time.time()))
+        if wanted:
+            return self._refresh(wanted)
+        return State.CONSUME_READY
+
+    def consume_ready(self):
+        stock = available_stock(self.snapshot)
+        for row in self.snapshot["requests"]:
+            if "recipe" not in row or row["recipe"]["consumer"] not in CONSUMERS:
+                continue
+            if _order_costs(row) <= stock:
+                self.session.leave()
+                self.scanned.clear()
+                status, detail = _consume(self.task, self.terminal, self.snapshot["revision"], row)
+                if status == "blocked":
+                    self.failure = detail
+                    return State.BLOCKED
+                return State.SYNC_INVENTORY
+        return State.PROBE_BUILDINGS
+
+    def _production_steps(self):
+        return production_steps(
+            self.snapshot, self.include_equipment, self.locked, limit=opt.TimeLimit(150, cancel=self._cancelled)
+        )
+
+    def probe_buildings(self):
+        self.demand = self._production_steps()
+        stock = available_stock(self.snapshot)
+        targets = dict.fromkeys(b for step in self.demand for b in step.recipe.buildings)
+        if targets and any(step.costs() <= stock for step in self.demand):
+            first_recipe = self.demand[0].recipe
+            first_buildings = () if isinstance(first_recipe, dict) else first_recipe.buildings
+            ordered = sorted(targets, key=lambda b: b in first_buildings)
+            groups = self.session.probe_all(ordered, keep_last_open=True)
+            self.observations = {(o.building, o.number): o for group in groups.values() for o in group}
+            self.machine_eta = self.memory.tails(self.snapshot["batches"], self.observations)
+            for key in list(self.memory.stall_count):
+                if any(o.free_slots and o.building in key for o in self.observations.values()):
+                    del self.memory.stall_count[key]
+        else:
+            self.observations.clear()
+        return State.PLAN
+
+    def _cancelled(self):
+        # check_enabled raises the framework's cancellation exception.
+        self.task.executor.check_enabled()
         return False
 
-    def _clear_equip_prep(self, owner: str | None = None) -> None:
-        """Drop idle temporary equipment-prep requests without disturbing active waves."""
-        if not any(r.source == "equip" and (owner is None or r.owner == owner) for r in self.store.read().requests):
-            return
-        with self.store.edit() as current:
-            if current.running or current.uncertain:
-                return
-            kept = []
-            for r in current.requests:
-                if r.source == "equip" and (owner is None or r.owner == owner):
-                    if r.item in current.request_base:
-                        current.request_base[r.item] += r.done
-                    continue
-                kept.append(r)
-            if len(kept) != len(current.requests):
-                current.requests = kept
-                retained = {k for r in kept for k in output_ids(r.item)}
-                current.request_base = Counter({k: v for k, v in current.request_base.items() if k in retained})
+    def make_plan(self):
+        self.current_plan = plan(
+            self.snapshot,
+            self.include_equipment,
+            self.locked,
+            observations=self.observations.copy(),
+            excluded=self.excluded,
+            now=time.time(),
+            limit=opt.TimeLimit(150, cancel=self._cancelled),
+            executing=True,
+        )
+        self._cancelled()
+        return State.DISPATCH
 
-    def _prepare_equipment_materials(
-        self,
-        req: EquipRequest,
-        *,
-        skip_recipes: set[str],
-        allow_refresh: bool,
-    ) -> tuple[bool, bool]:
-        """Craft missing intermediate backpack inputs for ``req`` before or between forge waves."""
-        owner = f"equip:{req.item}"
-        self._clear_equip_prep(owner)
-        state = self.store.read()
-        if state.uncertain or state.running:
-            return False, False
-        if not state.updated or state.stale:
-            if not allow_refresh or not self._has_craftable_equipment_intermediates(req, skip_recipes):
-                return False, False
-            state = self.refresh(replenish=False)
-        if state.uncertain or state.running:
-            return False, False
-        entry = next((r for r in state.equip_requests if r.item == req.item), None)
-        if entry is None or entry.remaining <= 0:
-            return False, False
-
-        available = state._available_stock(for_equipment=True, include_equip=False)
-        target = EQUIPMENT_TARGETS_BY_ID[entry.item]
-        chosen_needs: Counter[int] = Counter()
-        for cand in target.candidates:
-            if cand.recipe_key in skip_recipes:
-                continue
-            ready = max_ready_forging_quantity(cand.recipe, available, limit=entry.remaining)
-            if ready >= entry.remaining:
-                return False, False
-            craftable = max_forging_quantity(cand.recipe, available, limit=entry.remaining)
-            if craftable <= ready:
-                continue
-            needs = forging_direct_intermediates(cand.recipe, craftable, available)
-            if needs:
-                chosen_needs = needs
-                break
-        if not chosen_needs:
-            return False, False
-
-        with self.store.edit() as current:
-            if current.uncertain or current.running:
-                return False, False
-            if any(r.source == "equip" and r.owner == owner for r in current.pending):
-                return False, False
-            for item_id, qty in chosen_needs.items():
-                current.request(item_id, qty, source="equip", kiln=False)
-                current.requests[-1].owner = owner
-
-        progressed = False
+    def _submit(self, step, runs, start=_start):
+        location = step.building, step.number
+        obs = self.observations[location]
+        self.session.open(*location, obs.page, obs.card)
         try:
-            for _ in self.task.loop(float("inf"), yield_frame=False):
-                self.task.executor.check_enabled()
-                visit = self.advance(allow_equip_prep=True)
-                if visit.remaining:
-                    return progressed, True
-                if visit.progressed:
-                    progressed = True
-                    continue
-                break
-        finally:
-            self._clear_equip_prep(owner)
-        return progressed, False
+            status, detail = start(
+                self.session.nav, self.terminal, self.snapshot, step, runs, obs.free_slots, self.machine_eta
+            )
+        except InsufficientMaterials:
+            items = set(step.costs())
+            if items - self.rescanned:
+                self.rescanned.update(items)
+                return self._refresh(items)
+            self.excluded.add((step.key, *location))
+            return State.PLAN
+        except RecipeNotFoundError:
+            self.failure = ("recipe", self.task.tr("未找到配方"))
+            self.excluded.add((step.key, *location))
+            return State.PLAN
 
-    def _run_equipment(self) -> bool:
-        for req in self.store.read().equip_requests:
+        match status:
+            case "changed":
+                return State.SYNC_INVENTORY
+            case "full":
+                self.observations[location] = replace(obs, free_slots=detail)
+                return State.PLAN
+            case "collect":
+                return self._collect_forge()
+            case "blocked":
+                self.failure = detail
+                return State.BLOCKED
+            case "progress":
+                batch_id, quantity = detail
+                self.memory.locations[batch_id] = location
+                used = quantity if isinstance(step.recipe, ForgingRecipe) else 1
+                self.observations[location] = replace(obs, free_slots=max(0, obs.free_slots - used))
+                self._read()
+                if self.snapshot["revision"] != batch_id or quantity != runs:
+                    return State.SYNC_INVENTORY
+                return None
+            case _:
+                raise ValueError(status)
+
+    def dispatch(self):
+        result = self.current_plan
+        assert result is not None
+        steps = [
+            s
+            for s in result.steps
+            if not isinstance(s.recipe, (dict, ForgingRecipe)) and s.building != HomeBuilding.FORGE
+        ]
+        # Stable within each priority group. A serial successor may already be
+        # enqueued when its ingredients are on hand and a queue slot is free.
+        steps.sort(key=lambda s: (s.building, s.number) != self.session.current)
+        queued = {}
+        for step in steps:
             self.task.executor.check_enabled()
-            skip_recipes: set[str] = set()
-            prepared_skip: frozenset[str] | None = None
-            if req.baseline is None:
-                progressed, paused = self._prepare_equipment_materials(
-                    req, skip_recipes=skip_recipes, allow_refresh=False
-                )
-                if paused:
-                    return False
-                if progressed:
-                    prepared_skip = frozenset(skip_recipes)
-            for _ in self.task.loop(float("inf"), yield_frame=False):
-                self.task.executor.check_enabled()
-                state = self.store.read()
-                current = next((r for r in state.equip_requests if r.item == req.item), None)
-                if current is None:
-                    break
-                if any(r.needs_review for r in state.equip_requests):
-                    raise HomeReadError(self.task.tr("批次待核对"))
-                result = self._forge_one(current, state.delivery)
-                skip_recipes.update(result.locked_recipes)
-                if result.status is ForgeStatus.COMPLETED:
-                    break
-                if result.status is ForgeStatus.OUT_OF_MATERIALS:
-                    if result.started > 0:
-                        prepared_skip = None
-                    current_skip = frozenset(skip_recipes)
-                    if prepared_skip != current_skip:
-                        progressed, paused = self._prepare_equipment_materials(
-                            current, skip_recipes=skip_recipes, allow_refresh=True
-                        )
-                        if paused:
-                            return False
-                        if progressed:
-                            prepared_skip = current_skip
-                            continue
-                    self.task.log_warning(f"{result.equipment.item.name}: {self.task.tr(result.status.value)}")
-                    break
-                if result.status in (ForgeStatus.RECIPE_LOCKED, ForgeStatus.RECIPE_NOT_FOUND):
-                    self.task.log_warning(f"{result.equipment.item.name}: {self.task.tr(result.status.value)}")
-                    break
-                raise HomeReadError(self.task.tr(result.status.value))
-        return True
+            assert step.building is not None and step.number is not None
+            location = step.building, step.number
+            if step.start > 0 and step.start != queued.get(location):
+                continue
+            obs = self.observations[location]
+            if not obs.free_slots:
+                continue
+            stock = available_stock(self.snapshot)
+            planned = step.runs
+            runs = min([planned, *(stock[k] // n for k, n in step.costs().items())])
+            if not runs:
+                continue
+            if transition := self._submit(step, runs):
+                self.current_plan = None
+                return transition
+            queued[location] = step.end
+            if runs < planned:
+                return State.SYNC_INVENTORY
+        if queued:
+            if result.degraded:
+                return State.SYNC_INVENTORY
+            self.demand = self._production_steps()
+        return State.WAIT
 
-    def run(self, *, refresh=False, include_equipment=True) -> bool:
-        """Return False when an unfinished confirmed wave needs another visit."""
-        self._clear_equip_prep()
-        state = self.store.read()
-        if include_equipment and any(r.needs_review for r in state.equip_requests):
-            if state.running:
-                self._finish_wave(state)
-                self._clear_equip_prep()
-            raise HomeReadError(self.task.tr("批次待核对"))
-        if refresh or state.has_item_work or state.deliver_after:
-            for _ in self.task.loop(float("inf"), yield_frame=False):
-                self.task.executor.check_enabled()
-                visit = self.advance(refresh=refresh)
-                refresh = False
-                if visit.remaining:
-                    return False
-                if not visit.progressed:
+    def _collect_forge(self):
+        if self.collected:
+            for loc, obs in self.observations.items():
+                self.observations[loc] = replace(obs, free_slots=0)
+            return State.PLAN
+        self.collected = True
+        return self._refresh(required_items(self.snapshot))
+
+    def _leave(self):
+        error = sys.exception()
+        try:
+            self.session.leave()
+        except BaseException:
+            if error is None:
+                raise
+            self.task.logger.exception("Failed to leave building during production cleanup")
+
+    def _wake_times(self, backoffs):
+        times = list(backoffs)
+        ordinary = []
+        for batch in self.snapshot["batches"]:
+            if "attempts" in batch:
+                times.append(batch["eta_at"])
+            else:
+                ordinary.append(batch)
+        if not ordinary:
+            return times
+
+        # One run can start a partial batch. Delivery needs every remaining slot.
+        ordinary.sort(key=lambda b: b["eta_at"])
+        stock = available_stock(self.snapshot)
+        costs = [step.costs() for step in self.demand]
+        costs.extend(
+            _order_costs(row)
+            for row in self.snapshot["requests"]
+            if "recipe" in row and row["recipe"]["consumer"] in CONSUMERS
+        )
+        for cost in costs:
+            missing = cost - stock
+            if not missing:
+                continue
+            for batch in ordinary:
+                item = batch["item"]
+                if item not in missing:
+                    continue
+                missing[item] -= batch["remaining"]
+                if missing[item] <= 0:
+                    del missing[item]
+                if not missing:
+                    times.append(batch["eta_at"])
                     break
-        return not include_equipment or self._run_equipment()
+        # Settle outstanding batches even if no downstream step is funded.
+        times.append(ordinary[-1]["eta_at"])
+        return times
+
+    def forge_gap(self, backoffs):
+        """Use only the gap before the next ordinary wake-up. Never wait inside the forge."""
+        deadline = min(self._wake_times(backoffs), default=None)
+        building = HomeBuilding.FORGE
+        changed_recipe = False
+
+        def checkpoint():
+            if deadline is not None and time.time() >= deadline:
+                if not self.snapshot["requests"] and not self.snapshot["batches"]:
+                    return State.DONE
+                self.wake_at = min(self._wake_times(backoffs), default=None)
+                return State.WAIT if self.wake_at is not None else State.SYNC_INVENTORY
+            return None
+
+        def resync():
+            self._read()
+            now = time.time()
+            backoffs[:] = [t for t in backoffs if t > now]
+            return checkpoint() or State.SYNC_INVENTORY
+
+        def ready():
+            return ready_forging(self.snapshot, self.locked, limit=opt.TimeLimit(150, cancel=self._cancelled))
+
+        if next(ready(), None) is None:
+            return None
+        try:
+            if stop := checkpoint():
+                return stop
+            rows = self.session.probe_all([building], keep_last_open=True)[building]
+            self.observations = {(building, o.number): o for o in rows}
+            self.machine_eta = self.memory.tails(self.snapshot["batches"], self.observations)
+            if any(o.free_slots for o in rows):
+                self.memory.stall_count.pop((building,), None)
+            if any(o.baskets for o in rows) and self._collect_forge() == State.SYNC_INVENTORY:
+                return resync()
+            for _ in self.task.loop(time_out=600, yield_frame=False):
+                if stop := checkpoint():
+                    return stop
+                occupied = False
+                for step in ready():
+                    candidates = [o for loc, o in self.observations.items() if (step.key, *loc) not in self.excluded]
+                    obs = next((o for o in candidates if o.free_slots), None)
+                    if obs is not None:
+                        break
+                    occupied |= bool(candidates)
+                else:
+                    if occupied and not any("attempts" in b for b in self.snapshot["batches"]):
+                        self._backoff((building,), backoffs)
+                    return State.SYNC_INVENTORY if changed_recipe else None
+                step = replace(step, building=building, number=obs.number)
+                try:
+                    transition = self._submit(step, min(step.runs, obs.free_slots), _start_forge)
+                except ForgeRecipeLockedError:
+                    self.locked.add(step.key)
+                    changed_recipe = True
+                else:
+                    if transition == State.BLOCKED:
+                        return transition
+                    if transition == State.SYNC_INVENTORY:
+                        return resync()
+                    if transition == State.PLAN:
+                        continue
+                    if stop := checkpoint():
+                        return stop
+            raise TimeoutError("Loop time out.")
+        finally:
+            self.observations.clear()
+            self._leave()
+
+    def _backoff(self, key, times):
+        count = self.memory.stall_count.get(key, 0)
+        times.append(time.time() + (120, 300, 600)[count])
+        self.memory.stall_count[key] = min(count + 1, 2)
+
+    def wait(self):
+        if self.terminal.read()["revision"] != self.snapshot["revision"]:
+            self.current_plan = None
+            return State.SYNC_INVENTORY
+        result = self.current_plan
+        assert result is not None
+        batches = self.snapshot["batches"]
+        backoffs = []
+        stock = available_stock(self.snapshot)
+        stalled = set()
+        for step in self.demand:
+            if isinstance(step.recipe, dict):
+                continue
+            buildings = step.recipe.buildings
+            candidates = [
+                o
+                for loc, o in self.observations.items()
+                if o.building in buildings and (step.key, *loc) not in self.excluded
+            ]
+            if not candidates or any(o.free_slots for o in candidates) or not step.costs() <= stock:
+                continue
+            locations = {(o.building, o.number) for o in candidates}
+            types = {o.building for o in candidates}
+            occupied = [
+                b
+                for b in batches
+                if b["building"] in types
+                and (b["id"] not in self.memory.locations or self.memory.locations[b["id"]] in locations)
+            ]
+            if sum(b.get("attempts", 1) for b in occupied) < QUEUE_CAPACITY * len(candidates):
+                stalled.add(tuple(buildings))
+            if occupied:
+                # Keep the release deadline when forge_gap replaces observations.
+                backoffs.append(min(b["eta_at"] for b in occupied))
+        for key in stalled:
+            self._backoff(key, backoffs)
+        if not batches and not backoffs:
+            fallback = single_step(
+                self.snapshot,
+                self.demand,
+                self.observations.values(),
+                self.excluded,
+                result.missing,
+                result.status,
+                time.time(),
+            )
+            if fallback.steps:
+                self.current_plan = fallback
+                return State.DISPATCH
+        if self.include_equipment and any(r["item"] in EQUIPMENT_TARGETS_BY_ID for r in self.snapshot["requests"]):
+            transition = self.forge_gap(backoffs)
+            if transition:
+                return transition
+        if times := self._wake_times(backoffs):
+            self.wake_at = min(times)
+            return State.WAIT
+        if any("recipe" in r and r["recipe"]["consumer"] not in CONSUMERS for r in self.snapshot["requests"]):
+            self.failure = ("consumer", self.task.tr("未注册配方的消耗函数。"))
+        elif self.failure is None:
+            if (
+                any(
+                    all(c.recipe.recipe_id in self.locked for c in EQUIPMENT_TARGETS_BY_ID[r["item"]].candidates)
+                    for r in self.snapshot["requests"]
+                    if r["item"] in EQUIPMENT_TARGETS_BY_ID
+                )
+                and not result.missing
+            ):
+                self.failure = ("locked", self.task.tr("该套装或难度尚未解锁"))
+            elif result.missing or self.rescanned:
+                self.failure = ("materials", self.task.tr("原材料不足"))
+            else:
+                self.failure = ("building", self.task.tr("未找到建筑"))
+        return State.BLOCKED
+
+    def run(self):
+        handlers = {
+            State.SYNC_INVENTORY: self.sync_inventory,
+            State.CONSUME_READY: self.consume_ready,
+            State.PROBE_BUILDINGS: self.probe_buildings,
+            State.PLAN: self.make_plan,
+            State.DISPATCH: self.dispatch,
+            State.WAIT: self.wait,
+        }
+        try:
+            check_terminal_account(self.task, self.terminal)
+            for _ in self.task.loop(time_out=600, yield_frame=False):
+                try:
+                    self.state = handlers[self.state]()
+                except CommitConflictError:
+                    raise
+                except RevisionChanged:
+                    self.current_plan = None
+                    self.state = State.SYNC_INVENTORY
+                if self.state == State.DONE:
+                    return "done", None
+                if self.state == State.BLOCKED:
+                    return "blocked", self.failure
+                if self.wake_at is not None:
+                    return "waiting", self.wake_at
+            raise TimeoutError("Loop time out.")
+        finally:
+            self.observations.clear()
+            self._leave()
+
+
+# Manual callers share instance tails and backoff only while their terminal lives.
+_manual_memory = WeakKeyDictionary()
+
+
+def run_once(task, terminal, *, scanned=None, include_equipment=True):
+    """Advance production until the host must wait or resolve a blocker."""
+    memory = _manual_memory.setdefault(terminal, _ProductionMemory(terminal.account))
+    memory.locked.clear()
+    return ProductionSession(
+        task,
+        terminal,
+        set() if scanned is None else scanned,
+        include_equipment,
+        _BuildingSession(task),
+        memory,
+    ).run()

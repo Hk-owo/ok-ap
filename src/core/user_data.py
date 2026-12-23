@@ -17,6 +17,7 @@ PATROL_PLANS_FILE = USER_DATA / "configs" / "patrol_plans.json"
 QUEUE_PLANS_FILE = USER_DATA / "configs" / "super_queue_plans.json"
 SUBROUTE_SETTINGS_FILE = USER_DATA / "configs" / "subroute_settings.json"
 QUEUE_TIMING_FILE = USER_DATA / "super_queue" / "timing.json"
+HOME_RULES_FILE = USER_DATA / "home" / "rules.json"
 HOME_TERMINAL_FILE = USER_DATA / "home" / "terminal.json"
 REPORTS_DIR = USER_DATA / "reports"
 

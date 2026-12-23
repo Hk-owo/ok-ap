@@ -37,6 +37,7 @@ from PySide6.QtWidgets import (
 from src.account.store import account_key, account_label, get_account_list_text, parse_account_list_text
 from src.core.queue_plans import plan_names
 from src.core.user_data import QUEUE_PLANS_FILE
+from src.data.home_forging import EQUIPMENT_TARGETS_BY_ID
 from src.data.home_orders import ITEM_RECIPES
 from src.data.lang import get_lang_accessor
 from src.gui.home_item_grid import (
@@ -44,18 +45,18 @@ from src.gui.home_item_grid import (
     SearchableChoiceBox,
     backpack_item_names,
     build_recipe_choices,
+    equipment_item_names,
     format_graded_name,
     priority_names,
     warm_pinyin_async,
 )
 from src.gui.queue_plan_dialogs import choose_plan_name, confirm_overwrite
-from src.home.terminal import terminal_store
+from src.home.terminal import MAX_EQUIP_QUANTITY, MAX_QUANTITY
 from src.patrol.store import patrol_store
 from src.route.registry import route_labels
 from src.route.store import RouteStore, route_store
 from src.super_queue.model import PRODUCTION, Member, Plan, Schedule, new_id
 from src.super_queue.store import TimingStore, legacy_plans, load_plan, load_selected_plan, save_plan, select_plan
-from src.tasks.account_session import resolve_ledger_accounts
 from src.tasks.onetime.super_queue_task import SuperQueueTask
 from src.tasks.queue_members import registered, task_options
 
@@ -138,11 +139,11 @@ class MemberDialog(Dialog):
             empty_text=self.tr("没有匹配的物品"),
         )
         self.label = QLineEdit(m.label)
-        self.enabled = _check(self.tr("启用"), m.enabled)
-        self.quantity = _number(m.options.get("quantity", 1) if m.kind == "order" else 1, 1, 99999)
+        self.quantity = _number(m.options.get("quantity", 1) if m.kind == "order" else 1, 1, MAX_QUANTITY)
         self.kiln = _check(self.tr("使用元素石炉转换"), m.kind == "order" and m.options.get("kiln", False))
         self.options = QPlainTextEdit()
         self.options.setMaximumHeight(115)
+        self.enabled = _check(self.tr("启用"), m.enabled)
         self.hint = Label("", "secondary", word_wrap=True)
         self.hint.setTextFormat(Qt.TextFormat.PlainText)
         form.addRow(self.tr("类型"), self.kind)
@@ -268,12 +269,19 @@ class MemberDialog(Dialog):
             else:
                 self.target.setCurrentIndex(-1)
         self.target.setEnabled(bool(self.target.choice_model.rowCount()))
-        self.form.setRowVisible(self.quantity, is_order)
-        self.form.setRowVisible(self.kiln, is_order)
         self.form.setRowVisible(self.options, kind == "task")
         self._hint()
 
+    def _sync_order_fields(self):
+        is_order = self.kind.currentData() == "order"
+        key = self.target.currentData()
+        is_equip = is_order and isinstance(key, str) and key.isdecimal() and int(key) in EQUIPMENT_TARGETS_BY_ID
+        self.quantity.setRange(1, MAX_EQUIP_QUANTITY if is_equip else MAX_QUANTITY)
+        self.form.setRowVisible(self.quantity, is_order)
+        self.form.setRowVisible(self.kiln, is_order and not is_equip)
+
     def _hint(self):
+        self._sync_order_fields()
         key = self.target.currentData()
         kind = self.kind.currentData()
         self.ok_button.setEnabled(bool(key))
@@ -310,7 +318,11 @@ class MemberDialog(Dialog):
             kind = self.kind.currentData()
             options = {}
             if kind == "order":
-                options = {"quantity": self.quantity.value(), "kiln": self.kiln.isChecked()}
+                is_equip = isinstance(target, str) and target.isdecimal() and int(target) in EQUIPMENT_TARGETS_BY_ID
+                options = {
+                    "quantity": self.quantity.value(),
+                    "kiln": False if is_equip else self.kiln.isChecked(),
+                }
             elif kind == "task":
                 options = json.loads(self.options.toPlainText().strip() or "{}")
                 if not isinstance(options, dict):
@@ -485,6 +497,7 @@ class SuperQueueTab(CustomTab):
             return cached
         names = backpack_item_names(self, ITEM_RECIPES)
         names.update(priority_names(self))
+        names.update(equipment_item_names(self))
         cached = build_recipe_choices(names, names, key_transform=str, include_icons=True)
         self._order_choices = cached
         return cached
@@ -564,7 +577,6 @@ class SuperQueueTab(CustomTab):
         account = QLineEdit(account_label(plan.account))
         names = [entry["username"] for entry in parse_account_list_text(get_account_list_text())]
         account.setCompleter(QCompleter(names, account))
-        rebind = _check(self.tr("同时重新绑定家园终端"), False)
         offset = _number(plan.offset or 0, -720, 840)
         local = _check(self.tr("跟随系统时区"), plan.offset is None)
         offset.setDisabled(local.isChecked())
@@ -574,7 +586,6 @@ class SuperQueueTab(CustomTab):
         form.addRow(production)
         form.addRow(self.tr("等待超过此秒数就挂起"), threshold)
         form.addRow(self.tr("账号标识"), account)
-        form.addRow(rebind)
         form.addRow(local)
         form.addRow(self.tr("UTC 偏移（分钟）"), offset)
         form.addRow(self.tr("连续失败次数"), limit)
@@ -590,8 +601,6 @@ class SuperQueueTab(CustomTab):
                     failure_limit=limit.value(),
                     isolate_seconds=delay.value(),
                 )
-                if rebind.isChecked() and not self._rebind(updated.account):
-                    return
                 self.plan = updated
                 self._render()
         finally:
@@ -612,39 +621,6 @@ class SuperQueueTab(CustomTab):
             )
         ):
             raise ValueError(self.tr("请先停止正在运行的任务。"))
-
-    def _rebind(self, account):
-        self._require_idle()
-        account = account_key(account)
-        ledger = terminal_store.read()
-        old = ledger.account
-        if old == account:
-            return True
-        dialog = Dialog(
-            self,
-            self.tr("重新绑定家园终端"),
-            self.tr(
-                "请确认游戏账号。家园终端将从「{old}」切换到「{new}」。各账号使用独立补货规则，切换后请重新盘点。"
-            ).format(old=account_label(old) or self.tr("当前账号"), new=account_label(account) or self.tr("当前账号")),
-            ok_text=self.tr("确认"),
-            cancel_text=self.tr("取消"),
-            danger=True,
-        )
-        try:
-            if not dialog.exec():
-                return False
-        finally:
-            dialog.deleteLater()
-        with terminal_store.edit() as current:
-            try:
-                resolve_ledger_accounts(current)
-            except ValueError as exc:
-                raise ValueError(self.tr("请核对账号与家园终端的归属。")) from exc
-            try:
-                current.rebind(account)
-            except ValueError as exc:
-                raise ValueError(self.tr("请先完成或取消家园待办再重新绑定。")) from exc
-        return True
 
     def _key(self):
         item = self.table.item(self.table.currentRow(), 0)

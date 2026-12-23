@@ -63,15 +63,10 @@ class InsufficientMaterials(RuntimeError):
     """The preview showed red counts before clicking Start."""
 
 
-class BatchUnconfirmed(RuntimeError):
-    """Start may have succeeded. Never repeat the click for this batch."""
-
-
 @dataclass(frozen=True, slots=True)
 class StartedBatch:
-    slot: int
     quantity: int
-    started: float
+    inputs: tuple[tuple[int, int], ...]
 
 
 def count_idle_slots(task, frame: MatLike) -> int:
@@ -358,7 +353,7 @@ class ProductionPanel:
     def no_upgrade_chance(self, frame):
         return self._production_match("no_upgrade_chance", self._text(frame, UPGRADE_CHANCE))
 
-    def refresh_quality(self, recipe: HomeRecipe, target, *, force=False):
+    def refresh_quality(self, recipe: HomeRecipe, target):
         # 手动改过原料时标签不会变化。需要刷新时先确认反向选项，再切回目标。
         priority = None
         for frame in self.task.loop(10, raise_if_time_out=False):
@@ -366,8 +361,8 @@ class ProductionPanel:
                 continue
             if priority is None:
                 priority = target
-                if control[0] == target and (force or target == "high"):
-                    priority = "low" if target == "high" else "high"
+                if control[0] == target == "high":
+                    priority = "low"
             if control[0] == priority:
                 if priority == target:
                     return frame
@@ -471,9 +466,9 @@ class ProductionPanel:
         *,
         selection_ok: Callable[[MatLike], bool] | None = None,
         expected_free: int | None = None,
-        before_start: Callable[[int], None] | None = None,
+        inputs: tuple[tuple[int, int], ...],
     ) -> StartedBatch:
-        """先记一笔待核对，只有原预览和空位持续不变才允许重发。"""
+        """只有原预览和空位持续不变才允许重发。"""
         if requested <= 0:
             raise ValueError("Batch size must be positive")
 
@@ -513,8 +508,6 @@ class ProductionPanel:
                     if free <= 0 or (expected_free is not None and free != expected_free):
                         raise HomeReadError("Production queue changed before confirming the batch")
                     slot = QUEUE_CAPACITY - free
-                    if before_start:
-                        before_start(actual)
                     free_before = free
                 else:
                     stable = free == previous
@@ -524,7 +517,7 @@ class ProductionPanel:
                         # One stable new slot confirms the start only. The backpack
                         # will tell us how many units the request actually gained.
                         if stable and free == free_before - 1:
-                            return StartedBatch(slot, actual, self.task.active_time())
+                            return StartedBatch(actual, inputs)
                         self.task.sleep(0.1)
                         continue
                     if changed or not stable or self.task.active_time() < retry_at:
@@ -538,8 +531,8 @@ class ProductionPanel:
                 retry_at = self.task.active_time() + 2
             if free_before is None:
                 raise HomeReadError("Could not verify the same production quantity with a free slot")
-            raise BatchUnconfirmed(f"Could not confirm {recipe.name} in slot {slot + 1}")
-        except (HomeReadError, PageNotFoundError, WaitFailedException, TimeoutError) as exc:
+        except (HomeReadError, PageNotFoundError, WaitFailedException, TimeoutError):
             if free_before is None:
                 raise
-            raise BatchUnconfirmed(f"Could not confirm {recipe.name} in slot {slot + 1}") from exc
+        self.task.log_warning(f"Could not confirm {recipe.name} in slot {slot + 1}")
+        return StartedBatch(0, ())

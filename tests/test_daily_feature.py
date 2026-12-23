@@ -181,9 +181,19 @@ class TestNewSubTaskParams(unittest.TestCase):
         order.config = dict(order.default_config)
         inventory.config = dict(inventory.default_config)
         seen = []
-        daily.claim_daily.run = lambda: seen.append("claim")
-        order.run = lambda: seen.append(("order", order.config["自动开始制作并提交"]))
-        inventory.run = lambda: seen.append(("inventory", inventory.config["自动开始制作"]))
+        daily.claim_daily.run = Mock(side_effect=lambda: seen.append("claim"))
+
+        def issue_rule(*, issued):
+            self.assertEqual(issued, set())
+            issued.add(350000)
+            seen.append(("order", order.config["自动开始制作并提交"]))
+
+        def check_rule(*, issued):
+            self.assertEqual(issued, {350000})
+            seen.append(("inventory", inventory.config["自动开始制作"]))
+
+        order.run = Mock(side_effect=issue_rule)
+        inventory.run = Mock(side_effect=check_rule)
         overrides = {
             "DailyTask": {"一键家园订单": True, "更新背包库存": True},
             "HomeOrderTask": {"自动开始制作并提交": False},

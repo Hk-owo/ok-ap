@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import numpy as np
 from ok import WaitFailedException
@@ -8,7 +8,6 @@ from src.data.home_buildings import HomeBuilding
 from src.home.buildings import BuildingNavigator
 from src.home.production import QUANTITY_ROW_Y, ProductionPanel
 from src.home.reading import HomeReadError
-from src.home.scheduler import TerminalRunner
 from src.image.home_buildings import building_scroll_distance
 from src.interaction.cloud_game import CloudInteraction
 
@@ -69,18 +68,18 @@ class CloudBuildingTests(unittest.TestCase):
         scene = np.random.default_rng(1).integers(0, 256, (1114, 1920, 3), dtype=np.uint8)
         first, second = scene[:1080], scene[34:]
         self.assertEqual(building_scroll_distance(first, second), 34)
-        runner = TerminalRunner(self.task)
-        runner.nav = Mock(MAX_SCROLLS=2)
-        runner.nav.scroll.return_value = False
-        runner.nav.list_frame.side_effect = [first, second]
+        self.nav.ensure_list = Mock()
+        self.nav.scroll = Mock(return_value=False)
+        self.nav.list_frame = Mock(side_effect=[first, second])
         cards = [Mock(), Mock(), Mock()]
         for box, y in zip(cards, (618, 584, 891), strict=True):
             box.center.return_value = (303, y)
-        runner.nav.cards.side_effect = [{1: cards[0]}, {1: cards[1], 2: cards[2]}]
-        job = Mock()
-        job.recipe.buildings = (HomeBuilding.WORKSHOP,)
-        runner._index([job], exhaustive=True)
-        self.assertEqual(runner.locations[HomeBuilding.WORKSHOP], [(0, cards[0]), (1, cards[2])])
+        self.nav.cards = Mock(side_effect=[{1: cards[0]}, {1: cards[1], 2: cards[2]}])
+        with patch.object(self.nav, "MAX_SCROLLS", 2):
+            index = self.nav.index_buildings({HomeBuilding.WORKSHOP}, exhaustive=True)
+        self.assertEqual(index.locations[HomeBuilding.WORKSHOP], [(0, cards[0]), (1, cards[2])])
+        self.assertEqual(index.visible[HomeBuilding.WORKSHOP], 2)
+        self.assertEqual(index.page, 1)
 
     def test_repeated_texture_does_not_merge_locations(self):
         frame = np.zeros((1080, 1920, 3), dtype=np.uint8)

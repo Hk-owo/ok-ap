@@ -1,28 +1,17 @@
 """Select the planned ingredients and verify production starts and free slots."""
 
-from dataclasses import dataclass, replace
-
 from src.data.home_orders import BACKPACK_ITEMS, FOOD_PRIORITIES
-from src.home.planner import PARTICLES, Batch
 from src.home.production import (
-    QUEUE_CAPACITY,
     ProductionPanel,
     apply_material_choice,
     open_material_picker,
 )
-from src.home.reading import HomeReadError, ratio, recognize
+from src.home.reading import HomeReadError
 from src.image.home_items import detail_area, item_score, reference_frame
 from src.image.home_recipes import ingredient_grade, material_choice_info, product_grade
 from src.image.stability import hamming_distance, perceptual_hash
 
 MATERIAL_CENTERS = ((1298, 361), (1349, 466), (1492, 495), (1612, 484))
-
-
-@dataclass(frozen=True, slots=True)
-class Running:
-    batch: Batch
-    slot: int
-    started: float
 
 
 class Workshop:
@@ -44,38 +33,14 @@ class Workshop:
     def _wood_matches(frame, item):
         return item_score(detail_area(frame, (1298, 361, 66)), BACKPACK_ITEMS[item].icon) > 0.65
 
-    def _choose_wood(self, frame, job):
-        item = job.inputs[0][0]
-        if self._wood_matches(frame, item):
-            return
-        picker = self._picker(job.recipe)
+    def _choose_wood(self, frame, recipe, target):
+        if self._wood_matches(frame, target):
+            return frame
+        picker = self._picker(recipe)
         for x in (879, 1027):
-            if item_score(detail_area(picker, (x, 420, 102)), BACKPACK_ITEMS[item].icon) >= 0.7:
-                self._select(x, job.recipe, BACKPACK_ITEMS[item].icon)
-                return
-        raise HomeReadError(f"Wood option not found: {item}")
-
-    def _particle_page(self, frame, columns):
-        image = reference_frame(frame)
-        amounts = recognize(self.task, [image[477:502, x - 51 : x + 51] for x in columns])
-        result = []
-        for x, text in zip(columns, amounts, strict=True):
-            pair = ratio(text)
-            if not pair or not pair[0].isdecimal() or pair[1] != 1:
-                raise HomeReadError(f"Unreadable particle count: {text!r}")
-            result.append((int(pair[0]), x))
-        return result
-
-    def _particle_options(self, recipe, required):
-        frame = self._picker(recipe)
-        first = self._particle_page(frame, (625, 772, 920, 1068, 1215))
-        if max(first)[0] >= required:
-            return first, []
-        # Wheel events don't move this horizontal list. One column overlaps.
-        last = self._particle_page(self._scroll_options(frame), (692, 840, 987, 1134, 1282))
-        if first[-1][0] != last[0][0]:
-            raise HomeReadError("Particle list did not reach its end")
-        return first, last[1:]
+            if item_score(detail_area(picker, (x, 420, 102)), BACKPACK_ITEMS[target].icon) >= 0.7:
+                return self._select(x, recipe, BACKPACK_ITEMS[target].icon)
+        raise HomeReadError(f"Wood option not found: {target}")
 
     def _scroll_options(self, first):
         def icons(frame):
@@ -97,41 +62,22 @@ class Workshop:
             self.task.sleep(0.4)
         raise HomeReadError("Material list did not move")
 
-    def particle_stock(self, recipe, required):
-        self.panel.open_recipe(self.panel.next_frame(), recipe)
-        first, last = self._particle_options(recipe, required)
-        apply_material_choice(self.panel, recipe)
-        return sum(q for q, _ in first + last)
-
-    def _choose_particles(self, job):
-        first, last = self._particle_options(job.recipe, job.quantity)
-        quantity, x = max(first + last)
-        if last and (quantity, x) in first:
-            apply_material_choice(self.panel, job.recipe)
-            self._picker(job.recipe)
-        if not quantity:
-            raise HomeReadError("No elemental particles left")
-        self._select(x, job.recipe)
-        return min(job.quantity, quantity)
-
-    def _choose_grade(self, job, grade, priority, ingredients):
-        if priority:
-            self.panel.refresh_quality(job.recipe, priority, force=True)
-            return
-        frame = self.panel.refresh_quality(job.recipe, "low" if grade <= 2 else "high")
-        for index, expected in ingredients:
+    def _choose_grade(self, recipe, grade, priority, ingredients):
+        # The game prefills from live stock. Only the plan accounts for the whole batch and other requests.
+        frame = self.panel.refresh_quality(recipe, priority or ("low" if grade <= 2 else "high"))
+        for index, expected, item_id in ingredients:
             if ingredient_grade(frame, index) == expected:
                 continue
-            picker = self._picker(job.recipe, index)
+            picker = self._picker(recipe, index)
             x = 953 + (expected - 3) * 148
-            icon = BACKPACK_ITEMS[job.inputs[index][0]].icon
+            icon = BACKPACK_ITEMS[item_id].icon
             if item_score(detail_area(picker, (x, 420, 102)), icon) < 0.62:
                 raise HomeReadError("Cannot identify the requested food ingredient")
-            frame = self._select(x, job.recipe, icon)
+            frame = self._select(x, recipe, icon)
             if ingredient_grade(frame, index) != expected:
                 raise HomeReadError("Could not verify selected ingredient grade")
 
-    def _choose_herb(self, index, key, recipe):
+    def _choose_material(self, index, key, recipe):
         picker = self._picker(recipe, index)
         for page, columns in enumerate(((625, 772, 920, 1068, 1215), (692, 840, 987, 1134, 1282))):
             if page:
@@ -140,62 +86,41 @@ class Workshop:
                 if item_score(detail_area(picker, (x, 420, 102)), BACKPACK_ITEMS[key].icon) >= 0.7:
                     self._select(x, recipe, BACKPACK_ITEMS[key].icon)
                     return
-        raise HomeReadError(f"Herb not found: {key}")
+        raise HomeReadError(f"Material not found: {key}")
 
-    def enqueue(self, job: Batch, before_start=None) -> Running | None:
-        """Only start after verifying the planned ingredients and free slots."""
-        frame, free = self.panel.read_queue("free production slots")
-        if not free:
-            return None
-        frame = self.panel.open_recipe(frame, job.recipe)
-        priority = FOOD_PRIORITIES.get(job.item)
-        grade = BACKPACK_ITEMS[job.item].grade if not priority and len(job.recipe.products) > 1 else 0
-        ingredients = [
-            (i, BACKPACK_ITEMS[job.inputs[i][0]].grade)
-            for i, slot in enumerate(job.recipe.ingredients)
-            if slot.affects_quality
-        ]
-        herbs = [
-            key
-            for slot, (key, _) in zip(job.recipe.ingredients, job.inputs, strict=True)
-            if slot.material_group and key != PARTICLES and len(slot.options) > 2
-        ]
-        quantity = job.quantity
-        if job.item == 350006:
-            self._choose_wood(frame, job)
-        elif any(key == PARTICLES for key, _ in job.inputs):
-            quantity = self._choose_particles(job)
-        elif grade or priority:
-            self._choose_grade(job, grade, priority, ingredients)
-        for index, key in enumerate(herbs):
-            self._choose_herb(index, key, job.recipe)
+    def select_materials(self, frame, recipe, item, inputs):
+        """Select explicit stacks. The returned check is evaluated again on each start preview."""
+        priority = FOOD_PRIORITIES.get(item)
+        grade = BACKPACK_ITEMS[item].grade if not priority and len(recipe.products) > 1 else 0
+        ingredients = []
+        flexible = []
+        for index, (slot, (key, count)) in enumerate(zip(recipe.ingredients, inputs, strict=True)):
+            if not any((o.item.item_id, o.count) == (key, count) for o in slot.options):
+                raise HomeReadError("Material does not match the selected recipe")
+            if slot.affects_quality:
+                ingredients.append((index, BACKPACK_ITEMS[key].grade, key))
+            elif slot.material_group:
+                # The picker places interchangeable materials before fixed slots.
+                flexible.append(key)
+
+        if grade or priority:
+            self._choose_grade(recipe, grade, priority, ingredients)
+        for index, key in enumerate(flexible):
+            if item == 350006:
+                self._choose_wood(frame, recipe, key)
+            else:
+                self._choose_material(index, key, recipe)
 
         def selection_ok(current):
-            if any(ingredient_grade(current, i) != g for i, g in ingredients):
+            if any(ingredient_grade(current, i) != g for i, g, _ in ingredients):
                 return False
             if priority:
-                control = self.panel._quality_control(current)
-                return bool(control and control[0] == priority and product_grade(current))
+                return bool(product_grade(current))
             if grade:
-                return product_grade(current) == grade and self.panel.no_upgrade_chance(current)
-            if job.item == 350006:
-                return self._wood_matches(current, job.inputs[0][0])
+                return product_grade(current) == grade
             return all(
-                item_score(detail_area(current, (*MATERIAL_CENTERS[index], 66)), BACKPACK_ITEMS[key].icon) > 0.65
-                for index, key in enumerate(herbs)
+                item_score(detail_area(current, (*MATERIAL_CENTERS[i], 66)), BACKPACK_ITEMS[key].icon) > 0.65
+                for i, key in enumerate(flexible)
             )
 
-        started = self.panel.start_batch(
-            job.recipe,
-            quantity,
-            selection_ok=selection_ok,
-            expected_free=free,
-            before_start=before_start,
-        )
-        self.task.log_info(f"Queued {self.building}: {job.recipe.name} × {started.quantity}")
-        return Running(replace(job, quantity=started.quantity), started.slot, started.started)
-
-    def idle(self) -> bool:
-        """Check for occupied slots only before spending more inputs on a shortfall."""
-        _, free = self.panel.read_queue("idle production queue")
-        return free == QUEUE_CAPACITY
+        return selection_ok
