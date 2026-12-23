@@ -24,6 +24,8 @@
 | [harvest.py](../../src/home/harvest.py) | `claim_home(task)` 退出建筑列表、关闭升级弹窗、收取建筑和牧场产物。终端、家园每日、订单和装备锻造共用 |
 | [hatch.py](../../src/home/hatch.py) | `HatchCollector` 遍历孵化柱、避开通知遮挡、处理误入讨伐后的恢复。领取结果无法核实时抛出 `HatchClaimFailed` |
 | [incubate.py](../../src/home/incubate.py) | `HatchIncubator` 复用领取流程，在离开每座桩之前按顺序补蛋，处理星结卡提示并核实入队 |
+| [farm_hut.py](../../src/home/farm_hut.py) | `FarmHut` 合并扫描种子和产物，进入耕作小屋读取十二格，按计划下架、上架和一键补齐 |
+| [seed_plan.py](../../src/home/seed_plan.py) | `SeedStock.plan` 按物品 ID、全部星级、种子数量或产物库存生成存取列表 |
 | [reading.py](../../src/home/reading.py) | 批量 OCR、简繁与空白归一化、比例解析、画面读取异常 `HomeReadError` |
 | [inventory.py](../../src/home/inventory.py) | `HomeInventory.scan(items)` 扫描常规堆叠分类并按物品 ID 去重；`scan_tabs(tabs)` 在单次打开背包内按 `TabKey` 合并读取微粒弹窗、指定常规页签与指定装备部位子页签下的全部可锻造装备并返回统一计数 |
 | [orders/board.py](../../src/home/orders/board.py) | 读取订单、复核提交按钮，按看板剩余数量确认交单 |
@@ -88,6 +90,52 @@
 ## 家园每日
 
 家园每日通过 `DailyFeature` 选择只领取或领取后补蛋，再按需买种子。孵化桩从当前屏向下按行列倒序检查，误退到外层时丢弃旧坐标，只重扫一次。买种子、地图传送和页面拓扑仍由原模块负责。
+
+### 耕作小屋
+
+已有「自动添加种子」开关调用 `FarmHut(task).add_all()`，继续使用游戏的一键添加。
+需要控制种类时，把本轮所有需求放进同一次 `ensure`。它将种子与候选产物合并到一次背包「素材」页扫描中，
+进入小屋后批量读取十二格，再规划和执行。返回时停留在种子仓库。
+
+```python
+from src.data.home_seeds import SeedKind
+from src.home.farm_hut import FarmHut
+from src.home.seed_plan import AllGrades, LeastProduct, MostAbundant
+
+hut = FarmHut(task)
+targets = [
+    AllGrades(SeedKind.WHEAT),
+    MostAbundant(SeedKind.CORN),
+    SeedKind.POTATO.at(3),
+    LeastProduct([SeedKind.PEPPER, SeedKind.TOMATO, SeedKind.PUMPKIN]),
+]
+result = hut.ensure(targets, exact=True)
+```
+
+- `SeedStack` 给出 `kind`、`grade`、`item_id` 和 `count`。
+  月麻、云棉用 0 星。指定星级可传 `SeedKind.WHEAT.at(3)` 或对应物品 ID。
+- `ensure_all(kind)` 存入该种类现有的每一档。仓库已有同星级时也会把背包余量合并。
+- `ensure_most(kind)` 按同种同星的仓库和背包数量之和选一档。并列时优先已入仓的，再优先高星。
+- `ensure_least_product(candidates)` 跳过没有种子的候选。传种类时按各星级常规产物合计数量从少到多选一种，
+  再取该种子数量最多的一档。传具体种子 ID 时只比较同星产物，
+  例如 `[SeedKind.CORN.at(2), SeedKind.WHEAT.at(3)]`。
+  产物库存相同按候选顺序选。比较范围包括十二种耕地作物，不计惊喜掉落。果树没有单一对应产物，传入会报错。
+- `ensure(targets)` 合并重复目标，忽略格子顺序。默认保留其他种子，容量不足时从末尾移出最少的非目标堆叠。
+  `exact=True` 只保留指定集合，要求集合非空。
+  指定种子无货或目标超过 12 堆时，在存取前抛出 `ValueError`。
+
+只查看十二格可用 `hut.read_slots()`，按画面顺序返回，空格为 `None`。需要先预览再执行时，
+调用 `stock = hut.read()` 一次取得种子和所有常规产物。
+用 `stock.least_product(candidates)` 获取种子 ID，
+或用 `stock.plan(targets)` 预览。
+仍在刚打开的仓库时，传 `hut.ensure(targets, stock=stock)` 复用这份快照。
+
+执行时先从后往前移出全部待下架项，再从左向右查找待上架项。横栏只定位图标和星级，不读取库存数量，
+找到最后一项即停。若最终不足十二格，逐堆存入最大数量。若正好十二格且背包还有无关种子，
+先给每个缺少的目标放一颗占位，再点一次「一键添加」补齐所有在仓种子的余量。满仓只需补量时直接一键添加。
+
+打开仓库期间假定库存只受本轮操作影响。每步用新画面核对受影响的格子和控件，
+根据成功的操作更新返回的 `SeedStock`。无法核实时抛出 `HomeReadError`，已完成的存取仍然生效，本轮不重扫或重排计划。
 
 ### 自动孵蛋
 

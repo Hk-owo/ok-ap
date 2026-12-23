@@ -1,10 +1,11 @@
-"""栗栗花小铺和种子仓库的卡片与控件。坐标以 1920×1080 的游戏客户区为基准。"""
+"""栗栗花小铺的卡片与控件。坐标以 1920×1080 的游戏客户区为基准。"""
 
 import cv2
 import numpy as np
 from ok import Box
 
 from src.image.button_detector import ButtonThresholds
+from src.image.home_farm_hut import storage_state as storage_state
 
 # 每格以图标下方的限购条中心为原点。售罄后其余卡片会向前补位。
 SLOTS = tuple((x, y) for y in (409, 643, 878) for x in (179, 358, 537, 716))
@@ -81,18 +82,3 @@ def at_maximum(frame) -> bool:
     # 加号可用时为白色，达到上限后变灰。调用方先匹配加号形状，避免把空白当作置灰。
     plus = _crop(frame, 1678, 906, 1697, 925).min(axis=2)
     return bool(130 < np.percentile(plus, 95) < 215)
-
-
-def storage_state(frame) -> tuple[bool, bool, bool]:
-    """一键添加是否可点、上方十二格是否已满、下方是否仍有背包种子。"""
-    button = cv2.cvtColor(_crop(frame, 1671, 943, 1722, 991), cv2.COLOR_BGR2HSV)
-    enabled = np.mean(cv2.inRange(button, np.array([15, 80, 180]), np.array([35, 255, 255])) > 0) > 0.55
-    # 每个已占用格的下缘都有棕底白字数量牌，空槽保留浅色纸面。
-    full = all(
-        np.mean(_crop(frame, x - 24, y - 7, x + 24, y + 7).max(axis=2) < 205) > 0.6
-        for y in (513, 674)
-        for x in (567, 723, 879, 1036, 1192, 1348)
-    )
-    # 背包卡片从左向右补位，第一张底部是深灰数量栏。
-    reserve = np.mean(_crop(frame, 310, 1009, 400, 1025).max(axis=2) < 125) > 0.65
-    return bool(enabled), full, bool(reserve)
