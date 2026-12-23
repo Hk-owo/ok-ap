@@ -25,6 +25,44 @@ def slots(*items):
 
 
 class SeedSelectionTest(unittest.TestCase):
+    def test_daily_uses_all_fixed_grades_then_repeats_in_crop_order(self):
+        fixed = (SeedKind.TOMATO, PIE)
+        fillers = (WHEAT, CORN, SeedKind.FLAX, SeedKind.POTATO)
+        products = dict.fromkeys(requested_products([LeastProduct(fillers)]), 0)
+        products.update({SEED_PRODUCTS[WHEAT.at(5)]: 10, SEED_PRODUCTS[SeedKind.FLAX.value]: 3})
+        stored = slots(SeedStack(WHEAT.at(3), 80), SeedStack(PIE.at(1), 3))
+        seeds = (
+            *(SeedStack(SeedKind.TOMATO.at(i), 1) for i in range(1, 6)),
+            SeedStack(PIE.at(2), 1),
+            SeedStack(SeedKind.FLAX.value, 1),
+            SeedStack(WHEAT.at(1), 100),
+            SeedStack(WHEAT.at(3), 25),
+            SeedStack(CORN.at(1), 1),
+            SeedStack(CORN.at(4), 9),
+            SeedStack(CORN.at(5), 6),
+        )
+        stock = SeedStock(stored, seeds, products)
+        targets = stock.daily_targets(fixed, fillers)
+        self.assertEqual(len(targets), 12)
+        self.assertEqual(targets[-5:], (CORN.at(4), SeedKind.FLAX.value, WHEAT.at(3), CORN.at(5), WHEAT.at(1)))
+        farm = FarmHut(Mock())
+        farm.read = Mock(return_value=stock)
+        farm.ensure = Mock()
+        farm.adjust_daily(fixed, fillers)
+        farm.read.assert_called_once_with(products=set(products))
+        farm.ensure.assert_called_once_with(targets, exact=True, stock=stock)
+
+    def test_daily_never_clears_storage_when_no_candidates_and_rejects_conflicts(self):
+        stock = SeedStock(slots(SeedStack(CORN.value, 5)), ())
+        for fixed, fillers in (((WHEAT, PIE, CORN), ()), ((WHEAT,), (WHEAT,))):
+            with self.assertRaises(ValueError):
+                stock.daily_targets(fixed, fillers)
+        farm = FarmHut(Mock())
+        farm.read = Mock(return_value=stock)
+        farm.ensure = Mock()
+        farm.adjust_daily((WHEAT,), (PIE,))
+        farm.ensure.assert_not_called()
+
     def test_catalog_covers_backpack_including_ungraded_seeds(self):
         self.assertEqual(set(SEED_KINDS), {i for i, item in BACKPACK_ITEMS.items() if item.name.endswith("种子")})
         for key, kind in SEED_KINDS.items():

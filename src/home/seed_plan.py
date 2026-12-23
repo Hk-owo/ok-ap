@@ -127,6 +127,35 @@ class SeedStock:
         (item,) = self._select([LeastProduct(candidates)])
         return item
 
+    def daily_targets(self, fixed: Iterable[SeedKind], fillers: Iterable[SeedKind]) -> tuple[int, ...]:
+        """固定种类占用全部现有星级。补位每轮每种取一档，无库存的档位直接略过。"""
+        fixed = tuple(dict.fromkeys(fixed))
+        fillers = tuple(dict.fromkeys(fillers))
+        if len(fixed) > 2 or set(fixed).intersection(fillers):
+            raise ValueError("Invalid daily seed groups")
+        totals = Counter()
+        for stack in (*self.slots, *self.bag):
+            if stack:
+                totals[stack.item_id] += stack.count
+        chosen = [key for key in totals if SEED_KINDS[key] in fixed]
+        if not fillers:
+            return tuple(chosen)
+        stored = self.stored
+        ranked = []
+        for group in LeastProduct(fillers).groups():
+            grades = [k for k in group if k in totals]
+            if not grades:
+                continue
+            grades.sort(key=lambda k: (totals[k], k in stored, BACKPACK_ITEMS[k].grade), reverse=True)
+            count = sum(self.products[SEED_PRODUCTS[k]] for k in group)
+            ranked.append((count, grades))
+        ranked.sort(key=lambda row: row[0])
+        for index in range(max((len(grades) for _, grades in ranked), default=0)):
+            chosen.extend(grades[index] for _, grades in ranked if index < len(grades))
+            if len(chosen) >= SLOT_COUNT:
+                break
+        return tuple(chosen[:SLOT_COUNT])
+
     def plan(self, targets: Iterable[SeedTarget], *, exact: bool = False) -> SeedPlan:
         """先下架、再按横栏顺序上架。十二格确定后，已有种子的余量可一次补齐。"""
         stored = self.stored

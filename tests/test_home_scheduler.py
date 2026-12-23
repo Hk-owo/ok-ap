@@ -2,6 +2,7 @@ import tempfile
 import unittest
 from collections import Counter
 from dataclasses import replace
+from itertools import count
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -22,8 +23,10 @@ from src.home.scheduler import (
     run_once,
 )
 from src.home.terminal import CONSUMERS, HomeTerminal, RevisionChanged, VirtualRecipe, available_stock
-from src.tasks.onetime.home_inventory_task import read_rules, run_production, save_rule, update_inventory
-from src.tasks.onetime.home_order_task import HomeOrderTask
+from src.tasks.daily.daily_task_runner import DailyTaskRunner
+from src.tasks.home_production import ProductionJob, run_production
+from src.tasks.onetime.home_daily_task import HomeDailyTask
+from src.tasks.onetime.home_inventory_task import read_rules, save_rule, update_inventory
 
 
 def snapshot(stock, *orders, kiln=False):
@@ -292,6 +295,8 @@ class PlanTests(unittest.TestCase):
 
 class SchedulingTests(unittest.TestCase):
     def setUp(self):
+        # 本组验证调度和账本状态。固定求解器每次检查的耗时，避免机器负载耗尽 150 ms 预算。
+        self.enterContext(patch("src.home.optimization.limits.perf_counter_ns", count(step=100).__next__))
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.path = Path(tmp.name) / "terminal.json"
@@ -334,6 +339,32 @@ class SchedulingTests(unittest.TestCase):
         self.panel.start_batch.side_effect = lambda recipe, runs, **kw: StartedBatch(runs, kw["inputs"])
         self.enterContext(patch("src.home.scheduler.time.time", return_value=100))
         return building
+
+    def test_daily_starts_a_real_batch_then_settles_it_after_the_next_member(self):
+        self.setup_wood()
+        self.task.config = {"家园每日": True, "孵化奇波": True}
+        self.task.iter_multi_account_context = None
+        self.scan.return_value = {300000: 0, 350000: 1}
+        submit = Mock(return_value=ProductionJob(self.t, self.scanned))
+        now = 100
+
+        def hatch():
+            nonlocal now
+            self.assertEqual([b["eta_at"] for b in self.t.read()["batches"]], [103])
+            self.claim.assert_not_called()
+            now += 4
+
+        runner = DailyTaskRunner(self.task, [("家园每日", submit), ("孵化奇波", hatch)])
+        with patch("src.home.scheduler.time.time", side_effect=lambda: now):
+            runner.run()
+        submit.assert_called_once()
+        self.panel.start_batch.assert_called_once()
+        self.claim.assert_called_once()
+        self.task.sleep.assert_not_called()
+        self.assertEqual(runner.final_summary["status"], "完成")
+        self.assertFalse(self.t.read()["requests"])
+        self.assertFalse(self.t.read()["batches"])
+        self.assertEqual(available_stock(self.t.read())[350000], 1)
 
     def test_state_order_and_flattened_probe(self):
         building = self.setup_wood()
@@ -423,8 +454,8 @@ class SchedulingTests(unittest.TestCase):
 
         with (
             patch.object(self.t, "read", return_value={"batches": [batch]}),
-            patch("src.tasks.onetime.home_inventory_task.time.time", side_effect=lambda: now[0]),
-            patch("src.tasks.onetime.home_inventory_task.run_once", side_effect=advance),
+            patch("src.tasks.home_production.time.time", side_effect=lambda: now[0]),
+            patch("src.tasks.home_production.run_once", side_effect=advance),
         ):
             self.assertTrue(run_production(self.task, self.t, set()))
         self.assertEqual(calls, [100, 102, 117])
@@ -900,17 +931,28 @@ class SchedulingTests(unittest.TestCase):
         self.assertFalse(self.t.read()["batches"])
 
     def test_ready_order_waits_for_production_and_confirmed_duplicate_cards_resume(self):
-        self.task.config = {"自动开始制作并提交": False, "提交普通订单": True}
-        stock = {**dict.fromkeys(BACKPACK_ITEMS, 0), 350000: 9}
-        self.scan.side_effect = [stock, {**stock, 350000: 8}]
+        from src.tasks.daily.home_config import HomeSettings
+
+        settings = HomeSettings.read({"家园订单": True, "提交普通订单": True})
+        stock = {**dict.fromkeys(BACKPACK_ITEMS, 0), 350000: 8}
+        self.scan.return_value = stock
         card = Order(350000, 4)
-        with patch("src.tasks.onetime.home_order_task.OrderBoard") as board:
-            board.return_value.scan.side_effect = [SimpleNamespace(submitted=1), SimpleNamespace(orders=[card, card])]
-            self.assertTrue(HomeOrderTask.run(self.task))
-            self.assertTrue(HomeOrderTask.run(self.task))
-            self.assertEqual(board.return_value.scan.call_count, 2)
-        self.assertEqual(self.claim.call_count, 2)
+        with patch("src.tasks.onetime.home_daily_task.OrderBoard") as board:
+            board.return_value.scan.side_effect = [
+                SimpleNamespace(submitted=1),
+                SimpleNamespace(orders=[Order(350000, 8)]),
+                SimpleNamespace(submitted=0),
+                SimpleNamespace(orders=[card, card]),
+            ]
+            HomeDailyTask._orders(self.task, settings, self.t, set(), set(), 1)
+            (old,) = self.t.read()["requests"]
+            HomeDailyTask._orders(self.task, settings, self.t, set(), set(), 1)
+            self.assertEqual(board.return_value.scan.call_count, 4)
+        self.claim.assert_not_called()
+        self.assertEqual(self.scan.call_count, 2)
         (request,) = self.t.read()["requests"]
+        self.assertNotEqual(request["id"], old["id"])
+        self.assertEqual(request["owner"], "home.orders")
         self.assertEqual(request["recipe"]["ingredients"], ((350000, 4), (350000, 4)))
         self.scanned.update(stock)
 
@@ -928,6 +970,42 @@ class SchedulingTests(unittest.TestCase):
             self.assertEqual([c.kwargs["planned"] for c in send.call_args_list], [[card, card], [card]])
         self.assertFalse(self.t.read()["requests"])
         self.assertEqual(available_stock(self.t.read())[350000], 0)
+
+    def test_empty_board_cancels_only_the_old_board_request_and_keeps_batches(self):
+        from src.tasks.daily.home_config import HomeSettings
+
+        settings = HomeSettings.read({"家园订单": True})
+        self.t.add_request(VirtualRecipe(((350000, 4),), "home.submit_orders"), 1, owner="home.orders")
+        keep = self.t.add_request(350000, 1, owner="rule/350000")
+        recipe = TERMINAL_RECIPES[350000]
+        batch = self.t.confirm_start(keep, 350000, recipe, recipe.buildings[0], 1, {}, 100)
+        self.scan.return_value = dict.fromkeys(BACKPACK_ITEMS, 0)
+        with patch("src.tasks.onetime.home_daily_task.OrderBoard") as board:
+            board.return_value.scan.return_value.orders = []
+            HomeDailyTask._orders(self.task, settings, self.t, set(), set(), 1)
+        self.assertEqual([r["id"] for r in self.t.read()["requests"]], [keep])
+        self.assertEqual([b["id"] for b in self.t.read()["batches"]], [batch])
+
+    def test_unreadable_board_and_revision_conflict_preserve_the_previous_request(self):
+        from src.tasks.daily.home_config import HomeSettings
+
+        settings = HomeSettings.read({"家园订单": True})
+        old = self.t.add_request(VirtualRecipe(((350000, 4),), "home.submit_orders"), 1, owner="home.orders")
+        self.scan.return_value = dict.fromkeys(BACKPACK_ITEMS, 0)
+
+        def edit():
+            self.t.add_request(350000, 1)
+            return SimpleNamespace(orders=[])
+
+        with patch("src.tasks.onetime.home_daily_task.OrderBoard") as board:
+            board.return_value.scan.side_effect = HomeReadError("unreadable")
+            with self.assertRaises(HomeReadError):
+                HomeDailyTask._orders(self.task, settings, self.t, set(), set(), 1)
+            board.return_value.scan.side_effect = edit
+            with self.assertRaises(RevisionChanged):
+                HomeDailyTask._orders(self.task, settings, self.t, set(), set(), 1)
+        self.assertEqual(self.t.read()["requests"][0]["id"], old)
+        self.assertEqual(len(self.t.read()["requests"]), 2)
 
     def test_conflict_after_start_or_consumer_input_is_never_replayed(self):
         self.load({300000: 9, 350000: 4})

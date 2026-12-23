@@ -40,6 +40,22 @@ class SeedKind(Enum):
             raise ValueError(f"Invalid grade {grade} for {self.name}") from None
 
 
+# 小铺的顺序也用于产物库存相同时的排序。月麻和云棉只有无星的一档。
+SHOP_SEEDS = {
+    "金麦种子": SeedKind.WHEAT,
+    "新月薯种子": SeedKind.POTATO,
+    "丰盈玉米种子": SeedKind.CORN,
+    "脆心红萝种子": SeedKind.CARROT,
+    "红茄种子": SeedKind.TOMATO,
+    "糖心包菜种子": SeedKind.CABBAGE,
+    "狼椒种子": SeedKind.PEPPER,
+    "水灵瓜种子": SeedKind.MELON,
+    "金沙南瓜种子": SeedKind.PUMPKIN,
+    "派派种子": SeedKind.PIE,
+    "月麻种子": SeedKind.FLAX,
+    "云棉种子": SeedKind.COTTON,
+}
+
 _BY_ICON = {kind.icon: kind for kind in SeedKind}
 SEED_KINDS = {key: _BY_ICON[item.icon] for key, item in BACKPACK_ITEMS.items() if item.icon in _BY_ICON}
 SEED_IDS = {(kind, BACKPACK_ITEMS[key].grade): key for key, kind in SEED_KINDS.items()}

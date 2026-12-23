@@ -70,6 +70,11 @@ def quantity_mark(frame, slot):
     return digits if digits.mean() > 0.025 else None
 
 
+def checkout_labels(frame):
+    """总价和当前余额。延迟弹窗前可能已经扣款。"""
+    return [_crop(frame, 1118, 988, 1200, 1026), _crop(frame, 1666, 19, 1810, 63)]
+
+
 def same_quantity(frame, slot, previous) -> bool:
     current = quantity_mark(frame, slot)
     if current is None or current.shape != previous.shape:
@@ -79,6 +84,7 @@ def same_quantity(frame, slot, previous) -> bool:
 
 
 def at_maximum(frame) -> bool:
-    # 加号可用时为白色，达到上限后变灰。调用方先匹配加号形状，避免把空白当作置灰。
+    # 切换商品淡入时白色加号会连续多帧呈灰色。等同一面板的数量数字显白再判定。
+    digits = _crop(frame, 1440, 899, 1538, 930).min(axis=2)
     plus = _crop(frame, 1678, 906, 1697, 925).min(axis=2)
-    return bool(130 < np.percentile(plus, 95) < 215)
+    return bool((digits > 235).mean() > 0.004 and 130 < np.percentile(plus, 95) < 215)

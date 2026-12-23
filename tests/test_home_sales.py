@@ -10,7 +10,7 @@ import numpy as np
 
 from src.data.home_orders import BACKPACK_ITEMS, MARKET_EVENTS, MARKET_ICONS, SALE_PRICES
 from src.data.lang import get_lang_accessor
-from src.data.page import page_claim_popup, page_home_order
+from src.data.page import page_claim_popup, page_home, page_home_order, page_main, page_menu
 from src.home import market
 from src.home.reading import HomeReadError
 from src.home.sales import HomeSales, _cart, _confirmation, _weekly
@@ -38,10 +38,11 @@ class MarketDataTests(unittest.TestCase):
         self.assertNotIn(300000, MARKET_EVENTS[20001].increased)
         self.assertIn(302011, MARKET_EVENTS[20005].increased)  # 手记称「奇波素材」，表中为「动物素材」
 
-    def test_reset_is_at_0400_china_0500_japan(self):
-        reset = datetime(2026, 12, 31, 20, tzinfo=UTC)
-        self.assertEqual(market.game_day(reset - timedelta(seconds=1)), "2026-12-31")
-        self.assertEqual(market.game_day(reset), "2027-01-01")
+    def test_market_changes_at_midnight_china_0100_japan_and_not_at_daily_reset(self):
+        reset = datetime(2026, 12, 31, 16, tzinfo=UTC)
+        self.assertEqual(market.market_day(reset - timedelta(seconds=1)), "2026-12-31")
+        self.assertEqual(market.market_day(reset), "2027-01-01")
+        self.assertEqual(market.market_day(reset + timedelta(hours=4)), "2027-01-01")
 
 
 class _Storage(unittest.TestCase):
@@ -51,7 +52,7 @@ class _Storage(unittest.TestCase):
         self.pending = root / "sale_pending.json"
         self.enterContext(patch.object(market, "HOME_MARKET_FILE", self.cache))
         self.enterContext(patch.object(market, "HOME_SALE_PENDING_FILE", self.pending))
-        self.day = self.enterContext(patch.object(market, "game_day", return_value="2026-12-23"))
+        self.day = self.enterContext(patch.object(market, "market_day", return_value="2026-12-23"))
 
 
 class MarketStoreTests(_Storage):
@@ -129,7 +130,6 @@ class HomeSalesTests(_Storage):
         self.task = Mock(executor=screen_executor(), current_account_id="", lang=get_lang_accessor("en_US"))
         self.task.executor.device_manager.hwnd_window.exe_full_path = "AzurPromiliaJP.exe"
         self.task.is_loading_screen.return_value = False
-        self.task._ui_route_page.return_value = None
         self.task._ui_page_appear_in_frame.side_effect = lambda page, frame: (
             (page is page_claim_popup and frame is self.claim) or (page is page_home_order and frame is self.board)
         )
@@ -152,6 +152,21 @@ class HomeSalesTests(_Storage):
                 raise TimeoutError
 
         self.task.loop.side_effect = loop
+
+    def test_leave_sales_retries_only_on_an_empty_verified_shipping_box(self):
+        self.sales.opened = True
+        self.replay(self.unknown, None, self.full, self.empty, self.empty, self.unknown, self.board)
+        self.sales.leave()
+        self.assertEqual(self.task.send_key.call_args_list, [call("esc"), call("esc")])
+        self.assertFalse(self.inputs)
+        self.task.send_key.reset_mock()
+        self.replay(self.board)
+        self.sales.leave()
+        self.task.send_key.assert_not_called()
+        self.replay(self.full, self.unknown)
+        with self.assertRaisesRegex(HomeReadError, "exit sales"):
+            self.sales.leave()
+        self.task.send_key.assert_not_called()
 
     def test_real_cards_grades_cart_and_confirmation(self):
         self.assertTrue(view.sale_cards(self.empty)[0].matches(self.empty, 9002901, verify=True))
@@ -202,6 +217,20 @@ class HomeSalesTests(_Storage):
             self.assertEqual(view.journal_event(image), event)
             image[376:462, 740:826] = image[376:462, 878:964]
             self.assertIsNone(view.journal_event(image))
+
+    def test_after_inventory_scan_navigate_from_menu_or_hud_without_an_active_route(self):
+        source = self.unknown.copy()
+        for start in (page_menu, page_main):
+            with self.subTest(start=start):
+                self.task.ui_ensure.reset_mock()
+                self.inputs.clear()
+                self.task._ui_page_appear_in_frame.side_effect = lambda page, frame, start=start: (
+                    (frame is source and page is start) or (frame is self.board and page is page_home_order)
+                )
+                self.replay(None, self.unknown, source, self.board, self.empty, self.empty)
+                self.sales.open()
+                self.task.ui_ensure.assert_called_once_with(page_home)
+                self.assertEqual(self.inputs, [(91, 950)])
 
     def test_auto_journal_cached_even_on_open_only_and_close_retried(self):
         self.replay(
@@ -326,6 +355,21 @@ class HomeSalesTests(_Storage):
         self.task.send_key.assert_not_called()
         self.task.scroll_relative.assert_not_called()
 
+    def test_max_requires_actual_card_price_above_base_before_selecting(self):
+        self.replay(self.max_start, self.max_start, self.max_start, self.max_start)
+        with patch.dict(SALE_PRICES, {9002901: 25}), self.assertRaisesRegex(HomeReadError, "did not increase"):
+            self.sales.sell_max([9002901], require_increase=frozenset({9002901}))
+        self.assertEqual(self.inputs, [])
+        self.assertFalse(self.pending.exists())
+
+    def test_positive_cache_needs_no_journal_or_navigation(self):
+        market.remember_event("jp:", self.day(), MARKET_EVENTS[20006])
+        self.assertEqual(self.sales.eligible({9001401: "increased", 9002601: "increased"}), [9001401])
+        self.task.loop.assert_not_called()
+        self.replay(self.empty, self.empty)
+        self.assertEqual(self.sales.open(need_market=True), MARKET_EVENTS[20006])
+        self.assertEqual(self.inputs, [])
+
     def test_max_refuses_partial_stack_extra_items_and_unexpected_quantity_panel(self):
         for case, after in (("partial", self.max_first), ("extra", self.max_pair), ("panel", self.panel)):
             with self.subTest(case=case):
@@ -381,6 +425,14 @@ class HomeSalesTests(_Storage):
             self.sales._prepare({300000: 1})
         self.assertEqual(self.task.scroll_relative.call_args_list, [call(0.46, 0.56, -10)] * 2 + [call(0.46, 0.56, 10)])
         self.assertEqual(self.inputs, [])
+
+    def test_market_rollover_before_open_cancels_sale_without_input(self):
+        sales = HomeSales(self.task, expected_day=self.day())
+        self.day.return_value = "2026-12-24"
+        with self.assertRaisesRegex(HomeReadError, "Market refreshed"):
+            sales.sell_max([9002901])
+        self.task.loop.assert_not_called()
+        self.assertFalse(self.pending.exists())
 
     def test_rollover_after_submit_blocks_confirm_and_preserves_review(self):
         self.replay(self.one, self.one, self.prompt)

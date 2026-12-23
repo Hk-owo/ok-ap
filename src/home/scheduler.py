@@ -5,6 +5,7 @@ import time
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from enum import Enum, auto
+from itertools import batched
 from threading import get_ident
 from types import MappingProxyType
 from typing import TYPE_CHECKING
@@ -19,6 +20,7 @@ from src.data.home_orders import (
 )
 from src.data.home_recipes import ForgingRecipe
 from src.data.home_tabs import item_tab_key
+from src.home import market
 from src.home import optimization as opt
 from src.home.building_session import BuildingObservation, BuildingSession
 from src.home.buildings import BuildingNavigator
@@ -40,6 +42,7 @@ from src.home.planner import (
 )
 from src.home.production import QUEUE_CAPACITY, InsufficientMaterials, ProductionPanel, RecipeNotFoundError
 from src.home.reading import HomeReadError
+from src.home.sales import HomeSales
 from src.home.terminal import (
     CONSUMERS,
     HomeTerminal,
@@ -60,6 +63,7 @@ __all__ = [
     "max_craftable",
     "plan_crafting",
     "preview_request",
+    "process_sales",
     "refresh_inventory",
     "required_items",
     "run_once",
@@ -70,12 +74,13 @@ if CONSUMERS.setdefault("home.submit_orders", consume_home_orders) is not consum
     raise ValueError("Duplicate home consumer")
 
 
-def required_items(snapshot, *, include_equipment=True):
+def required_items(snapshot, *, include_equipment=True, materials_only=False):
     """Real IDs only. Include alternate materials so a stale snapshot cannot decide recipe selection."""
     wanted, visited = set(), set()
 
     def add(item, kiln=False, *, target=False):
-        wanted.update(output_ids(item))
+        if not target or not materials_only:
+            wanted.update(output_ids(item))
         if item in TERMINAL_RECIPES:
             recipe = TERMINAL_RECIPES[item]
             if not target and not kiln and HomeBuilding.ELEMENTAL_KILN in recipe.buildings:
@@ -102,7 +107,7 @@ def required_items(snapshot, *, include_equipment=True):
         elif include_equipment or r["item"] not in EQUIPMENT_TARGETS_BY_ID:
             add(r["item"], kiln, target=True)
     for b in snapshot["batches"]:
-        if include_equipment or "attempts" not in b:
+        if not materials_only and (include_equipment or "attempts" not in b):
             wanted.update(output_ids(b["item"]))
     return wanted
 
@@ -143,6 +148,64 @@ def refresh_inventory(task, terminal, items=None, *, scanned=None, collected_at=
 
 class CommitConflictError(RevisionChanged):
     """The game may already have applied this input. Never replay it."""
+
+
+def process_sales(task, terminal, scanned, *, window: market.SaleWindow | None = None, collected_at=None):
+    """合并本次到点和完工的目标，先结算入包，再卖有库存且无需留给在办请求的整堆。"""
+    check_terminal_account(task, terminal)
+    day = market.market_day()
+    sales = HomeSales(task, expected_day=day)
+    timed = False
+    if window:
+        if window.account != sales.account():
+            raise HomeReadError("Sale account changed")
+        now = time.time()
+        start = window.next_at(now)
+        timed = window.claim(now)
+        # 跨过设定时间时，启动时的收菜不计作本次定时收菜。
+        if timed and collected_at is not None and collected_at < start:
+            collected_at = None
+    snapshot = terminal.read()
+    if not timed and not snapshot.get("sales"):
+        return
+    policies = dict.fromkeys(window.items, window.policy) if timed and window else {}
+    completed = set()
+    for row in snapshot.get("sales", ()):
+        completed.add(row["id"])
+        policies.update(dict.fromkeys(output_ids(row["item"]), row["sale"]))
+    # 到点仍固定收菜。普通完工若已有行情，先排除未涨价的物品，避免为它们再次收菜和扫包。
+    wanted = policies.keys()
+    if not timed and not scanned.issuperset(wanted):
+        wanted = sales.eligible(policies, cached_only=True)
+    if (timed and collected_at is None) or not scanned.issuperset(wanted):
+        snapshot = refresh_inventory(task, terminal, wanted, scanned=scanned, collected_at=collected_at)
+        # 收菜可能同时结清其他请求，只合并这次也核实了库存的产物。
+        for row in snapshot.get("sales", ()):
+            keys = output_ids(row["item"])
+            if row["id"] not in completed and scanned.issuperset(keys):
+                completed.add(row["id"])
+                policies.update(dict.fromkeys(keys, row["sale"]))
+    stock = available_stock(snapshot)
+    protected = required_items(snapshot, materials_only=True)
+    policies = {k: mode for k, mode in policies.items() if k in scanned and stock[k] > 0 and k not in protected}
+    revision = snapshot["revision"]
+    if day != market.market_day():
+        raise HomeReadError("Market refreshed during collection")
+    if policies:
+        require_increase = sales.requires_increase(policies)
+        for group in batched(sales.eligible(policies), 16):
+            check_terminal_account(task, terminal)
+            with terminal.execution() as current:
+                if current != revision:
+                    raise RevisionChanged
+                sales.sell_max(group, require_increase=require_increase.intersection(group))
+                try:
+                    revision = terminal.finish_sales(revision, sold=group)
+                except RevisionChanged as exc:
+                    raise CommitConflictError(task.tr("出售结果待核对")) from exc
+        sales.leave()
+    if completed:
+        terminal.finish_sales(revision, completed=completed)
 
 
 def _consume(task, terminal, revision, row):
@@ -772,11 +835,15 @@ def run_once(task, terminal, *, scanned=None, include_equipment=True):
     """Advance production until the host must wait or resolve a blocker."""
     memory = _manual_memory.setdefault(terminal, _ProductionMemory(terminal.account))
     memory.locked.clear()
-    return ProductionSession(
+    scanned = set() if scanned is None else scanned
+    result = ProductionSession(
         task,
         terminal,
-        set() if scanned is None else scanned,
+        scanned,
         include_equipment,
         _BuildingSession(task),
         memory,
     ).run()
+    if terminal.read().get("sales"):
+        process_sales(task, terminal, scanned)
+    return result

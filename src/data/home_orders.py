@@ -108,6 +108,9 @@ def output_ids(key: int) -> tuple[int, ...]:
     return (key,)
 
 
+SELLABLE_RECIPES = tuple(k for k in TERMINAL_RECIPES if all(i in SALE_PRICES for i in output_ids(k)))
+
+
 def item_tab(key: int) -> int:
     return BACKPACK_ITEMS[output_ids(key)[0]].tab
 

@@ -78,6 +78,11 @@ class HomeIncubateTests(unittest.TestCase):
             catalog = read_mo(mo_path_for(locale, ROOT / "i18n"))
             for key in [task.name, task.description, *task.default_config, *task.config_description.values()]:
                 self.assertTrue(catalog.get(key), (locale, key))
+        with patch("src.tasks.onetime.home_incubate_task.HatchCollector") as collect:
+            task.run()
+            collect.assert_called_once_with(task)
+            collect.return_value.run.assert_called_once_with()
+        task.config["自动孵蛋"] = True
         task.config["孵化带特殊标志的蛋"] = True
         with patch("src.tasks.onetime.home_incubate_task.HatchIncubator") as make:
             task.info_set = Mock()

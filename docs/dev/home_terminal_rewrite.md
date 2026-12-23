@@ -4,8 +4,8 @@
 10 块。做出的板被其他配方消耗后，已完成数量不变。
 
 家园订单将选中的卡片组成一份
-[虚拟配方 `VirtualRecipe`](#虚拟配方和普通配方用同一个下单接口)，直接调用
-`add_request(recipe, 1)` 下单。首次进入时，调度器先同步库存，再为材料齐备的
+[虚拟配方 `VirtualRecipe`](#虚拟配方和普通配方用同一个下单接口)，调用
+`replace_virtual_request` 更新本账号的看板请求。首次进入时，调度器先同步库存，再为材料齐备的
 虚拟配方按 `consumer` 名称查找消耗函数。确认全部原料已消耗后，记为产出 1 件，订单完成。
 
 每个账号共用一本账。终端保存制作请求、库存快照和制作批次。调度器每次根据账本重
@@ -110,7 +110,7 @@ ID。示例中第 1 次保存是更新库存，第 2、4 次是添加请求，�
 ### 虚拟配方和普通配方用同一个下单接口
 
 普通物品和装备下单时传整数 ID。家园订单把卡片需求和消耗函数的注册名放入
-`VirtualRecipe`，直接把它作为 `add_request` 的第一个参数。
+`VirtualRecipe`，按本次盘点的账本版本替换上一次看板请求。
 
 ```python
 from src.home.terminal import VirtualRecipe
@@ -119,7 +119,12 @@ recipe = VirtualRecipe(
     ingredients=((350000, 4), (350000, 3), (1200001, 1)),
     consumer="home.submit_orders",
 )
-request_id = terminal.add_request(recipe, 1, owner="home.orders", kiln=kiln)
+request_id = terminal.replace_virtual_request(
+    snapshot["revision"],
+    "home.orders",
+    recipe,
+    kiln=kiln,
+)
 ```
 
 每次消耗这些原料，产出 1 个虚拟物品。这里需要两份软木板，分别为 4 块和 3 块，
@@ -604,7 +609,7 @@ sequenceDiagram
 | [家园终端页面](home_terminal_callers.md#2-家园终端页面) | 读取、预览、下单、取消，更新背包和制作按钮只启动对应任务 |
 | [手动制作](home_terminal_callers.md#4-手动制作怎样持续执行) | 调用 `run_once()`，开工后继续调度，等待期间允许用户停止，无法制作时显示原因 |
 | [更新背包库存、自动补货](home_terminal_callers.md#3-更新背包和自动补货) | 调用 `refresh_inventory()`，按规则下固定数量。独立运行时可选择继续制作 |
-| [家园订单](home_terminal_callers.md#5-家园订单怎样提交虚拟配方和提供消耗函数) | 将选中的卡片组成 `VirtualRecipe`，调用 `add_request(recipe, 1, owner="home.orders", kiln=kiln)`。提供看板操作函数，材料到齐后由调度器调用 |
+| [家园订单](home_terminal_callers.md#5-家园订单怎样提交虚拟配方和提供消耗函数) | 将选中的卡片组成 `VirtualRecipe`，调用 `replace_virtual_request` 更新订单。提供看板操作函数，材料到齐后由调度器调用 |
 | [超级队列](home_terminal_callers.md#6-超级队列的两个入口) | 终端下单成员只加请求。随队制作成员调用 `run_once()`，等待时可让其他成员运行 |
 | [一键日常、家园每日、账号管理](home_terminal_callers.md#7-账号和日常任务) | 在正确的账号下复用各子任务。只收取未扫描时不更新制作进度 |
 

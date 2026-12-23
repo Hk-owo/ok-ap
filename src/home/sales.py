@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from src.account.store import account_key
 from src.data.home_orders import BACKPACK_ITEMS, SALE_PRICES, MarketEvent
-from src.data.page import page_claim_popup, page_home, page_home_order
+from src.data.page import page_claim_popup, page_home, page_home_order, page_main, page_menu
 from src.home import market
 from src.home.reading import HomeReadError, item_name, recognize
 from src.image import home_sales as view
@@ -69,18 +69,51 @@ def _confirmation(task, image) -> str | None:
 
 
 class HomeSales:
-    def __init__(self, task):
+    def __init__(self, task, *, expected_day=None):
         self.task = task
+        self.expected_day = expected_day
+        self.opened = False
 
-    def _account(self) -> str:
+    @staticmethod
+    def requires_increase(policies: dict[int, str]) -> frozenset[int]:
+        return frozenset(k for k, mode in policies.items() if mode == "increased" and k in market.VARIABLE_PRICES)
+
+    def eligible(self, policies: dict[int, str], *, cached_only=False) -> list[int]:
+        """本轮行情缓存命中就直接筛选。盘点前即使未命中，也不为查询行情进店。"""
+        floating = self.requires_increase(policies)
+        if not floating:
+            return list(policies)
+        event = market.cached_event(self.account()) if cached_only else self.market()
+        if event is None:
+            return list(policies)
+        return [k for k in policies if k not in floating or k in event.increased]
+
+    def leave(self):
+        """出售页不在通用页面图中。仅在看见空箱时退出，下一帧重新核对。"""
+        if not self.opened:
+            return
+        task = self.task
+        next_input = 0.0
+        for frame in task.loop(12, raise_if_time_out=HomeReadError("Could not exit sales")):
+            if frame is None or task.is_loading_screen(frame):
+                continue
+            image = reference_frame(frame)
+            if view.sale_mode(image) is None:
+                if any(task._ui_page_appear_in_frame(p, frame) for p in (page_home, page_home_order, page_main)):
+                    return
+            elif task.active_time() >= next_input and _cart(task, image, {}, 0):
+                task.send_key("esc")
+                next_input = task.active_time() + 0.6
+
+    def account(self) -> str:
         window = getattr(self.task.executor.device_manager, "hwnd_window", None)
         exe = str(getattr(window, "exe_full_path", "")).lower()
         server = "jp" if exe.endswith("azurpromiliajp.exe") else "cn"
         return f"{server}:{account_key(self.task.current_account_id)}"
 
     def market(self) -> MarketEvent:
-        """读取今天的全部涨价物品。同一账号在游戏日内命中缓存时不动游戏。"""
-        if event := market.cached_event(self._account()):
+        """读取当期全部涨价物品。同一账号命中当期缓存时不操作游戏。"""
+        if event := market.cached_event(self.account()):
             return event
         event = self.open(need_market=True)
         if event is None:
@@ -105,27 +138,29 @@ class HomeSales:
             raise ValueError("Expected positive integer quantities")
         return self._sell(requested)
 
-    def sell_max(self, items: Iterable[int]) -> int:
+    def sell_max(self, items: Iterable[int], *, require_increase: frozenset[int] = frozenset()) -> int:
         """使用最大模式整堆出售指定 ID 的货品。重复 ID 只处理一次，返回核实到账的硬币数。"""
-        return self._sell(set(items))
+        return self._sell(set(items), require_increase=require_increase)
 
-    def _sell(self, requested: dict[int, int] | set[int]) -> int:
+    def _sell(self, requested: dict[int, int] | set[int], *, require_increase: frozenset[int] = frozenset()) -> int:
         if not requested:
             return 0
         if len(requested) > 16 or any(type(item) is not int or item not in SALE_PRICES for item in requested):
             raise ValueError("Expected up to 16 sellable item IDs")
-        account, day = self._account(), market.game_day()
+        account, day = self.account(), market.market_day()
+        if self.expected_day is not None and self.expected_day != day:
+            raise HomeReadError("Market refreshed before sale")
         market.check_pending(account)
         self.open()
-        placed, amount = self._prepare(requested)
+        placed, amount = self._prepare(requested, require_increase=require_increase)
         self._submit(account, day, placed, amount, custom=isinstance(requested, dict))
         return amount
 
     def open(self, *, need_market=False) -> MarketEvent | None:
-        """进入出售页。自动手记优先于下层页面；缺少行情且调用者需要时才主动点开。"""
+        """优先处理自动弹出的手记。只在需要行情且缓存未命中时主动打开。"""
         task = self.task
-        account = self._account()
-        day = market.game_day()
+        account = self.account()
+        day = market.market_day()
         event = market.cached_event(account)
         observed = None
         settled = None
@@ -135,7 +170,7 @@ class HomeSales:
             if frame is None or task.is_loading_screen(frame):
                 observed = settled = None
                 continue
-            if day != market.game_day() or account != self._account():
+            if day != market.market_day() or account != self.account():
                 raise HomeReadError("Day or account changed while entering sales")
             image = reference_frame(frame)
             now = task.active_time()
@@ -158,6 +193,7 @@ class HomeSales:
                     settled = now
                 elif now - settled >= 0.65:
                     if event is not None or not need_market:
+                        self.opened = True
                         return event
                     if now >= next_input:
                         task.click(93 / 1920, 814 / 1080)
@@ -177,7 +213,8 @@ class HomeSales:
                         raise HomeReadError("Could not enter the order board")
                     continue
                 task.click(buttons[0])
-            elif task._ui_route_page(page_home, frame) is not None:
+            # 背包盘点后停在菜单。路由的 parent 指针仅在 ui_goto 内有效。
+            elif any(task._ui_page_appear_in_frame(page, frame) for page in (page_menu, page_main)):
                 if not task.ui_ensure(page_home):
                     raise HomeReadError("Could not enter home")
                 continue
@@ -186,7 +223,9 @@ class HomeSales:
             next_input = task.active_time() + 1.5
         raise HomeReadError("Sales unavailable")
 
-    def _prepare(self, requested: dict[int, int] | set[int]) -> tuple[dict[int, int], int]:
+    def _prepare(
+        self, requested: dict[int, int] | set[int], *, require_increase: frozenset[int] = frozenset()
+    ) -> tuple[dict[int, int], int]:
         """在可见行中优先找仍欠缺的物品。整堆放入后左侧会重新排序。"""
         task = self.task
         quantities = requested if isinstance(requested, dict) else None
@@ -284,6 +323,8 @@ class HomeSales:
                 current = _offer(task, image, card, item)
                 if not current or (offer and current != offer):
                     continue
+                if item in require_increase and current.unit <= SALE_PRICES[item]:
+                    raise HomeReadError(f"Sale price did not increase for item {item}")
                 if current.stock < (quantities[item] if quantities is not None else 1):
                     raise HomeReadError(f"Not enough stock for item {item}")
                 offer = current
@@ -316,7 +357,7 @@ class HomeSales:
                 if not submitted:
                     baseline = None
                 continue
-            if day != market.game_day() or account != self._account():
+            if day != market.market_day() or account != self.account():
                 raise HomeReadError("Day or account changed during sale")
             image = reference_frame(frame)
             now = task.active_time()
@@ -348,6 +389,8 @@ class HomeSales:
                         credited_at = now
                     elif now - credited_at >= 1.2:
                         market.finish_sale(account)
+                        if ctx := vars(task).get("queue_context"):
+                            ctx.pending_review = ""
                         return
                     continue
             credited_at = None
@@ -373,6 +416,8 @@ class HomeSales:
             if now >= next_input:
                 if not submitted:
                     market.begin_sale(account, placed, amount, weekly_before=baseline[0])
+                    if ctx := vars(task).get("queue_context"):
+                        ctx.pending_review = task.tr("出售结果待核对")
                     submitted = True
                 task.click(1582 / 1920, 875 / 1080)
                 next_input = task.active_time() + 1

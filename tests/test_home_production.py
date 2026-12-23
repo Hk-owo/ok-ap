@@ -23,7 +23,7 @@ from src.home.production import (
 from src.home.reading import HomeReadError
 from src.image.home_recipes import recipe_tab_pos
 from src.image.stability import RegionSettle, changed_pixel_ratio, stability_sample
-from src.tasks.onetime.home_order_task import HomeOrderTask
+from src.tasks.onetime.home_daily_task import HomeDailyTask
 from tests.test_home_fixtures import fixture_frame, screen_executor
 
 ORNAMENT = "spirit_horn_ornament"
@@ -34,7 +34,7 @@ class ProductionPanelTests(unittest.TestCase):
         executor = Mock(config=config, locale="zh_CN", pause_start=None, text_fix={}, ocr_po_translation=None)
         executor.method.width, executor.method.height = 1920, 1080
         executor.device_manager.supported_ratio = 16 / 9
-        self.task = HomeOrderTask(executor, Mock(tr=str))
+        self.task = HomeDailyTask(executor, Mock(tr=str))
         self.task.config = {}
         self.task.lang = get_lang_accessor("zh_CN")
         self.task.tr = lambda message: message
@@ -692,7 +692,7 @@ class ProductionScreenTest(unittest.TestCase):
         executor = screen_executor()
         # ty: ignore[invalid-argument-type]  ok-script 3.0.27 运行时接收拆分模板配置。
         executor.feature_set = FeatureSet(debug=False, coco_json=None, **config["template_matching"])
-        self.task = HomeOrderTask(executor, Mock())
+        self.task = HomeDailyTask(executor, Mock())
         self.task.lang = get_lang_accessor("zh_CN")
 
     def building(self, kind):

@@ -125,6 +125,14 @@ class FarmHut:
         """存入这种种子现有的所有星级，包含已在仓库的同星余量。"""
         return self.ensure([AllGrades(kind)])
 
+    def adjust_daily(self, fixed: tuple[SeedKind, ...], fillers: tuple[SeedKind, ...]) -> None:
+        if not fixed and not fillers:
+            return
+        products = requested_products([LeastProduct(fillers)]) if fillers else set()
+        stock = self.read(products=products)
+        if targets := stock.daily_targets(fixed, fillers):
+            self.ensure(targets, exact=True, stock=stock)
+
     def ensure_most(self, kind: SeedKind) -> SeedStock:
         """按仓库和背包合计，存入这种种子数量最多的一档。"""
         return self.ensure([MostAbundant(kind)])

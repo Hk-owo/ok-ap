@@ -1,7 +1,8 @@
-"""按游戏日复用行商手记。未核实的出售单独保留，不能随行情过期。"""
+"""按交易站行情的刷新周期复用行商手记。未核实的出售单独保留，不能随行情过期。"""
 
 import json
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -12,11 +13,55 @@ from src.data.home_orders import MARKET_EVENTS, MarketEvent
 from src.home.reading import HomeReadError
 from src.workshop.store import atomic_write
 
+# 国服 00:00（UTC+8）与日服 01:00（UTC+9）同时更新行情，统一按北京时间切日。
+MARKET_ZONE = timezone(timedelta(hours=8))
+MINUTES_PER_DAY = 24 * 60
+VARIABLE_PRICES = frozenset().union(*(event.increased for event in MARKET_EVENTS.values()))
 
-def game_day(now: datetime | None = None) -> str:
-    """国服 04:00 和日服 05:00 对应同一时刻。"""
-    local = (now or datetime.now(UTC)).astimezone(timezone(timedelta(hours=8)))
-    return (local - timedelta(hours=4)).date().isoformat()
+
+def market_day(now: datetime | None = None) -> str:
+    """行情比日常任务早四小时刷新。"""
+    return (now or datetime.now(UTC)).astimezone(MARKET_ZONE).date().isoformat()
+
+
+@dataclass
+class SaleWindow:
+    """仅在家园每日或本次队列运行期间检查，每个行情周期最多一次。"""
+
+    account: str
+    items: tuple[int, ...]
+    policy: str
+    minutes_before_reset: int
+    attempted: str = ""
+
+    def next_at(self, now: float) -> float:
+        local = datetime.fromtimestamp(now, MARKET_ZONE)
+        midnight = local.replace(hour=0, minute=0, second=0, microsecond=0)
+        reset = midnight + timedelta(days=2 if self.attempted == market_day(local) else 1)
+        return (reset - timedelta(minutes=self.minutes_before_reset)).timestamp()
+
+    def claim(self, now: float) -> bool:
+        if self.next_at(now) > now:
+            return False
+        day = market_day(datetime.fromtimestamp(now, UTC))
+        with _edit(HOME_MARKET_FILE) as data:
+            if day != market_day():
+                return False
+            _reset_day(data, day)
+            accounts = data.setdefault("timed_sales", [])
+            fresh = self.account not in accounts
+            if fresh:
+                accounts.append(self.account)
+        self.attempted = day
+        return fresh
+
+
+def _reset_day(data, day):
+    if data.get("day") != day:
+        data.clear()
+        data.update(day=day)
+    if not isinstance(data.get("events"), dict):
+        data["events"] = {}
 
 
 def _read(path: Path) -> dict:
@@ -50,7 +95,7 @@ def _edit(path: Path):
 def cached_event(account: str) -> MarketEvent | None:
     data = _read(HOME_MARKET_FILE)
     events = data.get("events")
-    if data.get("day") != game_day() or not isinstance(events, dict):
+    if data.get("day") != market_day() or not isinstance(events, dict):
         return None
     key = events.get(account)
     return MARKET_EVENTS.get(key) if type(key) is int else None
@@ -58,11 +103,9 @@ def cached_event(account: str) -> MarketEvent | None:
 
 def remember_event(account: str, day: str, event: MarketEvent) -> None:
     with _edit(HOME_MARKET_FILE) as data:
-        if day != game_day():
+        if day != market_day():
             raise HomeReadError("Market refreshed while reading the journal")
-        if data.get("day") != day or not isinstance(data.get("events"), dict):
-            data.clear()
-            data.update(day=day, events={})
+        _reset_day(data, day)
         data["events"][account] = event.event_id
 
 
