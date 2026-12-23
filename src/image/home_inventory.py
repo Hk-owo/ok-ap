@@ -100,7 +100,7 @@ def backpack_visible(frame: MatLike) -> bool:
     ref = reference_frame(frame)
     return bool(
         (ref[160:210, 334:1200].max(axis=2) < 110).mean() > 0.94
-        and (ref[210:760, 175:205].max(axis=2) < 110).mean() > 0.70
+        and (ref[210:760, 175:205].max(axis=2) < 130).mean() > 0.70
         and (active_tab(ref) is not None or active_equip_tab(ref) is not None)
     )
 
