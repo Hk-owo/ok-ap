@@ -184,6 +184,22 @@ class HomeProductionModule(_LangModuleBaseT):
     """(?:优先高品质食材|优先高星(?:级)?食材)"""
 
 
+class HomeSalesModule(_LangModuleBaseT):
+    """home_sales — OCR 语言节点（值取自 zh_CN）"""
+
+    title: str
+    """货品出售"""
+
+    confirm_sale: re.Pattern[str]
+    """^是否确认出售选中的货品[？?]?$"""
+
+    confirm_materials: re.Pattern[str]
+    """^确定售卖基础素材么"""
+
+    confirm_button: re.Pattern[str]
+    """^确[认定]$"""
+
+
 class KiboHutModule(_LangModuleBaseT):
     """kibo_hut — OCR 语言节点（值取自 zh_CN）"""
 
@@ -477,6 +493,7 @@ class _LangAccessorTyped:
     example: ExampleModule
     home_order: HomeOrderModule
     home_production: HomeProductionModule
+    home_sales: HomeSalesModule
     kibo_hut: KiboHutModule
     kibo_pair: KiboPairModule
     login: LoginModule

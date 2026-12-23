@@ -141,6 +141,20 @@
         "豐壤星律羅盤"
       ]
     },
+    "home_sales": {
+      "title": [
+        "貨品出售"
+      ],
+      "confirm_sale": [
+        "是否確認出售選中的貨品？"
+      ],
+      "confirm_materials": [
+        "確定要出售基礎素材嗎？加工後的產品能帶來更多收益"
+      ],
+      "confirm_button": [
+        "確認"
+      ]
+    },
     "home_production": {
       "start_hatching": [
         "開始孵化"

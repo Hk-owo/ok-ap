@@ -43,6 +43,7 @@ Python 模块文件统一用 `snake_case.py`，`tests/` 中的测试文件用 `t
 | `src/home/` | [家园操作与调度](home_refactor.md)。收菜、孵化、背包、建筑导航、生产面板、分账号账本、配方展开、批次调度、装备锻造和共用 OCR。每次运行由宿主任务提供取帧、输入和活跃时间 |
 | `src/home/optimization/` | 通用约束建模与求解，不依赖家园数据、游戏操作或任务入口 |
 | `src/home/orders/` | 订单看板识别、需求读取和交单确认 |
+| `src/home/sales.py`、`src/home/market.py` | 货品定量和整堆出售、行商手记查询、按账号和游戏日缓存行情、保存待核对的出售记录 |
 | `src/super_queue/` | [超级队列](super_queue.md)的方案、日历、定时与冷却记录和本次运行的调度状态。游戏调用与任务配置隔离放在 `src/tasks/` |
 | `src/route/` | 路线与运行方案存储、分段录制、导航回放、每条路线的配置加载与调度器（刷闪、收集） |
 | `src/patrol/` | 巡游计划存储、飞行调度、发现定位、进度快照和报告。复用路线的定位、转向、停稳和按键释放 |
@@ -57,12 +58,13 @@ Python 模块文件统一用 `snake_case.py`，`tests/` 中的测试文件用 `t
 | `src/data/home_buildings.py` | 家园建筑枚举、游戏 ID、模板索引和矿场预览图 |
 | `src/data/home_recipe_ids.py` | 提取工具和配方索引共用的配置键与游戏 ID |
 | `src/data/home_recipes.py` | 家园配方、原料、产物与基础生产时间的模型，完整配方表和按建筑索引的已适配配方 |
-| `src/data/home_orders.py` | 背包物品、订单需求、按产物和建筑查找的配方索引 |
+| `src/data/home_orders.py` | 背包物品、订单需求、出售基价、行情标签与涨价物品、按产物和建筑查找的配方索引 |
 | `src/data/home_seeds.py` | 耕作小屋的种子种类、星级、堆叠数量及种子与常规收获物的 ID 对应关系 |
 | `src/home/seed_plan.py`、`src/home/farm_hut.py` | 一次盘点背包和仓库，按种子或收获物库存规划无序的十二格目标，先下架再单向查找并存入 |
 | `src/data/home_forging.py` | 锻造铺 132 件目标装备与候选配方优先级模型、部位/套装/品质三级级联选项、左对齐难度槽位和原料槽重排 |
 | `src/image/home_buildings.py` | 建筑模板编解码、管理列表和详情页的单帧识别、翻页遮挡检查 |
 | `src/image/home_items.py` | 家园物品纹理缓存、图标匹配、矿场预览图和画面缩放 |
+| `src/image/home_sales.py` | 行商手记的今日原料栏、货品卡片、定量面板和出售箱的单帧识别 |
 | `src/image/home_farm_hut.py` | 耕作小屋的空槽、种子图标与星标、背包横栏和存入弹窗的单帧识别 |
 | `src/image/home_recipes.py` | 生产卡片、已选产物、同图配方的原料、选料弹窗和缺料红字的单帧识别 |
 | `src/image/home_forge.py` | 锻造铺套装竖卡、左对齐难度胶囊、4 格原料与红字及数量控件防呆的单帧识别 |
@@ -75,7 +77,7 @@ Python 模块文件统一用 `snake_case.py`，`tests/` 中的测试文件用 `t
 | `assets/home/items/` | 家园物品的无损 WebP 图标，供配方、矿场预览、背包和订单共用 |
 | `assets/home/recipes/` | 完整配方表（含基础生产时间） |
 | `assets/home/buildings/` | 建筑表和预计算二进制模板 |
-| `assets/home/orders/` | 订单需求和背包物品索引 |
+| `assets/home/orders/` | 订单需求、背包物品索引，以及从交易站配置表提取的出售和行情数据 |
 | `assets/map/` | 每个区域的灰度定位底图 `reference.jpg` 和保存原始坐标系、地图投影与传送点的 `map.json` |
 | `ok-script-toolkit.json` | VS Code 的 ok 开发插件使用的源目录、标签枚举路径与类名 |
 | `assets/lang/` | **OCR 匹配文本**（不是 UI 文案） |

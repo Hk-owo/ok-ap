@@ -29,6 +29,43 @@
 | [reading.py](../../src/home/reading.py) | 批量 OCR、简繁与空白归一化、比例解析、画面读取异常 `HomeReadError` |
 | [inventory.py](../../src/home/inventory.py) | `HomeInventory.scan(items)` 扫描常规堆叠分类并按物品 ID 去重；`scan_tabs(tabs)` 在单次打开背包内按 `TabKey` 合并读取微粒弹窗、指定常规页签与指定装备部位子页签下的全部可锻造装备并返回统一计数 |
 | [orders/board.py](../../src/home/orders/board.py) | 读取订单、复核提交按钮，按看板剩余数量确认交单 |
+| [sales.py](../../src/home/sales.py)、[market.py](../../src/home/market.py) | 进入货品出售，读取和缓存行商手记，按背包物品 ID 定量或整堆出售并核对到账 |
+
+## 货品出售和今日行情
+
+在持有游戏操作权的任务中创建 `HomeSales(task)`。各品质使用独立的背包物品 ID。
+
+```python
+from src.home.sales import HomeSales
+
+sales = HomeSales(task)
+flags = sales.price_increases([9002901, 9000301])
+all_increased = sales.market().increased
+```
+
+`sales.is_price_increased(item_id)` 查询单件。当天没有缓存时，查询会进入货品出售并查找手记。
+单独调用 `sales.open()` 或出售时，遇到自动弹出的手记会先记录再关闭。没有自动弹窗时，
+只有查询行情才会主动打开手记。读取失败会抛出 `HomeReadError`，不会缓存空行情。
+
+识别只取手记上方今日行情的三枚原料图标。通过 `home_exchange_tag` 定位标签，
+与 `home_exchange_event` 的完整组合核对，再取 `home_exchange_item` 中命中任一标签的所有物品，
+包括不同品质和背包里没有的成品。标签 999 不参与涨价。
+`user_data/home/market.json` 按区服和账号保存当天的事件 ID。
+行情在国服 04:00、日服 05:00 刷新。
+
+以下两种调用都会实际提交一单，返回核实到账的硬币数。
+
+- `sales.sell({9002901: 2})` 使用定量模式，按指定数量出售。数量必须是正整数。
+- `sales.sell_max([9002901, 9000301])` 使用最大模式，直接放入这两个 ID 对应的全部库存。
+  重复 ID 只处理一次。每次放入后重新定位剩余货品，按放入前的库存核对出售箱数量。
+
+一单最多接受 16 种可售物品。空集合或空字典直接返回 0。
+开始时出售箱须为空。提交前核对每格物品、品质、数量、总价和周收入上限，
+提交后核对出售箱清空及周收入增量。库存不足或无法核实整单时停止，已放入的物品可退出界面取消。
+
+提交前在 `user_data/home/sale_pending.json` 保存物品、数量、预期收入和提交前周收入。
+核实到账后自动移除该记录。若中断后记录仍在，后续出售会被阻止。
+先通过背包和周收入人工核对这笔交易，再清除文件中对应账号的记录。跨日不会自动清除。
 
 ## 库存与请求
 
