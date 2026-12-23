@@ -3,7 +3,7 @@
 import json
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 from pathlib import Path
 
 from PySide6.QtCore import QLockFile
@@ -58,8 +58,8 @@ class SaleWindow:
 
 def _reset_day(data, day):
     if data.get("day") != day:
-        data.clear()
-        data.update(day=day)
+        # 周出售记录跨行情日保留，定时收菜和手记仍按日刷新。
+        data.update(day=day, events={}, timed_sales=[])
     if not isinstance(data.get("events"), dict):
         data["events"] = {}
 
@@ -107,6 +107,26 @@ def remember_event(account: str, day: str, event: MarketEvent) -> None:
             raise HomeReadError("Market refreshed while reading the journal")
         _reset_day(data, day)
         data["events"][account] = event.event_id
+
+
+def _week_start(day: str) -> str:
+    local = date.fromisoformat(day)
+    return (local - timedelta(days=local.weekday())).isoformat()
+
+
+def weekly_full(account: str) -> bool:
+    """按行情时区的周一零点换周，不受跨月、跨年或每日手记刷新的影响。"""
+    weeks = _read(HOME_MARKET_FILE).get("weekly_full")
+    return isinstance(weeks, dict) and weeks.get(account) == _week_start(market_day())
+
+
+def remember_weekly_full(account: str, day: str) -> None:
+    with _edit(HOME_MARKET_FILE) as data:
+        if day != market_day():
+            raise HomeReadError("Market refreshed while checking weekly sales")
+        if not isinstance(data.get("weekly_full"), dict):
+            data["weekly_full"] = {}
+        data["weekly_full"][account] = _week_start(day)
 
 
 def check_pending(account: str) -> None:

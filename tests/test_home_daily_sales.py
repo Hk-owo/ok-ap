@@ -41,7 +41,15 @@ class DailySalesTests(unittest.TestCase):
         self.task.loop = Mock(side_effect=lambda *a, **kw: iter(range(20)))
         self.ensure = self.task.ui_ensure = Mock(return_value=True)
         self.task.executor.device_manager.hwnd_window.exe_full_path = "AzurPromilia.exe"
-        self.sell = self.enterContext(patch.object(HomeSales, "sell_max", return_value=30))
+        self.sell = Mock(return_value=30)
+
+        def sell_max(sales, items, **kwargs):
+            income = self.sell(items, **kwargs)
+            stock = available_stock(self.terminal.read())
+            sales.last_sold = {k: stock[k] for k in items}
+            return income
+
+        self.enterContext(patch.object(HomeSales, "sell_max", sell_max))
         self.event = self.enterContext(patch.object(HomeSales, "open"))
         self.event.return_value = SimpleNamespace(increased=frozenset())
         self.claim = self.enterContext(patch("src.home.scheduler.claim_home"))
@@ -266,6 +274,45 @@ class DailySalesTests(unittest.TestCase):
             process_sales(self.task, self.terminal, {BOARD})
         self.assertTrue(self.terminal.read()["sales"])
         self.assertEqual(available_stock(self.terminal.read())[BOARD], 5)
+
+    def test_weekly_fill_only_debits_sold_units_and_stops_following_batches(self):
+        items = (BOARD, *[i for i in SELLABLE_RECIPES if i > 0 and i != BOARD][:16])
+        self.scan({BOARD: 0})
+        self.start(BOARD, 5)
+        self.inventory.return_value = dict.fromkeys(items, 5)
+        window = SaleWindow("cn:", items, "always", 1440)
+
+        def fill(sales, group, **kwargs):
+            self.sell(group, **kwargs)
+            sales.last_sold = {BOARD: 2}
+            market.remember_weekly_full(sales.account(), market.market_day())
+            return 30
+
+        with patch.object(HomeSales, "sell_max", fill), patch.object(SaleWindow, "claim", return_value=True):
+            process_sales(self.task, self.terminal, set(), window=window)
+        self.sell.assert_called_once_with(items[:16], require_increase=frozenset())
+        snapshot = self.terminal.read()
+        self.assertFalse(snapshot["sales"])
+        self.assertEqual(available_stock(snapshot), {**self.inventory.return_value, BOARD: 3})
+
+    def test_full_week_skips_sale_checks_but_keeps_harvest_and_clears_completed_work(self):
+        market.remember_weekly_full("cn:", market.market_day())
+        self.scan({BOARD: 0})
+        self.start(BOARD, 5, "increased")
+        self.scan({BOARD: 5}, 100)
+        process_sales(self.task, self.terminal, set())
+        self.claim.assert_not_called()
+        self.assertFalse(self.terminal.read()["sales"])
+        window = SaleWindow("cn:", (BOARD,), "increased", 1440)
+        scanned = {BOARD}
+        for _ in range(2):
+            process_sales(self.task, self.terminal, scanned, window=window)
+        self.claim.assert_called_once()
+        self.assertFalse(scanned)
+        self.assertEqual(available_stock(self.terminal.read())[BOARD], 5)
+        self.inventory.assert_not_called()
+        self.event.assert_not_called()
+        self.sell.assert_not_called()
 
     def test_default_window_follows_market_reset_in_both_local_time_zones(self):
         settings = HomeSettings.read({"制作与出售": True})

@@ -404,12 +404,11 @@ class HomeTerminal:
                 data["revision"] += 1
             return None
 
-    def finish_sales(self, revision, *, sold=(), completed=()):
-        """只冲销核实售出的整堆。未涨价或空库存的完工检查也只处理一次。"""
+    def finish_sales(self, revision, *, sold: Mapping[int, int] | None = None, completed=()):
+        """只扣本单核实售出的数量。未涨价、空库存或周额度已满时也只检查一次。"""
         with self._save(revision) as data:
             if sold:
-                stock = data["stock"]
-                _consume(stock, {k: stock[k]["last_count"] - stock[k]["consumed"] for k in sold})
+                _consume(data["stock"], sold)
             if completed:
                 data["sales"] = [s for s in data["sales"] if s["id"] not in completed]
             data["revision"] += 1

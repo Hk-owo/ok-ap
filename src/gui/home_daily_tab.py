@@ -231,7 +231,9 @@ class HomeDailyTab(CustomTab):
         layout = self._page(
             "制作与出售",
             self.tr("制作与出售"),
-            self.tr("依次按 MAX 减去预留份数下单。完工后整堆出售，按星级排序的配方会出售所有星级。"),
+            self.tr(
+                "依次按 MAX 减去预留份数下单。完工后整堆出售，按星级排序的配方包含所有星级。临近周上限时自动减量，卖满后本周停止出售。"
+            ),
         )
         toolbar = QHBoxLayout()
         toolbar.addWidget(Label(self.tr("制作清单"), "strong"))

@@ -2,6 +2,7 @@ import json
 import tempfile
 import unittest
 from datetime import UTC, datetime, timedelta
+from itertools import product
 from pathlib import Path
 from unittest.mock import Mock, call, patch
 
@@ -13,13 +14,31 @@ from src.data.lang import get_lang_accessor
 from src.data.page import page_claim_popup, page_home, page_home_order, page_main, page_menu
 from src.home import market
 from src.home.reading import HomeReadError
-from src.home.sales import HomeSales, _cart, _confirmation, _weekly
+from src.home.sales import HomeSales, _cart, _confirmation, _Offer, _quantities, _Sale, _weekly
 from src.image import home_sales as view
 from src.image.home_items import item_texture
 from tests.test_home_fixtures import FIXTURES, screen_executor
 
 
 class MarketDataTests(unittest.TestCase):
+    def test_weekly_quantity_plan_prefers_exact_then_least_excess_and_respects_requests(self):
+        offers = {1: _Offer(1, "a", 8, 25), 2: _Offer(2, "b", 2, 55), 3: _Offer(3, "c", 5, 7)}
+        self.assertEqual(_quantities(offers, set(offers), 80), {1: 1, 2: 1})
+        self.assertEqual(_quantities({1: offers[1]}, {1}, 51), {1: 3})
+        self.assertEqual(_quantities({1: offers[1]}, {1}, 1), {1: 1})
+        requested = {1: 3, 2: 1, 3: 4}
+        totals = {
+            sum(offer.unit * n for offer, n in zip(offers.values(), counts, strict=True))
+            for counts in product(*(range(n + 1) for n in requested.values()))
+        }
+        for budget in range(1, max(totals) + 2):
+            plan = _quantities(offers, requested, budget)
+            self.assertTrue(all(0 < n <= requested[item] for item, n in plan.items()))
+            self.assertEqual(
+                sum(offers[k].unit * n for k, n in plan.items()),
+                min((v for v in totals if v >= budget), default=max(totals)),
+            )
+
     def test_events_cover_all_grades_and_multi_tag_goods(self):
         self.assertEqual(len(SALE_PRICES), 404)
         self.assertEqual(len({(BACKPACK_ITEMS[i].icon, BACKPACK_ITEMS[i].grade) for i in SALE_PRICES}), 404)
@@ -56,6 +75,25 @@ class _Storage(unittest.TestCase):
 
 
 class MarketStoreTests(_Storage):
+    def test_weekly_cache_survives_market_changes_and_expires_on_monday_in_china(self):
+        self.day.return_value = "2026-12-31"
+        market.remember_weekly_full("cn:a", self.day())
+        self.assertTrue(market.weekly_full("cn:a"))
+        self.assertFalse(market.weekly_full("cn:b"))
+        self.assertFalse(market.weekly_full("jp:a"))
+        self.day.return_value = "2027-01-03"
+        market.remember_event("jp:a", self.day(), MARKET_EVENTS[20001])
+        self.assertTrue(market.weekly_full("cn:a"))
+        market.remember_weekly_full("cn:b", self.day())
+        self.assertTrue(market.weekly_full("cn:a"))
+        self.assertEqual(market.cached_event("jp:a"), MARKET_EVENTS[20001])
+        self.day.return_value = "2027-01-04"
+        self.assertFalse(market.weekly_full("cn:a"))
+        self.assertFalse(market.weekly_full("cn:b"))
+        with self.assertRaises(HomeReadError):
+            market.remember_weekly_full("cn:a", "2027-01-03")
+        self.assertFalse(market.weekly_full("cn:a"))
+
     def test_accounts_and_invalid_cache_and_refresh_during_read(self):
         self.assertIsNone(market.cached_event("a"))
         for text in ("[", "[]", '{"day":"2026-12-23","events":{"a":9999}}'):
@@ -134,6 +172,7 @@ class HomeSalesTests(_Storage):
             (page is page_claim_popup and frame is self.claim) or (page is page_home_order and frame is self.board)
         )
         self.sales = HomeSales(self.task)
+        self.single = _Sale({9002901: 1}, 25, (0, 10_000_000), True)
         self.now = 0.0
         self.task.active_time.side_effect = lambda: self.now
         self.inputs = []
@@ -322,7 +361,7 @@ class HomeSalesTests(_Storage):
             self.maximum,
         )
         with (
-            patch("src.home.sales._weekly", side_effect=[(0, 10000000)] * 2 + [(12180, 10000000)] * 3),
+            patch("src.home.sales._weekly", side_effect=[(0, 10000000)] * 4 + [(12180, 10000000)] * 3),
             patch.object(market, "begin_sale", wraps=market.begin_sale) as begin,
         ):
             self.assertEqual(self.sales.sell_max(iter([9002901, 9000301, 9002901])), 12180)
@@ -331,6 +370,104 @@ class HomeSalesTests(_Storage):
         self.task.send_key.assert_not_called()
         self.assertEqual(market.cached_event("jp:"), MARKET_EVENTS[20001])
         market.check_pending("jp:")
+
+    def test_max_switches_to_custom_and_only_caches_confirmed_weekly_credit(self):
+        limit = 10_000_000
+        before = limit - 298
+
+        def weekly(task, image):
+            return (limit if np.shares_memory(image, self.done) else before, limit)
+
+        self.replay(
+            *[self.maximum] * 5,  # 进入、两次切换定量模式
+            self.unknown,
+            None,
+            self.empty,
+            self.empty,
+            self.panel,
+            self.focus,
+            self.focus,
+            self.typed,
+            self.typed,
+            self.twelve,
+            self.twelve,
+            self.twelve,
+            self.done,
+            self.claim,
+            self.twelve,
+            self.done,
+            self.done,
+            self.done,
+        )
+        with (
+            patch("src.home.sales._weekly", side_effect=weekly),
+            patch.object(market, "begin_sale", wraps=market.begin_sale) as begin,
+        ):
+            self.assertEqual(self.sales.sell_max([9002901]), 298)
+        self.assertEqual(self.sales.last_sold, {9002901: 12})
+        self.assertEqual(self.inputs, [(1197, 220)] * 2 + [(855, 322), (1516, 663)] + [(1515, 732)] * 2 + [(1582, 875)])
+        begin.assert_called_once_with("jp:", {9002901: 12}, 300, weekly_before=before)
+        market.check_pending("jp:")
+        self.assertTrue(market.weekly_full("jp:"))
+        self.task.loop.reset_mock()
+        self.assertEqual(self.sales.sell_max([9002901]), 0)
+        self.assertFalse(self.sales.last_sold)
+        self.assertEqual(HomeSales(self.task).sell({9002901: 5}), 0)
+        self.task.loop.assert_not_called()
+
+    def test_exact_and_unclipped_credit_at_weekly_limit(self):
+        limit = 10_000_000
+        for day, left in (("2026-12-23", 25), ("2026-12-28", 24)):
+            self.day.return_value = day
+            self.replay(self.one, self.one, self.done, self.done, self.done)
+            before = (limit - left, limit)
+            after = (before[0] + 25, limit)
+            with patch("src.home.sales._weekly", side_effect=[before] * 2 + [after] * 3):
+                self.assertEqual(self.sales._submit("jp:", day, _Sale({9002901: 1}, 25, before, True)), 25)
+            self.assertTrue(market.weekly_full("jp:"))
+            market.check_pending("jp:")
+
+    def test_weekly_credit_arriving_before_empty_cart_never_resubmits(self):
+        before = (9_999_975, 10_000_000)
+        full = (10_000_000, 10_000_000)
+        self.replay(self.one, self.one, self.one, self.one, self.unknown, self.done, self.done, self.done)
+        with patch("src.home.sales._weekly", side_effect=[before] * 2 + [full] * 5):
+            self.sales._submit("jp:", self.day(), _Sale({9002901: 1}, 25, before, True))
+        self.assertEqual(self.inputs, [(1582, 875)])
+        self.assertTrue(market.weekly_full("jp:"))
+        market.check_pending("jp:")
+
+    def test_weekly_readout_rejects_missing_digits_and_accepts_actual_overflow(self):
+        with patch("src.home.sales.recognize", side_effect=[["1000000/1000000"], ["10000002/10000000"]]):
+            self.assertIsNone(_weekly(self.task, self.empty))
+            self.assertEqual(_weekly(self.task, self.done), (10_000_002, 10_000_000))
+
+    def test_already_full_needs_two_matching_readings_before_skipping(self):
+        full = (10_000_000, 10_000_000)
+        self.replay(*[self.maximum] * 4, self.unknown)
+        with patch("src.home.sales._weekly", side_effect=[full, None]), self.assertRaises(HomeReadError):
+            self.sales.sell_max([9002901])
+        self.assertFalse(market.weekly_full("jp:"))
+        self.replay(*[self.maximum] * 4)
+        with patch("src.home.sales._weekly", return_value=full):
+            self.assertEqual(self.sales.sell_max([9002901]), 0)
+        self.assertTrue(market.weekly_full("jp:"))
+        self.assertFalse(self.pending.exists())
+        self.assertFalse(self.inputs)
+
+    def test_unconfirmed_limit_does_not_cache_or_release_pending_sale(self):
+        before = (9_999_980, 10_000_000)
+        full = (10_000_000, 10_000_000)
+        self.replay(self.one, self.one, self.done, self.unknown, self.one, self.one)
+        with (
+            patch("src.home.sales._weekly", side_effect=[before, before, full, before, before]),
+            self.assertRaises(HomeReadError),
+        ):
+            self.sales._submit("jp:", self.day(), _Sale({9002901: 1}, 25, before, True))
+        self.assertFalse(market.weekly_full("jp:"))
+        self.assertEqual(self.inputs, [(1582, 875)])
+        with self.assertRaises(HomeReadError):
+            market.check_pending("jp:")
 
     def test_max_retries_mode_and_card_only_while_original_stack_is_present(self):
         self.replay(
@@ -350,7 +487,7 @@ class HomeSalesTests(_Storage):
             self.reordered,
             self.max_first,
         )
-        self.assertEqual(self.sales._prepare({9002901}), ({9002901: 485}, 12125))
+        self.assertEqual(self.sales._prepare({9002901}), _Sale({9002901: 485}, 12125, (0, 10_000_000), False))
         self.assertEqual(self.inputs, [(1067, 220)] * 2 + [(855, 322)] * 2)
         self.task.send_key.assert_not_called()
         self.task.scroll_relative.assert_not_called()
@@ -402,7 +539,7 @@ class HomeSalesTests(_Storage):
             self.unknown,
             self.twelve,
         )
-        self.assertEqual(self.sales._prepare({9002901: 12}), ({9002901: 12}, 300))
+        self.assertEqual(self.sales._prepare({9002901: 12}), _Sale({9002901: 12}, 300, (0, 10_000_000), True))
         self.assertEqual(self.inputs, [(1197, 220)] * 2 + [(855, 322)] * 2 + [(1516, 663)] * 2 + [(1515, 732)] * 2)
         self.assertEqual(
             self.task.send_key.call_args_list,
@@ -438,7 +575,7 @@ class HomeSalesTests(_Storage):
         self.replay(self.one, self.one, self.prompt)
         self.task.click.side_effect = lambda *_: setattr(self.day, "return_value", "2026-12-24")
         with self.assertRaises(HomeReadError):
-            self.sales._submit("jp:", self.day(), {9002901: 1}, 25)
+            self.sales._submit("jp:", self.day(), self.single)
         self.task.click.assert_called_once_with(1582 / 1920, 875 / 1080)
         self.assertEqual(json.loads(self.pending.read_bytes())["jp:"]["weekly_before"], 0)
 
@@ -473,12 +610,12 @@ class HomeSalesTests(_Storage):
 
     def test_no_confirm_option_and_no_replay_on_changed_cart(self):
         self.replay(self.one, self.one, self.claim, self.claim, self.done, self.done, self.done)
-        self.sales._submit("jp:", self.day(), {9002901: 1}, 25)
+        self.sales._submit("jp:", self.day(), self.single)
         market.check_pending("jp:")
         self.inputs.clear()
         self.replay(self.one, self.one, self.twelve, self.unknown, self.one, self.prompt)
         with self.assertRaises(HomeReadError):
-            self.sales._submit("jp:", self.day(), {9002901: 1}, 25)
+            self.sales._submit("jp:", self.day(), self.single)
         self.assertEqual(self.inputs, [(1582, 875)])
         with self.assertRaises(HomeReadError):
             market.check_pending("jp:")
@@ -486,11 +623,11 @@ class HomeSalesTests(_Storage):
     def test_weekly_limit_and_input_exception(self):
         self.replay(self.one, self.one)
         with patch("src.home.sales._weekly", return_value=(99, 100)), self.assertRaises(HomeReadError):
-            self.sales._submit("jp:", self.day(), {9002901: 1}, 25)
+            self.sales._submit("jp:", self.day(), self.single)
         self.assertFalse(self.pending.exists())
         self.replay(self.one, self.one)
         self.task.click.side_effect = InterruptedError
         with self.assertRaises(InterruptedError):
-            self.sales._submit("jp:", self.day(), {9002901: 1}, 25)
+            self.sales._submit("jp:", self.day(), self.single)
         with self.assertRaises(HomeReadError):
             market.check_pending("jp:")

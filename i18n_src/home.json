@@ -71,11 +71,11 @@
     "ja_JP": "共通設定に戻す",
     "ko_KR": "공통 설정 사용"
   },
-  "依次按 MAX 减去预留份数下单。完工后整堆出售，按星级排序的配方会出售所有星级。": {
-    "zh_TW": "依序以 MAX 減去預留份數下單。完工後整疊出售，按星級排序的配方會出售所有星級。",
-    "en_US": "For each item, order MAX minus the reserve. Sell full stacks on completion, including every grade for priority recipes.",
-    "ja_JP": "順番に最大数から確保分を引いて発注します。完成後に全数売却し、等級優先のレシピは全等級を売却します。",
-    "ko_KR": "순서대로 MAX에서 남길 수량을 빼고 주문합니다. 완성 시 해당 묶음을 전부 판매하며 등급 우선 레시피는 모든 등급을 판매합니다."
+  "依次按 MAX 减去预留份数下单。完工后整堆出售，按星级排序的配方包含所有星级。临近周上限时自动减量，卖满后本周停止出售。": {
+    "zh_TW": "依序以 MAX 減去預留份數下單。完工後整疊出售，按星級排序的配方包含所有星級。接近每週上限時自動減量，達到上限後本週停止出售。",
+    "en_US": "Order MAX minus the reserve for each item in turn. Sell full stacks on completion, including all grades for priority recipes. Reduce quantities near the weekly cap and stop selling for the week once it’s reached.",
+    "ja_JP": "順番に最大数から確保分を引いて発注します。完成後に全数売却し、等級優先のレシピは全等級を対象とします。週間上限が近づくと売却数を調整し、上限に達すると翌週まで売却を停止します。",
+    "ko_KR": "순서대로 MAX에서 남길 수량을 빼고 주문합니다. 완성 시 묶음 전체를 판매하며 등급 우선 레시피는 모든 등급을 포함합니다. 주간 한도에 가까워지면 판매량을 줄이고 한도에 도달하면 다음 주까지 판매를 중단합니다."
   },
   "允许转换低阶材料，可能消耗元素微粒或星质原液。": {
     "zh_TW": "允許轉換低階材料，可能消耗元素微粒或星質原液。",

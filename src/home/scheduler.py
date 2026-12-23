@@ -151,7 +151,7 @@ class CommitConflictError(RevisionChanged):
 
 
 def process_sales(task, terminal, scanned, *, window: market.SaleWindow | None = None, collected_at=None):
-    """合并本次到点和完工的目标，先结算入包，再卖有库存且无需留给在办请求的整堆。"""
+    """合并本次到点和完工的目标，保留在办用料，按实际成交数量扣账。"""
     check_terminal_account(task, terminal)
     day = market.market_day()
     sales = HomeSales(task, expected_day=day)
@@ -167,6 +167,16 @@ def process_sales(task, terminal, scanned, *, window: market.SaleWindow | None =
             collected_at = None
     snapshot = terminal.read()
     if not timed and not snapshot.get("sales"):
+        return
+    account = sales.account()
+    if market.weekly_full(account):
+        # 定时收菜仍执行。完工出售待办只检查一次，不让队列反复回访已满的账号。
+        if timed and collected_at is None:
+            claim_home(task)
+            scanned.clear()
+            check_terminal_account(task, terminal)
+        if snapshot.get("sales"):
+            terminal.finish_sales(snapshot["revision"], completed={r["id"] for r in snapshot["sales"]})
         return
     policies = dict.fromkeys(window.items, window.policy) if timed and window else {}
     completed = set()
@@ -199,10 +209,13 @@ def process_sales(task, terminal, scanned, *, window: market.SaleWindow | None =
                 if current != revision:
                     raise RevisionChanged
                 sales.sell_max(group, require_increase=require_increase.intersection(group))
-                try:
-                    revision = terminal.finish_sales(revision, sold=group)
-                except RevisionChanged as exc:
-                    raise CommitConflictError(task.tr("出售结果待核对")) from exc
+                if sales.last_sold:
+                    try:
+                        revision = terminal.finish_sales(revision, sold=sales.last_sold)
+                    except (RevisionChanged, ValueError) as exc:
+                        raise CommitConflictError(task.tr("出售结果待核对")) from exc
+            if market.weekly_full(account):
+                break
         sales.leave()
     if completed:
         terminal.finish_sales(revision, completed=completed)
