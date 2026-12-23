@@ -141,8 +141,45 @@ class PlanningTests(unittest.TestCase):
         for limit in (opt.TimeLimit(0), opt.TimeLimit(cancel=lambda: True)):
             result = plan(snapshot, limit=limit)
             self.assertEqual(result.degradation, 2)
-            self.assertEqual([s.runs for s in result.steps], [1])
+            self.assertEqual([(s.item, s.runs) for s in result.steps], [(350000, 2)])
         self.assertFalse(plan(snapshot, observations={}).steps)
+
+    def test_execution_timeout_retains_funded_batch_and_accounts_for_running_output(self):
+        building = HomeBuilding.SMELTERY
+        obs = {(building, 0): BuildingObservation(building, 0, 0, Box(0, 0, 1, 1), 2)}
+        for ore, requested, started, expected in ((900, 230, 17, 213), (302, 230, 17, 100), (2100, 690, 0, 500)):
+            with self.subTest(ore=ore, requested=requested, started=started):
+                data = state({303007: ore, 350006: 800}, (353005, requested))
+                if started:
+                    data["batches"] = [{"id": 2, "item": 353005, "remaining": started, "eta_at": 120}]
+                with patch.object(planner, "_finalize", side_effect=planner._BudgetExpired):
+                    result = plan(data, observations=obs, executing=True, now=100)
+                self.assertTrue(result.degraded)
+                step = result.steps[0]
+                self.assertEqual((step.item, step.runs, step.number, step.start), (353005, expected, 0, 0))
+                self.assertEqual(step.end, expected * TERMINAL_RECIPES[353005].seconds)
+
+    def test_direct_execution_fallback_respects_existing_batches_and_real_stock(self):
+        data = state({300000: 24}, (350000, 16))
+        data["batches"] = [{"id": 2, "item": 350000, "remaining": 10, "eta_at": 120}]
+        result = plan(data, executing=True, now=100, limit=opt.TimeLimit(0))
+        self.assertEqual([s.runs for s in result.steps], [6])
+        data["batches"][0]["remaining"] = 16
+        self.assertFalse(plan(data, executing=True, limit=opt.TimeLimit(0)).steps)
+
+    def test_timeout_respects_free_slots_and_excluded_instances(self):
+        data = state({300000: 5400}, (350000, 1800))
+        building = HomeBuilding.WORKBENCH
+        observations = {
+            (building, i): BuildingObservation(building, i, 0, Box(0, 0, 1, 1), free)
+            for i, free in enumerate((0, 4, 2, 1))
+        }
+        excluded = {(TERMINAL_RECIPES[350000].recipe_id, building, 1)}
+        with patch.object(planner, "_schedule", side_effect=planner._BudgetExpired):
+            result = plan(data, observations=observations, excluded=excluded, executing=True)
+        self.assertEqual(
+            [(s.number, s.runs, s.start) for s in result.steps], [(2, 500, 0), (3, 500, 0), (2, 500, 1500)]
+        )
 
     def test_order_graph_timeout_preserves_cause(self):
         with (

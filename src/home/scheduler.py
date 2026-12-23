@@ -36,9 +36,9 @@ from src.home.planner import (
     plan_crafting,
     preview_request,
     production_steps,
+    ready_batches,
     ready_forging,
     select_orders,
-    single_step,
 )
 from src.home.production import QUEUE_CAPACITY, InsufficientMaterials, ProductionPanel, RecipeNotFoundError
 from src.home.reading import HomeReadError
@@ -510,6 +510,11 @@ class ProductionSession:
             executing=True,
         )
         self._cancelled()
+        if self.current_plan.degraded:
+            self.task.log_info(
+                f"Production fallback level={self.current_plan.degradation}, status={self.current_plan.status}, "
+                f"batches={[(s.item, s.runs) for s in self.current_plan.steps]}"
+            )
         return State.DISPATCH
 
     def _submit(self, step, runs, start=_start):
@@ -759,7 +764,7 @@ class ProductionSession:
         for key in stalled:
             self._backoff(key, backoffs)
         if not batches and not backoffs:
-            fallback = single_step(
+            fallback = ready_batches(
                 self.snapshot,
                 self.demand,
                 self.observations.values(),
