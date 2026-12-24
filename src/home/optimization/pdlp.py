@@ -554,6 +554,16 @@ def select_orders_heuristic(groups, stock, limit, *, cards, licensed=False):
     n = len(cards)
     if not n or limit.reached():
         return None
+    base_limit = TimeLimit(limit.remaining_ms(), cancel=limit.reached)
+    baseline = _exact_component(
+        groups, stock, base_limit, cards=(), licensed=licensed, exact_only=False, first_feasible=False
+    )
+    base_exact = baseline is not None and not base_limit.stopped
+    base_missing = baseline.missing.total() if baseline and base_exact else 0
+    scores = _board_scores(groups, stock, cards, licensed, np.zeros((1, n), dtype=bool), limit)
+    if scores is None:
+        return None
+    base_penalty = scores[0]
     unit = {}
     for g in reversed(groups):
         unit[g.item, g.restricted] = min(
@@ -567,13 +577,13 @@ def select_orders_heuristic(groups, stock, limit, *, cards, licensed=False):
     distinct = list(dict.fromkeys(cards))
     feasible_by_key = {}
     best = None
-    unproven = False
+    unproven = not base_exact
     for idx, (k, q) in enumerate(distinct):
         if limit.reached():
             unproven = True
             break
         trial = _replay(groups, stock, demand=Counter({(k, not licensed): q}), limit=limit)
-        if trial and not trial.missing:
+        if base_exact and trial and trial.missing.total() <= base_missing:
             feasible_by_key[k, q] = True
             if best is None:
                 pos = cards.index((k, q))
@@ -582,7 +592,7 @@ def select_orders_heuristic(groups, stock, limit, *, cards, licensed=False):
             continue
         remaining = limit.remaining_ms()
         left_distinct = len(distinct) - idx
-        cap = 30.0 if remaining is None else min(30.0, max(1.0, remaining * 0.5 / left_distinct))
+        cap = None if remaining is None else remaining / left_distinct
         single_limit = TimeLimit(cap, cancel=limit.reached)
         exact = _exact_component(
             groups,
@@ -593,13 +603,13 @@ def select_orders_heuristic(groups, stock, limit, *, cards, licensed=False):
             exact_only=False,
             first_feasible=True,
         )
-        if exact and exact.selected and not exact.missing:
+        if exact and exact.selected and exact.missing.total() <= base_missing:
             feasible_by_key[k, q] = True
             if best is None:
                 pos = cards.index((k, q))
                 exact.selected = (pos,)
                 best = exact
-        elif single_limit.stopped:
+        elif not base_exact or single_limit.stopped or (exact and exact.selected):
             feasible_by_key[k, q] = None
             unproven = True
         else:
@@ -610,8 +620,6 @@ def select_orders_heuristic(groups, stock, limit, *, cards, licensed=False):
         return None
     valid = np.array([feasible_by_key.get(card) is not False for card in cards], dtype=bool)
     valid_count = int(valid.sum())
-    if not valid_count:
-        return best
     cost[~valid] = np.inf
     # Phase 1: deterministic density-ordered greedy construction (prefix masks).
     order = np.argsort(cost, kind="stable")
@@ -621,7 +629,7 @@ def select_orders_heuristic(groups, stock, limit, *, cards, licensed=False):
         prefixes[k, valid_order[: k + 1]] = True
     penalty = _board_scores(groups, stock, cards, licensed, prefixes, limit)
     if penalty is not None:
-        feasible_rows = np.flatnonzero(penalty == 0)
+        feasible_rows = np.flatnonzero(penalty <= base_penalty)
         for j in feasible_rows[::-1][:8]:
             selected = tuple(sorted(np.flatnonzero(prefixes[j]).tolist()))
             if best and (-len(selected), selected) >= (-len(best.selected), best.selected):
@@ -631,7 +639,7 @@ def select_orders_heuristic(groups, stock, limit, *, cards, licensed=False):
                 k, q = cards[i]
                 demand[k, not licensed] += q
             trial = _replay(groups, stock, demand=demand, limit=limit)
-            if trial and not trial.missing:
+            if trial and trial.missing.total() <= base_missing:
                 trial.selected = selected
                 best = trial
 
@@ -674,7 +682,7 @@ def select_orders_heuristic(groups, stock, limit, *, cards, licensed=False):
         if penalty is None:
             break
         size = masks.sum(axis=1)
-        candidates = np.flatnonzero((penalty == 0) & (size > len(best.selected)))
+        candidates = np.flatnonzero((penalty <= base_penalty) & (size > len(best.selected)))
         improved = False
         for j in candidates[np.argsort(-size[candidates], kind="stable")[:8]]:
             selected = tuple(np.flatnonzero(masks[j]).tolist())
@@ -685,11 +693,12 @@ def select_orders_heuristic(groups, stock, limit, *, cards, licensed=False):
                 k, q = cards[i]
                 demand[k, not licensed] += q
             trial = _replay(groups, stock, demand=demand, limit=limit)
-            if trial and not trial.missing:
+            if trial and trial.missing.total() <= base_missing:
                 trial.selected = selected
                 best = trial
                 improved = True
                 break
         if not improved:
             break
+    best.baseline_verified = base_exact
     return best

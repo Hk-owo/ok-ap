@@ -195,7 +195,7 @@ def list_schedule(
                     enqueue(following[i])
             if left:
                 if not (arrivals or free_at or wake or releases):
-                    if partial:
+                    if partial and all(tasks[i].optional for i in group if jobs[i] is None):
                         break
                     return False
                 now = min(q[0][0] for q in (arrivals, free_at, wake, releases) if q)

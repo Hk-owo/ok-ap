@@ -119,6 +119,19 @@ class AnytimeTests(unittest.TestCase):
         self.assertIsNotNone(selected)
         self.assertEqual(selected.ingredients, tuple((c.item, c.quantity) for c in cards))
 
+    def test_board_preserves_existing_independent_shortage(self):
+        from src.data.home_tabs import Order
+
+        snapshot = {
+            "revision": 0,
+            "stock": {353005: {"last_count": 13, "consumed": 0}},
+            "requests": [],
+            "batches": [],
+        }
+        snapshot = planner.preview_request(snapshot, 350000, 1)
+        selected = planner.select_orders(snapshot, [Order(353005, 1)] * 13, False)
+        self.assertEqual(selected.ingredients, ((353005, 1),) * 13)
+
     def test_board_heuristic_proven_empty_vs_unproven(self):
         from src.data.home_tabs import Order
 

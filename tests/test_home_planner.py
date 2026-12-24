@@ -535,6 +535,18 @@ class GlobalSchedulingTests(unittest.TestCase):
             self.assertEqual(sum(s.runs for s in result.steps if s.item == 1200022), 2000)
             self.assertEqual(result.makespan, max(s.end for s in result.steps))
 
+    def test_partial_schedule_only_skips_optional_tasks(self):
+        modes = (opt.Mode("a", 1),)
+        inventory = opt.Reservoir(0, starts={1: -1})
+        for optional, status in ((False, "unknown"), (True, "feasible")):
+            with self.subTest(optional=optional):
+                tasks = (opt.Task(modes), opt.Task(modes, optional=optional))
+                result = opt.list_schedule(opt.Problem(tasks, reservoirs=(inventory,)), partial=True)
+                self.assertEqual(result.status, status)
+                if optional:
+                    self.assertEqual(result.makespan, 1)
+                    self.assertIsNone(result.intervals[1])
+
     def test_arrivals_and_machine_order(self):
         block = opt.Task((opt.Mode("a", 3), opt.Mode("b", 3)), optional=True)
         tasks = (block,) * 6 + (opt.Task((opt.Mode("c", 2),)), opt.Task((opt.Mode("d", 5),)))

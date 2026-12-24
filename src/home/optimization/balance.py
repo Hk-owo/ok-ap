@@ -57,6 +57,7 @@ class BalanceResult:
     missing: Counter
     selected: tuple
     status: str
+    baseline_verified: bool = False
 
 
 def _blocks(low, high, limit):

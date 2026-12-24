@@ -891,7 +891,7 @@ def select_orders(snapshot, cards, kiln):
         raise TimeoutError("Order selection timed out") from exc
     if limit.stopped and (result is None or not result.selected or result.missing):
         raise TimeoutError("Order selection timed out")
-    if result and result.selected and (not result.missing or result.status == "optimal"):
+    if result and result.selected and (not result.missing or result.status == "optimal" or result.baseline_verified):
         return VirtualRecipe(tuple(lines[i] for i in result.selected), "home.submit_orders")
     if result is not None and not result.selected and result.status == "optimal":
         return None
