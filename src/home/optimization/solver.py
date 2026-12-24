@@ -1,6 +1,7 @@
 # Copyright 2010-2025 Google LLC
 # Licensed under the Apache License, Version 2.0 (see LICENSE).
-# Adapted from ortools/sat/disjunctive.cc (DisjunctiveWithTwoItems::Propagate)
+# Adapted from ortools/sat/disjunctive.cc (DisjunctiveWithTwoItems::Propagate,
+# DisjunctiveOverloadChecker::Propagate, DisjunctiveDetectablePrecedences::Propagate)
 # and scheduling_helpers.cc (TaskIsBeforeOrIsOverlapping). Fixed-duration Python
 # specialization with independent branch-and-bound search, no SAT reason tracking.
 """Flexible job shop: choose exactly one mode per task and minimize makespan."""
@@ -50,14 +51,75 @@ def _bounds(
         min(horizon, t.deadline if t.deadline is not None else horizon) - m.duration
         for t, m in zip(tasks, modes, strict=True)
     ]
-    for i in order:
-        for p in parents[i]:
-            starts[i] = max(starts[i], starts[p] + modes[p].duration)
-        if starts[i] > latest[i]:
-            return None
-    for i in reversed(order):
-        for p in parents[i]:
-            latest[p] = min(latest[p], latest[i] - modes[p].duration)
+    by_machine: dict[str, list[int]] = defaultdict(list)
+    for i, m in enumerate(modes):
+        by_machine[m.machine].append(i)
+    unary = [group for group in by_machine.values() if len(group) > 1]
+
+    for _ in range(4):
+        for i in order:
+            for p in parents[i]:
+                starts[i] = max(starts[i], starts[p] + modes[p].duration)
+            if starts[i] > latest[i]:
+                return None
+        for i in reversed(order):
+            for p in parents[i]:
+                latest[p] = min(latest[p], latest[i] - modes[p].duration)
+            if starts[i] > latest[i]:
+                return None
+        if not unary:
+            break
+        changed = False
+        for group in unary:
+            # DisjunctiveOverloadChecker: reject overloaded busy windows on a unary machine.
+            ordered = sorted(group, key=starts.__getitem__)
+            end_min = 0
+            max_end_max = 0
+            for idx, i in enumerate(ordered):
+                dur_i = modes[i].duration
+                end_max_i = latest[i] + dur_i
+                if idx == 0 or starts[i] >= end_min:
+                    end_min = starts[i] + dur_i
+                    max_end_max = end_max_i
+                else:
+                    end_min += dur_i
+                    if end_max_i > max_end_max:
+                        max_end_max = end_max_i
+                if end_min > max_end_max:
+                    return None
+            # DisjunctiveDetectablePrecedences: if i cannot precede j, then j must precede i.
+            for a_pos in range(len(ordered)):
+                i = ordered[a_pos]
+                dur_i = modes[i].duration
+                for b_pos in range(a_pos + 1, len(ordered)):
+                    j = ordered[b_pos]
+                    dur_j = modes[j].duration
+                    i_before_j = starts[i] + dur_i <= latest[j]
+                    j_before_i = starts[j] + dur_j <= latest[i]
+                    if not i_before_j and not j_before_i:
+                        return None
+                    if not i_before_j:
+                        new_start = starts[j] + dur_j
+                        if new_start > starts[i]:
+                            starts[i] = new_start
+                            changed = True
+                        new_latest = latest[i] - dur_j
+                        if new_latest < latest[j]:
+                            latest[j] = new_latest
+                            changed = True
+                    elif not j_before_i:
+                        new_start = starts[i] + dur_i
+                        if new_start > starts[j]:
+                            starts[j] = new_start
+                            changed = True
+                        new_latest = latest[j] - dur_i
+                        if new_latest < latest[i]:
+                            latest[i] = new_latest
+                            changed = True
+                    if starts[i] > latest[i] or starts[j] > latest[j]:
+                        return None
+        if not changed:
+            break
     return starts, latest
 
 

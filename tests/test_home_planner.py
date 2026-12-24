@@ -571,3 +571,12 @@ class GlobalSchedulingTests(unittest.TestCase):
         self.assertEqual(sum(s.runs for s in boxes), 2000)
         self.assertGreaterEqual(boxes[-1].start, 60000)
         self.assertLess(boxes[0].start, 60000)
+
+    def test_large_shared_partial_shortage_does_not_deadlock(self):
+        data = state({300000: 20000}, (350000, 7000), (350006, 7000))
+        result = plan(data, now=0, executing=True, options=planner.PlanningOptions(budget_ms=300))
+        self.assertFalse(result.degraded)
+        self.assertEqual(result.missing, {300000: 8000})
+        self.assertTrue(result.steps)
+        used = sum(n * s.runs for s in result.steps for k, n in s.inputs if k == 300000)
+        self.assertLessEqual(used, 20000)

@@ -55,7 +55,9 @@ def _blocks(problem):
     return inputs, outputs, classes
 
 
-def list_schedule(problem: Problem, *, active=None, priorities=None, limit: TimeLimit | None = None) -> Solution:
+def list_schedule(
+    problem: Problem, *, active=None, priorities=None, limit: TimeLimit | None = None, partial: bool = False
+) -> Solution:
     """Dispatch every selected block. Larger priority tuples run first.
 
     The caller chooses optional quantities. Equal blocks use the lowest IDs
@@ -193,6 +195,8 @@ def list_schedule(problem: Problem, *, active=None, priorities=None, limit: Time
                     enqueue(following[i])
             if left:
                 if not (arrivals or free_at or wake or releases):
+                    if partial:
+                        break
                     return False
                 now = min(q[0][0] for q in (arrivals, free_at, wake, releases) if q)
         return True
@@ -200,4 +204,5 @@ def list_schedule(problem: Problem, *, active=None, priorities=None, limit: Time
     for group in _components(tasks, ids, inputs, outputs):
         if not dispatch(group):
             return unknown
-    return Solution("feasible", tuple(jobs), _reward(problem, ids), 0)
+    scheduled = [i for i in ids if jobs[i] is not None]
+    return Solution("feasible", tuple(jobs), _reward(problem, scheduled), 0)

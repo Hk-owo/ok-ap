@@ -1,3 +1,10 @@
+# Copyright 2010-2025 Google LLC
+# Licensed under the Apache License, Version 2.0 (see LICENSE).
+# Adapted from:
+# - ortools/pdlp/primal_dual_hybrid_gradient.cc (TakeAdaptiveStep,
+#   ComputeNewPrimalWeight, DetermineDistanceBasedRestartChoice)
+# - ortools/sat/violation_ls.cc (violation-driven targeted jumps)
+# - ortools/set_cover/set_cover_heuristics.cc (greedy + steepest local search)
 """Anytime production and board heuristics on consumer-first DAGs.
 
 Only the integer replay can publish an incumbent. Prices, reduced columns and
@@ -83,26 +90,110 @@ def _relax(groups, stock, ids, scales, catalog, limit):
     m, n = len(rhs), len(cs)
     # Bound the norm also for dynamic target rows and duplicated license cuts.
     bound = np.sqrt(np.bincount(r, abs(v)).max() * np.bincount(c, abs(v)).max())
-    eta = min(0.99 / bound, float(catalog.arrays["eta"]) if catalog else np.inf)
+    step_size = min(0.99 / bound, float(catalog.arrays["eta"]) if catalog else np.inf)
     dense = None
     if m * n <= 300_000 and max(map(len, ids)) >= 30:
         dense = np.zeros((m, n))
         np.add.at(dense, (r, c), v)
     b = dr * rhs / max(1, max(g.target for g in groups))
     cap = prices / dr
-    x, y = np.zeros(n), np.zeros(m)
-    avg = np.zeros(n)
-    for _ in range(192):
+    cost = 0.0001 * dc
+
+    def matvec(vec):
+        return dense @ vec if dense is not None else np.bincount(r, v * vec[c], minlength=m)
+
+    def rmatvec(vec):
+        return dense.T @ vec if dense is not None else np.bincount(c, v * vec[r], minlength=n)
+
+    # Ported from Solver::TakeAdaptiveStep, ComputeNewPrimalWeight and
+    # DetermineDistanceBasedRestartChoice in ortools/pdlp/primal_dual_hybrid_gradient.cc.
+    k_nonzero_tol = 1.0e-10
+    k_sufficient_reduction = 0.2
+    k_smoothing = 0.5
+    k_reduction_exp = 0.3
+    k_growth_exp = 0.6
+
+    x = np.zeros(n)
+    y = np.zeros(m)
+    at_y = np.zeros(n)
+    x_avg = np.zeros(n)
+    y_avg = np.zeros(m)
+    avg_weight = 0.0
+    x_start = np.zeros(n)
+    y_start = np.zeros(m)
+    primal_weight = 1.0
+    last_restart_dist = np.inf
+    last_restart_len = 0
+    iters_since_restart = 0
+    total_steps = 0
+
+    for outer in range(1, 257):
         if limit.reached():
             break
-        grad = dense.T @ y if dense is not None else np.bincount(c, v * y[r], minlength=n)
-        new = np.maximum(0.0, x - eta * (grad + 0.0001 * dc))
-        point = 2 * new - x
-        usage = dense @ point if dense is not None else np.bincount(r, v * point[c], minlength=m)
-        y = np.clip(y + eta * (usage - b), 0.0, cap)
-        x = new
-        avg += x
-    weights = avg * dc
+        accepted = False
+        for _ in range(16):
+            if limit.reached():
+                break
+            total_steps += 1
+            primal_step = step_size / primal_weight
+            dual_step = step_size * primal_weight
+            x_new = np.maximum(0.0, x - primal_step * (at_y + cost))
+            dx = x_new - x
+            usage = matvec(2.0 * x_new - x)
+            y_new = np.clip(y + dual_step * (usage - b), 0.0, cap)
+            dy = y_new - y
+            at_y_new = rmatvec(y_new)
+            movement = 0.5 * primal_weight * float(np.dot(dx, dx)) + (0.5 / primal_weight) * float(np.dot(dy, dy))
+            if movement <= 1.0e-18:
+                x, y, at_y = x_new, y_new, at_y_new
+                avg_weight = 0.0
+                accepted = True
+                break
+            nonlinearity = abs(float(np.dot(dx, at_y_new - at_y)))
+            step_limit = movement / nonlinearity if nonlinearity > 0.0 else np.inf
+            if step_size <= step_limit:
+                x, y, at_y = x_new, y_new, at_y_new
+                x_avg += step_size * x
+                y_avg += step_size * y
+                avg_weight += step_size
+                iters_since_restart += 1
+                accepted = True
+            first_term = (
+                step_limit if np.isinf(step_limit) else (1.0 - (total_steps + 1.0) ** (-k_reduction_exp)) * step_limit
+            )
+            second_term = (1.0 + (total_steps + 1.0) ** (-k_growth_exp)) * step_size
+            step_size = min(first_term, second_term)
+            if accepted:
+                break
+        if not accepted or (avg_weight == 0.0 and movement <= 1.0e-18):
+            break
+        if outer % 32 == 0 and avg_weight > 0.0 and iters_since_restart > 0:
+            x_bar = x_avg / avg_weight
+            y_bar = y_avg / avg_weight
+            dp = float(np.linalg.norm(x_bar - x_start))
+            dd = float(np.linalg.norm(y_bar - y_start))
+            dist = np.sqrt(primal_weight * dp * dp + dd * dd / primal_weight)
+            should_restart = last_restart_len == 0 or (
+                dist / iters_since_restart < k_sufficient_reduction * (last_restart_dist / last_restart_len)
+            )
+            if should_restart:
+                x, y = x_bar, y_bar
+                at_y = rmatvec(y)
+                if k_nonzero_tol < dp < 1.0 / k_nonzero_tol and k_nonzero_tol < dd < 1.0 / k_nonzero_tol:
+                    unsmoothed = dd / dp
+                    primal_weight = float(
+                        np.exp(k_smoothing * np.log(unsmoothed) + (1.0 - k_smoothing) * np.log(primal_weight))
+                    )
+                x_start, y_start = x.copy(), y.copy()
+                last_restart_dist = dist
+                last_restart_len = iters_since_restart
+                x_avg.fill(0.0)
+                y_avg.fill(0.0)
+                avg_weight = 0.0
+                iters_since_restart = 0
+
+    sol = x_avg / avg_weight if avg_weight > 0.0 else x
+    weights = sol * dc
     return dict(zip(((p, i) for p, choices in enumerate(ids) for i in choices), weights, strict=True))
 
 
@@ -236,10 +327,13 @@ def _move_scores(groups, rows, usage, used, stock):
 
 
 def _repair(groups, stock, best, limit):
-    """Score 192 transfers in compressed input space. Replay winning moves
-    through the DAG so a change of intermediate runs cannot hide a deficit.
+    """Violation-driven targeted jumps (adapted from ortools/sat/violation_ls.cc).
+
+    Prioritize moves that leave variants consuming violated items (or their
+    deterministic consumers) and enter variants that reduce violation or use
+    surplus stock. Score transfers in batch, then replay top candidates through
+    the full DAG before committing.
     """
-    rng = np.random.default_rng(42)
     choices = [p for p, g in enumerate(groups) if len(g.variants) > 1 and not g.exclusive]
     if not choices:
         return best
@@ -253,41 +347,86 @@ def _repair(groups, stock, best, limit):
             active[p][i] = n
             for k, v in groups[p].variants[i].items():
                 used[k] += n * v
-        sources = [(p, i) for p in choices for i in active[p]]
-        if not sources:
+        violated = {k for k, v in best.missing.items() if v > 0}
+        free_supply = Counter(stock)
+        for g in groups:
+            if g.target:
+                free_supply[g.item] += g.target
+        # Propagate violated leaf weights upward through deterministic single-variant suppliers.
+        tainted = dict.fromkeys(violated, 1)
+        for g in reversed(groups):
+            if len(g.variants) == 1 and not g.exclusive:
+                w = sum(v * tainted.get(k, 0) for k, v in g.variants[0].items())
+                if w:
+                    tainted[g.item] = tainted.get(g.item, 0) + w
+        candidates = []
+        for p in choices:
+            g = groups[p]
+            n_var = len(g.variants)
+            for i in active[p]:
+                src_costs = g.variants[i]
+                src_weight = sum(v * tainted.get(k, 0) for k, v in src_costs.items())
+                if tainted and src_weight == 0:
+                    continue
+                scored_dests = []
+                for dest_i in range(n_var):
+                    if dest_i == i:
+                        continue
+                    dst_costs = g.variants[dest_i]
+                    relieved = src_weight - sum(v * tainted.get(k, 0) for k, v in dst_costs.items())
+                    surplus = sum(max(0, free_supply[k] - used[k]) for k in dst_costs if k not in src_costs)
+                    if (
+                        tainted
+                        and relieved <= 0
+                        and surplus == 0
+                        and sum(dst_costs.values()) >= sum(src_costs.values())
+                    ):
+                        continue
+                    scored_dests.append((relieved, surplus, -sum(dst_costs.values()), dest_i))
+                scored_dests.sort(reverse=True)
+                for _, _, _, dest_i in scored_dests[:24]:
+                    candidates.append((p, i, dest_i))
+        if not candidates:
             break
-        moves = [sources[j] for j in rng.integers(len(sources), size=192)]
-        sizes = [len(groups[p].variants) for p, _ in moves]
-        dest = rng.integers(1, sizes)
-        keys = [(p, (i + int(d)) % n) for (p, i), d, n in zip(moves, dest, sizes, strict=True)]
-        columns = {key: j for j, key in enumerate(dict.fromkeys(moves + keys))}
+        candidates = candidates[:192]
+        columns = {}
+        for p, i, dest_i in candidates:
+            columns.setdefault((p, i), len(columns))
+            columns.setdefault((p, dest_i), len(columns))
         inputs = {k for p, i in columns for k in groups[p].variants[i]}
         rows = {k: j for j, k in enumerate(inputs)}
         a = np.zeros((len(rows), len(columns)))
         for (p, i), j in columns.items():
             for k, v in groups[p].variants[i].items():
                 a[rows[k], j] = v
-        x = np.zeros((len(moves), len(columns)))
-        for j, ((p, i), key) in enumerate(zip(moves, keys, strict=True)):
+        # Evaluate exact jump sizes (1, breakpoint, half, full) for each targeted pair.
+        moves = []
+        keys = []
+        x_rows = []
+        for p, i, dest_i in candidates:
             size = active[p][i]
-            n = (1, max(1, size // 2), size, size)[j % 4]
-            if j % 4 == 3:
-                # Try the breakpoint at which a replacement stack runs out.
-                costs = groups[p].variants[i]
-                for k, v in groups[p].variants[key[1]].items():
-                    extra = v - costs.get(k, 0)
-                    if extra > 0 and stock.get(k, 0) > used[k]:
-                        n = min(n, max(1, (stock[k] - used[k]) // extra))
-            x[j, columns[p, i]] = -n
-            x[j, columns[key]] = n
+            costs = groups[p].variants[i]
+            bp = size
+            for k, v in groups[p].variants[dest_i].items():
+                extra = v - costs.get(k, 0)
+                if extra > 0 and stock.get(k, 0) > used[k]:
+                    bp = min(bp, max(1, (stock[k] - used[k]) // extra))
+            for n in dict.fromkeys((size, bp, max(1, size // 2), 1)):
+                if n <= 0:
+                    continue
+                row = np.zeros(len(columns))
+                row[columns[p, i]] = -n
+                row[columns[p, dest_i]] = n
+                moves.append((p, i))
+                keys.append((p, dest_i))
+                x_rows.append(row)
+        x = np.asarray(x_rows)
         usage = x @ a.T
         deficit, runs = _move_scores(groups, rows, usage, used, stock)
         improved = False
-        for j in np.lexsort((runs, deficit))[:6]:
+        for j in np.lexsort((runs, deficit))[:8]:
             if limit.reached():
                 return best
-            if deficit[j] > 0 or (deficit[j] == 0 and runs[j] >= 0):
-                break
             p, i = moves[j]
             _, dest_i = keys[j]
             split = active[p].copy()
@@ -406,14 +545,15 @@ def _board_scores(groups, stock, lines, licensed, masks, limit):
 
 
 def select_orders_heuristic(groups, stock, limit, *, cards, licensed=False):
-    """Density prefixes followed by randomized 1/2 exchanges and additions."""
+    """Deterministic greedy construction + steepest-ascent local search
+    (adapted from ortools/set_cover/set_cover_heuristics.cc).
+    """
     from .balance import _exact_component
     from .limits import TimeLimit
 
     n = len(cards)
     if not n or limit.reached():
         return None
-    rng = np.random.default_rng(7)
     unit = {}
     for g in reversed(groups):
         unit[g.item, g.restricted] = min(
@@ -469,41 +609,21 @@ def select_orders_heuristic(groups, stock, limit, *, cards, licensed=False):
             return BalanceResult({}, Counter(), (), "optimal")
         return None
     valid = np.array([feasible_by_key.get(card) is not False for card in cards], dtype=bool)
-    if not np.any(valid):
+    valid_count = int(valid.sum())
+    if not valid_count:
         return best
     cost[~valid] = np.inf
-    # Seed a skip-on-conflict greedy solution even if repeated cards for a
-    # depleted item appear before cheaper feasible combinations elsewhere.
-    greedy = np.zeros(n, dtype=bool)
-    free = Counter(stock)
-    baseline = _replay(groups, stock, limit=limit)
-    if baseline is None:
-        return best
-    for (p, i), runs in baseline.counts.items():
-        for k, v in groups[p].variants[i].items():
-            free[k] -= runs * v
-    for j in np.argsort(cost, kind="stable"):
-        k, q = cards[j]
-        if valid[j] and free[k] >= q:
-            greedy[j] = True
-            free[k] -= q
-    width = 1024
-    order = np.lexsort((cost, ~greedy))
-    rank = np.argsort(order)
-    valid_count = int(valid.sum())
-    sizes = np.arange(width) % (valid_count + 1)
-    masks = rank < sizes[:, None]
-    start = min(valid_count + 1, width)
-    random_order = np.argsort(cost * rng.uniform(0.2, 2.0, (width - start, n)), axis=1)
-    masks[start:] = np.argsort(random_order, axis=1) < sizes[start:, None]
-    for _ in range(5):
-        penalty = _board_scores(groups, stock, cards, licensed, masks, limit)
-        if penalty is None:
-            break
-        size = masks.sum(axis=1)
-        candidates = np.flatnonzero((penalty == 0) & (size > 0))
-        for j in candidates[np.argsort(-size[candidates], kind="stable")[:8]]:
-            selected = tuple(np.flatnonzero(masks[j]).tolist())
+    # Phase 1: deterministic density-ordered greedy construction (prefix masks).
+    order = np.argsort(cost, kind="stable")
+    valid_order = order[:valid_count]
+    prefixes = np.zeros((valid_count, n), dtype=bool)
+    for k in range(valid_count):
+        prefixes[k, valid_order[: k + 1]] = True
+    penalty = _board_scores(groups, stock, cards, licensed, prefixes, limit)
+    if penalty is not None:
+        feasible_rows = np.flatnonzero(penalty == 0)
+        for j in feasible_rows[::-1][:8]:
+            selected = tuple(sorted(np.flatnonzero(prefixes[j]).tolist()))
             if best and (-len(selected), selected) >= (-len(best.selected), best.selected):
                 continue
             demand = Counter()
@@ -514,6 +634,9 @@ def select_orders_heuristic(groups, stock, limit, *, cards, licensed=False):
             if trial and not trial.missing:
                 trial.selected = selected
                 best = trial
+
+    # Phase 2: deterministic steepest-ascent local search (1-add, 2-add/1-drop, 1-for-1).
+    for _ in range(16):
         if limit.reached() or not best or len(best.selected) == valid_count:
             break
         base = np.zeros(n, dtype=bool)
@@ -521,15 +644,52 @@ def select_orders_heuristic(groups, stock, limit, *, cards, licensed=False):
         inside, outside = np.flatnonzero(base), np.flatnonzero(~base & valid)
         if not len(outside):
             break
-        masks[:] = base
-        # Include every single addition, then exchange up to two cards,
-        # with one extra addition in half of the neighborhoods.
-        rows = np.arange(width)
-        masks[rows, outside[rows % len(outside)]] = True
-        exchange = np.where(rows < len(outside), 0, rows % 3)
-        for depth in (1, 2):
-            subset = rows[exchange >= depth]
-            masks[subset, rng.choice(inside, len(subset))] = False
-            extra = rows[exchange + rows % 2 >= depth + 1]
-            masks[extra, rng.choice(outside, len(extra))] = True
+        rows = []
+        # Try every single addition.
+        for o in outside:
+            m = base.copy()
+            m[o] = True
+            rows.append(m)
+        # Try deterministic 1-drop + 2-add exchanges (strictly increasing selected count)
+        # prioritizing cheapest outside cards and costliest inside cards.
+        top_out = outside[np.argsort(cost[outside], kind="stable")[:16]]
+        top_in = inside[np.argsort(-cost[inside], kind="stable")[:16]]
+        if len(top_out) >= 2:
+            for d in top_in:
+                for a_idx in range(len(top_out)):
+                    for b_idx in range(a_idx + 1, len(top_out)):
+                        m = base.copy()
+                        m[d] = False
+                        m[top_out[a_idx]] = True
+                        m[top_out[b_idx]] = True
+                        rows.append(m)
+                        if len(rows) >= 1024:
+                            break
+                    if len(rows) >= 1024:
+                        break
+                if len(rows) >= 1024:
+                    break
+        masks = np.asarray(rows, dtype=bool)
+        penalty = _board_scores(groups, stock, cards, licensed, masks, limit)
+        if penalty is None:
+            break
+        size = masks.sum(axis=1)
+        candidates = np.flatnonzero((penalty == 0) & (size > len(best.selected)))
+        improved = False
+        for j in candidates[np.argsort(-size[candidates], kind="stable")[:8]]:
+            selected = tuple(np.flatnonzero(masks[j]).tolist())
+            if (-len(selected), selected) >= (-len(best.selected), best.selected):
+                continue
+            demand = Counter()
+            for i in selected:
+                k, q = cards[i]
+                demand[k, not licensed] += q
+            trial = _replay(groups, stock, demand=demand, limit=limit)
+            if trial and not trial.missing:
+                trial.selected = selected
+                best = trial
+                improved = True
+                break
+        if not improved:
+            break
     return best

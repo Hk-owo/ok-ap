@@ -1130,13 +1130,14 @@ def _schedule(snapshot, graph, balance, chosen, observations, now, limit, exclud
             for j in range(start, end):
                 priorities[j] = (depth, weight, tasks[j].modes[0].duration)
             end = start
-        result = opt.list_schedule(problem, active=certified, priorities=priorities, limit=limit)
-        if result.makespan is None:
+        partial = executing and bool(balance.missing)
+        result = opt.list_schedule(problem, active=certified, priorities=priorities, limit=limit, partial=partial)
+        if result.makespan is None or not any(j is not None for j in result.intervals):
             return None, result.status
         # The certified mix already excludes speculative producers. Refinement
         # changes only placement, never the quantities or the inventory proof.
         remaining = limit.remaining_ms()
-        if not limit.reached():
+        if not partial and not limit.reached():
             refinement = opt.TimeLimit(None if remaining is None else remaining * 0.85, cancel=limit.reached)
             result = opt.improve(problem, result, limit=refinement, dispatch=True)
         return _finalize(problem, result, jobs, machines, balance, now, limit, fixed_mix=True)
