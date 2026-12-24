@@ -883,7 +883,7 @@ def select_orders(snapshot, cards, kiln):
     lines = tuple((card.item, card.quantity) for card in cards)
     if not lines:
         return None
-    limit = opt.TimeLimit(45 if len(lines) > 12 else 500)
+    limit = opt.TimeLimit(500)
     try:
         graph = _graph(snapshot, _requests(snapshot, False), (), limit, cards=lines, kiln=kiln)
         result = _settle_balance(snapshot, graph, limit, lines, kiln)
@@ -893,7 +893,9 @@ def select_orders(snapshot, cards, kiln):
         raise TimeoutError("Order selection timed out")
     if result and result.selected and (not result.missing or result.status == "optimal"):
         return VirtualRecipe(tuple(lines[i] for i in result.selected), "home.submit_orders")
-    return None
+    if result is not None and not result.selected and result.status == "optimal":
+        return None
+    raise TimeoutError("Order selection timed out")
 
 
 def production_steps(snapshot, include_equipment, unavailable, *, limit=None, options=DEFAULT_OPTIONS):

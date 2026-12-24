@@ -325,8 +325,23 @@ def solve_pdlp(groups, stock, limit, *, catalog=None):
     return _repair(groups, stock, best, limit)
 
 
+def _possible(groups, stock):
+    """Optimistic upper bound on craftable quantity per ``(item, restricted)``."""
+    possible = {}
+    for g in reversed(groups):
+        cap = stock.get(g.item, 0)
+        for costs in g.variants:
+            cap += min(
+                (possible.get((k, g.restricted), stock.get(k, 0)) // v for k, v in costs.items()),
+                default=g.target,
+            )
+        possible[g.item, g.restricted] = cap
+    return possible
+
+
 def _board_scores(groups, stock, lines, licensed, masks, limit):
     """Propagate a whole batch of card sets along the same production DAG."""
+    possible = _possible(groups, stock)
     demand = defaultdict(lambda: np.zeros(len(masks), dtype=np.int64))
     pool = dict(stock)
     for j, (k, n) in enumerate(lines):
@@ -344,20 +359,47 @@ def _board_scores(groups, stock, lines, licensed, masks, limit):
             continue
         pool[g.item] = free + amount - need
         left = amount
-        for i, costs in enumerate(g.variants):
-            if i and i % 32 == 0 and limit.reached():
-                return None
-            if i == len(g.variants) - 1:
-                take = left
-            else:
+        if len(g.variants) == 1:
+            for k, v in g.variants[0].items():
+                demand[k, g.restricted] += left * v
+            continue
+        for pass_index in range(2):
+            for i, costs in enumerate(g.variants):
+                if i and i % 32 == 0 and limit.reached():
+                    return None
                 take = left
                 for k, v in costs.items():
-                    take = np.minimum(take, np.maximum(0, stock.get(k, 0) - demand[k, g.restricted]) // v)
-            for k, v in costs.items():
-                demand[k, g.restricted] += take * v
-            left = left - take
+                    avail = stock.get(k, 0) if pass_index == 0 else possible.get((k, g.restricted), stock.get(k, 0))
+                    take = np.minimum(take, np.maximum(0, avail - demand[k, g.restricted]) // v)
+                if not np.any(take):
+                    continue
+                for k, v in costs.items():
+                    demand[k, g.restricted] += take * v
+                left = left - take
+                if not np.any(left):
+                    break
             if not np.any(left):
                 break
+        if np.any(left):
+            # Assign any remaining demand to the variant with the smallest optimistic shortfall.
+            shortfalls = np.column_stack(
+                [
+                    sum(
+                        np.maximum(
+                            0,
+                            demand[k, g.restricted] + left * v - possible.get((k, g.restricted), stock.get(k, 0)),
+                        )
+                        for k, v in costs.items()
+                    )
+                    for costs in g.variants
+                ]
+            )
+            chosen = np.argmin(shortfalls, axis=1)
+            for i, costs in enumerate(g.variants):
+                take = np.where(chosen == i, left, 0)
+                if np.any(take):
+                    for k, v in costs.items():
+                        demand[k, g.restricted] += take * v
     for (k, _), n in demand.items():
         deficit += np.maximum(0, n - pool.get(k, 0))
     return deficit
@@ -365,6 +407,9 @@ def _board_scores(groups, stock, lines, licensed, masks, limit):
 
 def select_orders_heuristic(groups, stock, limit, *, cards, licensed=False):
     """Density prefixes followed by randomized 1/2 exchanges and additions."""
+    from .balance import _exact_component
+    from .limits import TimeLimit
+
     n = len(cards)
     if not n or limit.reached():
         return None
@@ -377,11 +422,55 @@ def select_orders_heuristic(groups, stock, limit, *, cards, licensed=False):
     cost = np.array(
         [max(0, q - stock.get(k, 0)) * unit.get((k, not licensed), 1.0) + q / (1 + stock.get(k, 0)) for k, q in cards]
     )
-    width = 1024
-    single = _board_scores(groups, stock, cards, licensed, np.eye(n, dtype=bool), limit)
-    if single is None or not np.any(single == 0):
+    # Verify each distinct (item, qty) with replay and bounded exact search instead of
+    # trusting _board_scores as a hard feasibility filter.
+    distinct = list(dict.fromkeys(cards))
+    feasible_by_key = {}
+    best = None
+    unproven = False
+    for idx, (k, q) in enumerate(distinct):
+        if limit.reached():
+            unproven = True
+            break
+        trial = _replay(groups, stock, demand=Counter({(k, not licensed): q}), limit=limit)
+        if trial and not trial.missing:
+            feasible_by_key[k, q] = True
+            if best is None:
+                pos = cards.index((k, q))
+                trial.selected = (pos,)
+                best = trial
+            continue
+        remaining = limit.remaining_ms()
+        left_distinct = len(distinct) - idx
+        cap = 30.0 if remaining is None else min(30.0, max(1.0, remaining * 0.5 / left_distinct))
+        single_limit = TimeLimit(cap, cancel=limit.reached)
+        exact = _exact_component(
+            groups,
+            stock,
+            single_limit,
+            cards=((k, q),),
+            licensed=licensed,
+            exact_only=False,
+            first_feasible=True,
+        )
+        if exact and exact.selected and not exact.missing:
+            feasible_by_key[k, q] = True
+            if best is None:
+                pos = cards.index((k, q))
+                exact.selected = (pos,)
+                best = exact
+        elif single_limit.stopped:
+            feasible_by_key[k, q] = None
+            unproven = True
+        else:
+            feasible_by_key[k, q] = False
+    if best is None:
+        if not unproven and not limit.reached():
+            return BalanceResult({}, Counter(), (), "optimal")
         return None
-    valid = single == 0
+    valid = np.array([feasible_by_key.get(card) is not False for card in cards], dtype=bool)
+    if not np.any(valid):
+        return best
     cost[~valid] = np.inf
     # Seed a skip-on-conflict greedy solution even if repeated cards for a
     # depleted item appear before cheaper feasible combinations elsewhere.
@@ -389,7 +478,7 @@ def select_orders_heuristic(groups, stock, limit, *, cards, licensed=False):
     free = Counter(stock)
     baseline = _replay(groups, stock, limit=limit)
     if baseline is None:
-        return None
+        return best
     for (p, i), runs in baseline.counts.items():
         for k, v in groups[p].variants[i].items():
             free[k] -= runs * v
@@ -398,14 +487,15 @@ def select_orders_heuristic(groups, stock, limit, *, cards, licensed=False):
         if valid[j] and free[k] >= q:
             greedy[j] = True
             free[k] -= q
+    width = 1024
     order = np.lexsort((cost, ~greedy))
     rank = np.argsort(order)
-    sizes = np.arange(width) % (valid.sum() + 1)
+    valid_count = int(valid.sum())
+    sizes = np.arange(width) % (valid_count + 1)
     masks = rank < sizes[:, None]
-    start = min(valid.sum() + 1, width)
+    start = min(valid_count + 1, width)
     random_order = np.argsort(cost * rng.uniform(0.2, 2.0, (width - start, n)), axis=1)
     masks[start:] = np.argsort(random_order, axis=1) < sizes[start:, None]
-    best = None
     for _ in range(5):
         penalty = _board_scores(groups, stock, cards, licensed, masks, limit)
         if penalty is None:
@@ -424,11 +514,13 @@ def select_orders_heuristic(groups, stock, limit, *, cards, licensed=False):
             if trial and not trial.missing:
                 trial.selected = selected
                 best = trial
-        if limit.reached() or not best or len(best.selected) == valid.sum():
+        if limit.reached() or not best or len(best.selected) == valid_count:
             break
         base = np.zeros(n, dtype=bool)
         base[list(best.selected)] = True
         inside, outside = np.flatnonzero(base), np.flatnonzero(~base & valid)
+        if not len(outside):
+            break
         masks[:] = base
         # Include every single addition, then exchange up to two cards,
         # with one extra addition in half of the neighborhoods.

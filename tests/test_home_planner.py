@@ -211,6 +211,16 @@ class PlanningTests(unittest.TestCase):
             selected = select_orders(state({350000: 1}), [Order(350000, 1)], False)
             self.assertEqual(selected.ingredients, ((350000, 1),))
 
+    def test_order_unproven_empty_result_raises_instead_of_clearing(self):
+        cards = [Order(350000, 1)] * 13
+        for result in (None, BalanceResult({}, Counter(), (), "feasible")):
+            with (
+                self.subTest(result=result),
+                patch.object(opt, "select_orders_heuristic", return_value=result),
+                self.assertRaisesRegex(TimeoutError, "Order selection timed out"),
+            ):
+                select_orders(state({350000: 13}), cards, False)
+
     def test_order_selection_without_available_stock(self):
         with patch.object(opt, "TimeLimit", return_value=opt.TimeLimit()):
             self.assertIsNone(select_orders(state({}), [Order(350000, 1)], False))

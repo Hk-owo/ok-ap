@@ -104,3 +104,24 @@ class AnytimeTests(unittest.TestCase):
         limit = opt.TimeLimit(cancel=lambda: True)
         self.assertIsNone(opt.solve_pdlp([Group("a", 1, ())], Counter(), limit))
         self.assertIsNone(opt.select_orders_heuristic([], Counter(), limit, cards=[("a", 1)]))
+
+    def test_board_heuristic_uses_upstream_production_for_kiln_chain(self):
+        from src.data.home_tabs import Order
+
+        snapshot = {
+            "revision": 0,
+            "stock": {303000: {"last_count": 11700, "consumed": 0}, 700: {"last_count": 5200, "consumed": 0}},
+            "requests": [],
+            "batches": [],
+        }
+        cards = [Order(303004, 100)] * 13
+        selected = planner.select_orders(snapshot, cards, True)
+        self.assertIsNotNone(selected)
+        self.assertEqual(selected.ingredients, tuple((c.item, c.quantity) for c in cards))
+
+    def test_board_heuristic_proven_empty_vs_unproven(self):
+        from src.data.home_tabs import Order
+
+        empty = {"revision": 0, "stock": {}, "requests": [], "batches": []}
+        cards = [Order(350000, 1)] * 13
+        self.assertIsNone(planner.select_orders(empty, cards, False))
