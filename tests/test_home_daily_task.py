@@ -64,16 +64,24 @@ class TestHomeDailyFlow(unittest.TestCase):
     def test_independent_steps_share_one_collection_and_finalize_once(self):
         self.home.config.update({"自动买种子": True, "调整耕作小屋": True, "家园订单": True, "制作与出售": True})
         settings = HomeSettings.read(self.home.config)
-        self.assertEqual(settings.fixed, (SeedKind.TOMATO, SeedKind.PIE))
         self.assertEqual(
-            settings.fillers, (SeedKind.WHEAT, SeedKind.POTATO, SeedKind.CORN, SeedKind.CABBAGE, SeedKind.PEPPER)
+            settings.ratios,
+            {
+                SeedKind.WHEAT: 9,
+                SeedKind.TOMATO: 6,
+                SeedKind.PIE: 6,
+                SeedKind.POTATO: 6,
+                SeedKind.CORN: 3,
+                SeedKind.PEPPER: 3,
+                SeedKind.CABBAGE: 1,
+            },
         )
         self.home._orders = self.steps.orders
         self.home._crafts = self.steps.crafts
         self.assertTrue(self.home.run())
         self.assertEqual([c[0] for c in self.steps.mock_calls], ["claim", "buy", "farm", "orders", "crafts"])
         self.steps.buy.assert_called_once_with(dict.fromkeys(SHOP_SEEDS, 1000))
-        self.steps.farm.assert_called_once_with(settings.fixed, settings.fillers)
+        self.steps.farm.assert_called_once_with(settings.ratios)
         terminal = self.steps.orders.call_args.args[1]
         self.assertIs(terminal, self.steps.crafts.call_args.args[1])
         self.sales.assert_called_once()
@@ -103,6 +111,19 @@ class TestHomeDailyFlow(unittest.TestCase):
         self.home.config["调整耕作小屋"] = True
         self.home.run()
         self.assertEqual([c[0] for c in self.steps.mock_calls], ["claim", "farm"])
+
+    def test_daily_zero_ratios_skip_adjustment_and_invalid_ratios_fail_before_claim(self):
+        self.home.config.update({"调整耕作小屋": True, "产物比例": {"金麦": 0}})
+        for value in (-1, True, 1.5, "2"):
+            with self.assertRaises(ValueError):
+                HomeSettings.read(self.home.config | {"产物比例": {"金麦": value}})
+        self.home.run()
+        self.assertEqual(self.steps.mock_calls, [call.claim(self.home)])
+
+    def test_old_seed_choices_do_not_change_default_ratios(self):
+        old = {"调整耕作小屋": True, "固定全种": ["月麻种子"], "填充空位": []}
+        self.assertEqual(self.home.migrate_queue_options(old), {"调整耕作小屋": True})
+        self.assertEqual(HomeSettings.read(old).ratios, HomeSettings.read({"调整耕作小屋": True}).ratios)
 
     def test_purchase_error_blocks_later_steps(self):
         self.home.config.update({"自动买种子": True, "调整耕作小屋": True})

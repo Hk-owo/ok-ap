@@ -47,7 +47,7 @@ class HomeDailyGuiTests(unittest.TestCase):
         self.tab.deleteLater()
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
-    def test_four_independent_steps_and_mutually_exclusive_seeds(self):
+    def test_four_independent_steps_and_crop_ratios(self):
         tab = self.tab
         self.assertIn([HomeDailyTab.__module__, HomeDailyTab.__name__], config["custom_tabs"])
         self.assertEqual(tab.tabs.keys(), ["自动买种子", "调整耕作小屋", "家园订单", "制作与出售"])
@@ -60,22 +60,14 @@ class HomeDailyGuiTests(unittest.TestCase):
         self.assertEqual({k: v.value() for k, v in tab.limits.items()}, dict.fromkeys(SHOP_SEEDS, 1000))
         tab.limits["派派种子"].setValue(0)
         self.assertEqual(self.task.config["派派种子"], 0)
-        fixed = tab.groups["固定全种"]
-        fillers = tab.groups["填充空位"]
-        self.assertEqual(len(fixed), 12)
-        self.assertEqual(len(fillers), 12)
-        self.assertEqual([k for k, v in fixed.items() if v.isChecked()], HOME_DEFAULTS["固定全种"])
-        self.assertFalse(fixed["月麻种子"].isEnabled())
-        self.assertFalse(fillers["红茄种子"].isEnabled())
-        fixed["红茄种子"].click()
-        self.assertTrue(fillers["红茄种子"].isEnabled())
-        self.assertTrue(fixed["月麻种子"].isEnabled())
-        self.assertFalse(fixed["金麦种子"].isEnabled())
-        fillers["金麦种子"].click()
-        fixed["金麦种子"].click()
-        self.assertFalse(fillers["金麦种子"].isEnabled())
-        self.assertFalse(fixed["月麻种子"].isEnabled())
-        HomeSettings.read(self.task.config)
+        tab.tabs.item("调整耕作小屋").click()
+        self.assertEqual({name: box.value() for name, box in tab.ratios.items()}, HOME_DEFAULTS["产物比例"])
+        self.assertEqual(set(tab.ratios), {name.removesuffix("种子") for name in SHOP_SEEDS})
+        self.assertTrue(all(box.isVisible() for box in tab.ratios.values()))
+        tab.ratios["月麻"].setValue(8)
+        tab.ratios["派派"].setValue(0)
+        self.assertEqual(self.task.config["产物比例"], HOME_DEFAULTS["产物比例"] | {"月麻": 8, "派派": 0})
+        self.assertEqual(self.task.config["月麻种子"], 1000)
 
     def test_add_reserve_move_and_remove_recipe_and_save_time(self):
         tab = self.tab
@@ -114,17 +106,21 @@ class HomeDailyGuiTests(unittest.TestCase):
         tab = self.tab
         tab.account.setCurrentIndex(tab.account.findText("first"))
         tab.limits["红茄种子"].setValue(10)
+        tab.ratios["红茄"].setValue(17)
         tab.sale_minutes.setValue(45)
         self.assertEqual(AccountScope.load("first").config_for(self.task)["红茄种子"], 10)
         self.assertEqual(AccountScope.load("first").config_for(self.task)["提前出售分钟数"], 45)
         self.assertEqual(self.task.config["红茄种子"], 1000)
         tab.account.setCurrentIndex(tab.account.findText("second"))
+        self.assertEqual(tab.ratios["红茄"].value(), 6)
         self.assertEqual(tab.limits["红茄种子"].value(), 1000)
         self.assertEqual(tab.sale_minutes.value(), 30)
         tab.account.setCurrentIndex(tab.account.findText("first"))
         self.assertEqual(tab.limits["红茄种子"].value(), 10)
+        self.assertEqual(tab.ratios["红茄"].value(), 17)
         self.assertEqual(tab.sale_minutes.value(), 45)
         tab.inherit.click()
+        self.assertEqual(tab.ratios["红茄"].value(), 6)
         self.assertEqual(tab.limits["红茄种子"].value(), 1000)
         self.assertEqual(tab.sale_minutes.value(), 30)
         self.assertFalse(store.get_account_task_overrides("first", "HomeDailyTask"))

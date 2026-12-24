@@ -27,7 +27,6 @@ class HomeDailyTask(BaseGameTask):
     once_sleep_time = 0.45
     config_key_migrations = {"自动添加种子": "调整耕作小屋", "出售时间": "提前出售分钟数"}
     config_value_migrations = {"提前出售分钟数": legacy_sale_minutes}
-    migrate_queue_options = staticmethod(migrate_home_options)
     sub_task_config_name = "HomeDailyTask"
     sub_task_default_config = HOME_DEFAULTS
 
@@ -38,6 +37,11 @@ class HomeDailyTask(BaseGameTask):
         self.description = "先收菜，再按「家园每日」页的设置执行。"
         self.default_config.update(deepcopy(HOME_DEFAULTS))
         self.config_type.update({key: {"hidden": True} for key in HOME_DEFAULTS})
+
+    @staticmethod
+    def migrate_queue_options(options):
+        # 旧队列可带已删除的选种字段，忽略它们，按当前产物比例运行。
+        return migrate_home_options({k: v for k, v in options.items() if k not in ("固定全种", "填充空位")})
 
     def load_config(self):
         migrate_home_daily()
@@ -81,8 +85,8 @@ class HomeDailyTask(BaseGameTask):
         claim_home(self)
         if settings.limits:
             SeedShop(self).buy(settings.limits)
-        if settings.fixed or settings.fillers:
-            FarmHut(self).adjust_daily(settings.fixed, settings.fillers)
+        if settings.ratios:
+            FarmHut(self).adjust_daily(settings.ratios)
         if terminal is None:
             return None
 

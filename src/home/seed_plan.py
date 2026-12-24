@@ -3,6 +3,7 @@
 from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+from fractions import Fraction
 from itertools import combinations
 
 from src.data.home_orders import BACKPACK_ITEMS
@@ -180,19 +181,19 @@ class SeedStock:
     def _grades(kind: SeedKind, totals: Counter[int]) -> list[int]:
         return sorted((k for k in totals if SEED_KINDS[k] is kind), key=lambda k: BACKPACK_ITEMS[k].grade, reverse=True)
 
+    def _product_count(self, keys: tuple[int, ...]) -> int:
+        # 缺少扫描结果和确认库存为零是两种状态。
+        try:
+            return sum(self.products[SEED_PRODUCTS[k]] for k in keys)
+        except KeyError as exc:
+            raise ValueError(f"Product was not scanned: {exc.args[0]}") from None
+
     def _select(self, targets: Iterable[SeedTarget]) -> tuple[int, ...]:
         stored = self.stored
         totals = self._totals()
 
         def most(keys: Iterable[int]) -> int:
             return max(keys, key=lambda k: (totals[k], k in stored, BACKPACK_ITEMS[k].grade))
-
-        def product_count(keys: tuple[int, ...]) -> int:
-            # 缺少扫描结果和确认库存为零是两种状态。
-            try:
-                return sum(self.products[SEED_PRODUCTS[k]] for k in keys)
-            except KeyError as exc:
-                raise ValueError(f"Product was not scanned: {exc.args[0]}") from None
 
         required = []
         for target in targets:
@@ -212,7 +213,7 @@ class SeedStock:
                 groups = [group for group in target.groups() if any(k in totals for k in group)]
                 if not groups:
                     raise ValueError("None of the candidate seeds are available")
-                chosen = min(groups, key=product_count)
+                chosen = min(groups, key=self._product_count)
                 required.append(most(k for k in chosen if k in totals))
             else:
                 raise TypeError(f"Unknown seed target: {target!r}")
@@ -223,31 +224,24 @@ class SeedStock:
         (item,) = self._select([LeastProduct(candidates)])
         return item
 
-    def daily_targets(self, fixed: Iterable[SeedKind], fillers: Iterable[SeedKind]) -> tuple[int, ...]:
-        """固定种类占用全部现有星级。补位每轮每种取一档，无库存的档位直接略过。"""
-        fixed = tuple(dict.fromkeys(fixed))
-        fillers = tuple(dict.fromkeys(fillers))
-        if len(fixed) > 2 or set(fixed).intersection(fillers):
-            raise ValueError("Invalid daily seed groups")
+    def daily_targets(self, ratios: Mapping[SeedKind, int]) -> tuple[int, ...]:
+        """按全星产物总量除以比例选一种有种子的作物，同分时保留列表先后顺序。"""
         totals = self._totals()
-        chosen = [key for kind in fixed for key in self._grades(kind, totals)]
-        if not fillers:
-            return tuple(chosen)
-        stored = self.stored
-        ranked = []
-        for group in LeastProduct(fillers).groups():
-            grades = [k for k in group if k in totals]
+        best = None
+        chosen = []
+        for kind, ratio in ratios.items():
+            if not ratio:
+                continue
+            grades = self._grades(kind, totals)
             if not grades:
                 continue
-            grades.sort(key=lambda k: (totals[k], k in stored, BACKPACK_ITEMS[k].grade), reverse=True)
-            count = sum(self.products[SEED_PRODUCTS[k]] for k in group)
-            ranked.append((count, grades))
-        ranked.sort(key=lambda row: row[0])
-        for index in range(max((len(grades) for _, grades in ranked), default=0)):
-            chosen.extend(grades[index] for _, grades in ranked if index < len(grades))
-            if len(chosen) >= SLOT_COUNT:
-                break
-        return tuple(chosen[:SLOT_COUNT])
+            group = tuple(k for k in SEED_PRODUCTS if SEED_KINDS[k] is kind)
+            score = Fraction(self._product_count(group), ratio)
+            if best is None or score < best:
+                best, chosen = score, grades
+        stored = self.stored
+        chosen.sort(key=lambda k: (totals[k], k in stored, BACKPACK_ITEMS[k].grade), reverse=True)
+        return tuple(chosen)
 
     def plan(self, targets: Iterable[SeedTarget], *, exact: bool = False) -> SeedPlan:
         """目标依次占据前几格。非精确模式按原顺序保留能放下的其他种子。"""

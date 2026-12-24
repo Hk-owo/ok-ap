@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 
 from ok import TaskDisabledException, WaitFailedException
 
@@ -134,12 +134,13 @@ class FarmHut:
         """存入这种种子现有的所有星级，包含已在仓库的同星余量。"""
         return self.ensure([AllGrades(kind)])
 
-    def adjust_daily(self, fixed: tuple[SeedKind, ...], fillers: tuple[SeedKind, ...]) -> None:
-        if not fixed and not fillers:
+    def adjust_daily(self, ratios: Mapping[SeedKind, int]) -> None:
+        candidates = {kind: ratio for kind, ratio in ratios.items() if ratio > 0}
+        if not candidates:
             return
-        products = requested_products([LeastProduct(fillers)]) if fillers else set()
+        products = requested_products([LeastProduct(candidates)])
         stock = self.read(products=products)
-        if targets := stock.daily_targets(fixed, fillers):
+        if targets := stock.daily_targets(candidates):
             self.ensure(targets, exact=True, stock=stock)
 
     def ensure_most(self, kind: SeedKind) -> SeedStock:

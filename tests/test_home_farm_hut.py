@@ -79,44 +79,45 @@ class SeedSelectionTest(unittest.TestCase):
                             actions += 1
                     self.assertEqual(actions, distance[state], (state, target, prepared))
 
-    def test_daily_uses_all_fixed_grades_then_repeats_in_crop_order(self):
-        fixed = (SeedKind.TOMATO, PIE)
-        fillers = (WHEAT, CORN, SeedKind.FLAX, SeedKind.POTATO)
-        products = dict.fromkeys(requested_products([LeastProduct(fillers)]), 0)
-        products.update({SEED_PRODUCTS[WHEAT.at(5)]: 10, SEED_PRODUCTS[SeedKind.FLAX.value]: 3})
+    def test_daily_scans_all_product_grades_once_and_orders_one_crop_by_combined_seed_count(self):
+        ratios = {WHEAT: 9, CORN: 3, PIE: 0, SeedKind.FLAX: 1}
+        products = dict.fromkeys(requested_products([LeastProduct([WHEAT, CORN, SeedKind.FLAX])]), 0)
+        # 80 / 9 < 30 / 3。若只比较有种子的星级，会漏掉玉米五星，误选玉米。
+        products.update({SEED_PRODUCTS[WHEAT.at(1)]: 80, SEED_PRODUCTS[CORN.at(5)]: 30})
         stored = slots(SeedStack(WHEAT.at(3), 80), SeedStack(PIE.at(1), 3))
-        seeds = (
-            *(SeedStack(SeedKind.TOMATO.at(i), 1) for i in range(1, 6)),
-            SeedStack(PIE.at(2), 1),
-            SeedStack(SeedKind.FLAX.value, 1),
-            SeedStack(WHEAT.at(1), 100),
-            SeedStack(WHEAT.at(3), 25),
-            SeedStack(CORN.at(1), 1),
-            SeedStack(CORN.at(4), 9),
-            SeedStack(CORN.at(5), 6),
-        )
-        stock = SeedStock(stored, seeds, products)
-        targets = stock.daily_targets(fixed, fillers)
-        self.assertEqual(len(targets), 12)
-        self.assertEqual(targets[:7], (*(SeedKind.TOMATO.at(i) for i in range(5, 0, -1)), PIE.at(2), PIE.at(1)))
-        self.assertEqual(targets[-5:], (CORN.at(4), SeedKind.FLAX.value, WHEAT.at(3), CORN.at(5), WHEAT.at(1)))
-        self.assertEqual(stock.plan(targets, exact=True).slots, targets)
+        bag = {WHEAT.at(1): 100, WHEAT.at(3): 25, WHEAT.at(5): 7, CORN.at(1): 1}
         farm = FarmHut(Mock())
-        farm.read = Mock(return_value=stock)
+        farm.read_slots = Mock(return_value=stored)
         farm.ensure = Mock()
-        farm.adjust_daily(fixed, fillers)
-        farm.read.assert_called_once_with(products=set(products))
+        with patch("src.home.farm_hut.HomeInventory.scan", return_value=products | bag) as scan:
+            farm.adjust_daily(ratios)
+        scan.assert_called_once_with(SEED_KINDS.keys() | products.keys())
+        targets = (WHEAT.at(3), WHEAT.at(1), WHEAT.at(5))
+        stock = farm.ensure.call_args.kwargs["stock"]
         farm.ensure.assert_called_once_with(targets, exact=True, stock=stock)
+        plan = stock.plan(targets, exact=True)
+        self.assertEqual(plan.slots, slots(*targets))
+        self.assertEqual(plan.withdraw, (PIE.at(1),))
 
-    def test_daily_never_clears_storage_when_no_candidates_and_rejects_conflicts(self):
-        stock = SeedStock(slots(SeedStack(CORN.value, 5)), ())
-        for fixed, fillers in (((WHEAT, PIE, CORN), ()), ((WHEAT,), (WHEAT,))):
-            with self.assertRaises(ValueError):
-                stock.daily_targets(fixed, fillers)
+    def test_daily_ties_use_list_order_and_include_ungraded_crops(self):
+        flax = SeedKind.FLAX
+        products = dict.fromkeys(requested_products([LeastProduct([WHEAT, flax])]), 0)
+        products.update({SEED_PRODUCTS[WHEAT.at(5)]: 9, SEED_PRODUCTS[flax.value]: 1})
+        stock = SeedStock(slots(SeedStack(flax.value, 6)), (SeedStack(WHEAT.at(1), 8),), products)
+        self.assertEqual(stock.daily_targets({flax: 1, WHEAT: 9}), (flax.value,))
+        self.assertEqual(stock.daily_targets({WHEAT: 9, flax: 1}), (WHEAT.value,))
+        self.assertEqual(stock.daily_targets({WHEAT: 8, flax: 1}), (flax.value,))
+        del products[SEED_PRODUCTS[WHEAT.at(5)]]
+        with self.assertRaisesRegex(ValueError, "not scanned"):
+            stock.daily_targets({WHEAT: 9})
+
+    def test_daily_never_clears_storage_when_no_candidates(self):
         farm = FarmHut(Mock())
-        farm.read = Mock(return_value=stock)
+        farm.read = Mock(return_value=SeedStock(slots(SeedStack(CORN.value, 5)), ()))
         farm.ensure = Mock()
-        farm.adjust_daily((WHEAT,), (PIE,))
+        farm.adjust_daily({CORN: 0})
+        farm.read.assert_not_called()
+        farm.adjust_daily({WHEAT: 9, PIE: 6})
         farm.ensure.assert_not_called()
 
     def test_catalog_covers_backpack_including_ungraded_seeds(self):
