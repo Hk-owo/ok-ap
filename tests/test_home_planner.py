@@ -211,6 +211,11 @@ class PlanningTests(unittest.TestCase):
             selected = select_orders(state({350000: 1}), [Order(350000, 1)], False)
             self.assertEqual(selected.ingredients, ((350000, 1),))
 
+        result = BalanceResult({}, Counter({300000: 1}), (0,), "feasible", baseline_verified=True)
+        with patch.object(opt, "solve_balance", side_effect=stop_solver):
+            selected = select_orders(state({350000: 1}), [Order(350000, 1)], False)
+            self.assertEqual(selected.ingredients, ((350000, 1),))
+
     def test_order_unproven_empty_result_raises_instead_of_clearing(self):
         cards = [Order(350000, 1)] * 13
         for result in (None, BalanceResult({}, Counter(), (), "feasible")):

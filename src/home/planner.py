@@ -889,7 +889,7 @@ def select_orders(snapshot, cards, kiln):
         result = _settle_balance(snapshot, graph, limit, lines, kiln)
     except _BudgetExpired as exc:
         raise TimeoutError("Order selection timed out") from exc
-    if limit.stopped and (result is None or not result.selected or result.missing):
+    if limit.stopped and (result is None or not result.selected or (result.missing and not result.baseline_verified)):
         raise TimeoutError("Order selection timed out")
     if result and result.selected and (not result.missing or result.status == "optimal" or result.baseline_verified):
         return VirtualRecipe(tuple(lines[i] for i in result.selected), "home.submit_orders")

@@ -157,6 +157,8 @@ def list_schedule(
                 sleeping.remove(pool)
                 heappush(ready, queued[pool][0])
             while ready:
+                if limit and limit.reached():
+                    return False
                 entry = heappop(ready)
                 i = entry[1]
                 pool = pools[i]

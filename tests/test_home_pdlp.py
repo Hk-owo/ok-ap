@@ -138,3 +138,16 @@ class AnytimeTests(unittest.TestCase):
         empty = {"revision": 0, "stock": {}, "requests": [], "batches": []}
         cards = [Order(350000, 1)] * 13
         self.assertIsNone(planner.select_orders(empty, cards, False))
+
+    def test_exact_only_falls_back_to_exact_when_pdlp_misses_fit(self):
+        from unittest.mock import patch
+
+        groups = [Group(f"p{i}", 1, (Counter(a=1), Counter(b=1))) for i in range(16)]
+        groups.extend([Group("a", 0, ()), Group("b", 0, ())])
+        missed = opt.balance.BalanceResult({}, Counter(a=1), (), "feasible")
+        with patch.object(pdlp, "solve_pdlp", return_value=missed):
+            result = opt.solve_balance(
+                groups, Counter(a=8, b=8), opt.TimeLimit(500), exact_only=True, first_feasible=True
+            )
+        self.assertIsNotNone(result)
+        self.assertFalse(result.missing)

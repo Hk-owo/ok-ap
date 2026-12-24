@@ -230,6 +230,16 @@ def _solve_component(groups, stock, limit, *, cards, licensed, exact_only, first
         return select_orders_heuristic(groups, stock, limit, cards=cards, licensed=licensed) or best
     result = solve_pdlp(groups, stock, limit, catalog=catalog() if catalog else None)
     if result and exact_only and result.missing:
+        if not probe and not limit.reached():
+            return _exact_component(
+                groups,
+                stock,
+                limit,
+                cards=cards,
+                licensed=licensed,
+                exact_only=True,
+                first_feasible=first_feasible,
+            )
         return None
     if best and (
         not result
