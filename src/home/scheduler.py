@@ -47,6 +47,7 @@ from src.home.terminal import (
     CONSUMERS,
     HomeTerminal,
     RevisionChanged,
+    allocate_batches,
     available_stock,
     batch_outputs,
     remaining_inputs,
@@ -139,6 +140,9 @@ def refresh_inventory(task, terminal, items=None, *, scanned=None, collected_at=
         except RevisionChanged:
             collected_at = None
             continue
+        memory = _manual_memory.get(terminal)
+        if memory and memory.account == terminal.account:
+            memory.update_sale_checks(snapshot, updated, collected_at, counts)
         if scanned is not None:
             scanned.update(counts)
         if not wanted.issubset(counts):
@@ -165,8 +169,15 @@ def process_sales(task, terminal, scanned, *, window: market.SaleWindow | None =
         # 跨过设定时间时，启动时的收菜不计作本次定时收菜。
         if timed and collected_at is not None and collected_at < start:
             collected_at = None
+    memory = _manual_memory.get(terminal)
+
+    def ready_sales(data):
+        checks = memory.sale_checks if memory and memory.account == terminal.account else {}
+        return [row for row in data.get("sales", ()) if row["id"] not in checks]
+
     snapshot = terminal.read()
-    if not timed and not snapshot.get("sales"):
+    pending = ready_sales(snapshot)
+    if not timed and not pending:
         return
     account = sales.account()
     if market.weekly_full(account):
@@ -175,12 +186,12 @@ def process_sales(task, terminal, scanned, *, window: market.SaleWindow | None =
             claim_home(task)
             scanned.clear()
             check_terminal_account(task, terminal)
-        if snapshot.get("sales"):
-            terminal.finish_sales(snapshot["revision"], completed={r["id"] for r in snapshot["sales"]})
+        if pending:
+            terminal.finish_sales(snapshot["revision"], completed={r["id"] for r in pending})
         return
     policies = dict.fromkeys(window.items, window.policy) if timed and window else {}
     completed = set()
-    for row in snapshot.get("sales", ()):
+    for row in pending:
         completed.add(row["id"])
         policies.update(dict.fromkeys(output_ids(row["item"]), row["sale"]))
     # 到点仍固定收菜。普通完工若已有行情，先排除未涨价的物品，避免为它们再次收菜和扫包。
@@ -190,7 +201,7 @@ def process_sales(task, terminal, scanned, *, window: market.SaleWindow | None =
     if (timed and collected_at is None) or not scanned.issuperset(wanted):
         snapshot = refresh_inventory(task, terminal, wanted, scanned=scanned, collected_at=collected_at)
         # 收菜可能同时结清其他请求，只合并这次也核实了库存的产物。
-        for row in snapshot.get("sales", ()):
+        for row in ready_sales(snapshot):
             keys = output_ids(row["item"])
             if row["id"] not in completed and scanned.issuperset(keys):
                 completed.add(row["id"])
@@ -317,13 +328,18 @@ def _commit(task, terminal, snapshot, step, machine_eta, start):
         consumed = Counter()
         for key, cost in result.inputs:
             consumed[key] += result.quantity * cost
-        eta = max(time.time(), machine_eta.get(location, 0)) + recipe.seconds * result.quantity
+        now = time.time()
+        tail, preview_tail = machine_eta.get(location, (0, 0))
+        duration = recipe.seconds * result.quantity
+        eta = max(now, tail) + duration
+        # 提前回访只影响本次调度。账本仍使用基础时长，避免误读时提前清掉未入包的批次。
+        check_at = max(now, preview_tail) + (result.preview_seconds or duration)
         try:
             batch_id = terminal.confirm_start(revision, step.item, recipe, building, result.quantity, consumed, eta)
         except RevisionChanged as exc:
             raise CommitConflictError(task.tr("游戏操作已生效，但账本已变更。请核对库存和制作请求后再继续。")) from exc
-        machine_eta[location] = eta
-        return "progress", (batch_id, result.quantity)
+        machine_eta[location] = eta, check_at
+        return "progress", (batch_id, result.quantity, check_at if check_at < eta else None)
 
 
 class _BuildingSession(BuildingSession):
@@ -390,11 +406,31 @@ class _ProductionMemory:
     locations: dict[int, Location] = field(default_factory=dict)
     stall_count: dict[tuple, int] = field(default_factory=dict)
     locked: set = field(default_factory=set)
+    early_checks: dict[int, float] = field(default_factory=dict)
+    sale_checks: dict[int, float] = field(default_factory=dict)
 
     def clear(self):
         self.locations.clear()
         self.stall_count.clear()
         self.locked.clear()
+        self.early_checks.clear()
+        self.sale_checks.clear()
+
+    def update_sale_checks(self, before, after, collected_at, counts):
+        # 额外产出会提前达标。仅对本轮已确认开工且有预览时间的尾批，
+        # 保留完工出售待办，最后一批到期并盘点过对应品质后再出售。
+        sales = {row["id"]: row for row in after.get("sales", ())}
+        for rid in list(self.sale_checks):
+            if rid not in sales or (
+                self.sale_checks[rid] <= collected_at and counts.keys() >= set(output_ids(sales[rid]["item"]))
+            ):
+                del self.sale_checks[rid]
+        new = sales.keys() - {row["id"] for row in before.get("sales", ())}
+        if new:
+            for bid, rid, _ in allocate_batches(before["requests"], before["batches"])[0]:
+                at = self.early_checks.get(bid, 0)
+                if rid in new and at > collected_at:
+                    self.sale_checks[rid] = max(at, self.sale_checks.get(rid, 0))
 
     def tails(self, batches, observations):
         active = {b["id"] for b in batches}
@@ -408,7 +444,10 @@ class _ProductionMemory:
                 if len(matches) != 1:
                     continue
                 location = matches[0]
-            tails[location] = max(tails.get(location, 0), batch["eta_at"])
+            tail, preview_tail = tails.get(location, (0, 0))
+            eta = batch["eta_at"]
+            check_at = self.early_checks.get(batch["id"], eta)
+            tails[location] = max(tail, eta), max(preview_tail, check_at)
         return tails
 
 
@@ -425,7 +464,7 @@ class ProductionSession:
     collected: bool = False
     excluded: set = field(default_factory=set)
     observations: dict[Location, BuildingObservation] = field(default_factory=dict)
-    machine_eta: dict[Location, float] = field(default_factory=dict)
+    machine_eta: dict[Location, tuple[float, float]] = field(default_factory=dict)
     snapshot: dict = field(default_factory=dict)
     demand: list[Step] = field(default_factory=list)
     current_plan: Plan | None = None
@@ -459,13 +498,30 @@ class ProductionSession:
     def sync_inventory(self):
         self._read()
         batches = self.snapshot["batches"]
-        if not self.snapshot["requests"] and not batches:
+        checks = self.memory.early_checks
+        for key in checks.keys() - {b["id"] for b in batches}:
+            del checks[key]
+        sales = {row["id"]: row for row in self.snapshot.get("sales", ())}
+        sale_checks = self.memory.sale_checks
+        for rid in sale_checks.keys() - sales.keys():
+            del sale_checks[rid]
+        now = time.time()
+        wanted = {k for rid, at in sale_checks.items() if at <= now for k in output_ids(sales[rid]["item"])}
+        if not self.snapshot["requests"] and not batches and not wanted:
             self.memory.stall_count.clear()
+            if sale_checks:
+                self.wake_at = min(sale_checks.values())
+                return State.WAIT
             return State.DONE
-        wanted = required_items(self.snapshot) - self.scanned
-        wanted.update(_due_items(self.snapshot, batches, time.time()))
-        if wanted:
-            return self._refresh(wanted)
+        wanted.update(required_items(self.snapshot) - self.scanned)
+        wanted.update(_due_items(self.snapshot, batches, now))
+        early = [key for key, at in checks.items() if at <= now]
+        if wanted or early:
+            state = self._refresh(wanted)
+            # 一次收取会核对所有在制品。预览到期但只收到一部分时，保留原定回访时间。
+            for key in early:
+                del checks[key]
+            return state
         return State.CONSUME_READY
 
     def consume_ready(self):
@@ -557,13 +613,15 @@ class ProductionSession:
                 self.observations[location] = replace(obs, free_slots=detail)
                 return State.PLAN
             case "collect":
-                return self._collect_forge()
+                return self._collect_products()
             case "blocked":
                 self.failure = detail
                 return State.BLOCKED
             case "progress":
-                batch_id, quantity = detail
+                batch_id, quantity, check_at = detail
                 self.memory.locations[batch_id] = location
+                if check_at is not None:
+                    self.memory.early_checks[batch_id] = check_at
                 used = quantity if isinstance(step.recipe, ForgingRecipe) else 1
                 self.observations[location] = replace(obs, free_slots=max(0, obs.free_slots - used))
                 self._read()
@@ -611,7 +669,7 @@ class ProductionSession:
             self.demand = self._production_steps()
         return State.WAIT
 
-    def _collect_forge(self):
+    def _collect_products(self):
         if self.collected:
             for loc, obs in self.observations.items():
                 self.observations[loc] = replace(obs, free_slots=0)
@@ -630,12 +688,15 @@ class ProductionSession:
 
     def _wake_times(self, backoffs):
         times = list(backoffs)
+        times.extend(self.memory.sale_checks.values())
         ordinary = []
         for batch in self.snapshot["batches"]:
             if "attempts" in batch:
                 times.append(batch["eta_at"])
             else:
                 ordinary.append(batch)
+                if batch["id"] in self.memory.early_checks:
+                    times.append(self.memory.early_checks[batch["id"]])
         if not ordinary:
             return times
 
@@ -699,7 +760,7 @@ class ProductionSession:
             self.machine_eta = self.memory.tails(self.snapshot["batches"], self.observations)
             if any(o.free_slots for o in rows):
                 self.memory.stall_count.pop((building,), None)
-            if any(o.baskets for o in rows) and self._collect_forge() == State.SYNC_INVENTORY:
+            if any(o.baskets for o in rows) and self._collect_products() == State.SYNC_INVENTORY:
                 return resync()
             for _ in self.task.loop(time_out=600, yield_frame=False):
                 if stop := checkpoint():
@@ -761,6 +822,9 @@ class ProductionSession:
             ]
             if not candidates or any(o.free_slots for o in candidates) or not step.costs() <= stock:
                 continue
+            # 加成产出可能提前结清账本批次，建筑里仍有已完成但尚未收取的槽位。
+            if not self.collected and any(o.baskets for o in candidates):
+                return self._collect_products()
             locations = {(o.building, o.number) for o in candidates}
             types = {o.building for o in candidates}
             occupied = [

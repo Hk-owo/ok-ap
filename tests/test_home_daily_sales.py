@@ -13,7 +13,7 @@ from src.data.home_orders import (
     TERMINAL_RECIPES,
     output_ids,
 )
-from src.home import market
+from src.home import market, scheduler
 from src.home.market import MARKET_ZONE, SaleWindow
 from src.home.sales import HomeSales
 from src.home.scheduler import process_sales, run_once
@@ -165,6 +165,48 @@ class DailySalesTests(unittest.TestCase):
         self.assertEqual(run_once(self.task, self.terminal), ("done", None))
         self.sell.assert_called_once()
         self.event.assert_not_called()
+
+    def test_bonus_finishes_request_before_the_last_cooking_slot(self):
+        counts = dict.fromkeys(output_ids(HIGH), 0)
+        self.scan(counts)
+        recipe = TERMINAL_RECIPES[HIGH]
+        rid = self.terminal.add_request(HIGH, 5, owner=f"home.daily/{HIGH}", sale="always")
+        first = self.terminal.confirm_start(rid, HIGH, recipe, recipe.buildings[0], 4, {}, 60)
+        last = self.terminal.confirm_start(first, HIGH, recipe, recipe.buildings[0], 1, {}, 100)
+        memory = scheduler._ProductionMemory("", early_checks={first: 50, last: 80})
+        scheduler._manual_memory[self.terminal] = memory
+        scanned = scheduler.required_items(self.terminal.read())
+        self.inventory.return_value = {**counts, 9001401: 5}
+        with patch("src.home.scheduler.time.time", return_value=50):
+            self.assertEqual(run_once(self.task, self.terminal, scanned=scanned), ("waiting", 80))
+            self.assertEqual(run_once(self.task, self.terminal, scanned=scanned), ("waiting", 80))
+        self.assertEqual(self.terminal.read()["sales"][0]["id"], rid)
+        self.assertFalse(self.terminal.read()["batches"])
+        self.claim.assert_called_once()
+        self.sell.assert_not_called()
+        self.inventory.return_value = {**counts, 9001401: 5, 9001402: 1}
+        with patch("src.home.scheduler.time.time", return_value=80):
+            self.assertEqual(run_once(self.task, self.terminal, scanned=scanned), ("done", None))
+            self.assertEqual(run_once(self.task, self.terminal, scanned=scanned), ("done", None))
+        self.assertEqual(self.claim.call_count, 2)
+        self.sell.assert_called_once_with((9001401, 9001402), require_increase=frozenset())
+        self.assertFalse(self.terminal.read()["sales"])
+        self.assertFalse(available_stock(self.terminal.read())[9001402])
+
+    def test_deferred_sale_does_not_hold_another_sale_or_its_own_deadline(self):
+        counts = {**dict.fromkeys(output_ids(HIGH), 0), BOARD: 0}
+        self.scan(counts)
+        rid = self.start(HIGH, 2)
+        self.start(BOARD, 3)
+        self.start(LAYERS, 1)
+        self.scan({**counts, 9001401: 2, BOARD: 3}, 20)
+        scheduler._manual_memory[self.terminal] = scheduler._ProductionMemory("", sale_checks={rid: 80})
+        scanned = scheduler.required_items(self.terminal.read()) | counts.keys()
+        with patch("src.home.scheduler.time.time", return_value=50):
+            self.assertEqual(run_once(self.task, self.terminal, scanned=scanned), ("waiting", 80))
+        self.sell.assert_called_once_with((BOARD,), require_increase=frozenset())
+        self.assertEqual([row["id"] for row in self.terminal.read()["sales"]], [rid])
+        self.claim.assert_not_called()
 
     def test_filters_variable_prices_exempts_fixed_and_never_sells_unselected_grades(self):
         sales = HomeSales(self.task)

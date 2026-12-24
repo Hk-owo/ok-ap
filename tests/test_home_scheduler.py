@@ -309,6 +309,7 @@ class SchedulingTests(unittest.TestCase):
         self.enterContext(patch.dict(CONSUMERS, test=self.consume))
         self.t = HomeTerminal("")
         self.task = Mock(current_account_id="", tr=str)
+        self.task.find_feature.return_value = []
         self.task.loop.side_effect = lambda *a, **kw: iter(range(25))
         self.claim = self.enterContext(patch("src.home.scheduler.claim_home"))
         self.scan = self.enterContext(patch("src.home.scheduler.HomeInventory")).return_value.scan_tabs
@@ -543,6 +544,37 @@ class SchedulingTests(unittest.TestCase):
         self.assertEqual(self.once(), ("waiting", 3103))
         self.assertEqual([b["eta_at"] for b in self.t.read()["batches"]][-2:], [3103, 3103])
 
+    def test_preview_triggers_one_early_scan_without_expiring_partial_batch(self):
+        self.setup_wood(10)
+        self.panel.start_batch.side_effect = lambda recipe, runs, **kw: StartedBatch(runs, kw["inputs"], 20)
+        self.assertEqual(self.once(), ("waiting", 120))
+        self.assertEqual(self.t.read()["batches"][0]["eta_at"], 130)
+        self.scan.return_value = {300000: 0, 350000: 9}
+        with patch("src.home.scheduler.time.time", return_value=120):
+            self.assertEqual(self.once(), ("waiting", 130))
+            self.assertEqual(self.once(), ("waiting", 130))
+        self.assertEqual(self.t.read()["batches"][0]["remaining"], 1)
+        self.claim.assert_called_once()
+        self.panel.start_batch.assert_called_once()
+        self.scan.return_value = {300000: 0, 350000: 10}
+        with patch("src.home.scheduler.time.time", return_value=130):
+            self.assertEqual(self.once(), ("done", None))
+        self.assertFalse(self.t.read()["requests"])
+        self.panel.start_batch.assert_called_once()
+
+    def test_preview_times_accumulate_per_building_and_disappear_after_collection(self):
+        self.setup_wood(2000, 2)
+        self.panel.start_batch.side_effect = lambda recipe, runs, **kw: StartedBatch(runs, kw["inputs"], 1000)
+        self.assertEqual(self.once(), ("waiting", 1100))
+        memory = scheduler._manual_memory[self.t]
+        self.assertCountEqual(memory.early_checks.values(), [1100, 1100, 2100, 2100])
+        self.assertCountEqual([b["eta_at"] for b in self.t.read()["batches"]], [1600, 1600, 3100, 3100])
+        self.scan.return_value = {300000: 0, 350000: 2000}
+        with patch("src.home.scheduler.time.time", return_value=1100):
+            self.assertEqual(self.once(), ("done", None))
+        self.assertFalse(memory.early_checks)
+        self.claim.assert_called_once()
+
     def test_full_during_dispatch_replans_remaining_work(self):
         self.setup_wood(2, 2)
         self.panel.read_queue.side_effect = [(None, n) for n in (4, 4, 4, 0, 3)]
@@ -591,6 +623,26 @@ class SchedulingTests(unittest.TestCase):
         self.assertEqual(self.once()[0], "blocked")
         self.assertEqual(memory, scheduler._ProductionMemory(""))
         self.scan.assert_called_once()
+        self.panel.start_batch.assert_not_called()
+
+    def test_completed_slots_in_full_production_queue_are_collected_before_backoff(self):
+        self.setup_wood()
+        full = object()
+        self.panel.read_queue.side_effect = [(full, 0), (object(), 2), (object(), 2)]
+        self.task.find_feature.return_value = [SimpleNamespace(y=y, height=36) for y in (550, 650)]
+        self.scan.return_value = {300000: 3, 350000: 0}
+        self.assertEqual(self.once(), ("waiting", 103))
+        self.assertIs(self.task.find_feature.call_args.kwargs["frame"], full)
+        self.claim.assert_called_once()
+        self.panel.start_batch.assert_called_once()
+
+    def test_persistent_basket_gets_one_collection_then_backoff(self):
+        self.setup_wood()
+        self.panel.read_queue.return_value = (object(), 0)
+        self.task.find_feature.return_value = [SimpleNamespace(y=550, height=36)]
+        self.scan.return_value = {300000: 3, 350000: 0}
+        self.assertEqual(self.once(), ("waiting", 220))
+        self.claim.assert_called_once()
         self.panel.start_batch.assert_not_called()
 
     def test_backoff_caps_and_resets_after_available_probe(self):

@@ -168,6 +168,9 @@ class HomeOrderModule(_LangModuleBaseT):
 class HomeProductionModule(_LangModuleBaseT):
     """home_production — OCR 语言节点（值取自 zh_CN）"""
 
+    batch_duration: re.Pattern[str]
+    """(?=[0-9])(?:([0-9]+)小时)?(?:([0-9]{1,2})分钟)?(?:([0-9]{1,2})秒)?"""
+
     start_hatching: re.Pattern[str]
     """^开始孵化$"""
 

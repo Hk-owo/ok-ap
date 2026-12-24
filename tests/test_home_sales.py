@@ -141,6 +141,7 @@ class HomeSalesTests(_Storage):
         # 只保留实际参与识别的局部样本。把各状态下变动的区域还原到同一分辨率。
         cls.unknown = np.zeros((1080, 1920, 3), np.uint8)
         cls.journal = _layer(cls.unknown, "journal", 711, 361)
+        cls.report = _layer(_layer(cls.unknown, "report_legend", 431, 362), "report_button", 738, 846)
         cls.prompt = _layer(cls.unknown, "prompt", 518, 450)
         cls.claim = cls.unknown.copy()
         cls.board = cls.unknown.copy()
@@ -270,6 +271,32 @@ class HomeSalesTests(_Storage):
                 self.sales.open()
                 self.task.ui_ensure.assert_called_once_with(page_home)
                 self.assertEqual(self.inputs, [(91, 950)])
+
+    def test_shipping_report_retries_until_the_journal_replaces_it(self):
+        self.replay(
+            self.report,
+            self.report,
+            None,
+            self.unknown,
+            self.report,
+            self.journal,
+            self.journal,
+            self.empty,
+            self.empty,
+        )
+        self.assertEqual(self.sales.open(need_market=True), MARKET_EVENTS[20001])
+        self.assertEqual(self.inputs, [(964, 882)] * 3 + [(1814, 186)])
+        self.assertEqual(self.sales.last_sold, {})
+
+    def test_shipping_report_requires_legend_button_and_label(self):
+        no_label = self.report.copy()
+        no_label[857:907, 875:1053] = 0
+        button_only = _layer(self.unknown, "report_button", 738, 846)
+        legend_only = _layer(self.unknown, "report_legend", 431, 362)
+        self.replay(button_only, legend_only, no_label, self.prompt, None, self.unknown)
+        with self.assertRaises(HomeReadError):
+            self.sales.open()
+        self.assertFalse(self.inputs)
 
     def test_auto_journal_cached_even_on_open_only_and_close_retried(self):
         self.replay(
