@@ -122,7 +122,16 @@ def _splits(options, need, free, limit):
 
 
 def solve_balance(
-    groups, stock, limit, *, cards=(), licensed=False, balance_only=True, exact_only=False, first_feasible=False
+    groups,
+    stock,
+    limit,
+    *,
+    cards=(),
+    licensed=False,
+    balance_only=True,
+    exact_only=False,
+    first_feasible=False,
+    catalog=None,
 ):
     """Minimize deficits, then maximize whole selections in board order.
 
@@ -141,6 +150,7 @@ def solve_balance(
                 components,
                 stock,
                 limit,
+                catalog=catalog,
                 licensed=licensed,
                 exact_only=exact_only,
                 first_feasible=first_feasible,
@@ -150,13 +160,14 @@ def solve_balance(
         stock,
         limit,
         cards=cards,
+        catalog=catalog,
         licensed=licensed,
         exact_only=exact_only,
         first_feasible=first_feasible,
     )
 
 
-def _solve_components(groups, components, stock, limit, *, licensed, exact_only, first_feasible):
+def _solve_components(groups, components, stock, limit, *, licensed, exact_only, first_feasible, catalog):
     counts = {}
     missing = Counter()
     statuses = []
@@ -171,6 +182,7 @@ def _solve_components(groups, components, stock, limit, *, licensed, exact_only,
             stock,
             comp_limit,
             cards=(),
+            catalog=catalog,
             licensed=licensed,
             exact_only=exact_only,
             first_feasible=first_feasible,
@@ -180,17 +192,53 @@ def _solve_components(groups, components, stock, limit, *, licensed, exact_only,
         for (pos, variant), qty in res.counts.items():
             counts[comp[pos], variant] = qty
         missing.update(res.missing)
-        statuses.append((res.status, bool(res.missing)))
-    if any(status != "optimal" and has_missing for status, has_missing in statuses) or (
-        not missing and any(status != "optimal" for status, _ in statuses)
-    ):
-        status = "feasible"
-    else:
-        status = "optimal"
+        statuses.append(res.status)
+    status = "optimal" if all(s == "optimal" for s in statuses) else "feasible"
     return BalanceResult(counts, missing, (), status)
 
 
-def _solve_component(groups, stock, limit, *, cards, licensed, exact_only, first_feasible):
+def _solve_component(groups, stock, limit, *, cards, licensed, exact_only, first_feasible, catalog):
+    from .pdlp import select_orders_heuristic, solve_pdlp
+
+    remaining = limit.remaining_ms()
+    wide = any(len(g.variants) >= 30 for g in groups)
+    large = len(groups) >= 16
+    # Keep the fast exact-fit pass for tight, small servings and forging waves.
+    small_wave = wide or any(g.exclusive for g in groups)
+    probe = not (large or wide) or (small_wave and sum(g.target for g in groups) <= 32 and len(groups) < 100)
+    if cards:
+        probe = len(cards) <= 12 and (remaining is None or remaining >= 20)
+    best = None
+    if probe:
+        cap = 400 if cards else 30
+        budget = TimeLimit(min(cap, remaining * 0.7) if remaining is not None else cap, cancel=limit.reached)
+        best = _exact_component(
+            groups,
+            stock,
+            budget,
+            cards=cards,
+            licensed=licensed,
+            exact_only=exact_only or (not cards and (wide or large)),
+            first_feasible=first_feasible,
+        )
+        if (best and (not budget.stopped or not best.missing)) or limit.reached():
+            return best
+        if not budget.stopped and (cards or not (wide or large)):
+            return best
+    if cards:
+        return select_orders_heuristic(groups, stock, limit, cards=cards, licensed=licensed) or best
+    result = solve_pdlp(groups, stock, limit, catalog=catalog() if catalog else None)
+    if result and exact_only and result.missing:
+        return None
+    if best and (
+        not result
+        or (best.missing.total(), sum(best.counts.values())) < (result.missing.total(), sum(result.counts.values()))
+    ):
+        return best
+    return result
+
+
+def _exact_component(groups, stock, limit, *, cards, licensed, exact_only, first_feasible):
     best = None
     score = None
     possible = Counter(stock)

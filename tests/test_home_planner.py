@@ -492,3 +492,72 @@ class PlanningTests(unittest.TestCase):
             (50140, 1),
         )
         self.assertEqual([(s.item, s.key, s.runs) for s in planner.ready_forging(extra, {8})], [(50140, 18, 1)])
+
+
+class GlobalSchedulingTests(unittest.TestCase):
+    def test_exact_cutoff_and_unlimited_nodes(self):
+        options = planner.PlanningOptions(node_limit=None, budget_ms=500)
+        with patch.object(opt, "solve", wraps=opt.solve) as exact:
+            result = plan(state({300000: 18000}, (350000, 6000)), options=options)
+        self.assertEqual(len(result.steps), 12)
+        self.assertIsNone(exact.call_args.kwargs["node_limit"])
+
+    def test_full_mix_survives_refinement_timeout(self):
+        for requests in ([(1200022, 2000)], [(1200022, 1)] * 2000):
+            data = state({300000: 30000, 301000: 30000}, *requests)
+            budget = opt.TimeLimit(500)
+
+            original = opt.improve
+
+            def expire(problem, initial, **kwargs):
+                budget.stopped = True
+                return original(problem, initial, **kwargs)
+
+            with (
+                patch.object(opt, "solve", side_effect=AssertionError("unexpected branching")),
+                patch.object(opt, "delays", side_effect=AssertionError("unexpected trimming")),
+                patch.object(opt, "improve", side_effect=expire) as improve,
+            ):
+                result = plan(data, executing=True, limit=budget)
+            improve.assert_called_once()
+            self.assertFalse(result.degraded)
+            self.assertEqual(len(result.steps), 60)
+            self.assertEqual(sum(s.runs for s in result.steps if s.item == 1200022), 2000)
+            self.assertEqual(result.makespan, max(s.end for s in result.steps))
+
+    def test_arrivals_and_machine_order(self):
+        block = opt.Task((opt.Mode("a", 3), opt.Mode("b", 3)), optional=True)
+        tasks = (block,) * 6 + (opt.Task((opt.Mode("c", 2),)), opt.Task((opt.Mode("d", 5),)))
+        inventory = opt.Reservoir(0, starts={6: -6}, ends=dict.fromkeys(range(6), 1), arrivals={12: 2})
+        problem = opt.Problem(tasks, reservoirs=(inventory,))
+        result = opt.list_schedule(problem, active=range(2, 8))
+        self.assertEqual([j.start if j else None for j in result.intervals], [0, 0, 3, 3, None, None, 12, 0])
+        self.assertEqual(result.makespan, 14)
+        self.assertIsNone(opt.delays(problem, {i: j for i, j in enumerate(result.intervals) if j}))
+        for machine in ("a", "b"):
+            self.assertEqual([j.start for j in result.intervals if j and j.machine == machine], [0, 3])
+        self.assertIsNone(opt.list_schedule(problem, active=[6, 7]).makespan)
+
+    def test_dispatch_repair_improves_inventory_chain(self):
+        problem = opt.Problem(
+            (opt.Task((opt.Mode("a", 10),)), opt.Task((opt.Mode("a", 1),)), opt.Task((opt.Mode("b", 10),))),
+            reservoirs=(opt.Reservoir(0, starts={2: -1}, ends={1: 1}),),
+        )
+        initial = opt.list_schedule(problem)
+        self.assertEqual(initial.makespan, 21)
+        improved = opt.improve(problem, initial, dispatch=True)
+        self.assertEqual(improved.makespan, 11)
+        self.assertIsNone(opt.delays(problem, {i: j for i, j in enumerate(improved.intervals) if j}))
+
+    def test_large_mix_credits_wip_only_after_arrival(self):
+        data = state({350000: 10000, 301000: 28500}, (1200022, 2000))
+        data["batches"] = [{"id": 2, "item": 351000, "remaining": 500, "eta_at": 60000}]
+        result = plan(data, now=0, executing=True, limit=opt.TimeLimit())
+        self.assertFalse(result.degraded)
+        self.assertFalse(result.missing)
+        bricks = [s for s in result.steps if s.item == 351000]
+        boxes = [s for s in result.steps if s.item == 1200022]
+        self.assertEqual(sum(s.runs for s in bricks), 9500)
+        self.assertEqual(sum(s.runs for s in boxes), 2000)
+        self.assertGreaterEqual(boxes[-1].start, 60000)
+        self.assertLess(boxes[0].start, 60000)

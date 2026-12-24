@@ -312,9 +312,35 @@ Consume = Callable[[BaseGameTask, Inputs, Confirm], None]
 失败或未扫到对应物品时也保留原记录。详见
 [账本算法和算例](home_terminal_ledger_design.md)。
 
+### 全量配平与排程
+
+`plan()` 首次使用时读取 `assets/data/home_planner_meta.json` 和
+`assets/data/home_planner.npz`，校验源文件、元数据、数组和运行时配方表。
+缓存缺失或失效时，按需从当前配方展开依赖、磨坊原料和料理组合。
+更新配方或订单数据后，运行 `uv run --locked python tools/home/build_planner_data.py`
+重新生成这两个文件。运行时只读缓存。
+
+1. 按共享材料合并需求，先配平各配方的整数生产次数。小规模问题优先精确搜索，
+   大规模或多候选问题可用 PDLP 松弛估计配比，再做整数回放和局部修复。
+   `lightweight=True` 在配平后返回。预览允许按缺口补料，执行时只使用现货和按时到达的在制品。
+2. 排程模型最多 12 个任务块时走精确搜索。超过 12 个时固定配平结果，
+   按材料到达和机器释放事件生成全量初解，同一时刻先入库再开工。
+   剩余预算用于大邻域搜索（LNS）和禁忌搜索（Tabu）。精修超时保留已有可行解。
+   `Plan.makespan` 是最后一批结束时刻距规划起点的秒数，空计划为 0。
+3. `PlanningOptions` 默认规划预算为 150 ms，精确排程节点上限为 3000，
+   锻造追加试算上限为 50 ms。多请求全量规划未成功且预算允许时，才可能重试最多前三条。
+   `Plan.degraded` 标示前缀或就绪批次兜底。
+
+看板 `select_orders()` 单独计时。超过 12 张卡片时采用 45 ms 预算，批量评估候选组合，
+按共享库存和已有需求做整数回放，只接受无缺口的组合。允许用可制作的物品交单。
+
+运行 `uv run --locked python -m unittest tests.test_home_planner_scale` 可复测。
+计时包含配平、排程和读取总完工时间，初解测试单独跳过精修。测试在内存中构造账本，
+计时结束后独立回放库存和机器占用。
+
 ### run_once() 执行一次调度
 
-`run_once(task, terminal, *, scanned=None, include_equipment=True)`
+`run_once(task, terminal, *, scanned=None, include_equipment=True, options=DEFAULT_OPTIONS)`
 每次新建 `ProductionSession`。状态由 `task.loop` 驱动，只在内存
 中推进。首次进入时先同步并核验库存，再交付当前材料齐备的虚拟配方。
 

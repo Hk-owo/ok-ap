@@ -52,7 +52,7 @@ class HomeDependencyTests(unittest.TestCase):
             if path == HOME / "planner.py":
                 allowed += ("src.data.home_", "src.home.terminal.")
             for name in imports(path):
-                if name.split(".")[0] not in sys.stdlib_module_names:
+                if name.split(".")[0] not in sys.stdlib_module_names | {"numpy"}:
                     self.assertTrue(name == "src.home.optimization" or name.startswith(allowed), (path, name))
 
     def test_home_tabs_data_layer_stays_pure(self):

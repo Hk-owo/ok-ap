@@ -11,6 +11,7 @@ from math import sqrt
 from random import Random
 
 from .limits import TimeLimit
+from .list_schedule import list_schedule
 from .local_search import tabu
 from .model import Problem, Solution
 from .search import _check, _validate_hint, solve
@@ -97,11 +98,14 @@ def improve(
     node_limit: int = 500,
     limit: TimeLimit | None = None,
     tabu_rounds: int = 4,
+    dispatch: bool = False,
 ) -> Solution:
     """Adaptive random, time and resource windows followed by critical-path moves.
 
     Each LNS round and the entire tabu phase get node_limit trials each.
     All phases share the same cooperative time limit. Zero tabu_rounds disables tabu.
+    Dispatch mode fixes quantities and uses event replay instead of exact
+    repairs. With a deadline, up to node_limit windows can be explored.
     """
     limit = limit or TimeLimit()
     if type(tabu_rounds) is not int or tabu_rounds < 0:
@@ -118,6 +122,10 @@ def improve(
     best = _validate_hint(problem, hint, {})
     if best is None:
         raise ValueError("incumbent violates constraints")
+    if dispatch:
+        if frozen:
+            raise ValueError("dispatch repair cannot move pinned intervals")
+        return _improve_dispatch(problem, best, rng, limit, rounds, size, tabu_rounds, node_limit)
     nodes = 0
     difficulty = min(1.0, size / max(1, len(pool)))
     for step in range(rounds):
@@ -140,4 +148,48 @@ def improve(
     best = replace(best, status="feasible", nodes=nodes)
     if tabu_rounds and pool and not limit.reached():
         return tabu(problem, best, frozen, rng, limit, tabu_rounds, node_limit)
+    return best
+
+
+def _improve_dispatch(problem, best, rng, limit, rounds, size, tabu_rounds, node_limit):
+    """Relax order within windows, replay the entire mix without branching.
+
+    Outside the window relative priority stays fixed, but times can slide to
+    absorb changes to shared inventory. Reserve the last third for tabu.
+    """
+    pool = [i for i, job in enumerate(best.intervals) if job is not None]
+    if not pool:
+        return best
+    # No reorder can beat the mandatory load on an exclusive machine.
+    loads = defaultdict(int)
+    for i in pool:
+        modes = problem.tasks[i].modes
+        if len(modes) == 1:
+            loads[modes[0].machine] += modes[0].duration
+    if max(loads.values(), default=0) == best.makespan:
+        return best
+    remaining = limit.remaining_ms()
+    window_limit = limit
+    if tabu_rounds and remaining is not None:
+        window_limit = TimeLimit(remaining * 2 / 3, cancel=limit.reached)
+    difficulty = min(1.0, size / len(pool))
+    trials = 0
+    while trials < (rounds if remaining is None else node_limit) and not window_limit.reached():
+        relaxed = sorted(_neighborhood(problem, best, pool, difficulty, rng, trials % 3))
+        priorities = [(-job.start, -i) if job else () for i, job in enumerate(best.intervals)]
+        shuffled = [priorities[i] for i in relaxed]
+        rng.shuffle(shuffled)
+        for i, rank in zip(relaxed, shuffled, strict=True):
+            priorities[i] = rank
+        trial = list_schedule(problem, active=pool, priorities=priorities, limit=window_limit)
+        trials += 1
+        factor = 1 + 1 / sqrt(trials + 1)
+        if trial.makespan is not None and trial.score > best.score:
+            best = trial
+            difficulty = max(2 / len(pool), difficulty / factor)
+        else:
+            difficulty = min(1.0, difficulty * factor)
+    best = replace(best, nodes=trials)
+    if tabu_rounds and not limit.reached():
+        return tabu(problem, best, set(), rng, limit, tabu_rounds, node_limit, dispatch=True)
     return best
