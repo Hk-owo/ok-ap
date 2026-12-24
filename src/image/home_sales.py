@@ -14,6 +14,18 @@ def _green(area) -> float:
     return float(np.mean(mask > 0))
 
 
+def shipping_report(image) -> bool:
+    """出货结算页的涨幅、昨日收入、往日收入图例及底部居中的黄色按钮。"""
+    for y, color in ((384, (79, 141, 223)), (417, (87, 200, 245)), (446, (157, 174, 181))):
+        if np.max(np.abs(image[y - 5 : y + 5, 450:474].mean(axis=(0, 1)) - color)) > 30:
+            return False
+    for x in (832, 1084):
+        b, g, r = image[870:894, x - 15 : x + 15].mean(axis=(0, 1))
+        if not (r > 215 and g > 180 and r - b > 85):
+            return False
+    return True
+
+
 def journal_event(image) -> MarketEvent | None:
     """只读今日原料栏。下方的明日预告也可能同时包含另一个事件的全部名字。"""
     if np.mean(image[370:475, 720:1130, 1] > 165) < 0.55:

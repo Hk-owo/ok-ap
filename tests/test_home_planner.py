@@ -103,6 +103,18 @@ class PlanningTests(unittest.TestCase):
         data["batches"][0]["eta_at"] = 100
         self.assertEqual(plan(data, now=100, executing=True).next_ready_at, 100)
 
+    def test_workshop_can_start_with_bricks_on_hand_before_the_last_batch_arrives(self):
+        data = state({351001: 75, 353005: 133}, (1200021, 21))
+        data["batches"] = [{"id": 2, "item": 351001, "remaining": 30, "eta_at": 1822}]
+        b = HomeBuilding.WORKSHOP
+        observations = {(b, 0): BuildingObservation(b, 0, 0, Box(0, 0, 1, 1), 1)}
+        result = plan(data, now=100, executing=True, observations=observations)
+        self.assertFalse(result.degraded)
+        self.assertEqual([(s.item, s.runs, s.start) for s in result.steps], [(1200021, 15, 0), (1200021, 6, 1722)])
+        data["stock"][351001]["last_count"] = 105
+        result = plan(data, now=100, executing=True, observations=observations)
+        self.assertEqual([(s.item, s.runs, s.start) for s in result.steps], [(1200021, 21, 0)])
+
     def test_licensed_production_cannot_fund_restricted_share(self):
         data = preview_request(state({302001: 30, 302011: 6}, (313002, 1)), 313002, 1, kiln=True)
         result = plan(data, executing=True)

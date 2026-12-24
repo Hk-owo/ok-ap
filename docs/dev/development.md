@@ -112,6 +112,9 @@ Python 模块文件统一用 `snake_case.py`，`tests/` 中的测试文件用 `t
 只核对焦点，失焦返回 `False`。
 输入恢复最小化窗口时会重建该窗口的 WGC 会话。仅关闭旧会话会导致执行器的
 `connected()` 检查失败，无法继续取帧。框架仍可能因最小化暂停任务。
+手动还原窗口后，若 Python WGC 在同一会话中报告捕获尺寸变化，
+丢弃这一帧并核对窗口身份。在原目标上重建一次会话，重新取得画面和对应的时间戳。
+此过程不改变窗口焦点或最小化状态。
 
 本机仅提供 `WGC` 和 `BitBlt_RenderFull`，默认优先 WGC。`src/config.py` 在框架筛选后端前安装
 `src/patches/window_capture_patch.py`，升级 ok-script 时需复核两个入口。

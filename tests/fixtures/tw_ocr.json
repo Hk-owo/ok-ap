@@ -156,6 +156,11 @@
       ]
     },
     "home_production": {
+      "batch_duration": [
+        "1小時7分鐘",
+        "16分鐘40秒",
+        "2秒"
+      ],
       "start_hatching": [
         "開始孵化"
       ],

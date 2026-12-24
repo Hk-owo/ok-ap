@@ -1069,7 +1069,14 @@ def _schedule(snapshot, graph, balance, chosen, observations, now, limit, exclud
             # Include the residual after confirmed arrivals as a separate
             # block so the solver can choose either supply path.
             residual = chosen.get((p, i), 0)
-            cuts = sorted({0, cap, min(cap, residual), min(cap, target)})
+            cuts = {0, cap, min(cap, residual), min(cap, target)}
+            # A single large job would otherwise wait for the last ingredient
+            # even when a smaller batch could run while it is being made.
+            costs = g.variants[i]
+            if executing and not virtual and any(arrivals.get(k) for k in costs):
+                funded = min(stock[k] // n for k, n in costs.items())
+                if 0 < funded < size:
+                    cuts.add(funded)
             if not fixed and not target and arrivals[g.item]:
                 remaining = qty
                 for delay in sorted(arrivals[g.item]):
@@ -1078,10 +1085,9 @@ def _schedule(snapshot, graph, balance, chosen, observations, now, limit, exclud
                     if remaining <= 0:
                         break
                     if remaining < cap:
-                        cuts.append(remaining)
-                cuts = sorted(set(cuts))
+                        cuts.add(remaining)
             priority_groups.append((len(tasks), g, locs))
-            for left, right in pairwise(cuts):
+            for left, right in pairwise(sorted(cuts)):
                 for offset in range(left, right, size):
                     _check_limit(limit)
                     n = min(size, right - offset)

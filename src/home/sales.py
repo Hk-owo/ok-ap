@@ -210,7 +210,7 @@ class HomeSales:
         return credited
 
     def open(self, *, need_market=False) -> MarketEvent | None:
-        """优先处理自动弹出的手记。只在需要行情且缓存未命中时主动打开。"""
+        """处理首次进入时的昨日出货结算和手记。只在需要行情且缓存未命中时主动打开手记。"""
         task = self.task
         account = self.account()
         day = market.market_day()
@@ -227,6 +227,15 @@ class HomeSales:
                 raise HomeReadError("Day or account changed while entering sales")
             image = reference_frame(frame)
             now = task.active_time()
+            if view.shipping_report(image):
+                observed = settled = None
+                if now >= next_input:
+                    (button,) = recognize(task, [image[857:907, 875:1053]])
+                    labels = task.lang.home_sales.matchers_for_all_locales("confirm_button")
+                    if any(re.fullmatch(pattern, button) for pattern in labels):
+                        task.click(964 / 1920, 882 / 1080)
+                        next_input = task.active_time() + 0.6
+                continue
             if current := view.journal_event(image):
                 settled = None
                 if observed != current:
