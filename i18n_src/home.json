@@ -287,12 +287,6 @@
     "ja_JP": "素材が揃っている普通の注文だけを納品します。足りない分は製作しません。",
     "ko_KR": "재료가 모두 있는 일반 주문만 납품합니다. 부족한 재료는 추가로 제작하지 않습니다."
   },
-  "只统计一星或无星种子。低于上限就按 MAX 买满当天余量，买后可能超过上限。": {
-    "zh_TW": "只計算一星或無星種子。低於上限就按 MAX 買完當天剩餘數量，買後可能超過上限。",
-    "en_US": "Only one-star and ungraded seeds count. Below the limit, MAX buys the day's remaining stock and may take your inventory over the limit.",
-    "ja_JP": "星1または星なしの種だけを数えます。上限未満なら MAX で当日の残りをすべて購入するため、購入後に上限を超えることがあります。",
-    "ko_KR": "1성 또는 등급 없는 씨앗만 셉니다. 상한 미만이면 MAX로 당일 남은 수량을 모두 구매하므로 상한을 넘을 수 있습니다."
-  },
   "可交付": {
     "zh_TW": "可交付",
     "en_US": "Ready to deliver",
@@ -304,6 +298,12 @@
     "en_US": "Craftable",
     "ja_JP": "製作可能",
     "ko_KR": "제작 가능"
+  },
+  "合计背包和耕作小屋的一星或无星种子。低于上限就按 MAX 买满当天余量，买后可能超过上限。": {
+    "zh_TW": "合計背包與耕作小屋的一星或無星種子。低於上限就按 MAX 買完當天剩餘數量，買後可能超過上限。",
+    "en_US": "Counts one-star and ungraded seeds across the backpack and farm hut. Below the limit, MAX buys the day's remaining stock and may take your inventory over the limit.",
+    "ja_JP": "バッグと耕作小屋の星1または星なしの種を合計します。上限未満なら MAX で当日の残りをすべて購入するため、購入後に上限を超えることがあります。",
+    "ko_KR": "가방과 경작 오두막의 1성 또는 등급 없는 씨앗을 합산합니다. 상한 미만이면 MAX로 당일 남은 수량을 모두 구매하므로 상한을 넘을 수 있습니다."
   },
   "商品、数量、总价或余额未通过核对，已取消付款。": {
     "zh_TW": "商品、數量、總價或餘額未通過核對，已取消付款。",
@@ -400,6 +400,12 @@
     "en_US": "In stock",
     "ja_JP": "在庫",
     "ko_KR": "재고"
+  },
+  "库存上限": {
+    "zh_TW": "庫存上限",
+    "en_US": "Stock limits",
+    "ja_JP": "在庫の上限",
+    "ko_KR": "재고 상한"
   },
   "库存低于": {
     "zh_TW": "庫存低於",
@@ -860,12 +866,6 @@
     "en_US": "Missing",
     "ja_JP": "不足数",
     "ko_KR": "부족"
-  },
-  "背包上限": {
-    "zh_TW": "背包上限",
-    "en_US": "Backpack limits",
-    "ja_JP": "バッグ内の上限",
-    "ko_KR": "가방 보유 상한"
   },
   "自动买种子": {
     "zh_TW": "自動買種子",

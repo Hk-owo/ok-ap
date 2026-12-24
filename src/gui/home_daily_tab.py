@@ -148,9 +148,9 @@ class HomeDailyTab(CustomTab):
         layout = self._page(
             "自动买种子",
             self.tr("买种子"),
-            self.tr("只统计一星或无星种子。低于上限就按 MAX 买满当天余量，买后可能超过上限。"),
+            self.tr("合计背包和耕作小屋的一星或无星种子。低于上限就按 MAX 买满当天余量，买后可能超过上限。"),
         )
-        layout.addWidget(Label(self.tr("背包上限"), "strong"))
+        layout.addWidget(Label(self.tr("库存上限"), "strong"))
         items = {name: kind.value for name, kind in SHOP_SEEDS.items()}
         self.limits = self._quantity_grid(layout, items, HOME_DEFAULTS, self._save)
 

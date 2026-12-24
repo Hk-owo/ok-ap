@@ -147,7 +147,8 @@ all_increased = sales.market().increased
 ## 家园每日
 
 [HomeDailyTab](../../src/gui/home_daily_tab.py) 和任务共用 [HomeSettings](../../src/tasks/daily/home_config.py)。
-启动先用 `claim_home` 收菜。`SeedShop` 只对基础档库存低于上限的种子选 MAX，核对购物车再付款。
+启动先用 `claim_home` 收菜。`SeedShop` 先读取耕作小屋十二格，再按需扫描背包，
+合计基础档库存后只对低于上限的种子选 MAX，核对购物车再付款。
 切换商品时，等数量数字显白后再判断加号是否置灰，避免把淡入画面当成已选 MAX。
 余额显示为 `2m` 等缩写时只核对保守下界。由于小额扣款可能不改变这个读数，提交后只核验到账弹窗，不再补点。
 看板选单时排除旧的 `home.orders` 请求，读完看板后按本次盘点的版本一次替换。
