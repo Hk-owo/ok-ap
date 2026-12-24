@@ -7,6 +7,7 @@ from dataclasses import replace
 
 from src.account.context import AccountScope
 from src.account.store import account_key
+from src.core.game_lifecycle import wait_with_game_closed
 from src.core.game_window import capture_manual_frame
 from src.core.local_meta import local_package
 from src.core.subroute_settings import runnable_subroutes, subroute_settings
@@ -52,6 +53,7 @@ class SuperQueueTask(BaseRouteTask):
         self._queue = None
         self._home_terminal: HomeTerminal | None = None
         self.sale_window: SaleWindow | None = None
+        self.close_game_after: float | None = None
         self._timing: TimingStore | None = None
         self.snapshot: State | None = None
         self._tasks = {}
@@ -222,6 +224,7 @@ class SuperQueueTask(BaseRouteTask):
         self.wait_message = ""
         self._home_terminal = HomeTerminal(plan.account)
         self.sale_window = None
+        self.close_game_after = None
         self._publish()
 
     def run(self):
@@ -246,6 +249,7 @@ class SuperQueueTask(BaseRouteTask):
                 self._queue = None
                 self._home_terminal = None
                 self.sale_window = None
+                self.close_game_after = None
                 self._timing = None
                 self._tasks.clear()
                 self.single_kind = ""
@@ -274,6 +278,7 @@ class SuperQueueTask(BaseRouteTask):
     def _dispatch(self):
         queue = self.queue
         state = queue.state
+        hibernation_failed_for = None
         for _ in self.loop(time_out=math.inf, yield_frame=False):
             self.executor.check_enabled()
             if self.paused or self.executor.paused:
@@ -287,6 +292,41 @@ class SuperQueueTask(BaseRouteTask):
             if not key:
                 if self.trial:
                     return
+                home_waiting = (
+                    PRODUCTION.id in state.runs and state.runs[PRODUCTION.id].phase == "waiting"
+                ) or self.sale_window is not None
+                wake_at = queue.next_at
+                if self.sale_window is not None:
+                    sale_at = self.sale_window.next_at(now)
+                    wake_at = sale_at if wake_at is None else min(wake_at, sale_at)
+                if (
+                    home_waiting
+                    and self.close_game_after is not None
+                    and wake_at is not None
+                    and wake_at - now > self.close_game_after
+                    and hibernation_failed_for != wake_at
+                ):
+
+                    def _on_closed(due):
+                        self.wait_message = (
+                            self.tr("已关闭游戏，下次运行") + " " + time.strftime("%m-%d %H:%M:%S", time.localtime(due))
+                        )
+                        self._publish()
+
+                    def _on_relaunching():
+                        self.wait_message = self.tr("正在重新启动游戏…")
+                        self._publish()
+
+                    restarted = wait_with_game_closed(
+                        self,
+                        wake_at,
+                        on_closed=_on_closed,
+                        on_relaunching=_on_relaunching,
+                    )
+                    if restarted is True:
+                        self.wait_message = ""
+                        continue
+                    hibernation_failed_for = wake_at
                 if queue.next_at:
                     self.wait_message = (
                         self.tr("下次运行") + " " + time.strftime("%m-%d %H:%M:%S", time.localtime(queue.next_at))
@@ -401,7 +441,10 @@ class SuperQueueTask(BaseRouteTask):
                     r.phase == "yielded" and getattr(self._tasks.get(r.member_id), "uses_home", False)
                     for r in ctx.queue.state.runs.values()
                 )
-                if detail - time.time() > (0 if waiting_task else ctx.queue.state.plan.threshold):
+                limit = 0 if waiting_task else ctx.queue.state.plan.threshold
+                if self.close_game_after is not None:
+                    limit = min(limit, self.close_game_after)
+                if detail - time.time() > limit:
                     return Defer(detail, {})
                 wake_at = detail
             elif status == "blocked":

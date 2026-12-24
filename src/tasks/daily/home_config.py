@@ -28,6 +28,8 @@ HOME_DEFAULTS: dict = {
     "仅涨价时出售": True,
     "定时收菜出售": True,
     "提前出售分钟数": 30,
+    "等待回访时关闭游戏": False,
+    "关闭游戏等待分钟数": 30,
 }
 
 
@@ -47,6 +49,7 @@ class HomeSettings:
     crafts: tuple[tuple[int, int], ...]
     policy: str
     minutes_before_reset: int | None
+    close_game_after_minutes: int | None = None
 
     @classmethod
     def read(cls, config):
@@ -73,6 +76,13 @@ class HomeSettings:
             minutes = values["提前出售分钟数"]
             if not 1 <= minutes <= MINUTES_PER_DAY:
                 raise ValueError("Invalid daily sale lead time")
+        close_minutes = None
+        if values["等待回访时关闭游戏"]:
+            close_minutes = values["关闭游戏等待分钟数"]
+            if not 1 <= close_minutes <= MINUTES_PER_DAY:
+                raise ValueError("Invalid close game wait time")
+            if not (values["家园订单"] or crafts):
+                close_minutes = None
         return cls(
             limits,
             ratios,
@@ -82,4 +92,5 @@ class HomeSettings:
             tuple(crafts.items()),
             "increased" if values["仅涨价时出售"] else "always",
             minutes,
+            close_minutes,
         )

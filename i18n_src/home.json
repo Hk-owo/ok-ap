@@ -23,11 +23,23 @@
     "ja_JP": "依頼数",
     "ko_KR": "주문 수량"
   },
+  "下次回访剩余时间超过该分钟数时关闭游戏，支持普通窗口、子会话和云游戏。": {
+    "zh_TW": "下次回訪剩餘時間超過該分鐘數時關閉遊戲，支援一般視窗、子工作階段和雲端遊戲。",
+    "en_US": "Close the game when more than this many minutes remain until the next check. Works with normal windows, child sessions, and cloud gaming.",
+    "ja_JP": "次回確認までの残り時間がこの分数を超えるとゲームを終了します。通常ウィンドウ、子セッション、クラウドゲームに対応します。",
+    "ko_KR": "다음 확인까지 남은 시간이 이 분을 초과하면 게임을 종료합니다. 일반 창, 하위 세션 및 클라우드 게임을 모두 지원합니다."
+  },
   "买种子": {
     "zh_TW": "買種子",
     "en_US": "Buy seeds",
     "ja_JP": "種を購入",
     "ko_KR": "씨앗 구매"
+  },
+  "云游戏浏览器路径不存在，保持游戏运行等待。": {
+    "zh_TW": "雲端遊戲瀏覽器路徑不存在，保持遊戲執行等待。",
+    "en_US": "Cloud browser executable not found; keeping the game open while waiting.",
+    "ja_JP": "クラウドゲームのブラウザパスが見つからないため、ゲームを起動したまま待機します。",
+    "ko_KR": "클라우드 게임 브라우저 경로가 없어 게임을 켠 상태로 대기합니다."
   },
   "产物比例": {
     "zh_TW": "產物比例",
@@ -166,6 +178,12 @@
     "en_US": "When off, skip Kibo eggs with a special mark in the upper-right corner. When on, include them in list order.",
     "ja_JP": "オフの場合、右上に特殊なマークが付いたキボの卵を飛ばします。オンにすると、これらの卵も一覧の順に孵化させます。",
     "ko_KR": "끄면 오른쪽 위에 특수 표식이 있는 키보 알을 건너뜁니다. 켜면 해당 알도 목록 순서대로 부화시킵니다."
+  },
+  "关闭游戏等待分钟数": {
+    "zh_TW": "關閉遊戲等待分鐘數",
+    "en_US": "Wait minutes before closing game",
+    "ja_JP": "ゲーム終了の待機しきい値（分）",
+    "ko_KR": "게임 종료 대기 시간(분)"
   },
   "养成材料": {
     "zh_TW": "養成材料",
@@ -311,11 +329,23 @@
     "ja_JP": "商品、数量、合計金額または残高を確認できなかったため、支払いを取り消しました。",
     "ko_KR": "상품, 수량, 총액 또는 잔액을 확인할 수 없어 결제를 취소했습니다."
   },
+  "回访时间已到，正在重新启动游戏…": {
+    "zh_TW": "回訪時間已到，正在重新啟動遊戲…",
+    "en_US": "Next check is due. Relaunching the game…",
+    "ja_JP": "確認時刻になりました。ゲームを再起動しています…",
+    "ko_KR": "확인 시간이 되어 게임을 다시 실행하는 중…"
+  },
   "填 0 不参与种植。全部为 0 时不调整小屋。": {
     "zh_TW": "填 0 不參與種植。全部為 0 時不調整小屋。",
     "en_US": "Set a crop to 0 to skip it. If all ratios are 0, the hut stays unchanged.",
     "ja_JP": "0 の作物は植えません。すべて 0 の場合は小屋を変更しません。",
     "ko_KR": "0으로 설정한 작물은 심지 않습니다. 모두 0이면 오두막을 변경하지 않습니다."
+  },
+  "子会话代理未连接，保持游戏运行等待。": {
+    "zh_TW": "子工作階段代理未連線，保持遊戲執行等待。",
+    "en_US": "Child-session agent is not connected; keeping the game open while waiting.",
+    "ja_JP": "子セッションエージェントに接続できないため、ゲームを起動したまま待機します。",
+    "ko_KR": "하위 세션 에이전트가 연결되지 않아 게임을 켠 상태로 대기합니다."
   },
   "孵化奇波": {
     "zh_TW": "孵化奇波",
@@ -370,6 +400,18 @@
     "en_US": "Received",
     "ja_JP": "入手済み",
     "ko_KR": "획득"
+  },
+  "已关闭游戏": {
+    "zh_TW": "已關閉遊戲",
+    "en_US": "Game closed",
+    "ja_JP": "ゲーム終了済み",
+    "ko_KR": "게임 종료됨"
+  },
+  "已关闭游戏等待回访，预计 {time} 重新启动。": {
+    "zh_TW": "已關閉遊戲等待回訪，預計 {time} 重新啟動。",
+    "en_US": "Closed the game while waiting for the next check. Scheduled relaunch at {time}.",
+    "ja_JP": "次回確認までゲームを終了して待機します。{time} に再起動予定です。",
+    "ko_KR": "다음 확인까지 게임을 종료하고 대기합니다. {time}에 다시 실행할 예정입니다."
   },
   "已提交订单": {
     "zh_TW": "已提交訂單",
@@ -436,6 +478,18 @@
     "en_US": "Current",
     "ja_JP": "現在所持",
     "ko_KR": "현재 보유"
+  },
+  "当前权限不足以关闭游戏，请以管理员权限运行后再开启此选项。": {
+    "zh_TW": "目前權限不足以關閉遊戲，請以系統管理員權限執行後再開啟此選項。",
+    "en_US": "Insufficient permissions to close the game. Run as administrator to use this option.",
+    "ja_JP": "ゲームを終了する権限が不足しています。管理者権限で実行してから有効にしてください。",
+    "ko_KR": "게임을 종료할 권한이 부족합니다. 관리자 권한으로 실행한 뒤 이 옵션을 켜세요."
+  },
+  "当前运行环境不支持重新连接云游戏，保持游戏运行等待。": {
+    "zh_TW": "目前執行環境不支援重新連線雲端遊戲，保持遊戲執行等待。",
+    "en_US": "This runtime cannot reconnect cloud gaming; keeping the game open while waiting.",
+    "ja_JP": "現在の実行環境ではクラウドゲームに再接続できないため、ゲームを起動したまま待機します。",
+    "ko_KR": "현재 실행 환경에서는 클라우드 게임에 다시 연결할 수 없어 게임을 켠 상태로 대기합니다."
   },
   "当前配方": {
     "zh_TW": "當前配方",
@@ -623,6 +677,12 @@
     "ja_JP": "種屋の会話アイコンが見つかりません。",
     "ko_KR": "씨앗 상점의 상호작용 아이콘을 찾지 못했습니다."
   },
+  "未找到游戏程序路径，无法在回访时重新启动，保持游戏运行等待。": {
+    "zh_TW": "找不到遊戲程式路徑，無法在回訪時重新啟動，保持遊戲執行等待。",
+    "en_US": "Game executable path not found, so it cannot be relaunched later; keeping the game open while waiting.",
+    "ja_JP": "ゲームの実行ファイルパスが見つからず再起動できないため、ゲームを起動したまま待機します。",
+    "ko_KR": "게임 실행 파일 경로를 찾을 수 없어 다시 실행할 수 없으므로 게임을 켠 상태로 대기합니다."
+  },
   "未找到配方": {
     "zh_TW": "找不到配方",
     "en_US": "Recipe not found",
@@ -653,6 +713,18 @@
     "ja_JP": "店を開くか、まとめ買いを有効にすることができませんでした。",
     "ko_KR": "상점을 열거나 일괄 구매를 켜지 못했습니다."
   },
+  "未能确认云游戏窗口已关闭，保持运行等待。": {
+    "zh_TW": "未能確認雲端遊戲視窗已關閉，保持執行等待。",
+    "en_US": "Could not confirm that the cloud game window closed; continuing to wait.",
+    "ja_JP": "クラウドゲームのウィンドウ終了を確認できなかったため、そのまま待機します。",
+    "ko_KR": "클라우드 게임 창이 닫혔는지 확인할 수 없어 그대로 대기합니다."
+  },
+  "未能确认子会话内的游戏已关闭，保持运行等待。": {
+    "zh_TW": "未能確認子工作階段內的遊戲已關閉，保持執行等待。",
+    "en_US": "Could not confirm that the game inside the child session closed; continuing to wait.",
+    "ja_JP": "子セッション内のゲーム終了を確認できなかったため、そのまま待機します。",
+    "ko_KR": "하위 세션 내 게임이 종료되었는지 확인할 수 없어 그대로 대기합니다."
+  },
   "未能确认孵化已开始，已停止放入奇波蛋。": {
     "zh_TW": "無法確認孵化是否已開始，已停止放入奇波蛋。",
     "en_US": "Could not verify that incubation started. No more Kibo eggs will be added.",
@@ -664,6 +736,12 @@
     "en_US": "Could not confirm that the hatched Kibo was collected.",
     "ja_JP": "孵化したキボを受け取れたか確認できませんでした。",
     "ko_KR": "부화한 키보를 받았는지 확인할 수 없습니다."
+  },
+  "未能确认游戏进程已退出，保持运行等待。": {
+    "zh_TW": "未能確認遊戲程序已結束，保持執行等待。",
+    "en_US": "Could not confirm that the game process exited; continuing to wait.",
+    "ja_JP": "ゲームプロセスの終了を確認できなかったため、そのまま待機します。",
+    "ko_KR": "게임 프로세스가 종료되었는지 확인할 수 없어 그대로 대기합니다."
   },
   "未能确认选中的奇波蛋可以孵化。": {
     "zh_TW": "無法確認選取的奇波蛋是否可以孵化。",
@@ -700,6 +778,12 @@
     "en_US": "Collecting items and scanning the backpack…",
     "ja_JP": "一括回収してバッグを確認中…",
     "ko_KR": "일괄 수집 후 가방을 확인하는 중…"
+  },
+  "正在重新启动游戏…": {
+    "zh_TW": "正在重新啟動遊戲…",
+    "en_US": "Relaunching game…",
+    "ja_JP": "ゲームを再起動中…",
+    "ko_KR": "게임을 다시 실행하는 중…"
   },
   "此物品没有家园制作配方。": {
     "zh_TW": "此物品沒有家園製作配方。",
@@ -748,6 +832,12 @@
     "en_US": "Add item",
     "ja_JP": "アイテム追加",
     "ko_KR": "아이템 추가"
+  },
+  "游戏已重新启动并回到主界面，继续执行回访。": {
+    "zh_TW": "遊戲已重新啟動並回到主畫面，繼續執行回訪。",
+    "en_US": "Game relaunched and returned to the main screen. Resuming check.",
+    "ja_JP": "ゲームを再起動してメイン画面に戻りました。確認を続行します。",
+    "ko_KR": "게임을 다시 실행하고 메인 화면으로 돌아왔습니다. 확인을 계속합니다."
   },
   "游戏操作已生效，但账本已变更。请核对库存和制作请求后再继续。": {
     "zh_TW": "遊戲操作已生效，但帳本已變更。請核對庫存和製作請求後再繼續。",
@@ -818,6 +908,12 @@
     "en_US": "Place order",
     "ja_JP": "発注を確定",
     "ko_KR": "주문 확정"
+  },
+  "等待回访时关闭游戏": {
+    "zh_TW": "等待回訪時關閉遊戲",
+    "en_US": "Close game while waiting for next check",
+    "ja_JP": "次回確認の待機中にゲームを終了",
+    "ko_KR": "다음 확인 대기 중 게임 종료"
   },
   "素材": {
     "zh_TW": "素材",
@@ -949,6 +1045,12 @@
     "ja_JP": "一部の納品を確認できませんでした。掲示板と端末の依頼を確認してください。",
     "ko_KR": "일부 납품이 확인되지 않았습니다. 게시판과 단말기 요청을 확인하세요."
   },
+  "设备管理器不可用，无法重新启动游戏。": {
+    "zh_TW": "裝置管理員不可用，無法重新啟動遊戲。",
+    "en_US": "Device manager is unavailable; cannot relaunch the game.",
+    "ja_JP": "デバイスマネージャーが利用できないため、ゲームを再起動できません。",
+    "ko_KR": "장치 관리자를 사용할 수 없어 게임을 다시 실행할 수 없습니다."
+  },
   "该套装或难度尚未解锁": {
     "zh_TW": "該套裝或難度尚未解鎖",
     "en_US": "Set or tier not unlocked",
@@ -990,6 +1092,12 @@
     "en_US": "Farm hut",
     "ja_JP": "耕作小屋の調整",
     "ko_KR": "경작 오두막 설정"
+  },
+  "距离下次回访超过设定时间时关闭游戏，到点后重新拉起游戏继续执行。": {
+    "zh_TW": "距離下次回訪超過設定時間時關閉遊戲，到點後重新啟動遊戲繼續執行。",
+    "en_US": "Close the game when the next check is further away than the threshold, then relaunch it when due.",
+    "ja_JP": "次回確認までの残り時間が設定時間を超える場合はゲームを終了し、時刻になったら再起動して続行します。",
+    "ko_KR": "다음 확인까지 남은 시간이 설정 시간을 초과하면 게임을 종료하고, 시간이 되면 다시 실행해 이어서 진행합니다."
   },
   "运行家园每日": {
     "zh_TW": "執行家園每日",
@@ -1038,6 +1146,12 @@
     "en_US": "Consumption of some ingredients could not be confirmed.",
     "ja_JP": "一部の素材の消費を確認できませんでした。",
     "ko_KR": "일부 재료의 소비를 확인할 수 없습니다."
+  },
+  "重新启动游戏失败，请检查游戏窗口后重试。": {
+    "zh_TW": "重新啟動遊戲失敗，請檢查遊戲視窗後重試。",
+    "en_US": "Failed to relaunch the game. Check the game window and try again.",
+    "ja_JP": "ゲームの再起動に失敗しました。ゲームウィンドウを確認して再試行してください。",
+    "ko_KR": "게임을 다시 실행하지 못했습니다. 게임 창을 확인한 뒤 다시 시도하세요."
   },
   "金色": {
     "zh_TW": "金色",

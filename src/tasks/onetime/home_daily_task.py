@@ -81,6 +81,7 @@ class HomeDailyTask(BaseGameTask):
         terminal = task_terminal(self) if settings.orders or settings.crafts else None
         if ctx:
             ctx.host.sale_window = None
+            ctx.host.close_game_after = None
         collected_at = time.time()
         claim_home(self)
         if settings.limits:
@@ -101,12 +102,26 @@ class HomeDailyTask(BaseGameTask):
             items = tuple(dict.fromkeys(k for item, _ in settings.crafts for k in output_ids(item)))
             window = SaleWindow(HomeSales(self).account(), items, settings.policy, settings.minutes_before_reset)
             process_sales(self, terminal, scanned, window=window, collected_at=collected_at)
+        close_after = (
+            settings.close_game_after_minutes * 60
+            if settings.close_game_after_minutes is not None and not (ctx and ctx.host.trial)
+            else None
+        )
         if ctx:
             ctx.host.sale_window = window
-        return ProductionJob(terminal, scanned, window)
+            ctx.host.close_game_after = close_after
+        return ProductionJob(terminal, scanned, window, close_after)
 
     def run(self):
         job = self.prepare()
         if job is None or vars(self).get("queue_context"):
             return True
+        if job.close_game_after is not None:
+            return run_production(
+                self,
+                job.terminal,
+                job.scanned,
+                sale_window=job.sale_window,
+                close_game_after=job.close_game_after,
+            )
         return run_production(self, job.terminal, job.scanned, sale_window=job.sale_window)

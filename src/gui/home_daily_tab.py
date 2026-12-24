@@ -251,6 +251,26 @@ class HomeDailyTab(CustomTab):
                 control_width=144,
             )
         )
+        self._switch(
+            group,
+            "等待回访时关闭游戏",
+            self.tr("等待回访时关闭游戏"),
+            self.tr("距离下次回访超过设定时间时关闭游戏，到点后重新拉起游戏继续执行。"),
+        )
+        self.close_game_minutes = NumberBox(HOME_DEFAULTS["关闭游戏等待分钟数"], 1, MINUTES_PER_DAY)
+        self.close_game_minutes.spin_box.setAccessibleName(self.tr("关闭游戏等待分钟数"))
+        self.close_game_minutes.valueChanged.connect(partial(self._save, "关闭游戏等待分钟数"))
+        self.close_game_minutes_row = group.add_row(
+            SettingRow(
+                self.tr("关闭游戏等待分钟数"),
+                self.tr("下次回访剩余时间超过该分钟数时关闭游戏，支持普通窗口、子会话和云游戏。"),
+                self.close_game_minutes,
+                control_width=144,
+                indent=True,
+            )
+        )
+        self.close_game_minutes_row.setVisible(False)
+        self.switches["等待回访时关闭游戏"].toggled.connect(self.close_game_minutes_row.setVisible)
         layout.addWidget(group)
 
     def _render_items(self):
@@ -342,6 +362,8 @@ class HomeDailyTab(CustomTab):
                 box.setValue(values["产物比例"].get(name, 0))
             self.sale_minutes.setValue(values["提前出售分钟数"])
             self.sale_minutes.setEnabled(values["定时收菜出售"])
+            self.close_game_minutes.setValue(values["关闭游戏等待分钟数"])
+            self.close_game_minutes_row.setVisible(values["等待回访时关闭游戏"])
             self._render_items()
             self._sync_run()
         finally:
