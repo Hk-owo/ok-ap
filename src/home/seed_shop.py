@@ -1,6 +1,7 @@
 """从家园出生点前往栗栗花小铺，选齐每日限购种子后统一结算。"""
 
 import re
+from collections import Counter
 from contextlib import ExitStack
 
 from ok import TaskDisabledException, WaitFailedException
@@ -9,6 +10,7 @@ from src.core.base_game_task import BaseGameTask
 from src.data.feature_list import FeatureList as F
 from src.data.home_seeds import SHOP_SEEDS
 from src.data.page import page_claim_popup, page_main
+from src.home.farm_hut import FarmHut
 from src.home.inventory import HomeInventory
 from src.home.reading import recognize
 from src.image import seed_shop as shop
@@ -48,13 +50,30 @@ class SeedShop:
     def __init__(self, task: BaseGameTask):
         self.task = task
 
+    def _stock(self, limits: dict[str, int], items: dict[str, int]) -> Counter[int]:
+        hut: Counter[int] = Counter()
+        for stack in FarmHut(self.task).read_slots():
+            if stack is not None:
+                hut[stack.item_id] += stack.count
+        remaining = [key for name, key in items.items() if hut[key] < limits[name]]
+        bag = HomeInventory(self.task).scan(remaining) if remaining else Counter()
+        stock = hut + Counter(bag)
+        self.task.logger.debug(
+            "自动买种子库存统计："
+            + ", ".join(
+                f"{name}={stock[key]}(小屋{hut[key]}+背包{bag.get(key, 0)})/{limits[name]}"
+                for name, key in items.items()
+            )
+        )
+        return stock
+
     def buy(self, limits: dict[str, int]) -> None:
         # 上限只决定买不买。低于上限时买满当日余量。
-        items = {name: kind.value for name, kind in SHOP_SEEDS.items() if limits[name] > 0}
+        items = {name: kind.value for name, kind in SHOP_SEEDS.items() if limits.get(name, 0) > 0}
         if not items:
             return
-        stock = HomeInventory(self.task).scan(items.values())
-        requested = [name for name, key in items.items() if stock.get(key, 0) < limits[name]]
+        stock = self._stock(limits, items)
+        requested = [name for name, key in items.items() if stock[key] < limits[name]]
         if requested:
             if not self.task.ui_ensure(page_main):
                 raise TaskDisabledException()

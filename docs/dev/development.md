@@ -24,6 +24,7 @@ Python 模块文件统一用 `snake_case.py`，`tests/` 中的测试文件用 `t
 | `src/core/config_migration.py` | 配置键迁移工具（改键名时使用，防丢用户配置） |
 | `src/core/i18n.py` | 模块化 UI 翻译源（`i18n_src/*.json`）校验、格式化与纯标准库 `.mo` 编译器（本地启动/测试按 `mtime` 自动编） |
 | `src/core/game_window.py` | 定位游戏窗口，手动截图前后核对捕获目标，仅在子会话内处理截图焦点 |
+| `src/core/game_lifecycle.py` | 等待回访期间安全关闭游戏、无窗口离线等待，并在到点后重新拉起游戏与登录归位（覆盖普通窗口、子会话和云游戏） |
 | `src/core/gathering.py` | 自动收集和路线收集共用的 F 提示定位、选中行图标与名称检查 |
 | `src/core/user_data.py` | 角色模板、战斗方案、路线及其调度配置、路线方案、子路线开关、账号覆盖、按键映射和日常汇总的持久化路径 |
 | `src/core/subroute_settings.py` | 在 `user_data/configs/subroute_settings.json` 中独立持久化路线与巡游的子路线启用状态，不修改路线或巡游目录文件；子路线变更或工坊更新后自动丢弃旧配置 |
@@ -61,7 +62,7 @@ Python 模块文件统一用 `snake_case.py`，`tests/` 中的测试文件用 `t
 | `src/data/home_recipes.py` | 家园配方、原料、产物与基础生产时间的模型，完整配方表和按建筑索引的已适配配方 |
 | `src/data/home_orders.py` | 背包物品、订单需求、出售基价、行情标签与涨价物品、按产物和建筑查找的配方索引 |
 | `src/data/home_seeds.py` | 耕作小屋的种子种类、星级、堆叠数量及种子与常规收获物的 ID 对应关系 |
-| `src/home/seed_plan.py`、`src/home/farm_hut.py` | 一次盘点背包和仓库，按种子或收获物库存规划无序的十二格目标，先下架再单向查找并存入 |
+| `src/home/seed_plan.py`、`src/home/farm_hut.py` | 一次盘点背包和仓库，按种植顺序规划十二格，结合下架前移、整堆拖入和一键添加减少换位，逐格核验 |
 | `src/data/home_forging.py` | 锻造铺 132 件目标装备与候选配方优先级模型、部位/套装/品质三级级联选项、左对齐难度槽位和原料槽重排 |
 | `src/image/home_buildings.py` | 建筑模板编解码、管理列表和详情页的单帧识别、翻页遮挡检查 |
 | `src/image/home_items.py` | 家园物品纹理缓存、图标匹配、矿场预览图和画面缩放 |

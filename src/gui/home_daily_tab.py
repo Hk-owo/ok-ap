@@ -12,13 +12,13 @@ from ok.ui.qt.kit.switch import Switch
 from ok.ui.qt.kit.tabs import TabStrip
 from ok.ui.qt.tasks.tasks_page import start_task, stop_task, task_active
 from ok.ui.qt.widget.CustomTab import CustomTab
-from PySide6.QtCore import QSignalBlocker, QSize, QTimer
-from PySide6.QtWidgets import QCheckBox, QGridLayout, QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtCore import QSignalBlocker, QTimer
+from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
 
 from src.account.context import AccountScope
 from src.account.store import load_overrides, remove_account_task_overrides, set_account_task_overrides
 from src.data.home_orders import BACKPACK_ITEMS, FOOD_PRIORITIES, SELLABLE_RECIPES
-from src.data.home_seeds import SHOP_SEEDS
+from src.data.home_seeds import DEFAULT_CROP_RATIOS, SEED_PRODUCTS, SHOP_SEEDS
 from src.data.lang import get_lang_accessor
 from src.gui.home_item_grid import (
     SearchableChoiceBox,
@@ -61,8 +61,6 @@ class HomeDailyTab(CustomTab):
         self._grids = []
         self._pages = {}
         self.switches = {}
-        self.limits = {}
-        self.groups = {}
         self.names = backpack_item_names(self, (k for k in SELLABLE_RECIPES if k in BACKPACK_ITEMS))
         for key, label in priority_names(self).items():
             self.names[key] = label + ("  ★↓" if FOOD_PRIORITIES[key] == "high" else "  ★↑")
@@ -150,64 +148,46 @@ class HomeDailyTab(CustomTab):
         layout = self._page(
             "自动买种子",
             self.tr("买种子"),
-            self.tr("只统计一星或无星种子。低于上限就按 MAX 买满当天余量，买后可能超过上限。"),
+            self.tr("合计背包和耕作小屋的一星或无星种子。低于上限就按 MAX 买满当天余量，买后可能超过上限。"),
         )
-        layout.addWidget(Label(self.tr("背包上限"), "strong"))
+        layout.addWidget(Label(self.tr("库存上限"), "strong"))
+        items = {name: kind.value for name, kind in SHOP_SEEDS.items()}
+        self.limits = self._quantity_grid(layout, items, HOME_DEFAULTS, self._save)
+
+    def _quantity_grid(self, layout, items, defaults, save):
+        boxes = {}
         cards = []
-        for name, kind in SHOP_SEEDS.items():
+        for name, item in items.items():
             card = Card(look="inset")
             row = QHBoxLayout(card)
             row.setContentsMargins(14, 9, 14, 9)
-            row.addWidget(_picture(kind.value))
+            row.addWidget(_picture(item))
             row.addWidget(Label(self.tr(name), word_wrap=True), 1)
-            limit = NumberBox(HOME_DEFAULTS[name], 0, MAX_QUANTITY)
-            limit.setFixedWidth(150)
-            limit.spin_box.setAccessibleName(self.tr(name))
-            limit.valueChanged.connect(partial(self._save, name))
-            self.limits[name] = limit
-            row.addWidget(limit)
+            box = NumberBox(defaults[name], 0, MAX_QUANTITY)
+            box.setFixedWidth(150)
+            box.spin_box.setAccessibleName(self.tr(name))
+            box.valueChanged.connect(partial(save, name))
+            boxes[name] = box
+            row.addWidget(box)
             cards.append(card)
         self._grid(layout, cards, 294, 3)
+        return boxes
 
     def _farm(self):
         layout = self._page(
-            "调整耕作小屋", self.tr("调整耕作小屋"), self.tr("按当前库存重新安排 12 个格子，移出未入选的种子。")
-        )
-        for key, title, description in (
-            ("固定全种", self.tr("固定全种"), self.tr("最多选两种，每种存入所有星级。")),
-            (
-                "填充空位",
-                self.tr("填充空位"),
-                self.tr("按产物库存从少到多，每种先放种子最多的一档。还有空位时，再依次放第二多的一档。"),
+            "调整耕作小屋",
+            self.tr("调整耕作小屋"),
+            self.tr(
+                "汇总背包中各星级的产物，只种「库存 ÷ 比例」最小且有种子的作物。按各星级种子数量从多到少排列，其余格子留空。"
             ),
-        ):
-            card = Card(look="inset")
-            body = QVBoxLayout(card)
-            body.setContentsMargins(18, 14, 18, 16)
-            body.setSpacing(8)
-            body.addWidget(Label(title, "strong"))
-            body.addWidget(Label(description, "secondary", word_wrap=True))
-            checks = self.groups[key] = {}
-            for name, kind in SHOP_SEEDS.items():
-                check = QCheckBox(self.tr(name))
-                check.setIcon(item_icon(kind.value))
-                check.setIconSize(QSize(30, 30))
-                check.toggled.connect(partial(self._selection, key))
-                checks[name] = check
-            self._grid(body, list(checks.values()), 166, 4)
-            layout.addWidget(card)
+        )
+        layout.addWidget(Label(self.tr("产物比例"), "strong"))
+        layout.addWidget(Label(self.tr("填 0 不参与种植。全部为 0 时不调整小屋。"), "secondary", word_wrap=True))
+        items = {name: SEED_PRODUCTS[SHOP_SEEDS[f"{name}种子"].value] for name in DEFAULT_CROP_RATIOS}
+        self.ratios = self._quantity_grid(layout, items, DEFAULT_CROP_RATIOS, self._save_ratio)
 
-    def _selection(self, key, _checked):
-        if not self._loading:
-            self._save(key, [name for name, box in self.groups[key].items() if box.isChecked()])
-            self._sync_groups()
-
-    def _sync_groups(self):
-        fixed, fillers = self.groups["固定全种"], self.groups["填充空位"]
-        full = sum(box.isChecked() for box in fixed.values()) >= 2
-        for name in SHOP_SEEDS:
-            fixed[name].setEnabled(fixed[name].isChecked() or (not full and not fillers[name].isChecked()))
-            fillers[name].setEnabled(not fixed[name].isChecked())
+    def _save_ratio(self, name, value):
+        self._save("产物比例", {**self._config["产物比例"], name: value})
 
     def _orders(self):
         layout = self._page(
@@ -271,6 +251,26 @@ class HomeDailyTab(CustomTab):
                 control_width=144,
             )
         )
+        self._switch(
+            group,
+            "等待回访时关闭游戏",
+            self.tr("等待回访时关闭游戏"),
+            self.tr("距离下次回访超过设定时间时关闭游戏，到点后重新拉起游戏继续执行。"),
+        )
+        self.close_game_minutes = NumberBox(HOME_DEFAULTS["关闭游戏等待分钟数"], 1, MINUTES_PER_DAY)
+        self.close_game_minutes.spin_box.setAccessibleName(self.tr("关闭游戏等待分钟数"))
+        self.close_game_minutes.valueChanged.connect(partial(self._save, "关闭游戏等待分钟数"))
+        self.close_game_minutes_row = group.add_row(
+            SettingRow(
+                self.tr("关闭游戏等待分钟数"),
+                self.tr("下次回访剩余时间超过该分钟数时关闭游戏，支持普通窗口、子会话和云游戏。"),
+                self.close_game_minutes,
+                control_width=144,
+                indent=True,
+            )
+        )
+        self.close_game_minutes_row.setVisible(False)
+        self.switches["等待回访时关闭游戏"].toggled.connect(self.close_game_minutes_row.setVisible)
         layout.addWidget(group)
 
     def _render_items(self):
@@ -358,12 +358,12 @@ class HomeDailyTab(CustomTab):
                 switch.setChecked(values[key])
             for name, box in self.limits.items():
                 box.setValue(values[name])
-            for key, boxes in self.groups.items():
-                for name, check in boxes.items():
-                    check.setChecked(name in values[key])
-            self._sync_groups()
+            for name, box in self.ratios.items():
+                box.setValue(values["产物比例"].get(name, 0))
             self.sale_minutes.setValue(values["提前出售分钟数"])
             self.sale_minutes.setEnabled(values["定时收菜出售"])
+            self.close_game_minutes.setValue(values["关闭游戏等待分钟数"])
+            self.close_game_minutes_row.setVisible(values["等待回访时关闭游戏"])
             self._render_items()
             self._sync_run()
         finally:

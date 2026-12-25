@@ -3,6 +3,7 @@
 import time
 from datetime import datetime
 
+from src.core.game_lifecycle import wait_with_game_closed
 from src.home.scheduler import CommitConflictError
 from src.super_queue.model import PRODUCTION, Member, Plan
 from src.super_queue.scheduler import Defer, Done, Entry, Run, Scheduler, State
@@ -26,6 +27,8 @@ class DailyQueue:
             self.job.scanned = job.scanned
             if job.sale_window:
                 self.job.sale_window = job.sale_window
+            if job.close_game_after is not None:
+                self.job.close_game_after = job.close_game_after
         else:
             self.job = job
         self.needs_refresh = False
@@ -65,6 +68,7 @@ class DailyQueue:
     def run(self, execute, finish):
         """生产尚未到期时先执行下一项。只剩未来的出售时刻不延长日常。"""
         scheduler = self.scheduler
+        hibernation_failed_for = None
         for _ in self.task.loop(time_out=float("inf"), yield_frame=False):
             self.task.executor.check_enabled()
             now = time.time()
@@ -75,7 +79,33 @@ class DailyQueue:
             if key is None:
                 if scheduler.next_at is None:
                     return
-                self.task.sleep(min(1, scheduler.next_at - now))
+                wake_at = scheduler.next_at
+                if window:
+                    sale_at = window.next_at(now)
+                    if sale_at < wake_at:
+                        wake_at = sale_at
+                close_after = self.job.close_game_after if self.job else None
+                if close_after is not None and wake_at - now > close_after and hibernation_failed_for != wake_at:
+                    restarted = wait_with_game_closed(
+                        self.task,
+                        wake_at,
+                        on_closed=lambda due: self.task.info_set(
+                            self.task.tr("预计回访"),
+                            f"{datetime.fromtimestamp(due).strftime('%m-%d %H:%M:%S')} ({self.task.tr('已关闭游戏')})",
+                        ),
+                        on_relaunching=lambda: self.task.info_set(
+                            self.task.tr("预计回访"), self.task.tr("正在重新启动游戏…")
+                        ),
+                    )
+                    if restarted is True:
+                        if self.job:
+                            self.job.scanned.clear()
+                        self.needs_refresh = False
+                        continue
+                    hibernation_failed_for = wake_at
+                delay = wake_at - now
+                if delay > 0:
+                    self.task.sleep(min(1, delay))
                 continue
 
             run = scheduler.acquire(key, now)

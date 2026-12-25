@@ -2,7 +2,9 @@
 
 import time
 from dataclasses import dataclass, field
+from datetime import datetime
 
+from src.core.game_lifecycle import wait_with_game_closed
 from src.home.market import SaleWindow
 from src.home.scheduler import CommitConflictError, due_for_collection, process_sales, run_once
 from src.home.terminal import HomeTerminal
@@ -18,6 +20,7 @@ class ProductionJob:
     terminal: HomeTerminal
     scanned: set[int] = field(default_factory=set)
     sale_window: SaleWindow | None = None
+    close_game_after: float | None = None
 
     def deadline(self, eta: float) -> float:
         if self.sale_window:
@@ -40,11 +43,21 @@ class ProductionJob:
         return status, detail
 
 
-def run_production(task, terminal, scanned, *, request_id=None, include_equipment=True, sale_window=None):
+def run_production(
+    task,
+    terminal,
+    scanned,
+    *,
+    request_id=None,
+    include_equipment=True,
+    sale_window=None,
+    close_game_after=None,
+):
     """独立制作没有其他成员可让位，等待期间仍检查到期批次和定时出售。"""
-    job = ProductionJob(terminal, scanned, sale_window)
+    job = ProductionJob(terminal, scanned, sale_window, close_game_after)
     cooldowns = {}
     wake_at = 0
+    hibernation_failed_for = None
     for _ in task.loop(time_out=float("inf"), yield_frame=False):
         task.executor.check_enabled()
         if request_id is not None and not any(r["id"] == request_id for r in terminal.read()["requests"]):
@@ -54,6 +67,38 @@ def run_production(task, terminal, scanned, *, request_id=None, include_equipmen
         if delay > 0 and not due_for_collection(
             terminal.read()["batches"], now, cooldowns, include_equipment=include_equipment
         ):
+            if close_game_after is not None and delay > close_game_after and hibernation_failed_for != wake_at:
+
+                def should_wake():
+                    if request_id is not None and not any(r["id"] == request_id for r in terminal.read()["requests"]):
+                        return True
+                    return due_for_collection(
+                        terminal.read()["batches"], time.time(), cooldowns, include_equipment=include_equipment
+                    )
+
+                def should_relaunch():
+                    if request_id is None:
+                        return True
+                    return any(r["id"] == request_id for r in terminal.read()["requests"])
+
+                restarted = wait_with_game_closed(
+                    task,
+                    wake_at,
+                    should_wake=should_wake,
+                    should_relaunch=should_relaunch,
+                    on_closed=lambda due: task.info_set(
+                        task.tr("预计回访"),
+                        f"{datetime.fromtimestamp(due).strftime('%m-%d %H:%M:%S')} ({task.tr('已关闭游戏')})",
+                    ),
+                    on_relaunching=lambda: task.info_set(task.tr("预计回访"), task.tr("正在重新启动游戏…")),
+                )
+                if restarted is True:
+                    job.scanned.clear()
+                    task.info_set(task.tr("预计回访"), "—")
+                    continue
+                if restarted is None:
+                    return False
+                hibernation_failed_for = wake_at
             task.sleep(min(delay, 1.0))
             continue
         try:

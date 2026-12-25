@@ -9,8 +9,9 @@ from ok.feature.FeatureSet import FeatureSet
 
 from src.config import config
 from src.core.i18n import ensure_mo_compiled, mo_path_for, read_mo
-from src.data.home_seeds import SHOP_SEEDS, SeedKind
+from src.data.home_seeds import SHOP_SEEDS, SLOT_COUNT, SeedKind, SeedStack
 from src.data.lang import SUPPORTED_LOCALES, get_lang_accessor
+from src.home.reading import HomeReadError
 from src.home.seed_shop import SEEDS, SeedShop
 from src.image import seed_shop as shop
 from src.tasks.onetime.home_daily_task import HomeDailyTask
@@ -93,17 +94,91 @@ class SeedShopTests(unittest.TestCase):
         )
         limits["派派种子"] = 1
         with (
+            patch("src.home.seed_shop.FarmHut.read_slots", return_value=(None,) * SLOT_COUNT) as hut_read,
             patch("src.home.seed_shop.HomeInventory.scan", return_value=counts) as scan,
             patch.object(self.shop, "_purchase") as buy,
         ):
             self.shop.buy(limits)
+            hut_read.assert_called_once_with()
             scan.assert_called_once()
             self.assertEqual(set(scan.call_args.args[0]), {k.value for k in SHOP_SEEDS.values()})
             buy.assert_called_once_with(["红茄种子", "派派种子", "月麻种子"])
             limits.update({"红茄种子": 998, "派派种子": 0, "月麻种子": 30})
             self.shop.buy(limits)
+            self.assertEqual(hut_read.call_count, 2)
             buy.assert_called_once()
             self.task.ui_ensure.assert_called_once()
+
+    def test_adds_farm_hut_base_grade_slots_to_backpack_counts(self):
+        self.task.ui_ensure = Mock(return_value=True)
+        limits = dict.fromkeys(SEEDS, 1000)
+        hut_slots = (
+            SeedStack(SeedKind.WHEAT.at(1), 1000),
+            SeedStack(SeedKind.TOMATO.at(1), 400),
+            SeedStack(SeedKind.POTATO.at(1), 400),
+            SeedStack(SeedKind.CORN.at(2), 1000),
+            SeedStack(SeedKind.FLAX.value, 970),
+            SeedStack(SeedKind.FACTOR_TREE.at(1), 500),
+            *([None] * (SLOT_COUNT - 6)),
+        )
+        bag_counts = dict.fromkeys((s.value for s in SHOP_SEEDS.values()), 1000)
+        bag_counts.update(
+            {
+                SeedKind.WHEAT.at(1): 0,
+                SeedKind.TOMATO.at(1): 600,
+                SeedKind.POTATO.at(1): 599,
+                SeedKind.CORN.at(1): 999,
+                SeedKind.FLAX.value: 30,
+            }
+        )
+        with (
+            patch("src.home.seed_shop.FarmHut.read_slots", return_value=hut_slots) as hut_read,
+            patch("src.home.seed_shop.HomeInventory.scan", return_value=bag_counts) as scan,
+            patch.object(self.shop, "_purchase") as buy,
+        ):
+            self.shop.buy(limits)
+        hut_read.assert_called_once_with()
+        scan.assert_called_once()
+        # 金麦种子在耕作小屋中已达上限，不需要再扫描背包。
+        self.assertEqual(set(scan.call_args.args[0]), {k.value for k in SHOP_SEEDS.values()} - {SeedKind.WHEAT.value})
+        buy.assert_called_once_with(["新月薯种子", "丰盈玉米种子"])
+        self.task.ui_ensure.assert_called_once()
+
+    def test_farm_hut_meeting_all_limits_skips_backpack_scan_and_zero_limits_skip_all(self):
+        self.task.ui_ensure = Mock(return_value=True)
+        hut_slots = (
+            SeedStack(SeedKind.WHEAT.at(1), 500),
+            SeedStack(SeedKind.FLAX.value, 250),
+            *([None] * (SLOT_COUNT - 2)),
+        )
+        with (
+            patch("src.home.seed_shop.FarmHut.read_slots", return_value=hut_slots) as hut_read,
+            patch("src.home.seed_shop.HomeInventory.scan") as scan,
+            patch.object(self.shop, "_purchase") as buy,
+        ):
+            self.shop.buy(dict.fromkeys(SEEDS, 0))
+            hut_read.assert_not_called()
+            scan.assert_not_called()
+            buy.assert_not_called()
+
+            self.shop.buy(dict.fromkeys(SEEDS, 0) | {"金麦种子": 500, "月麻种子": 200})
+            hut_read.assert_called_once_with()
+            scan.assert_not_called()
+            buy.assert_not_called()
+            self.task.ui_ensure.assert_not_called()
+
+    def test_farm_hut_read_error_stops_before_scanning_backpack_or_buying(self):
+        self.task.ui_ensure = Mock(return_value=True)
+        with (
+            patch("src.home.seed_shop.FarmHut.read_slots", side_effect=HomeReadError("Could not read seed slots")),
+            patch("src.home.seed_shop.HomeInventory.scan") as scan,
+            patch.object(self.shop, "_purchase") as buy,
+            self.assertRaises(HomeReadError),
+        ):
+            self.shop.buy(dict.fromkeys(SEEDS, 1000))
+        scan.assert_not_called()
+        buy.assert_not_called()
+        self.task.ui_ensure.assert_not_called()
 
     def test_translated_options(self):
         ensure_mo_compiled()

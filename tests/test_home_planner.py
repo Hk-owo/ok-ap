@@ -590,6 +590,37 @@ class PlanningTests(unittest.TestCase):
         )
         self.assertEqual([(s.item, s.key, s.runs) for s in planner.ready_forging(extra, {8})], [(50140, 18, 1)])
 
+    def test_preview_materials_excludes_target_product_and_splits_covered_craft_missing(self):
+        # CARVING (1200001) x2 needs 10 BOARD (350000); stock has 4 BOARD + 10 WOOD (300000) -> crafts 6 BOARD (needs 18 WOOD -> 10 covered + 8 missing).
+        base_snapshot = state({300000: 10, 350000: 4})
+        baseline = plan(base_snapshot, lightweight=True)
+        trial = planner.preview_request(base_snapshot, 1200001, 2)
+        result = plan(trial, lightweight=True)
+        self.assertEqual(
+            planner.preview_materials(result, baseline),
+            (
+                planner.MaterialNeed(300000, covered=10, craft=0, missing=8),
+                planner.MaterialNeed(350000, covered=4, craft=6, missing=0),
+            ),
+        )
+        # In-flight batches also count under covered (existing stock + in-flight supply), never as missing or new craft.
+        in_flight_snapshot = {
+            **state({300000: 0, 350000: 0}),
+            "batches": [{"id": 1, "item": 350000, "recipe_id": 302001, "remaining": 5, "eta_at": 100}],
+        }
+        base_if = plan(in_flight_snapshot, lightweight=True)
+        res_if = plan(planner.preview_request(in_flight_snapshot, 1200001, 1), lightweight=True)
+        self.assertEqual(
+            planner.preview_materials(res_if, base_if),
+            (planner.MaterialNeed(350000, covered=5, craft=0, missing=0),),
+        )
+
+    def test_craftable_bound_respects_kiln_flag_for_equipment_probe(self):
+        # 50140 (recipe 18) can reach 353002 via kiln chain 303000 + 700 -> 303001 -> 303004 -> 353002 only when kiln=True.
+        data = state({302002: 15, 706: 400, 353012: 12, 300000: 20, 303000: 540, 700: 240})
+        self.assertEqual(planner.craftable_bound(data, 50140, kiln=False), planner.CraftableBound(0, True, 1))
+        self.assertEqual(planner.craftable_bound(data, 50140, kiln=True), planner.CraftableBound(1, True, 2))
+
 
 class GlobalSchedulingTests(unittest.TestCase):
     def test_exact_cutoff_and_unlimited_nodes(self):
