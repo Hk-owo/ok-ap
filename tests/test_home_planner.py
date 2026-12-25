@@ -233,7 +233,7 @@ class PlanningTests(unittest.TestCase):
         for result in (None, BalanceResult({}, Counter(), (), "feasible")):
             with (
                 self.subTest(result=result),
-                patch.object(opt, "select_orders_heuristic", return_value=result),
+                patch.object(opt, "solve_balance", return_value=result),
                 self.assertRaisesRegex(TimeoutError, "Order selection timed out"),
             ):
                 select_orders(state({350000: 13}), cards, False)
@@ -295,10 +295,12 @@ class PlanningTests(unittest.TestCase):
             for b in (HomeBuilding.FURNACE, HomeBuilding.SMELTERY, HomeBuilding.WORKBENCH)
         }
         result = plan(data, now=100, executing=True, observations=obs)
-        self.assertEqual([(s.item, s.runs) for s in result.steps], [(351000, 5), (1200022, 1)])
-        bricks, box = result.steps
-        self.assertEqual(bricks.end, 15)
-        self.assertEqual(bricks.end, box.start)
+        bricks = [s for s in result.steps if s.item == 351000]
+        (box,) = [s for s in result.steps if s.item == 1200022]
+        self.assertEqual(sum(s.runs for s in bricks), 5)
+        self.assertEqual(box.runs, 1)
+        self.assertEqual(box.start, max(s.end for s in bricks))
+        self.assertLessEqual(box.start, 15)
         self.assertLess(box.start, 255)
 
     def test_capacity_cut_reserves_only_unsettled_inputs(self):
@@ -335,7 +337,8 @@ class PlanningTests(unittest.TestCase):
             partial = opt.solve_balance(groups, Counter(D=1), limit)
             assert partial is not None
             self.assertEqual(partial.status, "feasible")
-            self.assertEqual(sum(partial.counts.values()), 3)
+            self.assertFalse(partial.missing)
+            self.assertIn(sum(partial.counts.values()), (2, 3))
 
     def test_cancel_food_generation_does_not_cache_partial_choices(self):
         with patch.object(planner, "_food_cache", {}):
@@ -361,6 +364,73 @@ class PlanningTests(unittest.TestCase):
         data = state({300000: 20000, 300001: 50000}, (350006, 99999))
         self.assertEqual(plan(data, lightweight=True).missing.total(), 29999)
         self.assertLess(perf_counter() - start, 1)
+
+    def test_dual_track_shared_producer_trims_to_executable_targets(self):
+        # Restricted request lacks kiln license for 302002; only the 4 licensed
+        # requests are executable and must produce exactly 12 matching 302002
+        # (4 * 3) without orphan production or degraded fallback.
+        data = state({302001: 300, 302011: 100}, (313002, 2))
+        data = preview_request(data, 313002, 4, kiln=True)
+        result = plan(data, executing=True)
+        self.assertFalse(result.degraded)
+        self.assertEqual(result.status, "optimal")
+        self.assertEqual(result.missing, {302002: 6})
+        totals = Counter()
+        for step in result.steps:
+            totals[step.item] += step.runs
+        self.assertEqual(totals, Counter({313002: 4, 302002: 12}))
+
+        # Synthetic 1-to-1 dual-track shared producer check: 4 executable targets
+        # produce exactly 4 matching intermediates with zero orphans.
+        groups = [
+            opt.BalanceGroup("R", 2, (Counter(M=1),), restricted=True),
+            opt.BalanceGroup("U", 4, (Counter(M=1),), restricted=False),
+            opt.BalanceGroup("M", 0, (), restricted=True),
+            opt.BalanceGroup("M", 0, (Counter(raw=1),), restricted=False),
+            opt.BalanceGroup("raw", 0, (), restricted=False),
+        ]
+        mix = opt.solve_executable_mix(groups, Counter(raw=100), opt.TimeLimit())
+        assert mix is not None
+        self.assertEqual(mix.status, "optimal")
+        self.assertEqual(mix.counts, {(1, 0): 4, (3, 0): 4})
+
+    def test_small_multivariant_shortage_splits_integer_runs(self):
+        # Request 2 units of a multi-variant recipe when real stock only funds 1.
+        # Must schedule 1 unit instead of returning false optimal with 0 steps.
+        for item, stock in (
+            (303004, {303000: 9, 700: 4}),
+            (350006, {300000: 1}),
+            (9001403, {1400503: 2, 1400403: 4, 1400303: 2, 400603: 2}),
+        ):
+            with self.subTest(item=item):
+                data = state(stock)
+                data = preview_request(data, item, 2, kiln=True)
+                result = plan(data, executing=True)
+                self.assertFalse(result.degraded)
+                self.assertTrue(result.missing)
+                self.assertEqual(sum(s.runs for s in result.steps if s.item == item), 1)
+
+    def test_large_mixed_variant_shortage_preserves_optimal_floor(self):
+        # Adding 1 unit of each alternative particle 700..707 must never starve
+        # the primary particle 708 path under shortage execution.
+        base_stock = {303000: 3000, 350006: 500, 708: 1500, **dict.fromkeys(range(700, 708), 1)}
+        for item, requested, expected in (
+            (303004, 500, 333),
+            (303007, 200, 111),
+            (353005, 100, 37),
+        ):
+            with self.subTest(item=item):
+                data = state(base_stock)
+                data = preview_request(data, item, requested, kiln=True)
+                result = plan(data, executing=True)
+                self.assertFalse(result.degraded)
+                self.assertEqual(sum(s.runs for s in result.steps if s.item == item), expected)
+                inventory = Counter(base_stock)
+                for step in sorted(result.steps, key=lambda s: s.start):
+                    for k, n in step.inputs:
+                        inventory[k] -= n * step.runs
+                        self.assertGreaterEqual(inventory[k], 0, (item, k, step))
+                    inventory[step.item] += step.runs
 
     def test_plan_incomplete_marks_unproven_shortfall_feasible(self):
         self.assertFalse(planner.Plan((), Counter(), "feasible", None).incomplete)

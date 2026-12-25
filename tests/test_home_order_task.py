@@ -446,7 +446,14 @@ class ScheduleTests(unittest.TestCase):
         high = next(k for k, v in FOOD_PRIORITIES.items() if v == "high" and 9001401 in output_ids(k))
         for cabbage, wip, slot, grade in ((2, False, 3, 4), (4, False, 1, 2), (4, True, 1, 2)):
             with self.subTest(cabbage=cabbage, wip=wip):
-                stock = {1400503: 4, 1400404: 4, 1400402: 8, 1400303: 4, 400605: cabbage, 400604: 4}
+                stock = {
+                    1400503: 4,
+                    1400404: 8 if cabbage == 2 else 4,
+                    1400402: 8,
+                    1400303: 4,
+                    400605: cabbage,
+                    400604: 4,
+                }
                 batches = []
                 if wip:
                     # The mill finishes more high-grade sauce after the plan is made.

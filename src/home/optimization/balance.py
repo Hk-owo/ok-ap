@@ -1,8 +1,24 @@
-"""Bounded integer production on an acyclic network of terminal balances."""
+"""Exact integer production, board selection and capacity balance via HiGHS MILP."""
 
 from collections import Counter, defaultdict
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
-from itertools import combinations
+from math import ceil, isfinite
+
+import numpy as np
+from scipy.optimize import Bounds, LinearConstraint, milp
+from scipy.sparse import csc_array
+
+from .limits import TimeLimit
+
+_LEX_CHUNK = 16
+_LP_FIRST_MIN_VARS = 64
+_WIDE_MIP_MIN_REMAINING_MS = 30.0
+
+
+def _budget_exhausted(limit: TimeLimit) -> bool:
+    """Check external cancel and true wall time without cooperative gap extrapolation."""
+    return limit.hard_reached()
 
 
 @dataclass(frozen=True)
@@ -14,6 +30,15 @@ class BalanceGroup:
     variants: tuple[Counter, ...]
     restricted: bool = False
     exclusive: tuple[frozenset, ...] = ()
+
+
+@dataclass
+class BalanceResult:
+    counts: dict
+    missing: Counter
+    selected: tuple
+    status: str
+    baseline_verified: bool = False
 
 
 def _split_components(groups):
@@ -49,75 +74,461 @@ def _split_components(groups):
     return sorted(buckets.values(), key=len)
 
 
-@dataclass
-class BalanceResult:
-    counts: dict
-    missing: Counter
-    selected: tuple
-    status: str
-    baseline_verified: bool = False
+class _BalanceMILP:
+    """Linear integer formulation for a single balance component."""
 
+    def __init__(
+        self,
+        groups: Sequence[BalanceGroup],
+        stock: Mapping[int, int] | Mapping[str, int] | Mapping[int | str, int],
+        *,
+        cards: Sequence[tuple[int | str, int]] = (),
+        licensed: bool = False,
+        allow_shortage: bool = True,
+        maximize_targets: bool = False,
+        capacity_probe: tuple[int, int, int] | None = None,
+        unavailable: Collection[int] = (),
+        sinks: Collection[int] = (),
+    ):
+        self.groups = list(groups)
+        self.stock = {k: int(v) for k, v in stock.items()}
+        self.cards = list(cards)
+        self.licensed = licensed
+        self.allow_shortage = allow_shortage
+        self.maximize_targets = maximize_targets
+        self.capacity_probe = capacity_probe
+        self.unavailable = set(unavailable)
+        self.sinks = set(sinks)
+        self.infeasible = False
 
-def _blocks(low, high, limit):
-    """Descending binary subdivision. A successful upper block skips its siblings."""
-    if low > high or limit.reached():
-        return
-    if low == high:
-        yield low
-        return
-    # Include or exclude the highest power of two. Truncate the high
-    # branch at the original bound instead of duplicating remainder sums.
-    bit = 1 << ((high - low).bit_length() - 1)
-    yield from _blocks(low + bit, high, limit)
-    yield from _blocks(low, low + bit - 1, limit)
+        # Compute exact top-down demand upper bounds so every variable and big-M is tight.
+        max_demand: Counter[tuple[int | str, bool]] = Counter()
+        for k, q in self.cards:
+            max_demand[k, not licensed] += q
+        self.group_ub = [0] * len(self.groups)
+        for p, g in enumerate(self.groups):
+            base = g.target
+            if capacity_probe is not None and p == capacity_probe[0]:
+                base = capacity_probe[1] + capacity_probe[2]
+            ub_p = max(base, max_demand[g.item, g.restricted])
+            self.group_ub[p] = ub_p
+            if g.variants and p not in self.unavailable and ub_p:
+                worst: Counter[int | str] = Counter()
+                for costs in g.variants:
+                    worst |= costs
+                for k, v in worst.items():
+                    max_demand[k, g.restricted] += v * ub_p
+        self.max_demand = max_demand
 
+        self.lb: list[int] = []
+        self.ub: list[int] = []
+        self.rows: list[tuple[dict[int, int], int | None, int | None]] = []
 
-def _splits(options, need, free, limit):
-    """Branch on a scarce column when a partition of the inputs is tight."""
-    if not need:
-        yield ()
-        return
-    if not options or limit.reached():
-        return
-    caps = {i: min([need, *(free[k] // n for k, n in costs.items())]) for i, costs in options}
-    options = [(i, c) for i, c in options if caps[i]]
-    total = sum(caps.values())
-    if total < need:
-        return
-    index = options[0][0]
-    lower = max(0, need - total + caps[index])
-    # A disjoint column family with exactly one input per variant is a
-    # capacity cut. This is useful even when every individual row is optional.
-    if len(options) > 2 and need > 1:
-        partitions = defaultdict(list)
-        for i, costs in options:
-            for pos, pair in enumerate(costs.items()):
-                partitions[pos, pair].append(i)
-        rank = None
-        for pos in range(min(len(c) for _, c in options)):
-            family = {pair: ids for (p, pair), ids in partitions.items() if p == pos}
-            spare = sum(free[k] // n for k, n in family) - need
-            if spare < 0:
-                return
-            for (k, n), ids in family.items():
-                required = free[k] // n - spare
-                if required <= 0:
-                    continue
-                slack = sum(caps[i] for i in ids) - required
-                if slack < 0:
-                    return
-                if rank is None or (len(ids), slack) < rank:
-                    rank = len(ids), slack
-                    index = ids[0]
-                    lower = max(0, caps[index] - slack)
-    costs = dict(options)[index]
-    rest = [(i, c) for i, c in options if i != index]
-    for n in _blocks(lower, caps[index], limit):
-        remaining = free.copy()
-        for k, amount in costs.items():
-            remaining[k] -= amount * n
-        for tail in _splits(rest, need - n, remaining, limit):
-            yield (((index, n),) if n else ()) + tail
+        self.x_cols: dict[tuple[int, int], int] = {}
+        self.z_cols: list[int] = []
+        self.y_cols: dict[int, int] = {}
+        self.u_cols: dict[int, list[tuple[frozenset, int, list[int]]]] = {}
+        self.s_cols: list[tuple[int | str, int]] = []
+        self.n_col: int | None = None
+
+        self._build()
+
+    def _add_var(self, lb: int, ub: int) -> int:
+        if lb > ub:
+            self.infeasible = True
+            ub = lb
+        idx = len(self.lb)
+        self.lb.append(lb)
+        self.ub.append(ub)
+        return idx
+
+    def _add_row(self, coeffs: Mapping[int, int], lower: int | None, upper: int | None) -> None:
+        cleaned = {c: v for c, v in coeffs.items() if v}
+        if not cleaned:
+            if (lower is not None and lower > 0) or (upper is not None and upper < 0):
+                self.infeasible = True
+            return
+        self.rows.append((cleaned, lower, upper))
+
+    def _build(self) -> None:
+        # 1. Decision variables: variant runs x[p, i], card selections z[c], target variables y[p], probe n.
+        for p, g in enumerate(self.groups):
+            for i in range(len(g.variants)):
+                ub = 0 if p in self.unavailable else self.group_ub[p]
+                self.x_cols[p, i] = self._add_var(0, ub)
+            if self.maximize_targets and g.target > 0:
+                ub_y = g.target if g.variants and p not in self.unavailable else 0
+                self.y_cols[p] = self._add_var(0, ub_y)
+        for _ in self.cards:
+            self.z_cols.append(self._add_var(0, 1))
+        if self.capacity_probe is not None:
+            _, _, max_qty = self.capacity_probe
+            self.n_col = self._add_var(0, max(0, max_qty))
+
+        # 2. Exclusive drop-pool locks across equipment groups.
+        elem_owners: dict[int | str, list[int]] = defaultdict(list)
+        for p, g in enumerate(self.groups):
+            if not g.exclusive:
+                continue
+            by_pool: dict[frozenset, list[int]] = {}
+            for i, pool in enumerate(g.exclusive):
+                by_pool.setdefault(pool, []).append(i)
+            entries: list[tuple[frozenset, int, list[int]]] = []
+            sum_u: dict[int, int] = {}
+            is_probe = self.capacity_probe is not None and p == self.capacity_probe[0]
+            cap_p = self.capacity_probe[2] if is_probe and self.capacity_probe is not None else g.target
+            for pool, var_indices in by_pool.items():
+                u_col = self._add_var(0, 0 if p in self.unavailable else 1)
+                entries.append((pool, u_col, var_indices))
+                sum_u[u_col] = 1
+                link = {self.x_cols[p, i]: 1 for i in var_indices}
+                if self.maximize_targets or is_probe:
+                    link[u_col] = -cap_p
+                    self._add_row(link, None, 0)
+                else:
+                    link[u_col] = -g.target
+                    self._add_row(link, 0, 0)
+            self.u_cols[p] = entries
+            if sum_u:
+                self._add_row(sum_u, None, 1)
+                if not self.maximize_targets and not is_probe:
+                    # Group p may be skipped only if every one of its candidate
+                    # pools overlaps with an active pool from an earlier group.
+                    for pool, _, _ in entries:
+                        cover = dict(sum_u)
+                        for elem in pool:
+                            for earlier_u in elem_owners.get(elem, ()):
+                                cover[earlier_u] = 1
+                        self._add_row(cover, 1, None)
+            for pool, u_col, _ in entries:
+                for elem in pool:
+                    elem_owners[elem].append(u_col)
+            if is_probe and self.n_col is not None:
+                eq = {self.x_cols[p, i]: 1 for i in range(len(g.variants))}
+                eq[self.n_col] = -1
+                self._add_row(eq, 0, 0)
+            elif self.maximize_targets and p in self.y_cols:
+                rel = {self.y_cols[p]: 1, **{self.x_cols[p, i]: -1 for i in range(len(g.variants))}}
+                self._add_row(rel, None, 0)
+        for owners in elem_owners.values():
+            if len(owners) > 1:
+                self._add_row(dict.fromkeys(owners, 1), None, 1)
+
+        # 3. Collect per-item restricted / unrestricted consumers and producers.
+        by_item: dict[int | str, dict[bool, int]] = defaultdict(dict)
+        items_order: list[int | str] = []
+        seen_items: set[int | str] = set()
+
+        def register_item(k: int | str) -> None:
+            if k not in seen_items:
+                seen_items.add(k)
+                items_order.append(k)
+
+        need_r: dict[int | str, Counter[int]] = defaultdict(Counter)
+        need_u: dict[int | str, Counter[int]] = defaultdict(Counter)
+        for p, g in enumerate(self.groups):
+            register_item(g.item)
+            by_item[g.item][g.restricted] = p
+            bucket = need_r if g.restricted else need_u
+            for i, costs in enumerate(g.variants):
+                col = self.x_cols[p, i]
+                for k, v in costs.items():
+                    register_item(k)
+                    bucket[k][col] += v
+        for c, (k, q) in enumerate(self.cards):
+            register_item(k)
+            bucket = need_u if self.licensed else need_r
+            bucket[k][self.z_cols[c]] += q
+
+        # 4. Target floor constraints for non-exclusive producer groups.
+        for p, g in enumerate(self.groups):
+            if g.exclusive or not g.variants:
+                continue
+            is_probe = self.capacity_probe is not None and p == self.capacity_probe[0]
+            if self.maximize_targets:
+                if p in self.y_cols:
+                    rel = {self.y_cols[p]: 1, **{self.x_cols[p, i]: -1 for i in range(len(g.variants))}}
+                    self._add_row(rel, None, 0)
+            elif is_probe and self.capacity_probe is not None and self.n_col is not None:
+                _, base_target, _ = self.capacity_probe
+                floor_row = {self.n_col: 1, **{self.x_cols[p, i]: -1 for i in range(len(g.variants))}}
+                self._add_row(floor_row, None, -base_target)
+            elif g.target > 0:
+                self._add_row({self.x_cols[p, i]: 1 for i in range(len(g.variants))}, g.target, None)
+
+        # 5. Inventory conservation per item (single-track or dual-track).
+        for k in items_order:
+            p_r = by_item[k].get(True)
+            p_u = by_item[k].get(False)
+            has_prod_r = p_r is not None and bool(self.groups[p_r].variants) and p_r not in self.sinks
+            has_prod_u = p_u is not None and bool(self.groups[p_u].variants) and p_u not in self.sinks
+            init_k = self.stock.get(k, 0)
+            nr = need_r.get(k, Counter())
+            nu = need_u.get(k, Counter())
+            dual = (p_r is not None and p_u is not None) or (bool(nr) and has_prod_u)
+
+            if not dual:
+                p_only = p_r if p_r is not None else p_u
+                has_prod = has_prod_r or has_prod_u
+                combined = nr + nu
+                if has_prod and p_only is not None:
+                    row = Counter(combined)
+                    for i in range(len(self.groups[p_only].variants)):
+                        row[self.x_cols[p_only, i]] -= 1
+                    self._add_row(row, None, init_k)
+                else:
+                    target_k = self.groups[p_only].target if p_only is not None else 0
+                    if self.allow_shortage:
+                        s_ub = max(target_k, self.max_demand[k, True] + self.max_demand[k, False])
+                        s_col = self._add_var(target_k if not self.maximize_targets else 0, s_ub)
+                        self.s_cols.append((k, s_col))
+                        row = Counter(combined)
+                        row[s_col] -= 1
+                        self._add_row(row, None, init_k)
+                    else:
+                        if target_k > 0 and not self.maximize_targets:
+                            self.infeasible = True
+                        self._add_row(combined, None, init_k)
+                continue
+
+            # Dual track: restricted settles before unrestricted; unrestricted kiln output never funds restricted.
+            prod_r_cols = (
+                [self.x_cols[p_r, i] for i in range(len(self.groups[p_r].variants))]
+                if has_prod_r and p_r is not None
+                else []
+            )
+            prod_u_cols = (
+                [self.x_cols[p_u, i] for i in range(len(self.groups[p_u].variants))]
+                if has_prod_u and p_u is not None
+                else []
+            )
+
+            if not self.allow_shortage or has_prod_r:
+                # Restricted cut.
+                r_row = Counter(nr)
+                for col in prod_r_cols:
+                    r_row[col] -= 1
+                self._add_row(r_row, None, init_k)
+                if (
+                    not self.allow_shortage
+                    and p_r is not None
+                    and not has_prod_r
+                    and self.groups[p_r].target > 0
+                    and not self.maximize_targets
+                ):
+                    self.infeasible = True
+                # Combined cut.
+                u_row = Counter(nr)
+                u_row.update(nu)
+                for col in prod_r_cols:
+                    u_row[col] -= 1
+                if has_prod_u:
+                    for col in prod_u_cols:
+                        u_row[col] -= 1
+                    self._add_row(u_row, None, init_k)
+                else:
+                    target_u = self.groups[p_u].target if p_u is not None else 0
+                    if self.allow_shortage:
+                        s_ub = max(target_u, self.max_demand[k, True] + self.max_demand[k, False])
+                        s_col = self._add_var(target_u if not self.maximize_targets else 0, s_ub)
+                        self.s_cols.append((k, s_col))
+                        u_row[s_col] -= 1
+                        self._add_row(u_row, None, init_k)
+                    else:
+                        if target_u > 0 and not self.maximize_targets:
+                            self.infeasible = True
+                        self._add_row(u_row, None, init_k)
+            else:
+                # allow_shortage=True and restricted is a leaf (prod_r == 0):
+                # Enforce exact surplus_r = max(0, init_k - need_r), s_r = max(0, need_r - init_k)
+                # so restricted shortage can never leak into the unrestricted track.
+                target_r = self.groups[p_r].target if p_r is not None else 0
+                max_nr = max(target_r, self.max_demand[k, True])
+                if target_r > 0 and not self.maximize_targets:
+                    # An unproducible restricted target consumes the restricted pool
+                    # completely (surplus_r == 0) and records at least target_r shortage.
+                    s_r_col = self._add_var(target_r, max_nr)
+                    self.s_cols.append((k, s_r_col))
+                    r_ineq = Counter(nr)
+                    r_ineq[s_r_col] -= 1
+                    self._add_row(r_ineq, None, init_k)
+                    surplus_col = None
+                else:
+                    surplus_col = self._add_var(0, max(0, init_k))
+                    s_r_col = self._add_var(0, max_nr)
+                    b_col = self._add_var(0, 1)
+                    self.s_cols.append((k, s_r_col))
+
+                    # need_r + surplus_r - s_r == init_k
+                    eq = Counter(nr)
+                    eq[surplus_col] += 1
+                    eq[s_r_col] -= 1
+                    self._add_row(eq, init_k, init_k)
+                    # Complementarity: surplus_r <= init_k * b, s_r <= max_nr * (1 - b)
+                    self._add_row({surplus_col: 1, b_col: -max(0, init_k)}, None, 0)
+                    self._add_row({s_r_col: 1, b_col: max_nr}, None, max_nr)
+
+                # Unrestricted balance uses only surplus_r.
+                u_row = Counter(nu)
+                if surplus_col is not None:
+                    u_row[surplus_col] -= 1
+                if has_prod_u and p_u is not None:
+                    for col in prod_u_cols:
+                        u_row[col] -= 1
+                    self._add_row(u_row, None, 0)
+                else:
+                    target_u = self.groups[p_u].target if p_u is not None else 0
+                    s_u_ub = max(target_u, self.max_demand[k, False])
+                    s_u_col = self._add_var(target_u if not self.maximize_targets else 0, s_u_ub)
+                    self.s_cols.append((k, s_u_col))
+                    u_row[s_u_col] -= 1
+                    self._add_row(u_row, None, 0)
+
+    def _compile(self, extra_rows: Sequence[tuple[dict[int, int], int | None, int | None]] = ()):
+        n_vars = len(self.lb)
+        all_rows = [*self.rows, *extra_rows]
+        r_idx: list[int] = []
+        c_idx: list[int] = []
+        vals: list[float] = []
+        b_l: list[float] = []
+        b_u: list[float] = []
+        for row_id, (coeffs, lo, hi) in enumerate(all_rows):
+            for col, val in coeffs.items():
+                r_idx.append(row_id)
+                c_idx.append(col)
+                vals.append(float(val))
+            b_l.append(-np.inf if lo is None else float(lo))
+            b_u.append(np.inf if hi is None else float(hi))
+        n_rows = len(all_rows)
+        matrix = csc_array((vals, (r_idx, c_idx)), shape=(n_rows, n_vars)) if n_rows else csc_array((0, n_vars))
+        return matrix, np.asarray(b_l, dtype=float), np.asarray(b_u, dtype=float), all_rows
+
+    def _verify(self, x_int: list[int], all_rows: Sequence[tuple[dict[int, int], int | None, int | None]]) -> bool:
+        for col, val in enumerate(x_int):
+            if val < self.lb[col] or val > self.ub[col]:
+                return False
+        for coeffs, lo, hi in all_rows:
+            total = sum(x_int[col] * coeff for col, coeff in coeffs.items())
+            if (lo is not None and total < lo) or (hi is not None and total > hi):
+                return False
+        return True
+
+    def solve(
+        self,
+        objective: np.ndarray,
+        limit: TimeLimit,
+        *,
+        extra_rows: Sequence[tuple[dict[int, int], int | None, int | None]] = (),
+        lb_override: Mapping[int, int] | None = None,
+        ub_override: Mapping[int, int] | None = None,
+        mip_min_remaining_ms: float = 0.0,
+    ) -> tuple[int, list[int] | None, float | None]:
+        """Run HiGHS MILP and return (status, verified_int_x, dual_bound)."""
+        if self.infeasible:
+            return 2, None, None
+        if _budget_exhausted(limit):
+            return 1, None, None
+        n_vars = len(self.lb)
+        if n_vars == 0:
+            return 0, [], 0.0
+        lb = list(self.lb)
+        ub = list(self.ub)
+        if lb_override:
+            for col, val in lb_override.items():
+                lb[col] = max(lb[col], val)
+        if ub_override:
+            for col, val in ub_override.items():
+                ub[col] = min(ub[col], val)
+        if any(lo > hi for lo, hi in zip(lb, ub, strict=True)):
+            return 2, None, None
+
+        matrix, b_l, b_u, all_rows = self._compile(extra_rows)
+        bounds = Bounds(np.asarray(lb, dtype=float), np.asarray(ub, dtype=float))
+        constraints = LinearConstraint(matrix, b_l, b_u) if len(all_rows) else ()
+
+        # For wide/large models, solve the LP relaxation first (~2-4 ms in C++ simplex).
+        # An optimal LP solution that is already exact integer and passes integer verification
+        # is mathematically proven globally optimal for the MILP without MIP root-heuristic overhead.
+        if n_vars >= _LP_FIRST_MIN_VARS:
+            lp_options: dict[str, object] = {"presolve": True}
+            remaining = limit.remaining_ms()
+            if remaining is not None:
+                if remaining <= 0.1:
+                    limit.mark_timeout()
+                    return 1, None, None
+                lp_options["time_limit"] = max(1e-4, remaining / 1000.0)
+            res_lp = milp(
+                objective,
+                integrality=np.zeros(n_vars, dtype=int),
+                bounds=bounds,
+                constraints=constraints,
+                options=lp_options,
+            )
+            if res_lp.status == 1:
+                limit.mark_timeout()
+                return 1, None, None
+            if res_lp.status == 2:
+                return 2, None, None
+            if res_lp.status == 0 and res_lp.x is not None:
+                cand = [int(v) for v in np.rint(res_lp.x)]
+                if (
+                    float(np.max(np.abs(res_lp.x - cand))) <= 1e-7
+                    and all(lb[i] <= cand[i] <= ub[i] for i in range(n_vars))
+                    and self._verify(cand, all_rows)
+                ):
+                    lp_fun = float(res_lp.fun) if res_lp.fun is not None and isfinite(res_lp.fun) else None
+                    return 0, cand, lp_fun
+
+        if _budget_exhausted(limit):
+            return 1, None, None
+        options: dict[str, object] = {"mip_rel_gap": 0.0, "presolve": True}
+        remaining = limit.remaining_ms()
+        if remaining is not None:
+            if remaining <= 0.1 or (mip_min_remaining_ms > 0.0 and remaining < mip_min_remaining_ms):
+                return 1, None, None
+            options["time_limit"] = max(1e-4, remaining / 1000.0)
+
+        res = milp(
+            objective,
+            integrality=np.ones(n_vars, dtype=int),
+            bounds=bounds,
+            constraints=constraints,
+            options=options,
+        )
+        if res.status == 1:
+            limit.mark_timeout()
+        x_int: list[int] | None = None
+        if res.x is not None:
+            cand = [int(v) for v in np.rint(res.x)]
+            if all(lb[i] <= cand[i] <= ub[i] for i in range(n_vars)) and self._verify(cand, all_rows):
+                x_int = cand
+        dual = float(res.mip_dual_bound) if res.mip_dual_bound is not None and isfinite(res.mip_dual_bound) else None
+        return int(res.status), x_int, dual
+
+    def extract(self, x_int: list[int], status: str, *, baseline_verified: bool = False) -> BalanceResult:
+        counts = {(p, i): x_int[col] for (p, i), col in self.x_cols.items() if x_int[col] > 0}
+        missing: Counter[int | str] = Counter()
+        for k, col in self.s_cols:
+            if x_int[col] > 0:
+                missing[k] += x_int[col]
+        selected = tuple(c for c, col in enumerate(self.z_cols) if x_int[col] > 0)
+        return BalanceResult(counts, +missing, selected, status, baseline_verified=baseline_verified)
+
+    def run_objective(self) -> np.ndarray:
+        """Minimize total runs, breaking ties in favor of earlier catalog variants.
+
+        A strictly concave log1p(i) tie-break ensures earlier catalog entries are
+        preferred lexicographically over mixed-index pairs with the same index sum.
+        """
+        obj = np.zeros(len(self.lb), dtype=float)
+        total_ub = sum(self.group_ub)
+        max_variants = max((len(g.variants) for g in self.groups), default=1)
+        scale = float(np.log1p(max_variants)) + 1.0
+        eps = 0.5 / (max(1, total_ub) * scale)
+        use_tiebreak = eps >= 1e-8
+        for (_, i), col in self.x_cols.items():
+            obj[col] = 1.0 + (float(np.log1p(i)) * eps if use_tiebreak else 0.0)
+        return obj
 
 
 def solve_balance(
@@ -139,8 +550,13 @@ def solve_balance(
     passes forward. Each production unit simultaneously satisfies a target
     floor and credits the shared product reservoir.
     """
+    _ = catalog
     if not balance_only:
         raise ValueError("use solve for timed problems")
+    if _budget_exhausted(limit):
+        return None
+    if not groups and not cards:
+        return BalanceResult({}, Counter(), (), "optimal", baseline_verified=True)
     if len(groups) > 1 and not cards:
         components = _split_components(groups)
         if len(components) > 1:
@@ -149,7 +565,6 @@ def solve_balance(
                 components,
                 stock,
                 limit,
-                catalog=catalog,
                 licensed=licensed,
                 exact_only=exact_only,
                 first_feasible=first_feasible,
@@ -159,14 +574,13 @@ def solve_balance(
         stock,
         limit,
         cards=cards,
-        catalog=catalog,
         licensed=licensed,
         exact_only=exact_only,
         first_feasible=first_feasible,
     )
 
 
-def _solve_components(groups, components, stock, limit, *, licensed, exact_only, first_feasible, catalog):
+def _solve_components(groups, components, stock, limit, *, licensed, exact_only, first_feasible):
     counts = {}
     missing = Counter()
     statuses = []
@@ -181,19 +595,17 @@ def _solve_components(groups, components, stock, limit, *, licensed, exact_only,
             stock,
             comp_limit,
             cards=(),
-            catalog=catalog,
             licensed=licensed,
             exact_only=exact_only,
             first_feasible=first_feasible,
         )
         if res is None:
-            if comp_limit is not limit and comp_limit.local_timeout and not limit.reached():
+            if comp_limit is not limit and comp_limit.local_timeout and not _budget_exhausted(limit):
                 res = _solve_component(
                     sub,
                     stock,
                     limit,
                     cards=(),
-                    catalog=catalog,
                     licensed=licensed,
                     exact_only=exact_only,
                     first_feasible=first_feasible,
@@ -208,221 +620,336 @@ def _solve_components(groups, components, stock, limit, *, licensed, exact_only,
     return BalanceResult(counts, missing, (), status)
 
 
-def _solve_component(groups, stock, limit, *, cards, licensed, exact_only, first_feasible, catalog):
-    from .pdlp import select_orders_heuristic, solve_pdlp
-
-    remaining = limit.remaining_ms()
-    wide = any(len(g.variants) >= 30 for g in groups)
-    large = len(groups) >= 16
-    # Keep the fast exact-fit pass for tight, small servings and forging waves.
-    small_wave = wide or any(g.exclusive for g in groups)
-    probe = not (large or wide) or (small_wave and sum(g.target for g in groups) <= 32 and len(groups) < 100)
-    if cards:
-        probe = len(cards) <= 12 and (remaining is None or remaining >= 20)
-    best = None
-    probe_exhausted = False
-    if probe:
-        cap = 400 if cards else 30
-        budget = limit.nested(cap, share=0.7)
-        best = _exact_component(
-            groups,
-            stock,
-            budget,
-            cards=cards,
-            licensed=licensed,
-            exact_only=exact_only or (not cards and (wide or large)),
-            first_feasible=first_feasible,
-        )
-        if (best and (not budget.stopped or not best.missing)) or limit.reached():
-            return best
-        if not budget.stopped and (cards or exact_only or not (wide or large)):
-            return best
-        probe_exhausted = budget.local_timeout
-    if cards:
-        return select_orders_heuristic(groups, stock, limit, cards=cards, licensed=licensed) or best
-    result = solve_pdlp(groups, stock, limit, catalog=catalog() if catalog else None)
-    if exact_only and (result is None or result.missing):
-        if (not probe or probe_exhausted) and not limit.reached():
-            return _exact_component(
-                groups,
-                stock,
-                limit,
-                cards=cards,
-                licensed=licensed,
-                exact_only=True,
-                first_feasible=first_feasible,
-            )
-        return None
-    if best and (
-        not result
-        or (best.missing.total(), sum(best.counts.values())) < (result.missing.total(), sum(result.counts.values()))
-    ):
-        return best
-    return result
-
-
-def _exact_component(groups, stock, limit, *, cards, licensed, exact_only, first_feasible, max_missing=None):
-    best = None
-    score = None
-    possible = Counter(stock)
-    for group in reversed(groups):
-        if limit.reached():
-            return None
-        possible[group.item] += sum(
-            min((possible[k] // n for k, n in costs.items()), default=group.target) for costs in group.variants
-        )
-
-    producers = {g.item for g in groups if g.variants}
-    last_use = {k: p for p, g in enumerate(groups) for costs in g.variants for k in costs}
-    shared = Counter(g.item for g in groups)
-    floors = Counter()
-    common_inputs = []
-    for group in groups:
-        floors[group.item] += group.target
-        if group.variants and not group.exclusive:
-            common = set.intersection(*(set(c) for c in group.variants))
-            common_inputs.append(tuple((k, min(c[k] for c in group.variants)) for k in common))
-        else:
-            common_inputs.append(())
-
-    def search(pos, pool, demand, missing, counts, locks, runs):
-        nonlocal score, best
-        if limit.reached():
-            return
-        if max_missing is not None and missing.total() > max_missing:
-            return
-        prefix = missing.total(), -len(selected), selected
-        if score and prefix > score[:3]:
-            return
-        if pos == len(groups):
-            value = missing.total(), -len(selected), selected, runs
-            if score is None or value < score:
-                score = value
-                best = BalanceResult(counts.copy(), missing, selected, "optimal")
-            return
-        if not exact and (max_missing is not None or score is not None):
-            lb_need = [demand[0].copy(), demand[1].copy()]
-            lb_pool = pool.copy()
-            lb_miss = missing.total()
-            for q in range(pos, len(groups)):
-                gq = groups[q]
-                need_q = lb_need[gq.restricted].pop(gq.item, 0)
-                amt_q = max(gq.target, need_q - lb_pool[gq.item])
-                if not amt_q:
-                    lb_pool[gq.item] -= need_q
-                    continue
-                if not gq.variants:
-                    lb_miss += amt_q
-                    lb_pool[gq.item] = 0
-                    if max_missing is not None and lb_miss > max_missing:
-                        return
-                    continue
-                lb_pool[gq.item] += amt_q - need_q
-                for k, c in common_inputs[q]:
-                    lb_need[gq.restricted][k] += amt_q * c
-            if max_missing is not None and lb_miss > max_missing:
-                return
-            if score and (lb_miss, -len(selected), selected) > score[:3]:
-                return
-        g = groups[pos]
-        item = g.item
-        needed = demand[g.restricted][item]
-        # The pool below settles this demand. Keep only pending reservations
-        # for later capacity bounds, without changing sibling branches.
-        if needed:
-            demand = list(demand)
-            demand[g.restricted] = demand[g.restricted].copy()
-            del demand[g.restricted][item]
-        amount = max(g.target, needed - pool[item])
+def _solve_deterministic(groups, stock, *, exact_only):
+    """Exact closed-form pass for single-track, single-variant DAGs with no choices."""
+    pool = Counter(stock)
+    need: Counter[int | str] = Counter()
+    counts = {}
+    missing: Counter[int | str] = Counter()
+    for p, g in enumerate(groups):
+        needed = need.pop(g.item, 0)
+        amount = max(g.target, needed - pool[g.item])
         if not amount:
-            pool = pool.copy()
-            pool[item] -= needed
-            search(pos + 1, pool, demand, missing, counts, locks, runs)
-            return
+            pool[g.item] -= needed
+            continue
         if not g.variants:
-            if exact:
-                return
-            pool = pool.copy()
-            pool[item] = 0
-            search(pos + 1, pool, demand, missing + Counter({item: amount}), counts, locks, runs)
-            return
-        # Even a perfect split must cover the remaining production floors.
-        lower = runs + (0 if g.exclusive else amount)
-        for future in groups[pos + 1 :]:
-            if future.variants and not future.exclusive:
-                # A restricted peer can credit surplus to the same product.
-                needed_later = 0 if shared[future.item] > 1 else demand[future.restricted][future.item]
-                lower += max(future.target, needed_later - pool[future.item])
-        if score and prefix == score[:3] and lower >= score[3]:
-            return
-        options = list(enumerate(g.variants))
-        if g.exclusive:
-            options = [(i, c) for i, c in options if not locks.intersection(g.exclusive[i])]
-        free = Counter()
-        for _, costs in options:
-            for k, n in costs.items():
-                free[k] = max(0, possible[k] - demand[0][k] - demand[1][k]) if exact else max(free[k], n * amount)
-        # Try ready inputs first, retaining catalog priority among ties.
-        options.sort(key=lambda pair: any(pool[k] < n for k, n in pair[1].items()))
-        ready = Counter({k: max(0, pool[k] - demand[0][k] - demand[1][k]) for k in free})
-        # Independent interchangeable raw stacks form a single linear
-        # capacity cut. No other unsettled input can compete for these
-        # units. Bound total slack exactly, even for very large requests.
-        if (
-            not exact
-            and len(options) > 1
-            and all(len(c) == 1 and next(iter(c.values())) == 1 for _, c in options)
-            and all(k not in producers and not floors[k] and last_use[k] == pos for k in free)
-        ):
-            free = ready.copy()
-            first = next(iter(options[0][1]))
-            free[first] += max(0, amount - free.total())
-        families = [options]
-        if g.exclusive:
-            families = [
-                [p for p in options if g.exclusive[p[0]] == key]
-                for key in dict.fromkeys(g.exclusive[i] for i, _ in options)
-            ]
-            if not families:
-                search(pos + 1, pool, demand, missing, counts, locks, runs)
-                return
-            lower += amount
-            if score and prefix == score[:3] and lower >= score[3]:
-                return
-        for direct in [True, False] if exact and len(options) > 1 and ready != free else [False]:
-            for family in families:
-                for split in _splits(family, amount, ready if direct else free, limit):
-                    updated = list(demand)
-                    costs = updated[g.restricted] = demand[g.restricted].copy()
-                    for i, n in split:
-                        counts[pos, i] = n
-                        for k, c in g.variants[i].items():
-                            costs[k] += n * c
-                    after = pool.copy()
-                    after[item] += amount - needed
-                    next_locks = locks | g.exclusive[family[0][0]] if g.exclusive else locks
-                    search(pos + 1, after, updated, missing, counts, next_locks, runs + amount)
-                    for i, _ in split:
-                        del counts[pos, i]
-                    if score and prefix == score[:3] and (lower >= score[3] or (exact and first_feasible)):
-                        return
+            if exact_only:
+                return None
+            pool[g.item] = 0
+            missing[g.item] += amount
+            continue
+        counts[p, 0] = amount
+        pool[g.item] += amount - needed
+        for k, cost in g.variants[0].items():
+            need[k] += cost * amount
+    for k, qty in need.items():
+        short = qty - pool[k]
+        if short > 0:
+            if exact_only:
+                return None
+            missing[k] += short
+            pool[k] = 0
+        else:
+            pool[k] -= qty
+    return BalanceResult(counts, +missing, (), "optimal", baseline_verified=True)
 
-    for exact in (True,) if exact_only else (True, False):
-        for size in range(len(cards), -1, -1):
-            for selected in combinations(range(len(cards)), size):
-                if limit.reached():
-                    if best:
-                        best.status = "feasible"
-                    return best
-                demand = [Counter(), Counter()]
-                for i in selected:
-                    k, n = cards[i]
-                    demand[not licensed][k] += n
-                search(0, stock, demand, Counter(), {}, frozenset(), 0)
-                if exact and best:
-                    if first_feasible or limit.reached():
-                        best.status = "feasible"
-                    return best
-    if best and limit.reached():
-        best.status = "feasible"
-    return best
+
+def _solve_component(groups, stock, limit, *, cards, licensed, exact_only, first_feasible):
+    if _budget_exhausted(limit):
+        return None
+    if (
+        not cards
+        and len({g.restricted for g in groups}) <= 1
+        and len({g.item for g in groups}) == len(groups)
+        and all(len(g.variants) <= 1 and not g.exclusive for g in groups)
+    ):
+        order = {g.item: idx for idx, g in enumerate(groups)}
+        if all(order.get(k, len(groups)) > p for p, g in enumerate(groups) for c in g.variants for k in c):
+            return _solve_deterministic(groups, stock, exact_only=exact_only)
+    model = _BalanceMILP(groups, stock, cards=cards, licensed=licensed, allow_shortage=not exact_only)
+    if model.infeasible:
+        return None
+    n_vars = len(model.lb)
+
+    # Case 1: exact zero-shortage fit (used by capacity probes and forging upgrades).
+    if exact_only:
+        obj = np.zeros(n_vars, dtype=float) if first_feasible else model.run_objective()
+        status, x_int, _ = model.solve(obj, limit)
+        if x_int is None:
+            return None
+        res_status = "optimal" if status == 0 and not first_feasible and not _budget_exhausted(limit) else "feasible"
+        return model.extract(x_int, res_status, baseline_verified=True)
+
+    extra_rows: list[tuple[dict[int, int], int | None, int | None]] = []
+
+    # Case 2: board order selection — verify baseline shortage, maximize card count,
+    # break ties in strict lexicographic board order, then minimize production runs.
+    if cards:
+        base_missing = 0
+        base_exact = True
+        if any(g.target for g in groups):
+            zero_cards = dict.fromkeys(model.z_cols, 0)
+            obj_miss = np.zeros(n_vars, dtype=float)
+            for _, col in model.s_cols:
+                obj_miss[col] = 1.0
+            st_base, x_base, _ = model.solve(obj_miss, limit, extra_rows=extra_rows, ub_override=zero_cards)
+            if x_base is None or st_base != 0 or _budget_exhausted(limit):
+                return None
+            base_missing = sum(x_base[col] for _, col in model.s_cols)
+            base_exact = True
+
+        if model.s_cols:
+            extra_rows.append(({col: 1 for _, col in model.s_cols}, None, base_missing))
+
+        # Step 2a: maximize total selected card count K.
+        n_cards = len(cards)
+        obj_count = np.zeros(n_vars, dtype=float)
+        for z_col in model.z_cols:
+            obj_count[z_col] = -1.0
+        st_cnt, x_cnt, _ = model.solve(obj_count, limit, extra_rows=extra_rows)
+        if x_cnt is None:
+            return None
+        best_x = x_cnt
+        incumbent = model.extract(best_x, "feasible", baseline_verified=base_exact)
+        if st_cnt != 0 or _budget_exhausted(limit):
+            return incumbent
+
+        k_opt = sum(best_x[z_col] for z_col in model.z_cols)
+        if k_opt == 0 and not any(g.target for g in groups):
+            return BalanceResult({}, Counter(), (), "optimal", baseline_verified=True)
+
+        # Step 2b: lock sum(z) == K and enforce strict lexicographic board order in 16-card chunks.
+        lb_fix: dict[int, int] = {}
+        ub_fix: dict[int, int] = {}
+        if 0 < k_opt < n_cards:
+            extra_rows.append((dict.fromkeys(model.z_cols, 1), k_opt, k_opt))
+            fixed_ones = 0
+            for start in range(0, n_cards, _LEX_CHUNK):
+                if fixed_ones == k_opt:
+                    for c in range(start, n_cards):
+                        ub_fix[model.z_cols[c]] = 0
+                    break
+                remaining_cards = n_cards - start
+                if fixed_ones + remaining_cards == k_opt:
+                    for c in range(start, n_cards):
+                        lb_fix[model.z_cols[c]] = 1
+                    break
+                chunk = range(start, min(start + _LEX_CHUNK, n_cards))
+                obj_lex = np.zeros(n_vars, dtype=float)
+                chunk_len = len(chunk)
+                for offset, c in enumerate(chunk):
+                    obj_lex[model.z_cols[c]] = -float(1 << (chunk_len - 1 - offset))
+                st_lex, x_lex, _ = model.solve(
+                    obj_lex, limit, extra_rows=extra_rows, lb_override=lb_fix, ub_override=ub_fix
+                )
+                if x_lex is not None:
+                    best_x = x_lex
+                    incumbent = model.extract(best_x, "feasible", baseline_verified=base_exact)
+                if x_lex is None or st_lex != 0 or _budget_exhausted(limit):
+                    return incumbent
+                for c in chunk:
+                    if best_x[model.z_cols[c]] > 0:
+                        lb_fix[model.z_cols[c]] = 1
+                        fixed_ones += 1
+                    else:
+                        ub_fix[model.z_cols[c]] = 0
+
+        # Step 2c: fix selected cards and minimize total production runs.
+        chosen_set = {c for c, z_col in enumerate(model.z_cols) if best_x[z_col] > 0}
+        lb_fix = {z_col: 1 for c, z_col in enumerate(model.z_cols) if c in chosen_set}
+        ub_fix = {z_col: 0 for c, z_col in enumerate(model.z_cols) if c not in chosen_set}
+        st_runs, x_runs, _ = model.solve(
+            model.run_objective(), limit, extra_rows=extra_rows, lb_override=lb_fix, ub_override=ub_fix
+        )
+        if x_runs is None or st_runs != 0 or _budget_exhausted(limit):
+            return incumbent if x_runs is None else model.extract(x_runs, "feasible", baseline_verified=base_exact)
+        return model.extract(x_runs, "optimal", baseline_verified=base_exact)
+
+    # Case 3: standard balance — minimize total shortage, then minimize total runs.
+    if model.s_cols:
+        # For wide variant families (e.g., 61/625-variant food), trying the zero-shortage
+        # face directly lets presolve prune all out-of-stock variants in one fast pass.
+        if any(len(g.variants) >= 16 for g in groups):
+            zero_short = {col: 0 for _, col in model.s_cols}
+            st_zero, x_zero, _ = model.solve(
+                model.run_objective(), limit, extra_rows=extra_rows, ub_override=zero_short
+            )
+            if x_zero is not None:
+                status_zero = "optimal" if st_zero == 0 and not _budget_exhausted(limit) else "feasible"
+                return model.extract(x_zero, status_zero)
+            if st_zero != 2 or _budget_exhausted(limit):
+                return None
+        obj_miss = np.zeros(n_vars, dtype=float)
+        for _, col in model.s_cols:
+            obj_miss[col] = 1.0
+        st_miss, x_miss, _ = model.solve(obj_miss, limit, extra_rows=extra_rows)
+        if x_miss is None:
+            return None
+        incumbent = model.extract(x_miss, "feasible")
+        if st_miss != 0 or _budget_exhausted(limit):
+            return incumbent
+        min_missing = sum(x_miss[col] for _, col in model.s_cols)
+        extra_rows.append(({col: 1 for _, col in model.s_cols}, None, min_missing))
+    else:
+        incumbent = None
+
+    mip_floor = _WIDE_MIP_MIN_REMAINING_MS if incumbent is not None and n_vars >= 256 else 0.0
+    st_runs, x_runs, _ = model.solve(
+        model.run_objective(), limit, extra_rows=extra_rows, mip_min_remaining_ms=mip_floor
+    )
+    if x_runs is None:
+        return incumbent
+    final_status = "optimal" if st_runs == 0 and not _budget_exhausted(limit) else "feasible"
+    return model.extract(x_runs, final_status)
+
+
+def _contract_executable(model: _BalanceMILP, x_int: list[int], achieved: Mapping[int, int]) -> list[int] | None:
+    """Contract upstream runs top-down so any incumbent has zero orphan production."""
+    cand = list(x_int)
+    pool = Counter(model.stock)
+    need_r: Counter[int | str] = Counter()
+    need_u: Counter[int | str] = Counter()
+    for p, g in enumerate(model.groups):
+        if not g.restricted and (blocked := need_r.pop(g.item, 0)):
+            pool[g.item] = max(0, pool[g.item] - blocked)
+        req_need = (need_r if g.restricted else need_u).pop(g.item, 0)
+        target_p = achieved.get(p, 0)
+        if not g.variants:
+            pool[g.item] = max(0, pool[g.item] - req_need)
+            continue
+        used_p = sum(x_int[model.x_cols[p, i]] for i in range(len(g.variants)))
+        if p in model.sinks:
+            keep = min(used_p, target_p)
+            pool[g.item] = max(0, pool[g.item] - req_need)
+        else:
+            needed = max(target_p, req_need - pool[g.item])
+            keep = min(used_p, needed)
+            pool[g.item] = max(0, pool[g.item] + keep - req_need)
+        rem = keep
+        bucket = need_r if g.restricted else need_u
+        for i, costs in enumerate(g.variants):
+            col = model.x_cols[p, i]
+            take = min(x_int[col], rem)
+            cand[col] = take
+            rem -= take
+            if take:
+                for k, cost in costs.items():
+                    bucket[k] += cost * take
+        if g.exclusive and p in model.u_cols:
+            for _, u_col, var_indices in model.u_cols[p]:
+                if not any(cand[model.x_cols[p, i]] for i in var_indices):
+                    cand[u_col] = 0
+    for p, y_col in model.y_cols.items():
+        cand[y_col] = achieved[p]
+    if not model._verify(cand, model.rows):
+        return None
+    return cand
+
+
+def solve_executable_mix(
+    groups: Sequence[BalanceGroup],
+    stock: Mapping[int, int] | Mapping[str, int] | Mapping[int | str, int],
+    limit: TimeLimit,
+    *,
+    unavailable: Collection[int] = (),
+    sinks: Collection[int] = (),
+) -> BalanceResult | None:
+    """Compute a zero-shortage, zero-orphan executable mix on real stock + arrivals.
+
+    Step 1 maximizes total completed target runs across all requested groups.
+    Step 2 locks those target runs and minimizes total upstream production runs.
+    Any early-stopped incumbent is contracted top-down and verified before return.
+    """
+    if _budget_exhausted(limit):
+        return None
+    if not groups:
+        return BalanceResult({}, Counter(), (), "optimal", baseline_verified=True)
+    model = _BalanceMILP(
+        groups,
+        stock,
+        allow_shortage=False,
+        maximize_targets=True,
+        unavailable=unavailable,
+        sinks=sinks,
+    )
+    if model.infeasible or not model.y_cols:
+        return BalanceResult({}, Counter(), (), "optimal", baseline_verified=True)
+
+    n_vars = len(model.lb)
+    obj_target = np.zeros(n_vars, dtype=float)
+    for y_col in model.y_cols.values():
+        obj_target[y_col] = -1.0
+    eps_x = 0.25 / max(1, sum(model.group_ub))
+    if eps_x >= 1e-8:
+        for col in model.x_cols.values():
+            obj_target[col] += eps_x
+    st_t, x_t, _ = model.solve(obj_target, limit)
+    if x_t is None:
+        return None
+    achieved = {p: x_t[y_col] for p, y_col in model.y_cols.items()}
+    if not any(achieved.values()):
+        return BalanceResult({}, Counter(), (), "optimal" if st_t == 0 else "feasible", baseline_verified=True)
+
+    contracted = _contract_executable(model, x_t, achieved)
+    incumbent = model.extract(contracted, "feasible", baseline_verified=True) if contracted is not None else None
+    if _budget_exhausted(limit):
+        return incumbent
+
+    lb_fix = {y_col: achieved[p] for p, y_col in model.y_cols.items()}
+    ub_fix = {y_col: achieved[p] for p, y_col in model.y_cols.items()}
+    st_r, x_r, _ = model.solve(model.run_objective(), limit, lb_override=lb_fix, ub_override=ub_fix)
+    if x_r is None:
+        return incumbent
+    if st_r != 0:
+        x_r = _contract_executable(model, x_r, achieved)
+        if x_r is None:
+            return incumbent
+    final_status = "optimal" if st_t == 0 and st_r == 0 and not _budget_exhausted(limit) else "feasible"
+    return model.extract(x_r, final_status, baseline_verified=True)
+
+
+def solve_max_craftable(
+    groups: Sequence[BalanceGroup],
+    stock: Mapping[int, int] | Mapping[str, int] | Mapping[int | str, int],
+    limit: TimeLimit,
+    *,
+    target_group: int,
+    base_target: int,
+    max_qty: int,
+) -> tuple[int, bool, int | None]:
+    """Directly maximize additional units of ``target_group`` with zero extra shortage.
+
+    Returns ``(quantity, proven, upper)`` where ``quantity`` is a verified integer
+    lower bound and ``upper`` is a proven infeasible upper bound if known.
+    """
+    if _budget_exhausted(limit):
+        return 0, False, None
+    if max_qty <= 0:
+        return 0, True, 1
+    if not 0 <= target_group < len(groups) or not groups[target_group].variants:
+        return 0, True, 1
+    model = _BalanceMILP(
+        groups,
+        stock,
+        allow_shortage=False,
+        capacity_probe=(target_group, base_target, max_qty),
+    )
+    if model.infeasible or model.n_col is None:
+        return 0, True, 1
+    obj = np.zeros(len(model.lb), dtype=float)
+    obj[model.n_col] = -1.0
+    status, x_int, dual = model.solve(obj, limit)
+    if status == 0 and x_int is not None:
+        qty = x_int[model.n_col]
+        return qty, True, None if qty >= max_qty else qty + 1
+    if status == 2:
+        return 0, True, 1
+    if x_int is not None:
+        qty = x_int[model.n_col]
+        upper: int | None = None
+        if dual is not None:
+            cand_upper = ceil(-dual) + 1
+            if cand_upper > qty:
+                upper = min(max_qty + 1, cand_upper)
+        return qty, False, upper
+    return 0, False, None

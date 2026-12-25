@@ -13,20 +13,14 @@ from types import MappingProxyType
 import numpy as np
 
 ASSETS = Path(__file__).resolve().parents[3] / "assets"
-SCHEMA = 2
+SCHEMA = 3
 RUNTIME_ARRAYS = frozenset(
     {
         "food_ptr",
         "food_width",
         "food_options",
         "mill_option",
-        "variant_ptr",
-        "row_scale",
-        "col_scale",
-        "eta",
         "closure",
-        "pareto_ptr",
-        "pareto_cols",
         "critical_depth",
         "bottleneck_weight",
     }
@@ -48,7 +42,7 @@ def fingerprint(data):
 
 @dataclass(frozen=True, slots=True)
 class CompiledCatalog:
-    """Rows are item_ids, columns are grouped by item via variant_ptr. Bits use little-endian order."""
+    """Rows are item_ids. Closure bits use little-endian order."""
 
     item_ids: tuple[int, ...]
     index: Mapping[int, int]

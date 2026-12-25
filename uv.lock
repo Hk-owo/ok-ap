@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = "==3.12.*"
 resolution-markers = [
     "sys_platform == 'win32'",
@@ -882,6 +882,7 @@ dependencies = [
     { name = "pyautogui" },
     { name = "pynput" },
     { name = "pypinyin" },
+    { name = "scipy" },
     { name = "typing-extensions" },
 ]
 
@@ -918,6 +919,7 @@ requires-dist = [
     { name = "pyautogui", specifier = "==0.9.54" },
     { name = "pynput", specifier = "==1.8.2" },
     { name = "pypinyin", specifier = ">=0.55,<1" },
+    { name = "scipy", specifier = ">=1.14.0" },
     { name = "typing-extensions", specifier = ">=4.16,<5" },
 ]
 

@@ -20,13 +20,20 @@ class LimitState(Enum):
 
 
 class TimeLimit:
-    def __init__(self, milliseconds: float | None = None, cancel: Callable[[], bool] | None = None):
+    def __init__(
+        self,
+        milliseconds: float | None = None,
+        cancel: Callable[[], bool] | None = None,
+        *,
+        _parent: "TimeLimit | None" = None,
+    ):
         if milliseconds is not None and (not isfinite(milliseconds) or milliseconds < 0):
             raise ValueError("invalid time limit")
         self.last = perf_counter_ns()
         self.deadline = None if milliseconds is None else self.last + int(milliseconds * 1_000_000)
         self.gaps: deque[int] = deque(maxlen=16)
         self.cancel = cancel
+        self._parent = _parent
         self.stopped = False
         self._state = LimitState.RUNNING
 
@@ -47,12 +54,44 @@ class TimeLimit:
         else:
             scaled = remaining * share
             cap = scaled if milliseconds is None else min(milliseconds, scaled)
-        return TimeLimit(cap, cancel=self.reached)
+        return TimeLimit(cap, cancel=self.reached, _parent=self)
+
+    def _external_cancelled(self) -> bool:
+        if self._parent is not None:
+            return self._parent.hard_reached()
+        return self.cancel is not None and self.cancel()
+
+    def hard_reached(self) -> bool:
+        """Check external cancel and true wall deadline without gap extrapolation.
+
+        Native C++ solvers (e.g. HiGHS) enforce ``time_limit`` directly, so one
+        slow solve must not trip cooperative gap extrapolation on a parent limit
+        and misclassify a child's local timeout as external cancellation.
+        """
+        if self.stopped:
+            if self._state is LimitState.RUNNING:
+                self._state = LimitState.EXTERNAL if self._external_cancelled() else LimitState.TIME
+            return True
+        if self._external_cancelled():
+            self.stopped = True
+            self._state = LimitState.EXTERNAL
+            return True
+        if self.deadline is not None and perf_counter_ns() + _SAFETY_BUFFER_NS >= self.deadline:
+            self.stopped = True
+            self._state = LimitState.TIME
+            return True
+        return False
+
+    def mark_timeout(self) -> None:
+        """Latch timeout state without triggering parent cooperative gap extrapolation."""
+        self.stopped = True
+        if self._state is LimitState.RUNNING:
+            self._state = LimitState.EXTERNAL if self._external_cancelled() else LimitState.TIME
 
     def current_state(self) -> LimitState:
         if self.stopped:
             if self._state is LimitState.RUNNING:
-                self._state = LimitState.EXTERNAL if self.cancel is not None and self.cancel() else LimitState.TIME
+                self._state = LimitState.EXTERNAL if self._external_cancelled() else LimitState.TIME
             return self._state
         if self.cancel is not None and self.cancel():
             self.stopped = True

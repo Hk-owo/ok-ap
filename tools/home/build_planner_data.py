@@ -1,7 +1,6 @@
 """Build assets/data/home_planner* from live recipes, never from an earlier catalog.
 
-All columns model one run (equipment columns are attempts, not guaranteed drops).
-Only the 13 runtime arrays read by planner/pdlp/presolve are persisted in compressed
+Only the 7 runtime arrays read by planner/presolve are persisted in compressed
 NPZ format. Mode axes are kiln=False/True, target=False/True and instance counts 1/2/3.
 """
 
@@ -21,7 +20,7 @@ if __name__ == "__main__":
 
 from src.data.home_buildings import HomeBuilding
 from src.data.home_forging import EQUIPMENT_TARGETS_BY_ID
-from src.data.home_orders import BACKPACK_ITEMS, FOOD_PRIORITIES, ITEM_RECIPES, PARTICLE_IDS, TERMINAL_RECIPES
+from src.data.home_orders import BACKPACK_ITEMS, FOOD_PRIORITIES, ITEM_RECIPES, TERMINAL_RECIPES
 from src.home import planner
 from src.home.optimization.presolve import ASSETS, SCHEMA, fingerprint, source_hash
 
@@ -77,37 +76,8 @@ def expand(ids, arrays):
         food_width=np.array(width, np.int16),
         food_options=options,
         mill_option=np.array(mills, np.int16),
-        variant_ptr=offsets(groups.values()),
     )
     return groups
-
-
-def matrix(variants, index, arrays):
-    entries = []
-    for col, v in enumerate(variants):
-        net = Counter({v.item: 1})
-        for k, n in v.inputs:
-            net[k] -= n
-        entries.extend((index[k], col, n) for k, n in net.items() if n)
-    rows, cols, vals = np.array(sorted(entries), np.int32).T
-
-    # Symmetric Ruiz equilibration on [0 A; A.T 0]. Leave empty rows at unit scale.
-    rs = np.ones(len(index))
-    cs = np.ones(len(variants))
-    for _ in range(64):
-        values = abs(vals) * rs[rows] * cs[cols]
-        rn = np.zeros_like(rs)
-        cn = np.zeros_like(cs)
-        np.maximum.at(rn, rows, values)
-        np.maximum.at(cn, cols, values)
-        rs /= np.sqrt(np.where(rn, rn, 1))
-        cs /= np.sqrt(np.where(cn, cn, 1))
-    scaled = np.zeros((len(rs), len(cs)))
-    scaled[rows, cols] = vals * rs[rows] * cs[cols]
-    # Full symmetric eigensolve avoids a power-iteration stopping heuristic.
-    norm = np.sqrt(np.linalg.eigvalsh(scaled @ scaled.T)[-1])
-    arrays.update(row_scale=rs, col_scale=cs, eta=0.999 / norm)
-    return len(vals), float(norm)
 
 
 def dependencies(index, arrays):
@@ -121,43 +91,21 @@ def dependencies(index, arrays):
     arrays.update(closure=np.packbits(closure, axis=-1, bitorder="little"))
 
 
-def pareto(costs):
-    """Keep all ties: equal scalar costs need not mean interchangeable inventory."""
-    unique, inverse = np.unique(costs, axis=0, return_inverse=True)
-    keep = [not np.any(np.all(unique <= c, axis=1) & np.any(unique < c, axis=1)) for c in unique]
-    return np.asarray(keep)[inverse.reshape(-1)]
-
-
-def profiles(groups, variants, index, buildings, arrays):
+def profiles(groups, index, buildings, arrays):
     """Per run, raw materials on hand, no intermediate inventory or travel.
 
     CPM uses an ideal parallel lower bound: precedence plus shared building work.
     Model each building family by its upgraded station, with m identical copies.
     """
     n = len(index)
-    costs = np.zeros((2, len(variants), 4), np.int64)
     depth = np.zeros((2, n, 3), np.int32)
     weights = np.zeros((2, n, 3, len(buildings)))
-    basis = np.zeros((2, len(variants)), bool)
 
     def options(key, allow):
         choices = groups[key]
         if choices and not allow and HomeBuilding.ELEMENTAL_KILN in choices[0].buildings:
             return ()
         return choices
-
-    @cache
-    def cost(v, allow):
-        result = np.array([0, 0, v.seconds, 1], np.int64)
-        for k, count in v.inputs:
-            if choices := options(k, allow):
-                # Componentwise ideal costs are bounds, not a stock allocation.
-                result += count * np.min([cost(c, allow) for c in choices], axis=0)
-            else:
-                grade = BACKPACK_ITEMS[k].grade
-                result[0] += count * max(grade - 1, 0) ** 2
-                result[1] += count * (k in PARTICLE_IDS)
-        return result
 
     @cache
     def cpm(v, quantity, allow, machines):
@@ -181,15 +129,10 @@ def profiles(groups, variants, index, buildings, arrays):
         return duration + v.seconds * ceil(quantity / machines), levels + 1, work
 
     for mode in range(2):
-        for i, v in enumerate(variants):
-            allow = bool(mode) and v.item not in EQUIPMENT_TARGETS_BY_ID
-            costs[mode, i] = cost(v, allow)
         for k, choices in groups.items():
             if not choices:
                 continue
             row = index[k]
-            lo, hi = arrays["variant_ptr"][row : row + 2]
-            basis[mode, lo:hi] = pareto(costs[mode, lo:hi])
             allow = bool(mode) and k not in EQUIPMENT_TARGETS_BY_ID
             for j in range(3):
                 _, levels, work = min((cpm(v, 1, allow, j + 1) for v in choices), key=lambda t: t[:2])
@@ -198,8 +141,6 @@ def profiles(groups, variants, index, buildings, arrays):
                     weights[mode, row, j, buildings.index(building)] += seconds / max(work.total(), 1)
 
     arrays.update(
-        pareto_ptr=offsets([np.flatnonzero(mask) for mask in basis]),
-        pareto_cols=np.nonzero(basis)[1].astype(np.int32),
         critical_depth=depth,
         bottleneck_weight=weights,
     )
@@ -212,9 +153,8 @@ def main():
     groups = expand(ids, arrays)
     variants = [v for group in groups.values() for v in group]
     buildings = sorted({b for v in variants for b in v.buildings})
-    nnz, norm = matrix(variants, index, arrays)
     dependencies(index, arrays)
-    profiles(groups, variants, index, buildings, arrays)
+    profiles(groups, index, buildings, arrays)
 
     folder = ASSETS / "data"
     folder.mkdir(parents=True, exist_ok=True)
@@ -231,7 +171,6 @@ def main():
         "ordinary": len(TERMINAL_RECIPES),
         "equipment": len(EQUIPMENT_TARGETS_BY_ID),
         "variants": len(variants),
-        "variant_ranges": {str(k): arrays["variant_ptr"][i : i + 2].tolist() for k, i in index.items() if groups[k]},
         "bit_order": "little",
     }
     meta["metadata_sha256"] = fingerprint(meta)
@@ -240,7 +179,7 @@ def main():
     )
     print(
         f"{len(TERMINAL_RECIPES)} ordinary, {len(EQUIPMENT_TARGETS_BY_ID)} equipment, "
-        f"{len(ids)} x {len(variants)}, nnz={nnz}, norm={norm:.10g}, size={path.stat().st_size}B"
+        f"{len(ids)} x {len(variants)}, size={path.stat().st_size}B"
     )
 
 

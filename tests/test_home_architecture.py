@@ -27,7 +27,7 @@ def _import_boundary_allowed(path: Path, name: str) -> bool:
     if path == HOME / "planner.py":
         allowed += ("src.data.home_", "src.home.terminal.")
     elif path.is_relative_to(HOME / "optimization"):
-        external.add("numpy")
+        external.update(("numpy", "scipy"))
     if name.split(".")[0] in external:
         return True
     return name == "src.home.optimization" or name.startswith(allowed)
@@ -64,7 +64,10 @@ class HomeDependencyTests(unittest.TestCase):
                 self.assertTrue(_import_boundary_allowed(path, name), (path, name))
         self.assertFalse(_import_boundary_allowed(HOME / "planner.py", "numpy"))
         self.assertFalse(_import_boundary_allowed(HOME / "planner.py", "numpy.linalg"))
-        self.assertTrue(_import_boundary_allowed(HOME / "optimization" / "pdlp.py", "numpy"))
+        self.assertFalse(_import_boundary_allowed(HOME / "planner.py", "scipy"))
+        self.assertFalse(_import_boundary_allowed(HOME / "planner.py", "scipy.optimize"))
+        self.assertTrue(_import_boundary_allowed(HOME / "optimization" / "balance.py", "numpy"))
+        self.assertTrue(_import_boundary_allowed(HOME / "optimization" / "balance.py", "scipy.optimize"))
 
     def test_home_tabs_data_layer_stays_pure(self):
         import sys

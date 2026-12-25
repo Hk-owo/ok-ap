@@ -1,7 +1,6 @@
 """Check the shipped catalog against live data without regenerating it in tests."""
 
 import unittest
-from collections import Counter
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -65,47 +64,13 @@ class CatalogTests(unittest.TestCase):
                 if k in planner.TERMINAL_RECIPES:
                     self.assertEqual(planner._mill_input(k), planner._find_mill_input(k))
                     self.assertEqual(planner._food_choices(k), planner._expand_food(k))
-                    expected = list(planner._variants(k, planner.TERMINAL_RECIPES[k], None))
-                elif k in planner.EQUIPMENT_TARGETS_BY_ID:
-                    expected = [
-                        v for c in planner.EQUIPMENT_TARGETS_BY_ID[k].candidates for v in planner._forge_parts(c.recipe)
-                    ]
-                else:
-                    continue
-                row = self.catalog.index[k]
-                lo, hi = self.a["variant_ptr"][row : row + 2]
-                self.assertEqual(int(hi - lo), len(expected), k)
 
-    def test_scaling_and_profiles(self):
+    def test_profiles(self):
         a = self.a
-        entries = []
-        col = 0
-        for k in self.catalog.item_ids:
-            if k in planner.TERMINAL_RECIPES:
-                variants = list(planner._variants(k, planner.TERMINAL_RECIPES[k], None))
-            elif k in planner.EQUIPMENT_TARGETS_BY_ID:
-                variants = [
-                    v for c in planner.EQUIPMENT_TARGETS_BY_ID[k].candidates for v in planner._forge_parts(c.recipe)
-                ]
-            else:
-                continue
-            for inputs in variants:
-                net = Counter({k: 1})
-                for item_id, qty in inputs:
-                    net[item_id] -= qty
-                entries.extend((self.catalog.index[item_id], col, n) for item_id, n in net.items() if n)
-                col += 1
-        rows, cols, vals = np.array(entries, np.int32).T
-        scaled = abs(vals) * a["row_scale"][rows] * a["col_scale"][cols]
-        maxima = np.zeros(col)
-        np.maximum.at(maxima, cols, scaled)
-        np.testing.assert_allclose(maxima, 1)
-        self.assertGreater(float(a["eta"]), 0.0)
-        self.assertLess(float(a["eta"]), 1.0)
         np.testing.assert_allclose(a["bottleneck_weight"].sum(axis=-1), a["critical_depth"] > 0)
-        row = self.catalog.index[350006]
-        lo, hi = a["variant_ptr"][row : row + 2]
-        self.assertEqual(hi - lo, 2)
-        basis = a["pareto_cols"][a["pareto_ptr"][1] :]
-        self.assertIn(lo, basis)
-        self.assertNotIn(lo + 1, basis)
+        for k in self.catalog.item_ids:
+            row = self.catalog.index[k]
+            if k in planner.TERMINAL_RECIPES or k in planner.EQUIPMENT_TARGETS_BY_ID:
+                self.assertGreater(int(a["critical_depth"][1, row, 0]), 0, k)
+            else:
+                self.assertEqual(int(a["critical_depth"][1, row, 0]), 0, k)
