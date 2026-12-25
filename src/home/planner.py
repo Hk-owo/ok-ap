@@ -543,7 +543,7 @@ def craftable_bound(snapshot, item, *, kiln=False, limit=None) -> CraftableBound
     equip = item in EQUIPMENT_TARGETS_BY_ID
     sub = isolated_snapshot(snapshot, item, kiln=kiln)
     baseline = plan(sub, lightweight=True, limit=budget)
-    if budget.stopped or baseline.status == "unknown":
+    if budget.stopped or baseline.incomplete:
         return CraftableBound(0, False, None)
     before = baseline.missing
     fixed_forge: dict[int | str, list[Step]] | None = None

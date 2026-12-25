@@ -54,7 +54,22 @@ class TimeLimit:
         else:
             scaled = remaining * share
             cap = scaled if milliseconds is None else min(milliseconds, scaled)
-        return TimeLimit(cap, cancel=self.reached, _parent=self)
+        return TimeLimit(cap, cancel=self.hard_reached, _parent=self)
+
+    def sync_clock(self) -> None:
+        """Advance ``last`` on this limit and ancestors without appending to ``gaps``.
+
+        Native C++ solvers (e.g. HiGHS) enforce their own ``time_limit`` directly;
+        advancing the cursor after they return prevents cooperative gap
+        extrapolation from counting the native call duration and aborting early
+        while substantial wall budget remains.
+        """
+        now = perf_counter_ns()
+        cur: TimeLimit | None = self
+        while cur is not None:
+            if now > cur.last:
+                cur.last = now
+            cur = cur._parent
 
     def _external_cancelled(self) -> bool:
         if self._parent is not None:

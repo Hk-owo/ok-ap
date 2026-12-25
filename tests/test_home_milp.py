@@ -446,3 +446,305 @@ class MilpBalanceTests(unittest.TestCase):
         ):
             opt.solve_balance(groups, Counter({2: 1, 3: 1}), opt.TimeLimit(150))
             self.assertGreaterEqual(mocked.call_count, 2)
+
+    def test_highs_duration_does_not_poison_parent_gaps_before_schedule(self):
+        from src.home.optimization import limits
+
+        real_milp = balance.milp
+        t_ns = [0]
+
+        def slow_once(*args, **kwargs):
+            res = real_milp(*args, **kwargs)
+            if t_ns[0] == 0:
+                t_ns[0] = 76_000_000  # 76ms consumed, 74ms still left in 150ms budget.
+            return res
+
+        snap = {
+            "revision": 1,
+            "requests": [{"id": 1, "item": 303004, "quantity": 10, "remaining": 10, "kiln": True}],
+            "stock": {303000: {"last_count": 300, "consumed": 0}, 700: {"last_count": 100, "consumed": 0}},
+            "batches": [],
+        }
+        with (
+            patch.object(limits, "perf_counter_ns", side_effect=lambda: t_ns[0]),
+            patch.object(balance, "milp", side_effect=slow_once),
+        ):
+            res = planner.plan(snap, executing=True, limit=opt.TimeLimit(150))
+        self.assertFalse(res.degraded)
+        self.assertIn(res.status, ("optimal", "feasible"))
+        self.assertEqual(len(res.steps), 2)
+
+    def test_nested_limit_does_not_push_parent_gaps(self):
+        from src.home.optimization import limits
+
+        with patch.object(limits, "perf_counter_ns", return_value=0) as clock:
+            parent = opt.TimeLimit(150)
+            child = parent.nested(100)
+            clock.return_value = 80_000_000
+            self.assertTrue(child.reached())
+            self.assertFalse(parent.gaps)
+            self.assertFalse(parent.stopped)
+
+    def test_craftable_bound_rejects_incomplete_inflated_baseline(self):
+        snap = {
+            "revision": 2,
+            "requests": [
+                {"id": 1, "item": 350000, "quantity": 5, "remaining": 5, "kiln": False},
+                {"id": 2, "item": 351000, "quantity": 5, "remaining": 5, "kiln": False},
+            ],
+            "stock": {300000: {"last_count": 15, "consumed": 0}, 301000: {"last_count": 15, "consumed": 0}},
+            "batches": [],
+        }
+        budget = opt.TimeLimit(500)
+        inflated = planner.Plan((), Counter({300000: 15, 301000: 15}), "feasible", None)
+        with (
+            patch.object(planner, "plan", return_value=inflated),
+            patch.object(opt, "solve_max_craftable", side_effect=AssertionError("must not probe")) as probe,
+        ):
+            bound = planner.craftable_bound(snap, 1200022, limit=budget)
+        self.assertFalse(budget.stopped)
+        self.assertEqual(probe.call_count, 0)
+        self.assertEqual(bound, planner.CraftableBound(0, False, None))
+
+    def test_wide_food_keeps_priority_at_large_quantities(self):
+        for q in (400, 1000, 5000):
+            with self.subTest(q=q):
+                stock = {
+                    k + i: q * v for k, v in ((1400400, 4), (1400500, 2), (1400300, 2), (400600, 2)) for i in (1, 5)
+                }
+                snap = {
+                    "revision": 0,
+                    "stock": {k: {"last_count": v, "consumed": 0} for k, v in stock.items()},
+                    "requests": [],
+                    "batches": [],
+                }
+                snap = planner.preview_request(snap, -18202002, q, kiln=True)
+                res = planner.plan(snap, lightweight=True, limit=opt.TimeLimit())
+                self.assertEqual(res.status, "optimal")
+                self.assertEqual(res.steps[0].inputs, ((1400505, 2), (1400405, 4), (1400305, 2), (400605, 2)))
+
+    def test_solve_components_retries_local_timeout_feasible_result(self):
+        from src.home.optimization import limits
+
+        groups = [Group(i, 1, (Counter({i + 2: 1}), Counter({i + 2: 2}))) for i in range(2)]
+        calls = []
+
+        def fake_comp(sub, stock, limit, **kw):
+            calls.append(limit)
+            if len(calls) == 1:
+                limit.mark_timeout()
+                return balance.BalanceResult({}, Counter({2: 1}), (), "feasible")
+            return balance.BalanceResult({(0, 0): 1}, Counter(), (), "optimal")
+
+        with (
+            patch.object(limits, "perf_counter_ns", return_value=0),
+            patch.object(balance, "_solve_component", side_effect=fake_comp),
+        ):
+            res = opt.solve_balance(groups, Counter({2: 1, 3: 1}), opt.TimeLimit(150))
+        self.assertIsNotNone(res)
+        self.assertEqual(res.status, "optimal")
+        self.assertFalse(res.missing)
+        self.assertEqual(len(calls), 3)
+
+    def test_solve_components_does_not_starve_next_component_on_deficit_free_timeout(self):
+        from src.home.optimization import limits
+
+        groups = [Group(i, 1, (Counter({i + 2: 1}), Counter({i + 2: 2}))) for i in range(2)]
+        real = balance.milp
+        with patch.object(limits, "perf_counter_ns", return_value=0) as clock:
+
+            def slow(*args, **kwargs):
+                r = real(*args, **kwargs)
+                if spy.call_count <= 2:
+                    r.status = 1
+                    clock.return_value += 75_000_000
+                return r
+
+            with patch.object(balance, "milp", side_effect=slow) as spy:
+                res = opt.solve_balance(groups, Counter({2: 1, 3: 1}), opt.TimeLimit(150))
+        self.assertIsNotNone(res)
+        self.assertEqual(res.counts, {(0, 0): 1, (1, 0): 1})
+        self.assertFalse(res.missing)
+        self.assertEqual(res.status, "feasible")
+
+    def test_solve_components_keeps_better_result_on_retry(self):
+        from src.home.optimization import limits
+
+        groups = [Group(i, 1, (Counter({i + 2: 1}), Counter({i + 2: 2}))) for i in range(2)]
+        calls = []
+
+        def fake_comp(sub, stock, limit, **kw):
+            calls.append(sub[0].item)
+            if len(calls) == 1:
+                limit.mark_timeout()
+                return balance.BalanceResult({(0, 0): 1}, Counter({2: 1}), (), "feasible")
+            if len(calls) == 2:
+                return balance.BalanceResult({(0, 0): 1}, Counter(), (), "optimal")
+            return balance.BalanceResult({}, Counter({2: 3}), (), "feasible")
+
+        with (
+            patch.object(limits, "perf_counter_ns", return_value=0),
+            patch.object(balance, "_solve_component", side_effect=fake_comp),
+        ):
+            res = opt.solve_balance(groups, Counter({2: 1, 3: 1}), opt.TimeLimit(150))
+        self.assertIsNotNone(res)
+        self.assertEqual(res.missing, Counter({2: 1}))
+
+    def test_contract_executable_keeps_restricted_producer_for_unrestricted_demand(self):
+        # Test both consumer-first and interleaved topological orders:
+        # 1. R, U, X_r, X_u
+        # 2. R, X_r, U, X_u
+        # 3. R, V, X_r, U, X_u
+        orders = (
+            (
+                [
+                    Group("R", 1, (Counter(X=1),), restricted=True),
+                    Group("U", 2, (Counter(X=1),), restricted=False),
+                    Group("X", 0, (Counter(r=1),), restricted=True),
+                    Group("X", 0, (Counter(u=1),), restricted=False),
+                ],
+                {(1, 0): 2, (2, 0): 1, (3, 0): 1},
+                {0: 0, 1: 2},
+                (2, 0),
+                (3, 0),
+            ),
+            (
+                [
+                    Group("R", 1, (Counter(X=1),), restricted=True),
+                    Group("X", 0, (Counter(r=1),), restricted=True),
+                    Group("U", 2, (Counter(X=1),), restricted=False),
+                    Group("X", 0, (Counter(u=1),), restricted=False),
+                ],
+                {(2, 0): 2, (1, 0): 1, (3, 0): 1},
+                {0: 0, 2: 2},
+                (1, 0),
+                (3, 0),
+            ),
+            (
+                [
+                    Group("R", 1, (Counter(V=1),), restricted=True),
+                    Group("V", 0, (Counter(X=1),), restricted=True),
+                    Group("X", 0, (Counter(r=1),), restricted=True),
+                    Group("U", 2, (Counter(X=1),), restricted=False),
+                    Group("X", 0, (Counter(u=1),), restricted=False),
+                ],
+                {(3, 0): 2, (2, 0): 1, (4, 0): 1},
+                {0: 0, 3: 2},
+                (2, 0),
+                (4, 0),
+            ),
+        )
+        for idx, (groups, x_map, achieved, xr_key, xu_key) in enumerate(orders):
+            with self.subTest(order=idx):
+                model = balance._BalanceMILP(
+                    groups,
+                    {"r": 1, "u": 1},
+                    allow_shortage=False,
+                    maximize_targets=True,
+                )
+                x = [0] * len(model.lb)
+                for key, val in x_map.items():
+                    x[model.x_cols[key]] = val
+                for p, val in achieved.items():
+                    x[model.y_cols[p]] = val
+                self.assertTrue(model._verify(x, model.rows))
+                contracted = balance._contract_executable(model, x, achieved)
+                self.assertIsNotNone(contracted)
+                assert contracted is not None
+                self.assertEqual(contracted[model.x_cols[xr_key]], 1)
+                self.assertEqual(contracted[model.x_cols[xu_key]], 1)
+
+    def test_solve_max_craftable_upper_and_exclusive_base_target(self):
+        groups = [Group("a", 0, (Counter(z=1),))]
+        with patch.object(balance, "milp", return_value=SimpleNamespace(status=1, x=[3, 3], mip_dual_bound=-99999.0)):
+            self.assertEqual(
+                opt.solve_max_craftable(
+                    groups, Counter(z=200000), opt.TimeLimit(), target_group=0, base_target=0, max_qty=99999
+                ),
+                (3, False, None),
+            )
+        exclusive = [Group("e", 0, (Counter(z=1),), exclusive=(frozenset(("p",)),))]
+        self.assertEqual(
+            opt.solve_max_craftable(
+                exclusive, Counter(z=5), opt.TimeLimit(), target_group=0, base_target=2, max_qty=10
+            ),
+            (3, True, 4),
+        )
+        # Ensure cap_p == base_target + max_qty (12), not max_qty (10).
+        self.assertEqual(
+            opt.solve_max_craftable(
+                exclusive, Counter(z=12), opt.TimeLimit(), target_group=0, base_target=2, max_qty=10
+            ),
+            (10, True, None),
+        )
+
+    def test_solve_marks_timeout_when_remaining_below_threshold(self):
+        from src.home.optimization import limits
+
+        groups = [Group("a", 1, (Counter(z=1), Counter(z=2)))]
+        model = balance._BalanceMILP(groups, Counter(z=1), allow_shortage=True)
+        with patch.object(limits, "perf_counter_ns", return_value=0) as clock:
+            limit = opt.TimeLimit(1)
+            clock.side_effect = [0, 950_000]
+            status, x_int, dual = model.solve(model.run_objective(), limit)
+        self.assertEqual((status, x_int, dual), (1, None, None))
+        self.assertTrue(limit.stopped)
+        self.assertTrue(limit.local_timeout)
+
+    def test_negative_stock_only_blocks_referenced_items(self):
+        groups = [Group("a", 1, (Counter(z=1),))]
+        # Irrelevant negative stock must not block solving.
+        res_mix = opt.solve_executable_mix(groups, Counter(z=5, junk=-1), opt.TimeLimit())
+        self.assertIsNotNone(res_mix)
+        assert res_mix is not None
+        self.assertEqual(res_mix.status, "optimal")
+        self.assertEqual(
+            opt.solve_max_craftable(
+                groups, Counter(z=5, junk=-1), opt.TimeLimit(), target_group=0, base_target=0, max_qty=10
+            ),
+            (5, True, 6),
+        )
+        # Referenced negative stock must be rejected even with zero-target groups.
+        no_target = [Group("a", 0, (Counter(z=1),))]
+        self.assertIsNone(opt.solve_executable_mix(no_target, Counter(z=-1), opt.TimeLimit()))
+        self.assertIsNone(opt.solve_executable_mix(groups, Counter(z=-1), opt.TimeLimit()))
+        self.assertEqual(
+            opt.solve_max_craftable(groups, Counter(z=-1), opt.TimeLimit(), target_group=0, base_target=0, max_qty=5),
+            (0, False, None),
+        )
+
+    def test_restricted_group_upper_bound_includes_unrestricted_demand(self):
+        # Found by OR-Tools CP-SAT cross-solver differential testing (trial 23):
+        # unrestricted i0 demands 6 units of i1, whose only group is restricted=True.
+        groups = [
+            Group("i0", 3, (Counter(i1=2),), restricted=False),
+            Group("i1", 2, (Counter(i3=2),), restricted=True),
+            Group("i2", 1, (Counter(i3=2),), restricted=False),
+            Group("i3", 3, (), restricted=True),
+        ]
+        stock = {"i0": 4, "i1": 2, "i3": 0, "i2": 4}
+        res = opt.solve_balance(groups, stock, opt.TimeLimit())
+        self.assertIsNotNone(res)
+        assert res is not None
+        self.assertEqual(res.status, "optimal")
+        self.assertEqual(res.missing.total(), 10)
+        self.assertEqual(sum(res.counts.values()), 8)
+
+    def test_wide_zero_short_failure_falls_back_to_min_shortage(self):
+        variants = tuple(Counter({f"m{i}": 1}) for i in range(16))
+        groups = [Group("w", 2, variants)]
+        calls = []
+        real_solve = balance._BalanceMILP.solve
+
+        def fake_solve(self, objective, limit, **kw):
+            calls.append(kw.get("ub_override"))
+            if len(calls) == 1 and kw.get("ub_override"):
+                # Simulate zero_short returning unverified status=0 with budget still left.
+                return 0, None, None
+            return real_solve(self, objective, limit, **kw)
+
+        with patch.object(balance._BalanceMILP, "solve", fake_solve):
+            res = opt.solve_balance(groups, Counter(m0=1), opt.TimeLimit(500))
+        self.assertIsNotNone(res)
+        self.assertGreaterEqual(len(calls), 2)
+        self.assertEqual(res.missing.total(), 1)

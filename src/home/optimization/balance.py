@@ -3,6 +3,7 @@
 from collections import Counter, defaultdict
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
+from graphlib import CycleError, TopologicalSorter
 from math import ceil, isfinite
 
 import numpy as np
@@ -110,7 +111,12 @@ class _BalanceMILP:
             base = g.target
             if capacity_probe is not None and p == capacity_probe[0]:
                 base = capacity_probe[1] + capacity_probe[2]
-            ub_p = max(base, max_demand[g.item, g.restricted])
+            # A restricted group may also serve unrestricted consumers of the same item
+            # through the combined dual-track balance constraint; the reverse is forbidden.
+            demand_p = (
+                max_demand[g.item, True] + max_demand[g.item, False] if g.restricted else max_demand[g.item, False]
+            )
+            ub_p = max(base, demand_p)
             self.group_ub[p] = ub_p
             if g.variants and p not in self.unavailable and ub_p:
                 worst: Counter[int | str] = Counter()
@@ -130,6 +136,7 @@ class _BalanceMILP:
         self.u_cols: dict[int, list[tuple[frozenset, int, list[int]]]] = {}
         self.s_cols: list[tuple[int | str, int]] = []
         self.n_col: int | None = None
+        self.items: set[int | str] = set()
 
         self._build()
 
@@ -176,7 +183,11 @@ class _BalanceMILP:
             entries: list[tuple[frozenset, int, list[int]]] = []
             sum_u: dict[int, int] = {}
             is_probe = self.capacity_probe is not None and p == self.capacity_probe[0]
-            cap_p = self.capacity_probe[2] if is_probe and self.capacity_probe is not None else g.target
+            cap_p = (
+                self.capacity_probe[1] + self.capacity_probe[2]
+                if is_probe and self.capacity_probe is not None
+                else g.target
+            )
             for pool, var_indices in by_pool.items():
                 u_col = self._add_var(0, 0 if p in self.unavailable else 1)
                 entries.append((pool, u_col, var_indices))
@@ -203,10 +214,10 @@ class _BalanceMILP:
             for pool, u_col, _ in entries:
                 for elem in pool:
                     elem_owners[elem].append(u_col)
-            if is_probe and self.n_col is not None:
+            if is_probe and self.capacity_probe is not None and self.n_col is not None:
                 eq = {self.x_cols[p, i]: 1 for i in range(len(g.variants))}
                 eq[self.n_col] = -1
-                self._add_row(eq, 0, 0)
+                self._add_row(eq, self.capacity_probe[1], self.capacity_probe[1])
             elif self.maximize_targets and p in self.y_cols:
                 rel = {self.y_cols[p]: 1, **{self.x_cols[p, i]: -1 for i in range(len(g.variants))}}
                 self._add_row(rel, None, 0)
@@ -258,6 +269,7 @@ class _BalanceMILP:
 
         # 5. Inventory conservation per item (single-track or dual-track).
         for k in items_order:
+            self.items.add(k)
             p_r = by_item[k].get(True)
             p_u = by_item[k].get(False)
             has_prod_r = p_r is not None and bool(self.groups[p_r].variants) and p_r not in self.sinks
@@ -464,6 +476,7 @@ class _BalanceMILP:
                 constraints=constraints,
                 options=lp_options,
             )
+            limit.sync_clock()
             if res_lp.status == 1:
                 limit.mark_timeout()
                 return 1, None, None
@@ -484,7 +497,10 @@ class _BalanceMILP:
         options: dict[str, object] = {"mip_rel_gap": 0.0, "presolve": True}
         remaining = limit.remaining_ms()
         if remaining is not None:
-            if remaining <= 0.1 or (mip_min_remaining_ms > 0.0 and remaining < mip_min_remaining_ms):
+            if remaining <= 0.1:
+                limit.mark_timeout()
+                return 1, None, None
+            if mip_min_remaining_ms > 0.0 and remaining < mip_min_remaining_ms:
                 return 1, None, None
             options["time_limit"] = max(1e-4, remaining / 1000.0)
 
@@ -495,6 +511,7 @@ class _BalanceMILP:
             constraints=constraints,
             options=options,
         )
+        limit.sync_clock()
         if res.status == 1:
             limit.mark_timeout()
         x_int: list[int] | None = None
@@ -580,10 +597,18 @@ def solve_balance(
     )
 
 
+def _better_balance(cand: BalanceResult, prev: BalanceResult) -> bool:
+    """Return True when ``cand`` strictly improves on ``prev``."""
+    cand_key = (cand.missing.total(), sum(cand.counts.values()))
+    prev_key = (prev.missing.total(), sum(prev.counts.values()))
+    if cand_key != prev_key:
+        return cand_key < prev_key
+    return cand.status == "optimal" and prev.status != "optimal"
+
+
 def _solve_components(groups, components, stock, limit, *, licensed, exact_only, first_feasible):
-    counts = {}
-    missing = Counter()
-    statuses = []
+    results: list[BalanceResult | None] = [None] * len(components)
+    retry_indices: list[int] = []
     for idx, comp in enumerate(components):
         sub = [groups[i] for i in comp]
         comp_limit = limit
@@ -599,19 +624,37 @@ def _solve_components(groups, components, stock, limit, *, licensed, exact_only,
             exact_only=exact_only,
             first_feasible=first_feasible,
         )
+        results[idx] = res
+        if (
+            comp_limit is not limit
+            and comp_limit.local_timeout
+            and (res is None or (res.status != "optimal" and bool(res.missing)))
+        ):
+            retry_indices.append(idx)
+    for idx in retry_indices:
+        if _budget_exhausted(limit):
+            break
+        prev = results[idx]
+        sub = [groups[i] for i in components[idx]]
+        retried = _solve_component(
+            sub,
+            stock,
+            limit,
+            cards=(),
+            licensed=licensed,
+            exact_only=exact_only,
+            first_feasible=first_feasible,
+        )
+        if retried is None:
+            continue
+        if prev is None or _better_balance(retried, prev):
+            results[idx] = retried
+    counts = {}
+    missing = Counter()
+    statuses = []
+    for comp, res in zip(components, results, strict=True):
         if res is None:
-            if comp_limit is not limit and comp_limit.local_timeout and not _budget_exhausted(limit):
-                res = _solve_component(
-                    sub,
-                    stock,
-                    limit,
-                    cards=(),
-                    licensed=licensed,
-                    exact_only=exact_only,
-                    first_feasible=first_feasible,
-                )
-            if res is None:
-                return None
+            return None
         for (pos, variant), qty in res.counts.items():
             counts[comp[pos], variant] = qty
         missing.update(res.missing)
@@ -777,7 +820,7 @@ def _solve_component(groups, stock, limit, *, cards, licensed, exact_only, first
             if x_zero is not None:
                 status_zero = "optimal" if st_zero == 0 and not _budget_exhausted(limit) else "feasible"
                 return model.extract(x_zero, status_zero)
-            if st_zero != 2 or _budget_exhausted(limit):
+            if _budget_exhausted(limit):
                 return None
         obj_miss = np.zeros(n_vars, dtype=float)
         for _, col in model.s_cols:
@@ -803,13 +846,43 @@ def _solve_component(groups, stock, limit, *, cards, licensed, exact_only, first
     return model.extract(x_runs, final_status)
 
 
+def _contract_order(model: _BalanceMILP) -> list[int]:
+    """Order groups so every consumer precedes all producers of its inputs,
+    and each item's restricted producer precedes its unrestricted peer."""
+    producers: dict[int | str, list[int]] = defaultdict(list)
+    by_item: dict[int | str, dict[bool, int]] = defaultdict(dict)
+    for p, g in enumerate(model.groups):
+        by_item[g.item][g.restricted] = p
+        if g.variants and p not in model.sinks:
+            producers[g.item].append(p)
+    sorter: TopologicalSorter[int] = TopologicalSorter()
+    for p, g in enumerate(model.groups):
+        sorter.add(p)
+        for costs in g.variants:
+            for k in costs:
+                for prod in producers.get(k, ()):
+                    if prod != p:
+                        sorter.add(prod, p)
+    for peers in by_item.values():
+        p_r = peers.get(True)
+        p_u = peers.get(False)
+        if p_r is not None and p_u is not None:
+            sorter.add(p_u, p_r)
+    try:
+        return list(sorter.static_order())
+    except CycleError:
+        return list(range(len(model.groups)))
+
+
 def _contract_executable(model: _BalanceMILP, x_int: list[int], achieved: Mapping[int, int]) -> list[int] | None:
     """Contract upstream runs top-down so any incumbent has zero orphan production."""
     cand = list(x_int)
     pool = Counter(model.stock)
     need_r: Counter[int | str] = Counter()
     need_u: Counter[int | str] = Counter()
-    for p, g in enumerate(model.groups):
+    unrestricted_peer: dict[int | str, int] = {g.item: p for p, g in enumerate(model.groups) if not g.restricted}
+    for p in _contract_order(model):
+        g = model.groups[p]
         if not g.restricted and (blocked := need_r.pop(g.item, 0)):
             pool[g.item] = max(0, pool[g.item] - blocked)
         req_need = (need_r if g.restricted else need_u).pop(g.item, 0)
@@ -822,8 +895,16 @@ def _contract_executable(model: _BalanceMILP, x_int: list[int], achieved: Mappin
             keep = min(used_p, target_p)
             pool[g.item] = max(0, pool[g.item] - req_need)
         else:
-            needed = max(target_p, req_need - pool[g.item])
-            keep = min(used_p, needed)
+            min_needed = max(target_p, req_need - pool[g.item])
+            if g.restricted and (unr_need := need_u.get(g.item, 0)):
+                p_u = unrestricted_peer.get(g.item)
+                avail_u = (
+                    sum(x_int[model.x_cols[p_u, i]] for i in range(len(model.groups[p_u].variants)))
+                    if p_u is not None and p_u not in model.sinks
+                    else 0
+                )
+                min_needed = max(min_needed, req_need + unr_need - pool[g.item] - avail_u)
+            keep = min(used_p, min_needed)
             pool[g.item] = max(0, pool[g.item] + keep - req_need)
         rem = keep
         bucket = need_r if g.restricted else need_u
@@ -872,7 +953,11 @@ def solve_executable_mix(
         unavailable=unavailable,
         sinks=sinks,
     )
-    if model.infeasible or not model.y_cols:
+    if any(model.stock.get(k, 0) < 0 for k in model.items):
+        return None
+    if model.infeasible:
+        return None
+    if not model.y_cols:
         return BalanceResult({}, Counter(), (), "optimal", baseline_verified=True)
 
     n_vars = len(model.lb)
@@ -934,6 +1019,8 @@ def solve_max_craftable(
         allow_shortage=False,
         capacity_probe=(target_group, base_target, max_qty),
     )
+    if any(model.stock.get(k, 0) < 0 for k in model.items):
+        return 0, False, None
     if model.infeasible or model.n_col is None:
         return 0, True, 1
     obj = np.zeros(len(model.lb), dtype=float)
@@ -949,7 +1036,7 @@ def solve_max_craftable(
         upper: int | None = None
         if dual is not None:
             cand_upper = ceil(-dual) + 1
-            if cand_upper > qty:
-                upper = min(max_qty + 1, cand_upper)
+            if qty < cand_upper <= max_qty:
+                upper = cand_upper
         return qty, False, upper
     return 0, False, None
