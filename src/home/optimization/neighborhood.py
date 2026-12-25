@@ -169,9 +169,7 @@ def _improve_dispatch(problem, best, rng, limit, rounds, size, tabu_rounds, node
     if max(loads.values(), default=0) == best.makespan:
         return best
     remaining = limit.remaining_ms()
-    window_limit = limit
-    if tabu_rounds and remaining is not None:
-        window_limit = TimeLimit(remaining * 2 / 3, cancel=limit.reached)
+    window_limit = limit.nested(share=2 / 3) if tabu_rounds and remaining is not None else limit
     difficulty = min(1.0, size / len(pool))
     trials = 0
     while trials < (rounds if remaining is None else node_limit) and not window_limit.reached():

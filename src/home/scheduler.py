@@ -30,9 +30,12 @@ from src.home.inventory import HomeInventory
 from src.home.orders.board import consume_home_orders
 from src.home.planner import (
     DEFAULT_OPTIONS,
+    CraftableBound,
+    OrderSelectionTimeout,
     Plan,
     PlanningOptions,
     Step,
+    craftable_bound,
     max_craftable,
     plan,
     plan_crafting,
@@ -62,6 +65,9 @@ if TYPE_CHECKING:
 
 __all__ = [
     "CommitConflictError",
+    "CraftableBound",
+    "OrderSelectionTimeout",
+    "craftable_bound",
     "due_for_collection",
     "max_craftable",
     "plan_crafting",

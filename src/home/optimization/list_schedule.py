@@ -156,7 +156,7 @@ def list_schedule(
                 pool = heappop(wake)[1]
                 sleeping.remove(pool)
                 heappush(ready, queued[pool][0])
-            while ready:
+            while ready and left:
                 if limit and limit.reached():
                     return False
                 entry = heappop(ready)

@@ -3,6 +3,7 @@
 import logging
 import time
 from collections import Counter, defaultdict
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from functools import cache
 from graphlib import TopologicalSorter
@@ -174,6 +175,17 @@ class _BudgetExpired(Exception):
     pass
 
 
+class OrderSelectionTimeout(TimeoutError):
+    """Raised when board order selection cannot be certified within its solver budget."""
+
+
+@dataclass(frozen=True, slots=True)
+class CraftableBound:
+    quantity: int
+    proven: bool
+    upper: int | None = None
+
+
 def _check_limit(limit):
     if limit is not None and limit.reached():
         raise _BudgetExpired
@@ -280,33 +292,48 @@ def isolated_snapshot(snapshot, item, *, kiln=False):
     }
 
 
-def _binary_max(feasible, limit, *, budget=None):
-    if limit <= 0 or (budget is not None and budget.stopped) or not feasible(1):
-        return 0
+def _binary_max(feasible, limit, *, budget=None) -> CraftableBound:
+    if limit <= 0:
+        return CraftableBound(0, True, 1)
+    if budget is not None and budget.stopped:
+        return CraftableBound(0, False, None)
+    first = feasible(1)
+    if first is None:
+        return CraftableBound(0, False, None)
+    if not first:
+        return CraftableBound(0, True, 1)
     low = high = 1
-    while high < limit and (budget is None or not budget.stopped):
+    upper = None
+    while high < limit:
+        if budget is not None and budget.stopped:
+            return CraftableBound(low, False, None)
         probe = min(limit, high * 2)
-        if feasible(probe):
+        verdict = feasible(probe)
+        if verdict is None:
+            return CraftableBound(low, False, None)
+        if verdict:
             low = high = probe
         else:
-            high = probe
+            high = upper = probe
             break
     else:
-        return low
-    while low + 1 < high and (budget is None or not budget.stopped):
+        return CraftableBound(low, True, None)
+    while low + 1 < high:
+        if budget is not None and budget.stopped:
+            return CraftableBound(low, False, upper)
         mid = (low + high) // 2
-        if feasible(mid):
+        verdict = feasible(mid)
+        if verdict is None:
+            return CraftableBound(low, False, upper)
+        if verdict:
             low = mid
         else:
-            high = mid
-    return low
+            high = upper = mid
+    return CraftableBound(low, True, upper)
 
 
 def _sub_limit(limit, cap_ms, *, share=1.0):
-    if limit is None:
-        return opt.TimeLimit(cap_ms)
-    remaining = limit.remaining_ms()
-    return opt.TimeLimit(cap_ms if remaining is None else min(cap_ms, remaining * share), cancel=limit.reached)
+    return opt.TimeLimit(cap_ms) if limit is None else limit.nested(cap_ms, share=share)
 
 
 def _upgrade_forging_balance(snapshot, rows, unavailable, graph, result, counts, limit, *, lightweight, options):
@@ -482,14 +509,18 @@ def preview_request(snapshot, item, quantity, *, kiln=False):
     return {**snapshot, "requests": [*snapshot["requests"], row]}
 
 
-def max_craftable(snapshot, item, *, kiln=False):
-    """Additional units or attempts without increasing an existing shortfall."""
+def craftable_bound(snapshot, item, *, kiln=False, limit=None) -> CraftableBound:
+    """Return proven lower bound and completion status without increasing existing shortfalls."""
+    budget = limit or opt.TimeLimit(500)
+    if budget.reached():
+        return CraftableBound(0, False, None)
     equip = item in EQUIPMENT_TARGETS_BY_ID
     sub = isolated_snapshot(snapshot, item, kiln=kiln)
     # Share one deadline across all binary-search probes. A single difficult
     # ingot split may need more time than a routine preview.
-    budget = opt.TimeLimit(500)
     baseline = plan(sub, lightweight=True, limit=budget)
+    if budget.stopped or baseline.status == "unknown":
+        return CraftableBound(0, False, None)
     before = baseline.missing
     fixed_forge: dict[int | str, list[Step]] | None = None
     if equip:
@@ -499,9 +530,9 @@ def max_craftable(snapshot, item, *, kiln=False):
                 fixed_forge[step.item].append(step)
     probe_key = f"{_CAPACITY_PREFIX}{item}"
 
-    def fits(n):
+    def fits(n) -> bool | None:
         if budget.reached():
-            return False
+            return None
         trial = sub if equip else preview_request(sub, item, n, kiln=kiln)
         try:
             graph = _graph(
@@ -513,13 +544,18 @@ def max_craftable(snapshot, item, *, kiln=False):
                 fixed_forge=fixed_forge,
             )
             result = _settle_balance(trial, graph, budget, allowance=before)
-            return result is not None and (
-                not equip or any(graph.groups[p].item == probe_key for p, _ in result.counts)
-            )
+            if result is None:
+                return None if budget.stopped else False
+            return not equip or any(graph.groups[p].item == probe_key for p, _ in result.counts)
         except _BudgetExpired:
-            return False
+            return None
 
     return _binary_max(fits, MAX_EQUIP_QUANTITY if equip else MAX_QUANTITY, budget=budget)
+
+
+def max_craftable(snapshot, item, *, kiln=False, limit=None) -> int:
+    """Additional units or attempts without increasing an existing shortfall."""
+    return craftable_bound(snapshot, item, kiln=kiln, limit=limit).quantity
 
 
 @dataclass(frozen=True, slots=True)
@@ -609,14 +645,14 @@ def plan(
             # A separately balanced prefix can consume another request's inputs.
             break
         primary = budget
-        if not level and len(rows) > 1 and not lightweight and (remaining := budget.remaining_ms()) is not None:
-            primary = opt.TimeLimit(remaining * 0.8, cancel=budget.reached)
+        if not level and len(rows) > 1 and not lightweight and budget.remaining_ms() is not None:
+            primary = budget.nested(share=0.8)
         try:
             current = rows[: min(3, len(rows) // 2)] if level else rows
             graph = _graph(snapshot, current, unavailable, primary)
             accounting = primary
-            if not lightweight and (remaining := primary.remaining_ms()) is not None:
-                accounting = opt.TimeLimit(remaining / 2, cancel=primary.reached)
+            if not lightweight and primary.remaining_ms() is not None:
+                accounting = primary.nested(share=0.5)
             result, counts = _balance(snapshot, graph, accounting)
             if not result:
                 continue
@@ -888,14 +924,14 @@ def select_orders(snapshot, cards, kiln):
         graph = _graph(snapshot, _requests(snapshot, False), (), limit, cards=lines, kiln=kiln)
         result = _settle_balance(snapshot, graph, limit, lines, kiln)
     except _BudgetExpired as exc:
-        raise TimeoutError("Order selection timed out") from exc
+        raise OrderSelectionTimeout("Order selection timed out") from exc
     if limit.stopped and (result is None or not result.selected or (result.missing and not result.baseline_verified)):
-        raise TimeoutError("Order selection timed out")
+        raise OrderSelectionTimeout("Order selection timed out")
     if result and result.selected and (not result.missing or result.status == "optimal" or result.baseline_verified):
         return VirtualRecipe(tuple(lines[i] for i in result.selected), "home.submit_orders")
     if result is not None and not result.selected and result.status == "optimal":
         return None
-    raise TimeoutError("Order selection timed out")
+    raise OrderSelectionTimeout("Order selection timed out")
 
 
 def production_steps(snapshot, include_equipment, unavailable, *, limit=None, options=DEFAULT_OPTIONS):
@@ -968,6 +1004,9 @@ def _schedule(snapshot, graph, balance, chosen, observations, now, limit, exclud
     starts = defaultdict(dict)
     ends = defaultdict(dict)
     jobs = {}
+    task_group = {}
+    task_runs = {}
+    task_costs = {}
     machines = {}
     caps = []
     reward_caps = []
@@ -1097,6 +1136,9 @@ def _schedule(snapshot, graph, balance, chosen, observations, now, limit, exclud
                         machines[machine] = building, number
                         modes.append(opt.Mode(machine, seconds * n))
                     j = len(tasks)
+                    task_group[j] = p
+                    task_runs[j] = n
+                    task_costs[j] = g.variants[i]
                     if offset < residual:
                         certified.append(j)
                     reward = (n,) if target and offset < target else ()
@@ -1140,11 +1182,27 @@ def _schedule(snapshot, graph, balance, chosen, observations, now, limit, exclud
         result = opt.list_schedule(problem, active=certified, priorities=priorities, limit=limit, partial=partial)
         if result.makespan is None or not any(j is not None for j in result.intervals):
             return None, result.status
+        if partial:
+            problem, result = _trim_partial_producers(
+                problem,
+                result,
+                graph,
+                stock,
+                arrivals,
+                sinks,
+                jobs,
+                task_group,
+                task_runs,
+                task_costs,
+                priorities,
+                limit,
+            )
+            if result is None:
+                return None, "unknown"
         # The certified mix already excludes speculative producers. Refinement
         # changes only placement, never the quantities or the inventory proof.
-        remaining = limit.remaining_ms()
         if not partial and not limit.reached():
-            refinement = opt.TimeLimit(None if remaining is None else remaining * 0.85, cancel=limit.reached)
+            refinement = limit.nested(share=0.85)
             result = opt.improve(problem, result, limit=refinement, dispatch=True)
         return _finalize(problem, result, jobs, machines, balance, now, limit, fixed_mix=True)
     hint = {}
@@ -1159,13 +1217,82 @@ def _schedule(snapshot, graph, balance, chosen, observations, now, limit, exclud
             hint[j] = opt.Interval(mode.machine, cursor, cursor + mode.duration)
             cursor += mode.duration
     search_limit = limit
-    if (remaining := limit.remaining_ms()) is not None:
+    if limit.remaining_ms() is not None:
         # Leave time to verify and trim the incumbent even on a search timeout.
-        search_limit = opt.TimeLimit(remaining * 0.9, cancel=limit.reached)
+        search_limit = limit.nested(share=0.9)
     result = opt.solve(problem, limit=search_limit, node_limit=options.node_limit, hint=hint)
     if result.status in ("unknown", "infeasible"):
         return None, result.status
     return _finalize(problem, result, jobs, machines, balance, now, limit)
+
+
+def _trim_partial_producers(
+    problem, result, graph, stock, arrivals, sinks, jobs, task_group, task_runs, task_costs, priorities, limit
+):
+    """Trim upstream batches with no scheduled consumer in a partial execution plan."""
+    intervals = {i: job for i, job in enumerate(result.intervals) if job is not None}
+    by_group: dict[int, list[int]] = defaultdict(list)
+    for j in intervals:
+        by_group[task_group[j]].append(j)
+    pool = stock.copy()
+    for item, events in arrivals.items():
+        pool[item] += events.total()
+    need: Counter[tuple[int | str, bool]] = Counter()
+    kept_intervals: dict[int, opt.Interval] = {}
+    resized: dict[int, tuple[int, int]] = {}
+    for p, g in enumerate(graph.groups):
+        if not g.restricted and (blocked := need.pop((g.item, True), 0)):
+            pool[g.item] = max(0, pool[g.item] - blocked)
+        need_p = need.pop((g.item, g.restricted), 0)
+        needed = max(g.target, need_p - pool[g.item])
+        scheduled = by_group.get(p, ())
+        if not needed or not scheduled:
+            pool[g.item] = max(0, pool[g.item] - need_p)
+            continue
+        if p in sinks:
+            for j in scheduled:
+                kept_intervals[j] = intervals[j]
+                n = task_runs[j]
+                for k, cost in task_costs[j].items():
+                    need[k, g.restricted] += cost * n
+            pool[g.item] = max(0, pool[g.item] - need_p)
+            continue
+        remaining = needed
+        kept = 0
+        for j in sorted(scheduled, key=lambda idx: (intervals[idx].end, intervals[idx].start, idx)):
+            if remaining <= 0:
+                break
+            old = task_runs[j]
+            take = min(old, remaining)
+            job = intervals[j]
+            if take < old:
+                job = replace(job, end=job.start + (job.end - job.start) // old * take)
+                resized[j] = (old, take)
+            kept_intervals[j] = job
+            kept += take
+            remaining -= take
+            for k, cost in task_costs[j].items():
+                need[k, g.restricted] += cost * take
+        pool[g.item] = max(0, pool[g.item] + kept - need_p)
+
+    if len(kept_intervals) == len(intervals) and not resized:
+        return problem, result
+    for j, (old, new) in resized.items():
+        problem = _resize(problem, j, old, new)
+        if j in jobs:
+            jobs[j] = replace(jobs[j], runs=new)
+    if opt.delays(problem, kept_intervals) is not None:
+        redispatched = opt.list_schedule(problem, active=set(kept_intervals), priorities=priorities, limit=limit)
+        if redispatched.makespan is None:
+            return problem, None
+        kept_intervals = {i: job for i, job in enumerate(redispatched.intervals) if job is not None}
+        if opt.delays(problem, kept_intervals) is not None:
+            return problem, None
+    elif kept_intervals:
+        with suppress(_BudgetExpired):
+            _close_gaps(problem, kept_intervals, limit)
+    final = tuple(kept_intervals.get(i) for i in range(len(problem.tasks)))
+    return problem, replace(result, intervals=final)
 
 
 def _finalize(problem, result, jobs, machines, balance, now, limit, *, fixed_mix=False):

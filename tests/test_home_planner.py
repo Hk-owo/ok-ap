@@ -609,3 +609,130 @@ class GlobalSchedulingTests(unittest.TestCase):
         self.assertTrue(result.steps)
         used = sum(n * s.runs for s in result.steps for k, n in s.inputs if k == 300000)
         self.assertLessEqual(used, 20000)
+
+    def test_partial_execution_trims_orphan_and_excess_upstream_producers(self):
+        from src.home.terminal import request_row
+
+        # 1. Zero schedulable downstream: never waste 30,000 softwood on 10,000 unused planks.
+        no_downstream = {
+            "revision": 1,
+            "requests": [request_row(1, 1200022, 2000, kiln=True)],
+            "stock": {300000: {"last_count": 30000, "consumed": 0}},
+            "batches": [],
+        }
+        result = plan(no_downstream, now=0, executing=True)
+        self.assertFalse(result.degraded)
+        self.assertEqual(result.missing, {301000: 30000})
+        self.assertEqual(result.steps, ())
+
+        # 2. Partial downstream (10 boxes funded by 150 dust stone): trim planks from 10,000 down to 50.
+        partial_downstream = {
+            "revision": 1,
+            "requests": [request_row(1, 1200022, 2000, kiln=True)],
+            "stock": {
+                300000: {"last_count": 30000, "consumed": 0},
+                301000: {"last_count": 150, "consumed": 0},
+            },
+            "batches": [],
+        }
+        result = plan(partial_downstream, now=0, executing=True)
+        self.assertFalse(result.degraded)
+        self.assertEqual(sum(s.runs for s in result.steps if s.item == 1200022), 10)
+        self.assertEqual(sum(s.runs for s in result.steps if s.item == 350000), 50)
+        self.assertEqual(sum(s.runs for s in result.steps if s.item == 351000), 50)
+
+        # 3. Independent plank request alongside unscheduled downstream: keep only the 10 requested planks.
+        independent = {
+            "revision": 2,
+            "requests": [request_row(1, 350000, 10), request_row(2, 1200022, 2000, kiln=True)],
+            "stock": {300000: {"last_count": 30000, "consumed": 0}},
+            "batches": [],
+        }
+        result = plan(independent, now=0, executing=True)
+        self.assertFalse(result.degraded)
+        self.assertEqual(sum(s.runs for s in result.steps if s.item == 350000), 10)
+        self.assertEqual(sum(s.runs for s in result.steps if s.item == 1200022), 0)
+
+    def test_disjunctive_propagation_preserves_explicit_predecessors(self):
+        tasks = []
+        for k in reversed(range(4)):
+            preds = (len(tasks) + 3,) if k else ()
+            tasks.append(opt.Task((opt.Mode(str(k), 1),), predecessors=preds, deadline=100 * k + 11))
+            tasks.append(opt.Task((opt.Mode(str(k), 100),), release=100 * k))
+        tasks.append(opt.Task((opt.Mode("z", 1),), predecessors=(1,)))
+        for name, res in (
+            ("schedule", opt.schedule(tasks)),
+            ("solve", opt.solve(opt.Problem(tuple(tasks)))),
+        ):
+            with self.subTest(entry=name):
+                self.assertEqual(res.status, "optimal")
+                self.assertEqual(res.makespan, 405)
+                assert res.intervals[1] is not None and res.intervals[-1] is not None
+                self.assertEqual(res.intervals[1].end, 404)
+                self.assertEqual(res.intervals[-1].start, 404)
+                for i, task in enumerate(tasks):
+                    cur = res.intervals[i]
+                    assert cur is not None
+                    for p in task.predecessors:
+                        pred = res.intervals[p]
+                        assert pred is not None
+                        self.assertLessEqual(pred.end, cur.start)
+
+    def test_list_schedule_returns_completed_plan_despite_stale_heap_entries(self):
+        from itertools import count
+
+        problem = opt.Problem(tuple(opt.Task((opt.Mode("a", n), opt.Mode("b", n))) for n in (1, 2)))
+        for stop, expected_status, expected_count in ((5, "unknown", 0), (6, "feasible", 2), (7, "feasible", 2)):
+            with self.subTest(stop=stop):
+                calls = count(1)
+                limit = opt.TimeLimit(cancel=lambda calls=calls, stop=stop: next(calls) >= stop)
+                result = opt.list_schedule(problem, priorities=[(1,), (2,)], limit=limit)
+                self.assertEqual(result.status, expected_status)
+                self.assertEqual(sum(j is not None for j in result.intervals), expected_count)
+
+    def test_time_limit_state_and_nested_local_timeout(self):
+        parent = opt.TimeLimit(500)
+        self.assertIs(parent.current_state(), opt.LimitState.RUNNING)
+        child = parent.nested(0)
+        self.assertTrue(child.reached())
+        self.assertIs(child.current_state(), opt.LimitState.TIME)
+        self.assertTrue(child.local_timeout)
+        self.assertEqual(child.remaining_ms(), 0.0)
+        self.assertFalse(parent.reached())
+
+        cancelled = False
+        outer = opt.TimeLimit(500, cancel=lambda: cancelled)
+        inner = outer.nested(500)
+        cancelled = True
+        self.assertTrue(inner.reached())
+        self.assertIs(inner.current_state(), opt.LimitState.EXTERNAL)
+        self.assertFalse(inner.local_timeout)
+
+    def test_disjunctive_overload_checker_catches_subset_behind_loose_deadline(self):
+        from src.home.optimization.solver import _bounds
+
+        tasks = (
+            opt.Task((opt.Mode("m", 1),), deadline=100),
+            opt.Task((opt.Mode("m", 6),), deadline=10),
+            opt.Task((opt.Mode("m", 6),), deadline=10),
+        )
+        modes = tuple(t.modes[0] for t in tasks)
+        self.assertIsNone(_bounds(tasks, modes, (), 100))
+        res = opt.schedule(tasks)
+        self.assertEqual(res.status, "infeasible")
+        self.assertEqual(res.nodes, 1)
+
+    def test_tabu_follows_reservoir_critical_path_across_machines(self):
+        from random import Random
+
+        from src.home.optimization.local_search import tabu
+
+        problem = opt.Problem(
+            (opt.Task((opt.Mode("a", 10),)), opt.Task((opt.Mode("a", 1),)), opt.Task((opt.Mode("b", 10),))),
+            reservoirs=(opt.Reservoir(0, starts={2: -1}, ends={1: 1}),),
+        )
+        initial = opt.list_schedule(problem)
+        self.assertEqual(initial.makespan, 21)
+        improved = tabu(problem, initial, set(), Random(0), opt.TimeLimit(), rounds=1, budget=20, dispatch=True)
+        self.assertEqual(improved.makespan, 11)
+        self.assertIsNone(opt.delays(problem, {i: j for i, j in enumerate(improved.intervals) if j}))

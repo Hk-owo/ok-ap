@@ -151,3 +151,118 @@ class AnytimeTests(unittest.TestCase):
             )
         self.assertIsNotNone(result)
         self.assertFalse(result.missing)
+
+    def test_max_craftable_recovers_after_probe_subbudget_expiry(self):
+        from unittest.mock import patch
+
+        from src.home.optimization import balance
+
+        snap = {"revision": 0, "requests": [], "batches": [], "stock": {300000: {"last_count": 3, "consumed": 0}}}
+        exact = balance._exact_component
+        miss = balance.BalanceResult({}, Counter({300000: 1}), (), "feasible")
+        for pdlp_result in (miss, None):
+            with self.subTest(pdlp_result=pdlp_result):
+                expired = []
+
+                def expire_probe(groups, stock, limit, *, expired=expired, **kw):
+                    if kw["exact_only"] and not expired:
+                        expired.append(True)
+                        limit.stopped = True
+                        return None
+                    return exact(groups, stock, limit, **kw)
+
+                with (
+                    patch.object(balance, "_exact_component", side_effect=expire_probe),
+                    patch.object(pdlp, "solve_pdlp", return_value=pdlp_result),
+                ):
+                    bound = planner.craftable_bound(snap, 350000)
+                self.assertEqual(bound, planner.CraftableBound(1, True, 2))
+                self.assertEqual(planner.max_craftable(snap, 350000), 1)
+
+    def test_craftable_bound_distinguishes_unproven_and_respects_cancellation(self):
+        from unittest.mock import patch
+
+        from src.home.optimization import balance
+
+        empty = {"revision": 0, "requests": [], "batches": [], "stock": {}}
+        self.assertEqual(planner.craftable_bound(empty, 350000), planner.CraftableBound(0, True, 1))
+
+        snap = {"revision": 0, "requests": [], "batches": [], "stock": {300000: {"last_count": 30, "consumed": 0}}}
+        # Already-cancelled limit starts no solver search at all.
+        cancelled = opt.TimeLimit(cancel=lambda: True)
+        with (
+            patch.object(balance, "_exact_component", side_effect=AssertionError("unexpected exact search")),
+            patch.object(pdlp, "solve_pdlp", side_effect=AssertionError("unexpected pdlp search")),
+        ):
+            self.assertEqual(planner.craftable_bound(snap, 350000, limit=cancelled), planner.CraftableBound(0, False))
+
+        # First-probe outer budget expiry reports unproven 0 rather than proven infeasible.
+        real_settle = planner._settle_balance
+        calls = 0
+
+        def fail_first(snapshot, graph, limit, **kwargs):
+            nonlocal calls
+            if kwargs.get("allowance") is None:
+                return real_settle(snapshot, graph, limit, **kwargs)
+            calls += 1
+            limit.stopped = True
+            return None
+
+        with patch.object(planner, "_settle_balance", side_effect=fail_first):
+            self.assertEqual(planner.craftable_bound(snap, 350000), planner.CraftableBound(0, False, None))
+        self.assertEqual(calls, 1)
+
+        # Mid-search expiry keeps proven lower bound and does not tighten upper to the timed-out probe.
+        seen = []
+
+        def fail_mid(snapshot, graph, limit, **kwargs):
+            if kwargs.get("allowance") is None:
+                return real_settle(snapshot, graph, limit, **kwargs)
+            target = next((g.target for g in graph.groups if g.item == 350000), 0)
+            seen.append(target)
+            if target == 4:
+                limit.stopped = True
+                return None
+            return real_settle(snapshot, graph, limit, **kwargs)
+
+        with patch.object(planner, "_settle_balance", side_effect=fail_mid):
+            bound = planner.craftable_bound(snap, 350000)
+        self.assertEqual(bound, planner.CraftableBound(2, False, None))
+        self.assertEqual(seen, [1, 2, 4])
+
+    def test_board_heuristic_rechecks_unproven_card_before_timing_out(self):
+        from unittest.mock import patch
+
+        from src.data.home_tabs import Order
+        from src.home.optimization import balance
+
+        exact = balance._exact_component
+        snap = {"revision": 0, "requests": [], "batches": [], "stock": {}}
+        cards = [Order(350000, n) for n in range(1, 14)]
+
+        # Transient per-card slice expiry is re-checked with remaining parent budget and proved empty.
+        timed_once = []
+
+        def timeout_once(groups, stock, limit, **kw):
+            if kw["cards"] == ((350000, 1),) and not timed_once:
+                timed_once.append(True)
+                limit.stopped = True
+                return None
+            return exact(groups, stock, limit, **kw)
+
+        with patch.object(balance, "_exact_component", side_effect=timeout_once):
+            self.assertIsNone(planner.select_orders(snap, cards, False))
+        self.assertEqual(len(timed_once), 1)
+
+        # Persistent timeout still raises OrderSelectionTimeout instead of falsely clearing old orders.
+        def always_timeout(groups, stock, limit, **kw):
+            if kw["cards"] == ((350000, 1),):
+                limit.stopped = True
+                return None
+            return exact(groups, stock, limit, **kw)
+
+        with (
+            patch.object(balance, "_exact_component", side_effect=always_timeout),
+            self.assertRaises(planner.OrderSelectionTimeout),
+        ):
+            planner.select_orders(snap, cards, False)

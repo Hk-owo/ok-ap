@@ -112,6 +112,66 @@ class TestHomeDailyFlow(unittest.TestCase):
         self.steps.buy.assert_called_once()
         self.steps.farm.assert_not_called()
 
+    def test_order_selection_timeout_preserves_old_orders_and_continues_crafts_and_sales(self):
+        from src.home.planner import OrderSelectionTimeout
+
+        self.home.config.update({"家园订单": True, "制作与出售": True, "制作清单": [{"item": 350000, "reserve": 0}]})
+        self.home.log_info = Mock()
+        old_order = {
+            "id": 1,
+            "item": "virtual:old",
+            "quantity": 1,
+            "remaining": 1,
+            "owner": "home.orders",
+            "kiln": False,
+            "recipe": {"ingredients": [[350006, 6]], "consumer": "home.submit_orders"},
+        }
+        snapshot = {
+            "revision": 3,
+            "requests": [old_order],
+            "batches": [],
+            "stock": {300000: {"last_count": 30, "consumed": 0}},
+        }
+        terminal = Mock()
+        terminal.read.return_value = snapshot
+        board = Mock()
+        board.scan.return_value = Mock(orders=[])
+
+        def fake_inventory(_task, _terminal, _issued, scanned, **_kwargs):
+            scanned.add(300000)
+            return snapshot
+
+        module = "src.tasks.onetime.home_daily_task."
+        with (
+            patch(module + "task_terminal", return_value=terminal),
+            patch(module + "OrderBoard", return_value=board),
+            patch(module + "update_inventory", side_effect=fake_inventory),
+            patch(module + "select_orders", side_effect=OrderSelectionTimeout("Order selection timed out")),
+            patch.object(self.home, "_crafts", wraps=self.home._crafts) as crafts,
+        ):
+            job = self.home.prepare()
+        self.assertIsNotNone(job)
+        terminal.replace_virtual_request.assert_not_called()
+        crafts.assert_called_once()
+        # 30 softwood makes 10 planks; old order reserves 2 planks, leaving 8 for independent craft.
+        terminal.add_request.assert_called_once_with(
+            350000, 8, owner="home.daily/350000", sale=HomeSettings.read(self.home.config).policy, revision=3
+        )
+        self.sales.assert_called_once()
+        self.home.log_info.assert_called_once()
+
+        # Unrelated TimeoutError from game interaction or user cancellation still propagates.
+        for error in (TimeoutError("Loop time out."), TaskDisabledException()):
+            with (
+                self.subTest(error=type(error)),
+                patch(module + "task_terminal", return_value=terminal),
+                patch(module + "OrderBoard", return_value=board),
+                patch(module + "update_inventory", return_value=snapshot),
+                patch.object(board, "scan", side_effect=error),
+                self.assertRaises(type(error)),
+            ):
+                self.home.prepare()
+
     def test_daily_applies_incubation_options_per_account(self):
         daily = DailyTask(self.executor, self.app)
         daily.running = True

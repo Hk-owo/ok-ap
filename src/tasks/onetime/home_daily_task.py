@@ -11,7 +11,13 @@ from src.home.harvest import claim_home
 from src.home.market import SaleWindow
 from src.home.orders.board import OrderBoard
 from src.home.sales import HomeSales
-from src.home.scheduler import max_craftable, process_sales, refresh_inventory, select_orders
+from src.home.scheduler import (
+    OrderSelectionTimeout,
+    craftable_bound,
+    process_sales,
+    refresh_inventory,
+    select_orders,
+)
 from src.home.seed_shop import SeedShop
 from src.icons import Icons
 from src.tasks.account_session import task_terminal
@@ -53,7 +59,12 @@ class HomeDailyTask(BaseGameTask):
         # 旧订单不参与本轮原料分配。看板读取和选单都成功后才替换，空看板也会撤销旧请求。
         owner = "home.orders"
         other = [r for r in snapshot["requests"] if r.get("owner") != owner]
-        recipe = select_orders({**snapshot, "requests": other}, board.scan().orders, settings.kiln)
+        orders = board.scan().orders
+        try:
+            recipe = select_orders({**snapshot, "requests": other}, orders, settings.kiln)
+        except OrderSelectionTimeout as exc:
+            self.log_info(f"家园每日: 看板选单超时，保留旧订单并继续后续步骤: {exc}")
+            return
         terminal.replace_virtual_request(snapshot["revision"], owner, recipe, kiln=settings.kiln)
 
     def _crafts(self, settings, terminal, scanned, collected_at):
@@ -66,7 +77,10 @@ class HomeDailyTask(BaseGameTask):
             if any(row.get("owner") == owner for row in snapshot["requests"]):
                 continue
             # 每次重新读取，先前的订单和清单项已经预留了材料。
-            quantity = max_craftable(snapshot, item) - reserve
+            bound = craftable_bound(snapshot, item)
+            if not bound.proven:
+                self.log_info(f"家园每日: {item} 可制作量未完全判定，按已证下界 {bound.quantity} 处理")
+            quantity = bound.quantity - reserve
             if quantity > 0:
                 terminal.add_request(item, quantity, owner=owner, sale=settings.policy, revision=snapshot["revision"])
 

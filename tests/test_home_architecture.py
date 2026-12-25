@@ -19,6 +19,20 @@ def imports(path):
             yield from (f"{module}.{name.name}" for name in node.names)
 
 
+def _import_boundary_allowed(path: Path, name: str) -> bool:
+    import sys
+
+    allowed = ("src.home.optimization.",)
+    external = set(sys.stdlib_module_names)
+    if path == HOME / "planner.py":
+        allowed += ("src.data.home_", "src.home.terminal.")
+    elif path.is_relative_to(HOME / "optimization"):
+        external.add("numpy")
+    if name.split(".")[0] in external:
+        return True
+    return name == "src.home.optimization" or name.startswith(allowed)
+
+
 class HomeDependencyTests(unittest.TestCase):
     def test_home_controls_never_depend_on_task_entries_or_calling_policies(self):
         for path in HOME.rglob("*.py"):
@@ -45,15 +59,12 @@ class HomeDependencyTests(unittest.TestCase):
                     self.assertFalse(any(name == prefix or name.startswith(prefix + ".") for prefix in forbidden))
 
     def test_optimizer_and_planner_import_boundaries(self):
-        import sys
-
         for path in [HOME / "planner.py", *(HOME / "optimization").rglob("*.py")]:
-            allowed = ("src.home.optimization.",)
-            if path == HOME / "planner.py":
-                allowed += ("src.data.home_", "src.home.terminal.")
             for name in imports(path):
-                if name.split(".")[0] not in sys.stdlib_module_names | {"numpy"}:
-                    self.assertTrue(name == "src.home.optimization" or name.startswith(allowed), (path, name))
+                self.assertTrue(_import_boundary_allowed(path, name), (path, name))
+        self.assertFalse(_import_boundary_allowed(HOME / "planner.py", "numpy"))
+        self.assertFalse(_import_boundary_allowed(HOME / "planner.py", "numpy.linalg"))
+        self.assertTrue(_import_boundary_allowed(HOME / "optimization" / "pdlp.py", "numpy"))
 
     def test_home_tabs_data_layer_stays_pure(self):
         import sys

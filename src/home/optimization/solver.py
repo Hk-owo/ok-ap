@@ -56,70 +56,83 @@ def _bounds(
         by_machine[m.machine].append(i)
     unary = [group for group in by_machine.values() if len(group) > 1]
 
-    for _ in range(4):
+    def propagate_precedences() -> bool:
         for i in order:
             for p in parents[i]:
                 starts[i] = max(starts[i], starts[p] + modes[p].duration)
             if starts[i] > latest[i]:
-                return None
+                return False
         for i in reversed(order):
             for p in parents[i]:
                 latest[p] = min(latest[p], latest[i] - modes[p].duration)
             if starts[i] > latest[i]:
+                return False
+        return True
+
+    if not propagate_precedences():
+        return None
+    if unary:
+        for _ in range(max(4, len(tasks))):
+            changed = False
+            for group in unary:
+                # DisjunctiveOverloadChecker::PropagateSubwindow + TaskSet::ComputeEndMin
+                # (ortools/sat/disjunctive.cc): add tasks by increasing end_max and check
+                # exact minimum completion time over every end_max prefix.
+                by_end_max = sorted(group, key=lambda i: latest[i] + modes[i].duration)
+                active: list[int] = []
+                for task_idx in by_end_max:
+                    start_t = starts[task_idx]
+                    pos = len(active)
+                    active.append(task_idx)
+                    while pos > 0 and starts[active[pos - 1]] > start_t:
+                        active[pos] = active[pos - 1]
+                        pos -= 1
+                    active[pos] = task_idx
+                    end_min = -1
+                    for a_idx in active:
+                        s_a = starts[a_idx]
+                        d_a = modes[a_idx].duration
+                        end_min = s_a + d_a if s_a >= end_min else end_min + d_a
+                    if end_min > latest[task_idx] + modes[task_idx].duration:
+                        return None
+                ordered = active
+                # DisjunctiveDetectablePrecedences: if i cannot precede j, then j must precede i.
+                for a_pos in range(len(ordered)):
+                    i = ordered[a_pos]
+                    dur_i = modes[i].duration
+                    for b_pos in range(a_pos + 1, len(ordered)):
+                        j = ordered[b_pos]
+                        dur_j = modes[j].duration
+                        i_before_j = starts[i] + dur_i <= latest[j]
+                        j_before_i = starts[j] + dur_j <= latest[i]
+                        if not i_before_j and not j_before_i:
+                            return None
+                        if not i_before_j:
+                            new_start = starts[j] + dur_j
+                            if new_start > starts[i]:
+                                starts[i] = new_start
+                                changed = True
+                            new_latest = latest[i] - dur_j
+                            if new_latest < latest[j]:
+                                latest[j] = new_latest
+                                changed = True
+                        elif not j_before_i:
+                            new_start = starts[i] + dur_i
+                            if new_start > starts[j]:
+                                starts[j] = new_start
+                                changed = True
+                            new_latest = latest[j] - dur_i
+                            if new_latest < latest[i]:
+                                latest[i] = new_latest
+                                changed = True
+                        if starts[i] > latest[i] or starts[j] > latest[j]:
+                            return None
+            if not changed:
+                break
+            if not propagate_precedences():
                 return None
-        if not unary:
-            break
-        changed = False
-        for group in unary:
-            # DisjunctiveOverloadChecker: reject overloaded busy windows on a unary machine.
-            ordered = sorted(group, key=starts.__getitem__)
-            end_min = 0
-            max_end_max = 0
-            for idx, i in enumerate(ordered):
-                dur_i = modes[i].duration
-                end_max_i = latest[i] + dur_i
-                if idx == 0 or starts[i] >= end_min:
-                    end_min = starts[i] + dur_i
-                    max_end_max = end_max_i
-                else:
-                    end_min += dur_i
-                    if end_max_i > max_end_max:
-                        max_end_max = end_max_i
-                if end_min > max_end_max:
-                    return None
-            # DisjunctiveDetectablePrecedences: if i cannot precede j, then j must precede i.
-            for a_pos in range(len(ordered)):
-                i = ordered[a_pos]
-                dur_i = modes[i].duration
-                for b_pos in range(a_pos + 1, len(ordered)):
-                    j = ordered[b_pos]
-                    dur_j = modes[j].duration
-                    i_before_j = starts[i] + dur_i <= latest[j]
-                    j_before_i = starts[j] + dur_j <= latest[i]
-                    if not i_before_j and not j_before_i:
-                        return None
-                    if not i_before_j:
-                        new_start = starts[j] + dur_j
-                        if new_start > starts[i]:
-                            starts[i] = new_start
-                            changed = True
-                        new_latest = latest[i] - dur_j
-                        if new_latest < latest[j]:
-                            latest[j] = new_latest
-                            changed = True
-                    elif not j_before_i:
-                        new_start = starts[i] + dur_i
-                        if new_start > starts[j]:
-                            starts[j] = new_start
-                            changed = True
-                        new_latest = latest[j] - dur_i
-                        if new_latest < latest[i]:
-                            latest[i] = new_latest
-                            changed = True
-                    if starts[i] > latest[i] or starts[j] > latest[j]:
-                        return None
-        if not changed:
-            break
+    if any(starts[p] + modes[p].duration > starts[i] for i in order for p in parents[i]):
+        return None
     return starts, latest
 
 

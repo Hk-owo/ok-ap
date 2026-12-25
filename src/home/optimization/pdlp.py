@@ -549,17 +549,20 @@ def select_orders_heuristic(groups, stock, limit, *, cards, licensed=False):
     (adapted from ortools/set_cover/set_cover_heuristics.cc).
     """
     from .balance import _exact_component
-    from .limits import TimeLimit
 
     n = len(cards)
     if not n or limit.reached():
         return None
-    base_limit = TimeLimit(limit.remaining_ms(), cancel=limit.reached)
-    baseline = _exact_component(
-        groups, stock, base_limit, cards=(), licensed=licensed, exact_only=False, first_feasible=False
-    )
-    base_exact = baseline is not None and not base_limit.stopped
-    base_missing = baseline.missing.total() if baseline and base_exact else 0
+    if any(g.target for g in groups):
+        base_limit = limit.nested(share=0.5)
+        baseline = _exact_component(
+            groups, stock, base_limit, cards=(), licensed=licensed, exact_only=False, first_feasible=False
+        )
+        base_exact = baseline is not None and not base_limit.stopped
+        base_missing = baseline.missing.total() if baseline and base_exact else 0
+    else:
+        base_exact = True
+        base_missing = 0
     scores = _board_scores(groups, stock, cards, licensed, np.zeros((1, n), dtype=bool), limit)
     if scores is None:
         return None
@@ -577,23 +580,19 @@ def select_orders_heuristic(groups, stock, limit, *, cards, licensed=False):
     distinct = list(dict.fromkeys(cards))
     feasible_by_key = {}
     best = None
-    unproven = not base_exact
     for idx, (k, q) in enumerate(distinct):
         if limit.reached():
-            unproven = True
             break
         trial = _replay(groups, stock, demand=Counter({(k, not licensed): q}), limit=limit)
-        if base_exact and trial and trial.missing.total() <= base_missing:
+        if trial and ((base_exact and trial.missing.total() <= base_missing) or not trial.missing):
             feasible_by_key[k, q] = True
             if best is None:
                 pos = cards.index((k, q))
                 trial.selected = (pos,)
                 best = trial
             continue
-        remaining = limit.remaining_ms()
         left_distinct = len(distinct) - idx
-        cap = None if remaining is None else remaining / left_distinct
-        single_limit = TimeLimit(cap, cancel=limit.reached)
+        single_limit = limit.nested(share=1.0 / left_distinct)
         exact = _exact_component(
             groups,
             stock,
@@ -603,7 +602,7 @@ def select_orders_heuristic(groups, stock, limit, *, cards, licensed=False):
             exact_only=False,
             first_feasible=True,
         )
-        if exact and exact.selected and exact.missing.total() <= base_missing:
+        if exact and exact.selected and ((base_exact and exact.missing.total() <= base_missing) or not exact.missing):
             feasible_by_key[k, q] = True
             if best is None:
                 pos = cards.index((k, q))
@@ -611,9 +610,40 @@ def select_orders_heuristic(groups, stock, limit, *, cards, licensed=False):
                 best = exact
         elif not base_exact or single_limit.stopped or (exact and exact.selected):
             feasible_by_key[k, q] = None
-            unproven = True
         else:
             feasible_by_key[k, q] = False
+    # Re-check cards that only exhausted their initial per-card slice while parent budget remains.
+    pending = [card for card in distinct if feasible_by_key.get(card) is None]
+    if pending and not limit.reached():
+        for idx, (k, q) in enumerate(pending):
+            if limit.reached():
+                break
+            left_pending = len(pending) - idx
+            retry_limit = (
+                limit if left_pending == 1 or limit.remaining_ms() is None else limit.nested(share=1.0 / left_pending)
+            )
+            exact = _exact_component(
+                groups,
+                stock,
+                retry_limit,
+                cards=((k, q),),
+                licensed=licensed,
+                exact_only=False,
+                first_feasible=True,
+            )
+            if (
+                exact
+                and exact.selected
+                and ((base_exact and exact.missing.total() <= base_missing) or not exact.missing)
+            ):
+                feasible_by_key[k, q] = True
+                if best is None:
+                    pos = cards.index((k, q))
+                    exact.selected = (pos,)
+                    best = exact
+            elif base_exact and not retry_limit.stopped and not (exact and exact.selected):
+                feasible_by_key[k, q] = False
+    unproven = not base_exact or any(feasible_by_key.get(card) is None for card in distinct)
     if best is None:
         if not unproven and not limit.reached():
             return BalanceResult({}, Counter(), (), "optimal")

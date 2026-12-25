@@ -26,8 +26,19 @@ def _moves(problem: Problem, jobs: dict[int, Interval], locked: set[int]) -> Ite
         if line:
             previous[i] = line[-1]
         line.append(i)
+    consumers: dict[int, list[int]] = defaultdict(list)
+    producers_at: dict[tuple[int, int], int] = {}
+    for r_idx, r in enumerate(problem.reservoirs):
+        for p, delta in r.ends.items():
+            if delta > 0 and p in jobs:
+                producers_at.setdefault((r_idx, jobs[p].end), p)
+        for c, delta in r.starts.items():
+            if delta < 0 and c in jobs:
+                consumers[c].append(r_idx)
     current = max(jobs, key=lambda i: jobs[i].end)
-    while True:
+    visited = set()
+    while current not in visited:
+        visited.add(current)
         job = jobs[current]
         t = problem.tasks[current]
         if current not in locked:
@@ -40,6 +51,12 @@ def _moves(problem: Problem, jobs: dict[int, Interval], locked: set[int]) -> Ite
         if job.start == t.release:
             return
         parent = next((p for p in t.predecessors if jobs[p].end == job.start), None)
+        if parent is None:
+            for r_idx in consumers.get(current, ()):
+                cand = producers_at.get((r_idx, job.start))
+                if cand is not None and cand not in visited:
+                    parent = cand
+                    break
         if parent is None:
             parent = previous.get(current)
             if parent is None or jobs[parent].end != job.start:

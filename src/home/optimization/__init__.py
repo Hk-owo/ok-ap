@@ -2,7 +2,7 @@
 
 from .balance import BalanceGroup, solve_balance
 from .knapsack import knapsack, minimum_cover
-from .limits import TimeLimit
+from .limits import LimitState, TimeLimit
 from .list_schedule import list_schedule
 from .model import Cumulative, Interval, Mode, Problem, Reservoir, Result, Solution, Task
 from .neighborhood import improve, reschedule
@@ -17,6 +17,7 @@ __all__ = [
     "CompiledCatalog",
     "Cumulative",
     "Interval",
+    "LimitState",
     "Mode",
     "Problem",
     "Reservoir",

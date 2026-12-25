@@ -4,8 +4,6 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass
 from itertools import combinations
 
-from .limits import TimeLimit
-
 
 @dataclass(frozen=True)
 class BalanceGroup:
@@ -176,8 +174,8 @@ def _solve_components(groups, components, stock, limit, *, licensed, exact_only,
         sub = [groups[i] for i in comp]
         comp_limit = limit
         left = len(components) - idx
-        if left > 1 and (remaining := limit.remaining_ms()) is not None:
-            comp_limit = TimeLimit(remaining / left, cancel=limit.reached)
+        if left > 1 and limit.remaining_ms() is not None:
+            comp_limit = limit.nested(share=1.0 / left)
         res = _solve_component(
             sub,
             stock,
@@ -189,7 +187,19 @@ def _solve_components(groups, components, stock, limit, *, licensed, exact_only,
             first_feasible=first_feasible,
         )
         if res is None:
-            return None
+            if exact_only and comp_limit is not limit and comp_limit.local_timeout:
+                res = _solve_component(
+                    sub,
+                    stock,
+                    limit,
+                    cards=(),
+                    catalog=catalog,
+                    licensed=licensed,
+                    exact_only=True,
+                    first_feasible=first_feasible,
+                )
+            if res is None:
+                return None
         for (pos, variant), qty in res.counts.items():
             counts[comp[pos], variant] = qty
         missing.update(res.missing)
@@ -210,9 +220,10 @@ def _solve_component(groups, stock, limit, *, cards, licensed, exact_only, first
     if cards:
         probe = len(cards) <= 12 and (remaining is None or remaining >= 20)
     best = None
+    probe_exhausted = False
     if probe:
         cap = 400 if cards else 30
-        budget = TimeLimit(min(cap, remaining * 0.7) if remaining is not None else cap, cancel=limit.reached)
+        budget = limit.nested(cap, share=0.7)
         best = _exact_component(
             groups,
             stock,
@@ -224,13 +235,14 @@ def _solve_component(groups, stock, limit, *, cards, licensed, exact_only, first
         )
         if (best and (not budget.stopped or not best.missing)) or limit.reached():
             return best
-        if not budget.stopped and (cards or not (wide or large)):
+        if not budget.stopped and (cards or exact_only or not (wide or large)):
             return best
+        probe_exhausted = budget.local_timeout
     if cards:
         return select_orders_heuristic(groups, stock, limit, cards=cards, licensed=licensed) or best
     result = solve_pdlp(groups, stock, limit, catalog=catalog() if catalog else None)
-    if result and exact_only and result.missing:
-        if not probe and not limit.reached():
+    if exact_only and (result is None or result.missing):
+        if (not probe or probe_exhausted) and not limit.reached():
             return _exact_component(
                 groups,
                 stock,
