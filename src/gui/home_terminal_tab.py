@@ -11,7 +11,7 @@ from ok.ui.qt.kit.icons import icon
 from ok.ui.qt.kit.inputs import ComboBox, NumberBox
 from ok.ui.qt.kit.labels import Label
 from ok.ui.qt.kit.table import Table
-from ok.ui.qt.kit.tabs import TabItem, TabStrip
+from ok.ui.qt.kit.tabs import TabStrip
 from ok.ui.qt.kit.theme import theme
 from ok.ui.qt.tasks.tasks_page import start_pending, start_task, stop_task, task_status
 from ok.ui.qt.widget.CustomTab import CustomTab
@@ -49,7 +49,7 @@ from src.data.home_orders import (
     TERMINAL_RECIPES,
     output_ids,
 )
-from src.data.home_recipes import FORGING_RECIPES_BY_ID, RECIPES_BY_ID
+from src.data.home_recipes import FORGING_RECIPES_BY_ID, RECIPES_BY_ID, ForgingRecipe
 from src.data.lang import get_lang_accessor
 from src.gui.home_item_grid import (
     KEY,
@@ -59,35 +59,49 @@ from src.gui.home_item_grid import (
     backpack_item_names,
     build_recipe_choices,
     equipment_item_names,
+    forging_recipe_icon,
     format_graded_name,
     item_grade,
     item_icon,
     priority_names,
+    recipe_icon,
     warm_pinyin_async,
 )
-from src.home.planner import isolated_snapshot, max_craftable, plan, preview_request
+from src.home.planner import (
+    isolated_snapshot,
+    max_craftable,
+    plan,
+    preview_equipment_plan,
+    preview_materials,
+    preview_request,
+)
 from src.home.scheduler import required_items
 from src.home.terminal import (
+    CONSUMERS,
     MAX_EQUIP_QUANTITY,
     MAX_QUANTITY,
     HomeTerminal,
     allocate_batches,
     available_stock,
     batch_outputs,
+    batch_remaining,
     remaining_inputs,
 )
 from src.tasks.onetime.home_inventory_task import HomeInventoryTask, HomeProductionTask, read_rules, save_rule
 
 
-def _restore_default_cursors(parent):
-    # Keep the UI kit's hand cursor on navigation tabs.
-    for widget in parent.findChildren(QWidget):
-        if not isinstance(widget, TabItem) and widget.cursor().shape() == Qt.CursorShape.PointingHandCursor:
-            widget.unsetCursor()
+class _TerminalTable(Table):
+    """Table that reserves overlay-scrollbar space for the last column."""
+
+    def sizeHintForColumn(self, column: int) -> int:
+        width = super().sizeHintForColumn(column)
+        if width > 0 and self._is_last_column(column):
+            width += self._scrollbar_overlay.sizeHint().width()
+        return width
 
 
 def _table(*headers):
-    table = Table(0, len(headers))
+    table = _TerminalTable(0, len(headers))
     table.setHorizontalHeaderLabels(list(headers))
     table.verticalHeader().hide()
     table.verticalHeader().setDefaultSectionSize(46)
@@ -103,20 +117,34 @@ def _table(*headers):
     return table
 
 
-def _row(table, key, name, *values, role=None):
+def _row(table, key, name, *values, role=None, leading_icon=None):
     row = table.rowCount()
     table.insertRow(row)
+    if leading_icon is None and (key in BACKPACK_ITEMS or key in FOOD_PRIORITIES or key in EQUIPMENT_TARGETS_BY_ID):
+        leading_icon = item_icon(key)
     for column, value in enumerate((name, *values)):
         item = QTableWidgetItem(str(value))
         item.setData(KEY, key)
         item.setToolTip(str(value))
-        if not column and (key in BACKPACK_ITEMS or key in FOOD_PRIORITIES or key in EQUIPMENT_TARGETS_BY_ID):
-            item.setIcon(item_icon(key))
+        if not column and leading_icon is not None and not leading_icon.isNull():
+            item.setIcon(leading_icon)
         if column:
             item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
         if role and column == len(values):
             item.setForeground(theme.color(role))
         table.setItem(row, column, item)
+
+
+def _add_warning_row(table: Table, text: str) -> None:
+    row = table.rowCount()
+    table.insertRow(row)
+    table.setSpan(row, 0, 1, table.columnCount())
+    item = QTableWidgetItem(text)
+    item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+    item.setForeground(theme.color("warning"))
+    item.setToolTip(text)
+    item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsSelectable)
+    table.setItem(row, 0, item)
 
 
 def _cell_button(button: Button) -> QWidget:
@@ -213,6 +241,135 @@ class _BoundNumberBox(NumberBox):
             self.isEnabled()
             and (self._target_max is None or (self._target_max >= minimum and value != self._target_max))
         )
+
+
+class _QuantityDialog(Dialog):
+    """Crafting quantity dialog that keeps panel and table geometry synced across content and window changes."""
+
+    _MARGIN = 24
+    _MIN_WIDTH = 320
+    _MIN_TABLE_HEIGHT = 76
+
+    def __init__(self, parent: QWidget, title: str, *, ok_text: str, cancel_text: str, width: int = 640) -> None:
+        super().__init__(parent, title, ok_text=ok_text, cancel_text=cancel_text, width=width)
+        self._target_width = width
+        self._fitting = False
+        self._table: Table | None = None
+        self._note: Label | None = None
+        self._desired_table_height = 120
+        self._incomplete_row = False
+        self.panel.installEventFilter(self)
+
+    def bind_preview(self, table: Table, note: Label) -> None:
+        self._table = table
+        self._note = note
+
+    def set_preview_layout(self, table_height: int, *, incomplete: bool = False) -> None:
+        self._desired_table_height = table_height
+        self._incomplete_row = incomplete
+        self._fit()
+
+    def _measure_panel_height(self, width: int) -> int:
+        panel_layout = self.panel.layout()
+        if panel_layout is not None:
+            panel_layout.activate()
+        height = self.panel.heightForWidth(width)
+        if height < 0:
+            height = self.panel.sizeHint().height()
+        min_height = panel_layout.minimumSize().height() if panel_layout is not None else 0
+        return max(height, min_height)
+
+    def _sync_table_height(self, max_width: int, max_panel_height: int) -> int:
+        table = self._table
+        if table is None:
+            return self._measure_panel_height(max_width)
+        if table.minimumHeight() != table.maximumHeight():
+            table.setFixedHeight(self._desired_table_height)
+        current_table_h = table.minimumHeight()
+        needed_current = self._measure_panel_height(max_width)
+        chrome = needed_current - current_table_h
+        table_height = self._desired_table_height
+        if max_panel_height > 0 and chrome + table_height > max_panel_height:
+            table_height = min(table_height, max(self._MIN_TABLE_HEIGHT, max_panel_height - chrome))
+        if table_height != current_table_h:
+            table.setFixedHeight(table_height)
+            target_height = self._measure_panel_height(max_width)
+        else:
+            target_height = needed_current
+        self._sync_incomplete_row_height(table, table_height)
+        return target_height
+
+    def _sync_incomplete_row_height(self, table: Table, table_height: int) -> None:
+        if not self._incomplete_row or table.rowCount() != 1:
+            return
+        table.ensurePolished()
+        header = table.horizontalHeader()
+        header_h = header.height() if table.isVisible() and header.height() > 0 else header.sizeHint().height()
+        body_h = max(24, table_height - table.frameWidth() * 2 - header_h)
+        if table.rowHeight(0) != body_h:
+            table.setRowHeight(0, body_h)
+
+    def _fit(self) -> None:
+        if self._fitting:
+            return
+        parent = self.parentWidget()
+        if parent is None:
+            return
+        self._fitting = True
+        try:
+            parent_rect = parent.rect()
+            if self.geometry() != parent_rect:
+                self.setGeometry(parent_rect)
+            margin = self._MARGIN
+            max_width = min(self._target_width, max(self._MIN_WIDTH, self.width() - 2 * margin))
+            if self.panel.minimumWidth() != max_width or self.panel.maximumWidth() != max_width:
+                self.panel.setFixedWidth(max_width)
+            if self._note is not None:
+                self._note.ensurePolished()
+                line_h = self._note.fontMetrics().lineSpacing()
+                if self._note.minimumHeight() != line_h:
+                    self._note.setMinimumHeight(line_h)
+            max_panel_height = max(0, self.height() - 2 * margin)
+            target_height = self._sync_table_height(max_width, max_panel_height)
+            panel_layout = self.panel.layout()
+            if max_panel_height > 0:
+                min_h = panel_layout.minimumSize().height() if panel_layout is not None else 0
+                target_height = max(min_h, min(target_height, max_panel_height))
+            if self.panel.size() != QSize(max_width, target_height):
+                self.panel.resize(max_width, target_height)
+            if panel_layout is not None:
+                panel_layout.activate()
+            target_pos = (
+                (self.width() - self.panel.width()) // 2,
+                max(margin, (self.height() - self.panel.height()) // 2),
+            )
+            if (self.panel.x(), self.panel.y()) != target_pos:
+                self.panel.move(*target_pos)
+        finally:
+            self._fitting = False
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._fit()
+
+    def changeEvent(self, event: QEvent) -> None:
+        super().changeEvent(event)
+        if self.isVisible() and event.type() in (
+            QEvent.Type.FontChange,
+            QEvent.Type.StyleChange,
+            QEvent.Type.Polish,
+            QEvent.Type.PaletteChange,
+            QEvent.Type.DevicePixelRatioChange,
+        ):
+            self._fit()
+
+    def eventFilter(self, watched, event) -> bool:
+        if self.isVisible() and (
+            (watched is self.parentWidget() and event.type() == QEvent.Type.WindowStateChange)
+            or (watched is self.panel and event.type() == QEvent.Type.LayoutRequest)
+        ):
+            self._fit()
+        return super().eventFilter(watched, event)
 
 
 class HomeTerminalTab(CustomTab):
@@ -330,21 +487,24 @@ class HomeTerminalTab(CustomTab):
         details = QWidget()
         layout = QVBoxLayout(details)
         layout.setContentsMargins(0, 0, 0, 0)
-        self.details = _table(self.tr("配方"), self.tr("库存"), self.tr("制作次数"), self.tr("缺少"), self.tr("状态"))
-        layout.addWidget(self.details, 3)
-        layout.addWidget(Label(self.tr("制作请求"), "strong"))
         self.history = _table(
-            self.tr("物品"),
+            self.tr("请求项目"),
             self.tr("来源"),
-            self.tr("请求"),
-            self.tr("已入包"),
-            self.tr("制作中"),
-            self.tr("待生产"),
-            self.tr("预计回访"),
+            self.tr("需求"),
+            self.tr("已完成"),
+            self.tr("剩余"),
             "",
         )
         self.history.cellClicked.connect(self._show_batches)
         layout.addWidget(self.history, 2)
+        self.details = _table(
+            self.tr("计划项目"),
+            self.tr("库存"),
+            self.tr("待核对"),
+            self.tr("待生产"),
+            self.tr("状态"),
+        )
+        layout.addWidget(self.details, 3)
         self.pages.addWidget(details)
         self.rules = _table(self.tr("物品"), self.tr("库存"), self.tr("低于"), self.tr("下单数量"), self.tr("状态"), "")
         self.rules.cellDoubleClicked.connect(lambda row, _: self._rule_dialog(self.rules.item(row, 0).data(KEY)))
@@ -356,7 +516,6 @@ class HomeTerminalTab(CustomTab):
         self.timer = QTimer(self)
         self.timer.setInterval(500)
         self.timer.timeout.connect(self._tick)
-        _restore_default_cursors(self)
 
     @property
     def chinese(self):
@@ -553,7 +712,7 @@ class HomeTerminalTab(CustomTab):
         self.cancel_button.setEnabled(bool(self.state["requests"]) and not cancel_blocked)
         if key == "details":
             for row in range(self.history.rowCount()):
-                cell = self.history.cellWidget(row, 7)
+                cell = self.history.cellWidget(row, 5)
                 button = cell.findChild(Button) if cell is not None else None
                 if button is not None:
                     button.setEnabled(not cancel_blocked)
@@ -611,7 +770,7 @@ class HomeTerminalTab(CustomTab):
         return self._recipe_name(row["item"]) if "recipe" in row else self._item_name(row["item"])
 
     def _show_batches(self, row, column):
-        if column == 7 or row >= len(self.state["requests"]):
+        if column == 5 or row >= len(self.state["requests"]):
             return
         request = self.state["requests"][row]
         lines = []
@@ -625,96 +784,148 @@ class HomeTerminalTab(CustomTab):
         self.message.setText("    ".join(lines))
 
     def _update_details(self):
-        self.details.setRowCount(0)
-        self.history.setRowCount(0)
-        stock = available_stock(self.state)
-        requests = self.state["requests"]
-        batches = {b["id"]: b for b in self.state["batches"]}
-        allocations, unassigned = allocate_batches(requests, batches.values())
-        self._assignments = defaultdict(list)
-        for bid, rid, count in allocations:
-            self._assignments[rid].append((batches[bid], count))
-        result = plan(self.state, lightweight=True)
-        if result.incomplete:
-            _row(self.details, None, self.tr("计划计算未完成，材料缺口未知。"), "—", "—", "—", "—", role="warning")
-        for key, n in result.recipe_runs().items():
-            if isinstance(key, str):
-                continue
-            _row(self.details, None, self._recipe_name(key), "—", n, "—", self.tr("待生产"))
-        for key, n in result.missing.items():
-            _row(
-                self.details,
-                key,
-                self._item_name(key),
-                stock.get(key, "—"),
-                "—",
-                n if key in stock else "—",
-                self.tr("原材料不足") if key in stock else self.tr("未盘点"),
-                role="warning",
-            )
-        for row in requests:
-            rid, item, remaining = row["id"], row["item"], row["remaining"]
-            assignments = self._assignments[rid]
-            if item in EQUIPMENT_TARGETS_BY_ID:
-                assignments.extend(
-                    (b, b["attempts"])
-                    for b in batches.values()
-                    if "attempts" in b and rid < b["id"] and item in batch_outputs(b)
-                )
-                crafting = self.tr("锻造 {count} 次").format(count=sum(n for _, n in assignments))
+        self.details.setUpdatesEnabled(False)
+        self.history.setUpdatesEnabled(False)
+        try:
+            self.details.clearSpans()
+            self.details.setRowCount(0)
+            self.history.setRowCount(0)
+            stock = available_stock(self.state)
+            requests = self.state["requests"]
+            batches = {b["id"]: b for b in self.state["batches"]}
+            allocations, _ = allocate_batches(requests, batches.values())
+            self._assignments = defaultdict(list)
+            for bid, rid, count in allocations:
+                self._assignments[rid].append((batches[bid], count))
+            result = plan(self.state, lightweight=True)
+
+            ready_orders = []
+            pending_orders = []
+            for row in requests:
+                rid, item = row["id"], row["item"]
+                if item in EQUIPMENT_TARGETS_BY_ID:
+                    self._assignments[rid].extend(
+                        (b, batch_remaining(b))
+                        for b in batches.values()
+                        if "attempts" in b and rid < b["id"] and item in batch_outputs(b)
+                    )
+                if "recipe" in row:
+                    target = len(row["recipe"]["ingredients"])
+                    done = len(row.get("consumed_slots", ()))
+                    remaining = target - done
+                    costs = Counter()
+                    for key, n in remaining_inputs(row).values():
+                        costs[key] += n
+                    can_consume = row["recipe"]["consumer"] in CONSUMERS
+                    ready = can_consume and all(stock[k] >= n for k, n in costs.items())
+                    if ready:
+                        ready_orders.append((self._request_name(row), self.tr("可交付"), "success"))
+                    elif not can_consume:
+                        pending_orders.append((self._request_name(row), self.tr("未注册"), "warning"))
+                    else:
+                        pending_orders.append((self._request_name(row), self.tr("等待材料"), None))
+                else:
+                    target = row["quantity"]
+                    remaining = row["remaining"]
+                    done = target - remaining
+                owner = row.get("owner", "")
+                source = self.tr("手动")
+                if owner.startswith("queue/"):
+                    source = self.tr("超级队列")
+                elif owner.startswith("rule/"):
+                    source = self.tr("自动补货")
+                elif owner.startswith("home.daily/"):
+                    source = self.tr("家园每日")
+                elif owner:
+                    source = self.tr("家园订单") if owner == "home.orders" else owner
+                _row(self.history, item, self._request_name(row), source, target, done, remaining, "")
+                cancel = Button(self.tr("取消"), variant="subtle", size="small")
+                cancel.clicked.connect(lambda _, request_id=rid: self._cancel(request_id))
+                self.history.setCellWidget(self.history.rowCount() - 1, 5, _cell_button(cancel))
+
+            pending_check: Counter[tuple[str, int]] = Counter()
+            earliest_eta: dict[tuple[str, int], float] = {}
+            for batch in sorted(self.state["batches"], key=lambda b: (b["eta_at"], b["id"])):
+                entry_key = ("forge", batch["recipe_id"]) if "attempts" in batch else ("item", batch["item"])
+                pending_check[entry_key] += batch_remaining(batch)
+                earliest_eta[entry_key] = min(earliest_eta.get(entry_key, batch["eta_at"]), batch["eta_at"])
+
+            to_produce: Counter[tuple[str, int]] = Counter()
+            missing: Counter[tuple[str, int]] = Counter()
+            if result.incomplete:
+                _add_warning_row(self.details, self.tr("计划计算未完成，材料缺口未知。"))
             else:
-                crafting = remaining - unassigned[rid]
-            if "recipe" in row:
-                costs = Counter()
-                for key, n in remaining_inputs(row).values():
-                    costs[key] += n
-                ready = all(stock[k] >= n for k, n in costs.items())
+                for step in result.steps:
+                    if isinstance(step.recipe, dict):
+                        continue
+                    if isinstance(step.recipe, ForgingRecipe):
+                        to_produce["forge", step.recipe.recipe_id] += step.runs
+                    else:
+                        assert isinstance(step.item, int)
+                        to_produce["item", step.item] += step.runs * step.recipe.products[0].count
+                for key, n in result.missing.items():
+                    missing["item", key] = n
+
+            def emit_plan_row(entry_key: tuple[str, int]) -> None:
+                kind, target_id = entry_key
+                if kind == "forge":
+                    name = self._recipe_name(target_id)
+                    leading = recipe_icon(target_id)
+                    row_key = None
+                    stock_cell: int | str = "—"
+                else:
+                    name = self._item_name(target_id)
+                    leading = item_icon(target_id)
+                    row_key = target_id
+                    outs = output_ids(target_id)
+                    stock_cell = sum(stock[i] for i in outs) if all(i in stock for i in outs) else "—"
+                check_qty = pending_check.get(entry_key, 0)
+                prod_qty = to_produce.get(entry_key, 0)
+                miss_qty = missing.get(entry_key, 0)
+                known_stock = kind == "item" and target_id in stock
+                status_tooltip = None
+                if miss_qty and not known_stock:
+                    status_cell, status_role = self.tr("未盘点"), "warning"
+                elif check_qty:
+                    eta_dt = datetime.fromtimestamp(earliest_eta[entry_key])
+                    status_cell, status_role = self.tr("预计核对 {time}").format(time=eta_dt.strftime("%H:%M")), None
+                    status_tooltip = self.tr("预计核对 {time}").format(time=eta_dt.strftime("%m-%d %H:%M:%S"))
+                elif prod_qty:
+                    status_cell, status_role = self.tr("待生产"), None
+                else:
+                    status_cell, status_role = self.tr("缺少 {count}").format(count=miss_qty), "danger"
                 _row(
                     self.details,
-                    None,
-                    self._request_name(row),
-                    "—",
-                    1,
-                    "—",
-                    self.tr("可交付") if ready else self.tr("待生产"),
+                    row_key,
+                    name,
+                    stock_cell,
+                    check_qty or "—",
+                    prod_qty or "—",
+                    status_cell,
+                    role=status_role,
+                    leading_icon=leading,
                 )
-                for key, n in costs.items():
-                    wip = sum(b["remaining"] for b in batches.values() if b["item"] == key)
-                    _row(
-                        self.details,
-                        key,
-                        f"{self._item_name(key)} × {n}",
-                        stock.get(key, "—"),
-                        "—",
-                        max(0, n - stock[key] - wip) if key in stock else "—",
-                        f"{self.tr('制作中')} × {wip}",
-                    )
-            eta = min((b["eta_at"] for b, _ in assignments), default=None)
-            owner = row.get("owner", "")
-            source = self.tr("手动")
-            if owner.startswith("queue/"):
-                source = self.tr("超级队列")
-            elif owner.startswith("rule/"):
-                source = self.tr("自动补货")
-            elif owner.startswith("home.daily/"):
-                source = self.tr("家园每日")
-            elif owner:
-                source = self.tr("家园订单") if owner == "home.orders" else owner
-            _row(
-                self.history,
-                item,
-                self._request_name(row),
-                source,
-                row["quantity"],
-                row["quantity"] - remaining,
-                crafting,
-                unassigned.get(rid, remaining),
-                datetime.fromtimestamp(eta).strftime("%m-%d %H:%M:%S") if eta else "—",
-                "",
-            )
-            cancel = Button(self.tr("取消"), variant="subtle", size="small")
-            cancel.clicked.connect(lambda _, request_id=rid: self._cancel(request_id))
-            self.history.setCellWidget(self.history.rowCount() - 1, 7, _cell_button(cancel))
+                if status_tooltip is not None:
+                    status_item = self.details.item(self.details.rowCount() - 1, 4)
+                    if status_item is not None:
+                        status_item.setToolTip(status_tooltip)
+
+            for name, status_text, role in ready_orders:
+                _row(self.details, None, name, "—", "—", "—", status_text, role=role)
+            emitted: set[tuple[str, int]] = set()
+            for entry_key in (*pending_check, *to_produce):
+                if entry_key not in emitted:
+                    emitted.add(entry_key)
+                    emit_plan_row(entry_key)
+            for name, status_text, role in pending_orders:
+                _row(self.details, None, name, "—", "—", "—", status_text, role=role)
+            for entry_key in missing:
+                if entry_key not in emitted:
+                    emitted.add(entry_key)
+                    emit_plan_row(entry_key)
+        finally:
+            self.details.setUpdatesEnabled(True)
+            self.history.setUpdatesEnabled(True)
 
     def _update_rules(self):
         self.rules.setUpdatesEnabled(False)
@@ -735,7 +946,6 @@ class HomeTerminalTab(CustomTab):
                     role=None,
                 )
                 edit = Button(self.tr("编辑"), variant="subtle", size="small")
-                edit.unsetCursor()
                 edit.clicked.connect(lambda _, k=key: self._rule_dialog(k))
                 self.rules.setCellWidget(self.rules.rowCount() - 1, 5, _cell_button(edit))
         finally:
@@ -777,20 +987,22 @@ class HomeTerminalTab(CustomTab):
         threshold = NumberBox(rule["threshold"], 1, MAX_QUANTITY)
         quantity = NumberBox(rule["quantity"], 1, MAX_QUANTITY)
         kiln = QCheckBox(self.tr("使用元素石炉转换"))
+        kiln.setCursor(Qt.CursorShape.PointingHandCursor)
         kiln.setChecked(rule["kiln"])
         enabled = QCheckBox(self.tr("启用"))
+        enabled.setCursor(Qt.CursorShape.PointingHandCursor)
         enabled.setChecked(rule["enabled"])
         form.addRow(self.tr("库存低于"), threshold)
         form.addRow(self.tr("下单数量"), quantity)
         form.addRow("", kiln)
         form.addRow("", enabled)
         dialog.body.addLayout(form)
-        _restore_default_cursors(dialog)
         try:
             self._dialog = dialog
             accepted = dialog.exec()
             if account != self.terminal.account:
                 return
+            changed = False
             if accepted:
                 selected = choices.currentData() if choices is not None else key
                 if selected is not None:
@@ -804,9 +1016,12 @@ class HomeTerminalTab(CustomTab):
                             "kiln": kiln.isChecked(),
                         },
                     )
+                    changed = True
             elif dialog.choice == "delete" and key is not None:
                 save_rule(account, key, None)
-            self._tick(force=True)
+                changed = True
+            if changed:
+                self._tick(force=True)
         except (OSError, ValueError) as error:
             self.message.setText(str(error))
         finally:
@@ -824,7 +1039,7 @@ class HomeTerminalTab(CustomTab):
     def _choose_quantity(self, key):
         terminal = self.terminal
         equipment = EQUIPMENT_TARGETS_BY_ID.get(key)
-        dialog = Dialog(
+        dialog = _QuantityDialog(
             self,
             self.tr("装备制作") if equipment else self.tr("道具制作"),
             ok_text=self.tr("确认下单"),
@@ -835,18 +1050,27 @@ class HomeTerminalTab(CustomTab):
         art = Label()
         art.setPixmap(item_icon(key).pixmap(48, 48))
         heading.addWidget(art)
-        heading.addWidget(Label(self._item_name(key), "strong"), 1)
+        title_row = QHBoxLayout()
+        title_row.setContentsMargins(0, 0, 0, 0)
+        title_row.setSpacing(0)
+        title_row.addWidget(Label(self._item_name(key), "strong"), 0, Qt.AlignmentFlag.AlignVCenter)
+        uncounted_sep = Label(" · ", "strong")
+        uncounted_badge = Label(self.tr("未盘点"), "strong")
+        uncounted_badge.setProperty("tone", "danger")
+        for widget in (uncounted_sep, uncounted_badge):
+            widget.setVisible(False)
+            title_row.addWidget(widget, 0, Qt.AlignmentFlag.AlignVCenter)
+        title_row.addStretch(1)
+        heading.addLayout(title_row, 1)
         dialog.body.addLayout(heading)
         kiln = QCheckBox(self.tr("使用元素石炉转换"))
         if equipment:
-            best = equipment.candidates[0]
-            rate = f"{best.weight_bps / 100:.2f}".rstrip("0").rstrip(".") + "%"
-            dialog.body.addWidget(
-                Label(f"{self.tr('首选配方')} · {self.tr(forging_recipe_label(best.recipe))} · {rate}", "secondary")
-            )
+            kiln.setEnabled(False)
         else:
-            dialog.body.addWidget(kiln)
+            kiln.setCursor(Qt.CursorShape.PointingHandCursor)
+        dialog.body.addWidget(kiln)
         qty_label = Label(self.tr("目标数量") if equipment else self.tr("制作数量"), "strong")
+        qty_label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         dialog.body.addWidget(qty_label)
 
         number = _BoundNumberBox(
@@ -857,47 +1081,98 @@ class HomeTerminalTab(CustomTab):
             before_max=self._tick,
         )
         number.spin_box.setAccessibleName(qty_label.text())
+
+        def step_quantity(step: int) -> None:
+            if equipment:
+                self._tick()
+                if number.target_max is None:
+                    number.refresh_bounds()
+            number.setValue(int(number.value()) + step)
+
         for sign in (1, -1):
             line = QHBoxLayout()
             for n in (1, 5, 10, 50) if equipment else (1, 10, 100, 1000):
                 button = Button(f"{n * sign:+}", size="small")
                 button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-                button.clicked.connect(lambda _, step=n * sign: number.setValue(int(number.value()) + step))
+                button.clicked.connect(lambda _, delta=n * sign: step_quantity(delta))
                 line.addWidget(button, 1)
             dialog.body.addLayout(line)
             if sign == 1:
                 dialog.body.addWidget(number)
-        note = Label("", "secondary", word_wrap=True)
-        dialog.body.addWidget(note)
-        table = _table(self.tr("配方"), self.tr("制作次数"), self.tr("缺少"))
-        dialog.body.addWidget(table)
-        if key in FOOD_PRIORITIES:
-            dialog.body.addWidget(
-                Label(self.tr("由游戏按优先级选料，成品不限星级，各星级合计入包。"), "secondary", word_wrap=True)
+        recipe_bar = QWidget()
+        recipe_bar.setMinimumHeight(24)
+        recipe_bar.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
+        recipe_row = QHBoxLayout(recipe_bar)
+        recipe_row.setContentsMargins(0, 0, 0, 0)
+        recipe_row.setSpacing(6)
+        if equipment:
+            best = equipment.candidates[0]
+            rate = f"{best.weight_bps / 100:.2f}".rstrip("0").rstrip(".") + "%"
+            recipe_art = Label()
+            recipe_art.setFixedSize(24, 24)
+            recipe_art.setPixmap(forging_recipe_icon(best.recipe.icon).pixmap(24, 24))
+            recipe_row.addWidget(recipe_art, 0, Qt.AlignmentFlag.AlignVCenter)
+            recipe_text = QHBoxLayout()
+            recipe_text.setContentsMargins(0, 0, 0, 0)
+            recipe_text.setSpacing(0)
+            recipe_text.addWidget(
+                Label(f"{self.tr(forging_recipe_label(best.recipe))} · ", "secondary"),
+                0,
+                Qt.AlignmentFlag.AlignVCenter,
             )
-        elif not equipment and len(TERMINAL_RECIPES[key].products) > 1:
-            dialog.body.addWidget(
-                Label(
-                    self.tr("优先使用同星食材，必要时精确混星。仅在预览星级符合要求时开工。"),
-                    "secondary",
-                    word_wrap=True,
+            recipe_rate = Label(rate, "secondary")
+            recipe_rate.setProperty("tone", "warning")
+            recipe_text.addWidget(recipe_rate, 0, Qt.AlignmentFlag.AlignVCenter)
+            recipe_text.addStretch(1)
+            recipe_row.addLayout(recipe_text, 1)
+        else:
+            strategy_text = ""
+            if key in FOOD_PRIORITIES:
+                strategy_text = (
+                    self.tr("由游戏按高星优先选料。")
+                    if FOOD_PRIORITIES[key] == "high"
+                    else self.tr("由游戏按低星优先选料。")
                 )
-            )
+            elif len(TERMINAL_RECIPES[key].products) > 1:
+                strategy_text = self.tr("优先使用同星食材，必要时精确混星。仅在预览星级符合要求时开工。")
+            if strategy_text:
+                strategy_label = Label(strategy_text, "secondary", word_wrap=True)
+                strategy_label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+                recipe_row.addWidget(strategy_label, 1)
+        dialog.body.addWidget(recipe_bar)
+        table = _table(self.tr("材料"), self.tr("已满足"), self.tr("需制作"), self.tr("缺少"))
+        dialog.body.addWidget(table)
+        verify_messages = [self.tr("成品不限星级，各星级合计入包。")] if key in FOOD_PRIORITIES else []
+        note = Label("", "secondary", word_wrap=True)
+        note.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        dialog.body.addWidget(note)
+        dialog.bind_preview(table, note)
 
         def refresh_plan():
             allow_kiln = kiln.isChecked()
             qty = int(number.value())
+            uncounted_equip = bool(equipment and key not in self.state["stock"])
+            uncounted_sep.setVisible(uncounted_equip)
+            uncounted_badge.setVisible(uncounted_equip)
+            if equipment and number.target_max is None:
+                number.refresh_bounds()
             sub = isolated_snapshot(self.state, key, kiln=allow_kiln)
             trial = preview_request(sub, key, qty, kiln=allow_kiln)
-            result = plan(trial, lightweight=True)
             baseline = plan(sub, lightweight=True)
+            result = (
+                preview_equipment_plan(sub, key, qty, baseline=baseline, kiln=allow_kiln)
+                if equipment
+                else plan(trial, lightweight=True)
+            )
+            table.clearSpans()
             table.setRowCount(0)
             if result.incomplete or baseline.incomplete:
-                note.setText(self.tr("计划计算未完成，材料缺口未知。"))
-                table.setFixedHeight(100)
+                _add_warning_row(table, self.tr("计划计算未完成，材料缺口未知。"))
+                note.setText("\n".join(verify_messages))
+                dialog.set_preview_layout(120, incomplete=True)
                 return
             unknown = required_items(trial) - self.state["stock"].keys()
-            messages = []
+            messages = list(verify_messages)
             if equipment:
                 if number.target_max is None:
                     messages.append(self.tr("每轮按空位最多排 4 次，实际获得件数以入包为准。"))
@@ -907,19 +1182,37 @@ class HomeTerminalTab(CustomTab):
                             count=number.target_max
                         )
                     )
-            if unknown:
-                messages.append(self.tr("未盘点") + " · " + "、".join(self._item_name(i) for i in sorted(unknown)))
+            note_unknown = unknown - EQUIPMENT_TARGETS_BY_ID.keys()
+            if note_unknown:
+                messages.append(self.tr("未盘点") + " · " + "、".join(self._item_name(i) for i in sorted(note_unknown)))
             note.setText("\n".join(messages))
-            for rid, count in (result.recipe_runs() - baseline.recipe_runs()).items():
-                _row(table, None, self._recipe_name(rid), count, "—")
-            for k, count in (result.missing - baseline.missing).items():
-                _row(
-                    table, k, self._item_name(k), "—", count if k not in unknown else self.tr("未盘点"), role="warning"
-                )
-            table.setFixedHeight(min(240, max(100, table.rowCount() * 46 + 44)))
+            table.setUpdatesEnabled(False)
+            try:
+                for row in preview_materials(result, baseline):
+                    missing_text = self.tr("未盘点") if row.missing and row.item in unknown else (row.missing or "—")
+                    role = (
+                        "warning"
+                        if row.missing and row.item in unknown
+                        else ("danger" if row.missing else "text_tertiary")
+                    )
+                    _row(
+                        table,
+                        row.item,
+                        self._item_name(row.item),
+                        row.covered or "—",
+                        row.craft or "—",
+                        missing_text,
+                        role=role,
+                    )
+            finally:
+                table.setUpdatesEnabled(True)
+            dialog.set_preview_layout(min(240, max(120, table.rowCount() * 46 + 44)))
 
         def refresh_dialog():
-            number.invalidate_bounds()
+            if equipment:
+                number.refresh_bounds()
+            else:
+                number.invalidate_bounds()
             refresh_plan()
 
         kiln.stateChanged.connect(lambda _: refresh_dialog())
@@ -928,7 +1221,6 @@ class HomeTerminalTab(CustomTab):
         refresh_plan()
         self._dialog = dialog
         self._refresh_open_dialog = refresh_dialog
-        _restore_default_cursors(dialog)
         try:
             while dialog.exec() and terminal is self.terminal:
                 with terminal.execution() as revision:
@@ -938,7 +1230,7 @@ class HomeTerminalTab(CustomTab):
                 self._tick(force=True)
                 if current:
                     break
-                note.setText(self.tr("运行记录已变化，请重新核对。") + "\n" + note.text())
+                note.setText(self.tr("运行记录已变化，请重新核对。") + ("\n" + note.text() if note.text() else ""))
         except (ValueError, OSError) as error:
             self.message.setText(str(error))
         finally:
