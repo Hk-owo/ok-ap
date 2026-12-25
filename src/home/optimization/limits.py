@@ -1,8 +1,7 @@
 # Copyright 2010-2025 Google LLC
 # Licensed under the Apache License, Version 2.0 (see LICENSE).
 # Adapted from ortools/util/time_limit.h and ortools/util/time_limit.cc
-# (TimeLimit::CurrentState, TimeLimit::GetTimeLeft, TimeLimit::ResetHistory,
-# NestedTimeLimit).
+# (TimeLimit::CurrentState, TimeLimit::GetTimeLeft, NestedTimeLimit).
 """Cooperative monotonic deadline shared across nested searches."""
 
 from collections import deque
@@ -31,10 +30,6 @@ class TimeLimit:
         self.stopped = False
         self._state = LimitState.RUNNING
 
-    def reset_history(self) -> None:
-        self.gaps.clear()
-        self.last = perf_counter_ns()
-
     def remaining_ms(self) -> float | None:
         if self.stopped:
             return 0.0
@@ -55,13 +50,13 @@ class TimeLimit:
         return TimeLimit(cap, cancel=self.reached)
 
     def current_state(self) -> LimitState:
+        if self.stopped:
+            if self._state is LimitState.RUNNING:
+                self._state = LimitState.EXTERNAL if self.cancel is not None and self.cancel() else LimitState.TIME
+            return self._state
         if self.cancel is not None and self.cancel():
             self.stopped = True
             self._state = LimitState.EXTERNAL
-            return self._state
-        if self.stopped:
-            if self._state is LimitState.RUNNING:
-                self._state = LimitState.TIME
             return self._state
         if self.deadline is not None:
             now = perf_counter_ns()
@@ -75,7 +70,7 @@ class TimeLimit:
     @property
     def local_timeout(self) -> bool:
         """True when this limit stopped on its own deadline rather than parent/external cancel."""
-        return self.stopped and (self.cancel is None or not self.cancel())
+        return self.stopped and self.current_state() is LimitState.TIME
 
     def reached(self) -> bool:
         return self.current_state() is not LimitState.RUNNING

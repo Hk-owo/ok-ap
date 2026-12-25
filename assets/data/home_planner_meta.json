@@ -17,14 +17,7 @@
     "workbench",
     "workshop"
   ],
-  "cost_axes": [
-    "squared_grade_excess",
-    "particles",
-    "work_seconds",
-    "runs"
-  ],
   "equipment": 132,
-  "fold_index": "kiln * variants + column",
   "food_priorities": {
     "-18200202": "high",
     "-18200203": "low",
@@ -901,10 +894,10 @@
     9007504,
     9007505
   ],
-  "metadata_sha256": "5ed402ec7e0c1a9e2bd6c2baf99ab71d100c069c46e39ea806672260e60693ae",
-  "npz_sha256": "6a92f9d35df1d2738caf216c2afeef765b18092f29fa3e08421655e3ca722209",
+  "metadata_sha256": "e7a7a8845d85f8c865d6c9f11f849b98e6a0030837b17834392b9e7bdf81fccf",
+  "npz_sha256": "f42c2890637463c476798c13a9fac6125e67e6079d615562d7aaaffcb7e6e48c",
   "ordinary": 424,
-  "schema": 1,
+  "schema": 2,
   "source_sha256": "c50f6d06f0da478f11ff80ba130d53eb1d44478abe50d76206c34349ee41bb07",
   "table_sha256": "bfef1977503d2a15fb6237614e13d2571b72ca4dc2c7edfaae728685cb32dc7d",
   "variant_ranges": {

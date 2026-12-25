@@ -273,12 +273,18 @@ def _replay(groups, stock, weights=None, demand=None, fixed=None, limit=None):
                         if not left:
                             break
                 if left:
-                    i = min(
-                        options,
-                        key=lambda j: sum(
-                            max(0, v * left + reserved[k] + used[k] - pool[k]) for k, v in g.variants[j].items()
-                        ),
-                    )
+
+                    def _marginal_shortfall(j, g=g, used=used, left=left):
+                        delta = 0
+                        stocked = 0
+                        for k, v in g.variants[j].items():
+                            base = reserved[k] + used[k] - pool[k]
+                            delta += max(0, base + v * left) - max(0, base)
+                            if pool[k] > 0:
+                                stocked += 1
+                        return delta, -stocked, j
+
+                    i = min(options, key=_marginal_shortfall)
                     split[i] = split.get(i, 0) + left
         pool[g.item] += amount - need
         for i, qty in split.items():
@@ -558,6 +564,14 @@ def select_orders_heuristic(groups, stock, limit, *, cards, licensed=False):
         baseline = _exact_component(
             groups, stock, base_limit, cards=(), licensed=licensed, exact_only=False, first_feasible=False
         )
+        if (baseline is None or base_limit.stopped) and base_limit.local_timeout and not limit.reached():
+            retry_base = limit.nested(share=0.5)
+            retry_res = _exact_component(
+                groups, stock, retry_base, cards=(), licensed=licensed, exact_only=False, first_feasible=False
+            )
+            if retry_res is not None and not retry_base.stopped:
+                baseline = retry_res
+                base_limit = retry_base
         base_exact = baseline is not None and not base_limit.stopped
         base_missing = baseline.missing.total() if baseline and base_exact else 0
     else:
@@ -580,6 +594,8 @@ def select_orders_heuristic(groups, stock, limit, *, cards, licensed=False):
     distinct = list(dict.fromkeys(cards))
     feasible_by_key = {}
     best = None
+    card_exact_only = not base_exact or base_missing == 0
+    card_max_missing = base_missing if base_exact else 0
     for idx, (k, q) in enumerate(distinct):
         if limit.reached():
             break
@@ -599,8 +615,9 @@ def select_orders_heuristic(groups, stock, limit, *, cards, licensed=False):
             single_limit,
             cards=((k, q),),
             licensed=licensed,
-            exact_only=False,
+            exact_only=card_exact_only,
             first_feasible=True,
+            max_missing=card_max_missing,
         )
         if exact and exact.selected and ((base_exact and exact.missing.total() <= base_missing) or not exact.missing):
             feasible_by_key[k, q] = True
@@ -614,7 +631,7 @@ def select_orders_heuristic(groups, stock, limit, *, cards, licensed=False):
             feasible_by_key[k, q] = False
     # Re-check cards that only exhausted their initial per-card slice while parent budget remains.
     pending = [card for card in distinct if feasible_by_key.get(card) is None]
-    if pending and not limit.reached():
+    if pending and base_exact and not limit.reached():
         for idx, (k, q) in enumerate(pending):
             if limit.reached():
                 break
@@ -628,20 +645,17 @@ def select_orders_heuristic(groups, stock, limit, *, cards, licensed=False):
                 retry_limit,
                 cards=((k, q),),
                 licensed=licensed,
-                exact_only=False,
+                exact_only=card_exact_only,
                 first_feasible=True,
+                max_missing=card_max_missing,
             )
-            if (
-                exact
-                and exact.selected
-                and ((base_exact and exact.missing.total() <= base_missing) or not exact.missing)
-            ):
+            if exact and exact.selected and exact.missing.total() <= base_missing:
                 feasible_by_key[k, q] = True
                 if best is None:
                     pos = cards.index((k, q))
                     exact.selected = (pos,)
                     best = exact
-            elif base_exact and not retry_limit.stopped and not (exact and exact.selected):
+            elif not retry_limit.stopped and not (exact and exact.selected):
                 feasible_by_key[k, q] = False
     unproven = not base_exact or any(feasible_by_key.get(card) is None for card in distinct)
     if best is None:

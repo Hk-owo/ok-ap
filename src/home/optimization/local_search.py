@@ -97,9 +97,10 @@ def _insert(
             for k in line:
                 job = jobs[k]
                 assigned = mode if k == i else Mode(job.machine, job.end - job.start)
-                tasks[k] = replace(
-                    tasks[k], optional=False, modes=(assigned,), predecessors=tasks[k].predecessors + previous
-                )
+                preds = tasks[k].predecessors
+                if previous and previous[0] not in preds:
+                    preds = preds + previous
+                tasks[k] = replace(tasks[k], optional=False, modes=(assigned,), predecessors=preds)
                 previous = (k,)
         trial = list_schedule(replace(problem, tasks=tuple(tasks)), active=jobs, limit=replay)
         if trial.makespan is None:

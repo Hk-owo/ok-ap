@@ -1063,11 +1063,13 @@ def _schedule(snapshot, graph, balance, chosen, observations, now, limit, exclud
         possible[item] += events.total()
     if not executing:
         possible.update(balance.missing)
+    partial = executing and bool(balance.missing)
     capacities = {}
     for p in reversed(bounds):
         if not locations[p]:
             continue
         g = graph.groups[p]
+        active_caps = []
         for i, costs in enumerate(g.variants):
             _check_limit(limit)
             if g.exclusive and graph.variants[p][i].key != forge_keys[g.item]:
@@ -1078,12 +1080,21 @@ def _schedule(snapshot, graph, balance, chosen, observations, now, limit, exclud
                 cap = min(cap, chosen.get((p, i), 0))
             if cap:
                 capacities[p, i] = cap
-                if p not in sinks:
-                    possible[g.item] += cap
+                active_caps.append((i, cap))
+        if active_caps and p not in sinks:
+            group_cap = min(bounds[p], sum(c for _, c in active_caps))
+            common = set.intersection(*(set(g.variants[i]) for i, _ in active_caps))
+            for k in common:
+                min_cost = min(g.variants[i][k] for i, _ in active_caps)
+                group_cap = min(group_cap, possible[k] // min_cost)
+            possible[g.item] += group_cap
     # When even the selected mix alone exceeds the exact threshold,
     # avoid materializing thousands of unused alternative blocks.
+    # Under shortage execution, never truncate stocked variants against the
+    # full-demand shortage mix; cap wide variant families only if needed.
     fixed = (
-        sum(
+        not partial
+        and sum(
             ceil(n / (graph.variants[p][i].recipe.batch_limit or n))
             for (p, i), n in chosen.items()
             if n and p not in sinks and p in bounds and locations[p]
@@ -1094,7 +1105,16 @@ def _schedule(snapshot, graph, balance, chosen, observations, now, limit, exclud
         g = graph.groups[p]
         group = {}
         target = g.target
-        for i, step in enumerate(graph.variants[p]):
+        variant_indices = [i for i in range(len(graph.variants[p])) if capacities.get((p, i), 0)]
+        if partial and len(variant_indices) > 30:
+            chosen_ids = [i for i in variant_indices if chosen.get((p, i), 0)]
+            extras = sorted(
+                (i for i in variant_indices if not chosen.get((p, i), 0)),
+                key=lambda i: (-capacities[p, i], i),
+            )
+            variant_indices = list(dict.fromkeys([*chosen_ids, *extras[:16]]))
+        for i in variant_indices:
+            step = graph.variants[p][i]
             cap = capacities.get((p, i), 0)
             if fixed:
                 cap = min(cap, chosen.get((p, i), 0))
@@ -1171,15 +1191,16 @@ def _schedule(snapshot, graph, balance, chosen, observations, now, limit, exclud
         caps.extend(reward_caps)
     problem = opt.Problem(tuple(tasks), reservoirs=tuple(caps))
     if len(tasks) > _EXACT_BLOCK_LIMIT:
-        priorities = [(0, 0, 0)] * len(tasks)
+        certified_set = set(certified)
+        priorities = [(0, 0, 0, 0)] * len(tasks)
         end = len(tasks)
         for start, group, locs in reversed(priority_groups):
             depth, weight = _priority(group, locs)
             for j in range(start, end):
-                priorities[j] = (depth, weight, tasks[j].modes[0].duration)
+                priorities[j] = (depth, weight, int(j in certified_set), tasks[j].modes[0].duration)
             end = start
-        partial = executing and bool(balance.missing)
-        result = opt.list_schedule(problem, active=certified, priorities=priorities, limit=limit, partial=partial)
+        active = range(len(tasks)) if partial else certified
+        result = opt.list_schedule(problem, active=active, priorities=priorities, limit=limit, partial=partial)
         if result.makespan is None or not any(j is not None for j in result.intervals):
             return None, result.status
         if partial:

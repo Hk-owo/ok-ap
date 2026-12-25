@@ -22,6 +22,8 @@ class CatalogTests(unittest.TestCase):
     def test_immutable_and_cached(self):
         self.assertIs(load_catalog(), self.catalog)
         self.assertEqual(self.catalog.table_sha256, planner._table_hash())
+        self.assertEqual(set(self.a), presolve.RUNTIME_ARRAYS)
+        self.assertLess((presolve.ASSETS / "data" / "home_planner.npz").stat().st_size, 100_000)
         for array in self.a.values():
             with self.assertRaises(ValueError):
                 array.setflags(write=True)
@@ -72,40 +74,38 @@ class CatalogTests(unittest.TestCase):
                     continue
                 row = self.catalog.index[k]
                 lo, hi = self.a["variant_ptr"][row : row + 2]
-                actual = []
-                for col in range(lo, hi):
-                    start, end = self.a["input_ptr"][col : col + 2]
-                    actual.append(tuple(map(tuple, self.a["inputs"][start:end].tolist())))
-                self.assertEqual(actual, expected, k)
+                self.assertEqual(int(hi - lo), len(expected), k)
 
-    def test_matrix_and_profiles(self):
+    def test_scaling_and_profiles(self):
         a = self.a
-        np.testing.assert_array_equal(
-            np.diff(a["indptr"]), np.bincount(a["rows"], minlength=len(self.catalog.item_ids))
-        )
-        columns = [Counter() for _ in a["output_row"]]
-        for i, j, v in zip(a["rows"], a["cols"], a["vals"], strict=True):
-            columns[j][self.catalog.item_ids[i]] += int(v)
-        for col, row in enumerate(a["output_row"]):
-            expected = Counter({self.catalog.item_ids[row]: 1})
-            start, end = a["input_ptr"][col : col + 2]
-            for key, qty in a["inputs"][start:end].tolist():
-                expected[key] -= qty
-            self.assertEqual(columns[col], expected)
-        scaled = abs(a["vals"]) * a["row_scale"][a["rows"]] * a["col_scale"][a["cols"]]
-        maxima = np.zeros(len(columns))
-        np.maximum.at(maxima, a["cols"], scaled)
+        entries = []
+        col = 0
+        for k in self.catalog.item_ids:
+            if k in planner.TERMINAL_RECIPES:
+                variants = list(planner._variants(k, planner.TERMINAL_RECIPES[k], None))
+            elif k in planner.EQUIPMENT_TARGETS_BY_ID:
+                variants = [
+                    v for c in planner.EQUIPMENT_TARGETS_BY_ID[k].candidates for v in planner._forge_parts(c.recipe)
+                ]
+            else:
+                continue
+            for inputs in variants:
+                net = Counter({k: 1})
+                for item_id, qty in inputs:
+                    net[item_id] -= qty
+                entries.extend((self.catalog.index[item_id], col, n) for item_id, n in net.items() if n)
+                col += 1
+        rows, cols, vals = np.array(entries, np.int32).T
+        scaled = abs(vals) * a["row_scale"][rows] * a["col_scale"][cols]
+        maxima = np.zeros(col)
+        np.maximum.at(maxima, cols, scaled)
         np.testing.assert_allclose(maxima, 1)
-        self.assertAlmostEqual(float(a["eta"] * a["spectral_norm"]), 0.999)
-        self.assertTrue(np.all(np.diff(a["cpm_seconds"], axis=2) <= 0))
+        self.assertGreater(float(a["eta"]), 0.0)
+        self.assertLess(float(a["eta"]), 1.0)
         np.testing.assert_allclose(a["bottleneck_weight"].sum(axis=-1), a["critical_depth"] > 0)
         row = self.catalog.index[350006]
         lo, hi = a["variant_ptr"][row : row + 2]
         self.assertEqual(hi - lo, 2)
-        self.assertEqual(a["fold_steps"][1, lo:hi].tolist(), [1, 2])
         basis = a["pareto_cols"][a["pareto_ptr"][1] :]
         self.assertIn(lo, basis)
         self.assertNotIn(lo + 1, basis)
-        kiln = self.catalog.buildings.index("elemental_kiln")
-        mask = np.unpackbits(a["building_affected"][:, kiln], axis=-1, bitorder="little")
-        self.assertEqual(mask[:, row].tolist(), [0, 1])

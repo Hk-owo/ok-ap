@@ -13,7 +13,24 @@ from types import MappingProxyType
 import numpy as np
 
 ASSETS = Path(__file__).resolve().parents[3] / "assets"
-SCHEMA = 1
+SCHEMA = 2
+RUNTIME_ARRAYS = frozenset(
+    {
+        "food_ptr",
+        "food_width",
+        "food_options",
+        "mill_option",
+        "variant_ptr",
+        "row_scale",
+        "col_scale",
+        "eta",
+        "closure",
+        "pareto_ptr",
+        "pareto_cols",
+        "critical_depth",
+        "bottleneck_weight",
+    }
+)
 
 
 def source_hash():
@@ -65,6 +82,8 @@ def load_catalog() -> CompiledCatalog | None:
             raise ValueError("NPZ checksum mismatch")
         arrays = {}
         with np.load(io.BytesIO(raw), allow_pickle=False) as archive:
+            if set(archive.files) != RUNTIME_ARRAYS:
+                raise ValueError("unexpected runtime array set")
             for name in archive.files:
                 a = archive[name]
                 # Back by immutable bytes so callers cannot restore WRITEABLE.

@@ -701,12 +701,44 @@ class GlobalSchedulingTests(unittest.TestCase):
         self.assertFalse(parent.reached())
 
         cancelled = False
-        outer = opt.TimeLimit(500, cancel=lambda: cancelled)
+        calls = 0
+
+        def one_shot_cancel():
+            nonlocal calls
+            calls += 1
+            return cancelled and calls == 1
+
+        outer = opt.TimeLimit(500, cancel=one_shot_cancel)
         inner = outer.nested(500)
         cancelled = True
         self.assertTrue(inner.reached())
         self.assertIs(inner.current_state(), opt.LimitState.EXTERNAL)
         self.assertFalse(inner.local_timeout)
+        self.assertEqual(calls, 1)
+
+    def test_shortage_execution_preserves_stocked_multi_variant_kiln_chains(self):
+        from src.home.terminal import request_row
+
+        cases = [
+            ("303007_700", 303007, 2000, {303000: 3000, 700: 2000}, "optimal", 111),
+            ("303004_708", 303004, 2000, {303000: 3000, 708: 1500}, "optimal", 333),
+            ("353005_700", 353005, 2000, {303000: 3000, 700: 2000, 300000: 500}, "optimal", 37),
+            ("303004_500_mixed", 303004, 500, {303000: 3000, **dict.fromkeys(range(700, 708), 1), 708: 1500}, None, 8),
+            ("303007_all_particles", 303007, 2000, {303000: 3000, **dict.fromkeys(range(700, 709), 2000)}, None, 111),
+        ]
+        for name, item, qty, stock, expected_status, min_made in cases:
+            with self.subTest(case=name):
+                data = {
+                    "revision": 1,
+                    "requests": [request_row(1, item, qty, kiln=True)],
+                    "stock": {k: {"last_count": v, "consumed": 0} for k, v in stock.items()},
+                    "batches": [],
+                }
+                res = plan(data, now=0, executing=True)
+                self.assertFalse(res.degraded)
+                if expected_status is not None:
+                    self.assertEqual(res.status, expected_status)
+                self.assertGreaterEqual(sum(s.runs for s in res.steps if s.item == item), min_made)
 
     def test_disjunctive_overload_checker_catches_subset_behind_loose_deadline(self):
         from src.home.optimization.solver import _bounds

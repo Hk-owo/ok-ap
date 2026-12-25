@@ -266,3 +266,70 @@ class AnytimeTests(unittest.TestCase):
             self.assertRaises(planner.OrderSelectionTimeout),
         ):
             planner.select_orders(snap, cards, False)
+
+    def test_board_retries_base_local_timeout_and_prunes_impossible_kiln_card(self):
+        from unittest.mock import patch
+
+        from src.data.home_tabs import Order
+        from src.home.optimization import balance
+        from src.home.terminal import request_row
+
+        exact = balance._exact_component
+        hit = []
+
+        def expire_base_once(groups, stock, limit, **kw):
+            if kw["cards"] == () and not hit:
+                hit.append(True)
+                limit.stopped = True
+                return None
+            return exact(groups, stock, limit, **kw)
+
+        snap = {
+            "revision": 1,
+            "requests": [request_row(1, 351000, 1, kiln=False)],
+            "stock": {350000: {"last_count": 13, "consumed": 0}},
+            "batches": [],
+        }
+        with patch.object(balance, "_exact_component", side_effect=expire_base_once):
+            selected = planner.select_orders(snap, [Order(350000, 1)] * 13, False)
+        self.assertIsNotNone(selected)
+        self.assertEqual(len(selected.ingredients), 13)
+
+        snap2 = {
+            "revision": 1,
+            "requests": [request_row(1, 1200022, 1, kiln=True)],
+            "stock": {
+                700: {"last_count": 15, "consumed": 0},
+                701: {"last_count": 60, "consumed": 0},
+                350000: {"last_count": 3, "consumed": 0},
+            },
+            "batches": [],
+        }
+        self.assertIsNone(planner.select_orders(snap2, [Order(303004, 10)] + [Order(350000, 1)] * 12, True))
+
+    def test_solve_components_retries_non_exact_local_timeout(self):
+        from unittest.mock import patch
+
+        from src.home.optimization import balance
+
+        groups = [
+            Group("a", 1, (Counter(ra=1),)),
+            Group("ra", 0, ()),
+            Group("b", 1, (Counter(rb=1),)),
+            Group("rb", 0, ()),
+        ]
+        real_solve = balance._solve_component
+        timed_once = []
+
+        def expire_first_slice(sub, stock, limit, **kw):
+            if not timed_once:
+                timed_once.append(True)
+                limit.stopped = True
+                return None
+            return real_solve(sub, stock, limit, **kw)
+
+        with patch.object(balance, "_solve_component", side_effect=expire_first_slice):
+            result = opt.solve_balance(groups, Counter(ra=1, rb=1), opt.TimeLimit(500), exact_only=False)
+        self.assertIsNotNone(result)
+        self.assertFalse(result.missing)
+        self.assertEqual(len(timed_once), 1)

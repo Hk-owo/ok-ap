@@ -187,7 +187,7 @@ def _solve_components(groups, components, stock, limit, *, licensed, exact_only,
             first_feasible=first_feasible,
         )
         if res is None:
-            if exact_only and comp_limit is not limit and comp_limit.local_timeout:
+            if comp_limit is not limit and comp_limit.local_timeout and not limit.reached():
                 res = _solve_component(
                     sub,
                     stock,
@@ -195,7 +195,7 @@ def _solve_components(groups, components, stock, limit, *, licensed, exact_only,
                     cards=(),
                     catalog=catalog,
                     licensed=licensed,
-                    exact_only=True,
+                    exact_only=exact_only,
                     first_feasible=first_feasible,
                 )
             if res is None:
@@ -261,7 +261,7 @@ def _solve_component(groups, stock, limit, *, cards, licensed, exact_only, first
     return result
 
 
-def _exact_component(groups, stock, limit, *, cards, licensed, exact_only, first_feasible):
+def _exact_component(groups, stock, limit, *, cards, licensed, exact_only, first_feasible, max_missing=None):
     best = None
     score = None
     possible = Counter(stock)
@@ -276,12 +276,20 @@ def _exact_component(groups, stock, limit, *, cards, licensed, exact_only, first
     last_use = {k: p for p, g in enumerate(groups) for costs in g.variants for k in costs}
     shared = Counter(g.item for g in groups)
     floors = Counter()
+    common_inputs = []
     for group in groups:
         floors[group.item] += group.target
+        if group.variants and not group.exclusive:
+            common = set.intersection(*(set(c) for c in group.variants))
+            common_inputs.append(tuple((k, min(c[k] for c in group.variants)) for k in common))
+        else:
+            common_inputs.append(())
 
     def search(pos, pool, demand, missing, counts, locks, runs):
         nonlocal score, best
         if limit.reached():
+            return
+        if max_missing is not None and missing.total() > max_missing:
             return
         prefix = missing.total(), -len(selected), selected
         if score and prefix > score[:3]:
@@ -292,6 +300,30 @@ def _exact_component(groups, stock, limit, *, cards, licensed, exact_only, first
                 score = value
                 best = BalanceResult(counts.copy(), missing, selected, "optimal")
             return
+        if not exact and (max_missing is not None or score is not None):
+            lb_need = [demand[0].copy(), demand[1].copy()]
+            lb_pool = pool.copy()
+            lb_miss = missing.total()
+            for q in range(pos, len(groups)):
+                gq = groups[q]
+                need_q = lb_need[gq.restricted].pop(gq.item, 0)
+                amt_q = max(gq.target, need_q - lb_pool[gq.item])
+                if not amt_q:
+                    lb_pool[gq.item] -= need_q
+                    continue
+                if not gq.variants:
+                    lb_miss += amt_q
+                    lb_pool[gq.item] = 0
+                    if max_missing is not None and lb_miss > max_missing:
+                        return
+                    continue
+                lb_pool[gq.item] += amt_q - need_q
+                for k, c in common_inputs[q]:
+                    lb_need[gq.restricted][k] += amt_q * c
+            if max_missing is not None and lb_miss > max_missing:
+                return
+            if score and (lb_miss, -len(selected), selected) > score[:3]:
+                return
         g = groups[pos]
         item = g.item
         needed = demand[g.restricted][item]
