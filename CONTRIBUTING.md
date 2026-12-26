@@ -15,8 +15,8 @@
 - **勿提交本地运行数据**：不要将 `configs/`、`user_data/`、`logs/`、
   `screenshots/` 或编译产物 `i18n/*/LC_MESSAGES/ok.mo` 提交到仓库。
 - **Commit 信息与 PR 标题**：必须遵循 Conventional Commits 规范，PR
-  标题也须保持一致，例如 `feat(home): ...`、`fix(route): ...`、
-  `chore(deps): ...`。
+  标题也须保持一致（英文半角括号，scope 仅允许英文字母、数字、`-`、`_`，英文半角冒号后必须加空格），例如
+  `feat(home): ...`、`fix(route): ...`、`chore(deps): ...`。
 - **PR 说明**：写清改动背景、主要变更与验证方式（单元测试或实机验证结果）。
 
 ### 2. 构建开发环境
@@ -124,8 +124,9 @@ Request, please review the branching policy, local setup, and test checks below.
 - **Do not commit local runtime data**: Keep `configs/`, `user_data/`, `logs/`,
   `screenshots/`, and compiled `i18n/*/LC_MESSAGES/ok.mo` files out of Git.
 - **Commit messages & PR titles**: Both commit messages and PR titles **must**
-  follow Conventional Commits (e.g., `feat(home): ...`, `fix(route): ...`,
-  `chore(deps): ...`).
+  follow Conventional Commits—use ASCII parentheses with `[A-Za-z0-9_-]` scopes
+  and an ASCII colon followed by a space (e.g., `feat(home): ...`,
+  `fix(route): ...`, `chore(deps): ...`).
 - **PR description**: Briefly explain the motivation, what changed, and how you
   verified it (unit tests and/or in-game testing).
 

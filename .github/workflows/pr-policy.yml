@@ -1,0 +1,136 @@
+name: PR Policy
+
+on:
+  pull_request:
+    types:
+      - opened
+      - edited
+      - reopened
+      - synchronize
+
+permissions:
+  contents: read
+
+jobs:
+  target-branch:
+    name: Check PR Target Branch
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify target branch is not main
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          BASE_REPO: ${{ github.repository }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import sys
+
+          base_ref = os.environ.get("BASE_REF", "")
+          head_ref = os.environ.get("HEAD_REF", "")
+          base_repo = os.environ.get("BASE_REPO", "")
+          head_repo = os.environ.get("HEAD_REPO", "")
+
+          if base_ref == "main":
+              is_release_pr = head_repo == base_repo and head_ref == "dev"
+              if not is_release_pr:
+                  print(
+                      "::error::禁止直接向 main 分支提交 PR：请基于 dev 分支开发，并将 PR 目标分支（Base）修改为 dev（详见 CONTRIBUTING.md）。 / "
+                      "Direct PRs to main are not allowed. Please branch from dev and retarget this PR to dev (see CONTRIBUTING.md)."
+                  )
+                  print(
+                      f"Rejected PR: {head_repo or '<deleted-fork>'}:{head_ref} -> {base_repo}:{base_ref}",
+                      file=sys.stderr,
+                  )
+                  sys.exit(1)
+              print(f"Allowed release PR: {head_repo}:{head_ref} -> {base_repo}:{base_ref}")
+          else:
+              print(f"Target branch OK: {base_ref}")
+          PY
+
+  conventional-commits:
+    name: Check PR Title & Commits
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check whether PR is a release PR
+        id: pr_kind
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          BASE_REPO: ${{ github.repository }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          if [ "$BASE_REF" = "main" ] && [ "$HEAD_REPO" = "$BASE_REPO" ] && [ "$HEAD_REF" = "dev" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "Skipping Conventional Commits check for release PR (dev -> main)."
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v6
+        if: steps.pr_kind.outputs.skip != 'true'
+        with:
+          fetch-depth: 0
+
+      - name: Verify PR title and commit messages
+        if: steps.pr_kind.outputs.skip != 'true'
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import subprocess
+          import sys
+
+          PATTERN = re.compile(
+              r"^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)"
+              r"(\([A-Za-z0-9_-]+\))?!?: \S.*$"
+          )
+          FORMAT_HINT = (
+              "格式 / Format: <type>(<scope>): <description> "
+              "(使用英文半角括号且 scope 仅限英文/数字/-/_，英文半角冒号后加空格 / "
+              "ASCII parentheses with [A-Za-z0-9_-]+ scope, ASCII colon followed by a space; "
+              "types: feat, fix, docs, style, refactor, perf, test, build, ci, chore, revert; "
+              "e.g. feat(home): ..., fix(route): ..., chore(deps): ...)"
+          )
+
+          errors: list[str] = []
+
+          pr_title = os.environ.get("PR_TITLE", "")
+          if not PATTERN.fullmatch(pr_title):
+              errors.append(
+                  f"::error::PR 标题不符合 Conventional Commits 规范 / PR title does not follow Conventional Commits: {pr_title!r}"
+              )
+
+          base_sha = os.environ["BASE_SHA"]
+          head_sha = os.environ["HEAD_SHA"]
+          result = subprocess.run(
+              ["git", "log", "--no-merges", "--format=%H\t%s", f"{base_sha}..{head_sha}"],
+              check=True,
+              capture_output=True,
+              text=True,
+              encoding="utf-8",
+              errors="replace",
+          )
+
+          commits = [line for line in result.stdout.splitlines() if line]
+          for line in commits:
+              sha, _, subject = line.partition("\t")
+              if not PATTERN.fullmatch(subject):
+                  errors.append(
+                      f"::error::Commit {sha[:8]} 不符合 Conventional Commits 规范 / Commit {sha[:8]} does not follow Conventional Commits: {subject!r}"
+                  )
+
+          if errors:
+              for msg in errors:
+                  print(msg)
+              print(f"::error::{FORMAT_HINT}")
+              sys.exit(1)
+
+          print(f"PR title OK: {pr_title}")
+          print(f"Checked {len(commits)} non-merge commit(s): all OK.")
+          PY
