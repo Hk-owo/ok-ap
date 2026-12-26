@@ -6,11 +6,11 @@ on:
       bump_version:
         description: '版本递增类型 / Bump version'
         required: true
-        default: 'minor'
+        default: 'patch'
         type: choice
         options:
-          - minor
           - patch
+          - minor
           - major
   push:
     tags:
@@ -91,11 +91,11 @@ jobs:
                   *major*|*主*)
                     next="v1.0.0"
                     ;;
-                  *patch*|*补丁*)
-                    next="v0.0.1"
-                    ;;
-                  *minor*|*次*|*)
+                  *minor*|*次*)
                     next="v0.1.0"
+                    ;;
+                  *patch*|*补丁*|*)
+                    next="v0.0.1"
                     ;;
                 esac
               else
@@ -115,12 +115,12 @@ jobs:
                     minor=0
                     patch=0
                     ;;
-                  *patch*|*补丁*)
-                    patch=$((patch + 1))
-                    ;;
-                  *minor*|*次*|*)
+                  *minor*|*次*)
                     minor=$((minor + 1))
                     patch=0
+                    ;;
+                  *patch*|*补丁*|*)
+                    patch=$((patch + 1))
                     ;;
                 esac
                 next="v${major}.${minor}.${patch}"
