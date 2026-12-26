@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 from ok import og
-from ok.child_session import agent_input, agent_server, host, win_api
+from ok.child_session import agent_input, agent_server, host, protocol, win_api
 from ok.child_session.client import AgentClient
 from ok.child_session.protocol import AgentError
 from ok.core import start_controller
@@ -734,6 +734,7 @@ class TestChildSessionHostPatch(unittest.TestCase):
         self.stack.enter_context(patch.object(child_session_patch, "recover_stale_logon_guard", return_value=False))
         self.stack.enter_context(patch.object(host, "agent_script", host.agent_script))
         self.stack.enter_context(patch.object(host, "StartupAppsLogonGuard", host.StartupAppsLogonGuard))
+        self.stack.enter_context(patch.object(host, "sign_out_child_session", host.sign_out_child_session))
         self.stack.enter_context(
             patch.object(ChildSessionTab, "_on_login_complete", ChildSessionTab._on_login_complete)
         )
@@ -741,6 +742,8 @@ class TestChildSessionHostPatch(unittest.TestCase):
         self.stack.enter_context(patch.object(ChildSessionTab, "_on_disconnected", ChildSessionTab._on_disconnected))
         self.stack.enter_context(patch.object(ChildSessionTab, "stop_session", ChildSessionTab.stop_session))
         self.stack.enter_context(patch.object(AgentClient, "frame", AgentClient.frame))
+        self.stack.enter_context(patch.object(AgentClient, "agent_info", AgentClient.agent_info))
+        self.stack.enter_context(patch.object(ChildSessionWindow, "info", ChildSessionWindow.info))
         self.stack.enter_context(
             patch.object(ChildSessionCaptureMethod, "do_get_frame", ChildSessionCaptureMethod.do_get_frame)
         )
@@ -778,6 +781,159 @@ class TestChildSessionHostPatch(unittest.TestCase):
             )
         )
         self.stack.enter_context(patch.object(child_session_patch, "_PATCH_INSTALLED", False))
+
+    def _isolated_client(self):
+        self.stack.enter_context(patch.object(og, "device_manager", None))
+        child_session_patch.install_child_session_patch()
+        root = self.stack.enter_context(tempfile.TemporaryDirectory())
+        self.stack.enter_context(patch.object(protocol, "state_dir", return_value=root))
+        self.stack.enter_context(patch.object(win_api, "child_session_id", return_value=None))
+        client = AgentClient(root)
+        self.stack.callback(client.close)
+        path = protocol.agent_file(root)
+        info = {
+            "pid": os.getpid(),
+            "session": win_api.current_session_id(),
+            "port": 43210,
+            "token": "test",
+            "started": time.time(),
+        }
+        protocol.write_json(path, info)
+        return client, path, info
+
+    def test_exited_agent_never_dials_and_replacement_is_immediately_visible(self):
+        client, path, info = self._isolated_client()
+        sock = client._sock = Mock()
+        with (
+            patch.object(cs.win32process, "GetExitCodeProcess", return_value=0),
+            patch("socket.create_connection") as connect,
+        ):
+            self.assertIsNone(client.try_call("window_info"))
+            self.assertIsNone(client.try_call("ping"))
+            connect.assert_not_called()
+        sock.close.assert_called_once()
+        self.assertFalse(os.path.exists(path))
+        protocol.write_json(path, info)
+        self.assertEqual(client.agent_info(), info)
+
+    def test_agent_permission_denied_and_wts_outage_do_not_delete_live_agent(self):
+        client, path, info = self._isolated_client()
+        with (
+            patch.object(win_api, "process_session_id", return_value=None),
+            patch.object(cs.win32api, "OpenProcess", side_effect=cs.pywintypes.error(5, "OpenProcess", "denied")),
+        ):
+            self.assertEqual(client.agent_info(), info)
+        with patch.object(win_api, "child_session_id", return_value=info["session"] + 1):
+            self.assertIsNone(client.agent_info())
+        self.assertEqual(protocol.read_json(path), info)
+
+    def test_missing_pid_is_rejected_even_if_file_is_locked(self):
+        client, path, info = self._isolated_client()
+        with (
+            patch.object(win_api, "process_session_id", return_value=None),
+            patch.object(cs.win32api, "OpenProcess", side_effect=cs.pywintypes.error(87, "OpenProcess", "missing")),
+            patch("socket.create_connection") as connect,
+        ):
+            with patch.object(cs.win32file, "CreateFile", side_effect=cs.pywintypes.error(32, "CreateFile", "busy")):
+                self.assertIsNone(client.try_call("window_info"))
+            self.assertEqual(protocol.read_json(path), info)
+            self.assertIsNone(client.try_call("ping"))
+            connect.assert_not_called()
+        self.assertFalse(os.path.exists(path))
+
+    def test_reused_pid_and_concurrent_agent_replacement(self):
+        client, path, info = self._isolated_client()
+        for stale in (dict(info, session=info["session"] + 1), dict(info, started=1)):
+            protocol.write_json(path, stale)
+            self.assertIsNone(client.agent_info())
+            self.assertFalse(os.path.exists(path))
+
+        def replace_before_cleanup(_):
+            protocol.write_json(path, info)
+            return True
+
+        protocol.write_json(path, dict(info, token="old"))
+        with patch.object(cs, "_agent_exited", side_effect=replace_before_cleanup):
+            self.assertIsNone(client.agent_info())
+        self.assertEqual(client.agent_info(), info)
+
+    def test_run_bar_does_not_wait_for_window_rpc_and_only_schedules_one_refresh(self):
+        from ok.ui.qt.shell.run_bar import compute_run_state
+        from PySide6.QtCore import QEventLoop, QTimer
+        from PySide6.QtWidgets import QApplication
+
+        app = QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
+        client, _, _ = self._isolated_client()
+        stop = threading.Event()
+        window = ChildSessionWindow(client, stop)
+        window._info = {"exists": True}
+        capture = ChildSessionCaptureMethod(client, window, stop)
+        executor = SimpleNamespace(
+            paused=False, connected=capture.connected, current_task=None, active_trigger_task_count=lambda: 0
+        )
+        started = threading.Event()
+        release = threading.Event()
+        calls = []
+        results = []
+
+        def slow_call(cmd):
+            calls.append((cmd, threading.current_thread()))
+            started.set()
+            if not release.wait(2):
+                return {"timed_out": True}
+            return {"exists": False}
+
+        def tick():
+            try:
+                compute_run_state(executor, None)
+                results.append(started.wait(1))
+                # Live RPC holds the window lock. A second GUI read must return the snapshot.
+                results.append(window.exists)
+            finally:
+                release.set()
+                loop.quit()
+
+        loop = QEventLoop(app)
+        with patch.object(client, "call", side_effect=slow_call):
+            QTimer.singleShot(0, tick)
+            loop.exec()
+            for _, worker in calls:
+                if worker is not threading.current_thread():
+                    worker.join(2)
+            self.assertEqual(results, [True, True])
+            self.assertEqual(len(calls), 1)
+            self.assertIsNot(calls[0][1], threading.current_thread())
+            self.assertEqual(window.info(), {"exists": False})
+            with patch.object(child_session_patch, "_in_gui_loop", return_value=True):
+                self.assertEqual(window.info(refresh=True), {"exists": False})
+            self.assertIs(calls[1][1], threading.current_thread())
+
+    def test_stop_cancellation_preserves_cache_and_confirmed_stop_resets_it(self):
+        from ok.ui.qt.child_session import child_session_tab
+
+        client, path, _ = self._isolated_client()
+        os.remove(path)
+        window = ChildSessionWindow(client, threading.Event())
+        window._info = {"exists": True}
+        window._info_time = time.monotonic()
+        dm = SimpleNamespace(hwnd_window=window, _child_session_client=client, child_session_client=lambda: client)
+        tab = Mock(device_manager=dm, _launch_generation=2, _stopping=False, _status={"agent": window._info})
+        sock = client._sock = Mock()
+        closed = threading.Event()
+        sock.close.side_effect = closed.set
+        with (
+            patch.object(child_session_tab, "confirm", side_effect=[False, True]),
+            patch.object(child_session_patch, "_in_gui_loop", return_value=True),
+            patch.object(client, "try_call") as shared_rpc,
+        ):
+            child_session_tab.ChildSessionTab.stop_session(tab)
+            self.assertTrue(window.exists)
+            sock.close.assert_not_called()
+            child_session_tab.ChildSessionTab.stop_session(tab)
+            shared_rpc.assert_not_called()
+            self.assertTrue(closed.wait(2))
+        self.assertEqual(window._info, {})
+        self.assertEqual(window._info_time, 0)
 
     def test_patch_wires_agent_script_timestamps_migration_stop_and_full_path(self):
         client = _FakeChildClient()

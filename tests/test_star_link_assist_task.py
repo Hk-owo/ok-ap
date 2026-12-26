@@ -265,6 +265,7 @@ class TestStarLinkAssistTask(unittest.TestCase):
         self.addCleanup(set_star_link_visible, is_star_link_visible())
         set_star_link_visible(True)
         listener._star_link_detected_at = listener._scene_detected_at = listener._toggle_requested_at = 1.0
+        listener._scene_frame = object()
 
         listener._poll()
         executor.can_capture.assert_not_called()
@@ -272,6 +273,7 @@ class TestStarLinkAssistTask(unittest.TestCase):
         self.assertFalse(is_star_link_visible())
         self.assertIsNone(listener._star_link_detected_at)
         self.assertIsNone(listener._scene_detected_at)
+        self.assertIsNone(listener._scene_frame)
         self.assertIsNone(listener._toggle_requested_at)
         handler.return_value.post.assert_called_once_with(listener._poll, delay=mod.SCENE_POLL_INTERVAL)
 

@@ -23,8 +23,14 @@ from functools import wraps
 from threading import Lock, RLock, Timer
 from typing import Any, cast
 
+import pywintypes
+import win32api
+import win32con
+import win32file
+import win32process
+import winerror
 from ok import Logger, og
-from ok.child_session import protocol
+from ok.child_session import protocol, win_api
 from ok.device.interaction_methods.base import BaseInteraction
 from ok.device.interaction_methods.child_session import ChildSessionInteraction
 
@@ -65,6 +71,76 @@ def child_session_launch_arguments(app_config: Mapping[str, Any] | None = None, 
 def is_child_session_window(window) -> bool:
     """Return True when ``window`` represents a game running in a Windows child session."""
     return getattr(window, "is_child_session", False) is True
+
+
+def _agent_exited(info: dict) -> bool:
+    pid = info["pid"]
+    session = win_api.process_session_id(pid)
+    if session is not None and session != info["session"]:
+        return True  # PID 已被另一会话复用。
+    try:
+        process = win32api.OpenProcess(win32con.PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    except pywintypes.error as exc:
+        # 普通权限查询提权 Agent 可能被拒绝，不能据此认定已退出。
+        return exc.winerror == winerror.ERROR_INVALID_PARAMETER
+    try:
+        if win32process.GetExitCodeProcess(process) != win32con.STILL_ACTIVE:
+            return True
+        # 同一会话也会复用 PID。Agent 在监听成功后才写入 started。
+        started = info.get("started")
+        if not isinstance(started, (int, float)):
+            return False
+        created = win32process.GetProcessTimes(process)["CreationTime"]
+        return created.timestamp() > started
+    except pywintypes.error:
+        return False
+    finally:
+        win32api.CloseHandle(process)
+
+
+def _remove_exited_agent(path: str, info: dict) -> None:
+    # Agent 用 os.replace 发布新记录。通过同一句柄核对和删除，避免误删刚重连的 Agent。
+    with suppress(pywintypes.error, ValueError):
+        handle = win32file.CreateFile(
+            path,
+            win32con.GENERIC_READ | win32con.DELETE,
+            win32con.FILE_SHARE_READ | win32con.FILE_SHARE_DELETE,
+            None,
+            win32con.OPEN_EXISTING,
+            0,
+            None,
+        )
+        try:
+            _, data = win32file.ReadFile(int(handle), 4096)
+            if json.loads(data) == info:
+                win32file.SetFileInformationByHandle(int(handle), win32file.FileDispositionInfo, True)
+        finally:
+            handle.Close()
+
+
+def child_agent_info(project_dir: str) -> dict | None:
+    """只使用当前子会话的 Agent。远程桌面服务重启时 WTS 可能暂时查不到仍在运行的会话。"""
+    path = protocol.agent_file(project_dir)
+    info = protocol.read_json(path)
+    if not isinstance(info, dict):
+        return None
+    pid, port, session = info.get("pid"), info.get("port"), info.get("session")
+    if not (
+        type(pid) is int
+        and 0 < pid <= 0xFFFFFFFF
+        and type(port) is int
+        and 0 < port <= 65535
+        and type(session) is int
+        and session >= 0
+        and isinstance(info.get("token"), str)
+        and info["token"]
+    ):
+        return None
+    if _agent_exited(info):
+        _remove_exited_agent(path, info)
+        return None
+    child = win_api.child_session_id()
+    return info if child is None or child == session else None
 
 
 def child_session_window_id(window) -> int:
@@ -800,7 +876,6 @@ def _wait_for_service_backends_exit(
 ) -> None:
     """Wait until host-session MuMuRemoteBackend / GameViewerServer exit after their services stop."""
     import psutil
-    from ok.child_session import win_api
 
     if not stopped_service_pids and not expected_backend_names:
         return

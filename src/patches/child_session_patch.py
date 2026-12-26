@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import os
 import threading
+import time
 from collections.abc import Callable
 from functools import wraps
 from threading import local
@@ -21,12 +22,15 @@ from typing import Protocol, cast
 
 import numpy as np
 from ok import Logger, og
+from PySide6.QtCore import QCoreApplication, QThread
 
 from src.core.game_lifecycle import lifecycle_for
 from src.interaction import child_session_agent
 from src.interaction.child_session import (
     ChildSessionLogonGuard,
     GameChildSessionInteraction,
+    child_agent_info,
+    is_child_session_window,
     recover_stale_logon_guard,
 )
 
@@ -42,6 +46,7 @@ def child_session_agent_script() -> str:
 class _PatchableHost(Protocol):
     agent_script: Callable[[], str]
     StartupAppsLogonGuard: type
+    sign_out_child_session: Callable[..., bool]
 
 
 class _PatchableChildSessionTab(Protocol):
@@ -52,6 +57,7 @@ class _PatchableChildSessionTab(Protocol):
 
 
 class _PatchableClient(Protocol):
+    agent_info: Callable[..., object]
     frame: Callable[..., object]
 
 
@@ -62,6 +68,7 @@ class _PatchableChildCapture(Protocol):
 
 
 class _PatchableChildWindow(Protocol):
+    info: Callable[..., dict]
     bring_to_front: Callable[..., bool]
 
 
@@ -74,6 +81,33 @@ class _PatchableDeviceManager(Protocol):
     _report_child_session_window: Callable[..., object]
 
 
+def _in_gui_loop() -> bool:
+    app = QCoreApplication.instance()
+    return app is not None and QThread.currentThread() is app.thread() and app.thread().loopLevel() > 0
+
+
+def _reset_child_connection(tab) -> None:
+    """Do not wait for a running frame or window_info RPC on the Qt thread."""
+    dm = tab.device_manager
+    client = getattr(dm, "_child_session_client", None)
+    window = getattr(dm, "hwnd_window", None)
+    generation = tab._launch_generation
+
+    def reset():
+        if window is not None and is_child_session_window(window):
+            with window._lock:
+                if tab._launch_generation != generation:
+                    return
+                window._info = {}
+                window._info_time = 0
+        if client is not None:
+            with client._lock:
+                if tab._launch_generation == generation:
+                    client.close()
+
+    threading.Thread(target=reset, name="ChildSessionReset", daemon=True).start()
+
+
 def install_child_session_patch() -> None:
     global _PATCH_INSTALLED
     if _PATCH_INSTALLED:
@@ -82,7 +116,7 @@ def install_child_session_patch() -> None:
     from ok.child_session import host
     from ok.child_session.client import AgentClient
     from ok.device import DeviceManager as device_manager_module
-    from ok.device.capture_methods.child_session import ChildSessionCaptureMethod, ChildSessionWindow
+    from ok.device.capture_methods.child_session import INFO_TTL, ChildSessionCaptureMethod, ChildSessionWindow
     from ok.device.DeviceManager import DeviceManager
     from ok.device.interaction_methods.child_session import ChildSessionInteraction as BaseChildSessionInteraction
 
@@ -91,6 +125,21 @@ def install_child_session_patch() -> None:
     host_target = cast(_PatchableHost, host)
     host_target.agent_script = child_session_agent_script
     host_target.StartupAppsLogonGuard = ChildSessionLogonGuard
+    original_sign_out = host.sign_out_child_session
+
+    @wraps(original_sign_out)
+    def sign_out_child_session(client=None):
+        # WTS may already be gone. Its fallback must not queue behind a dying
+        # connection's 15s read timeout before it can even check the Agent file.
+        if not isinstance(client, AgentClient) or not _in_gui_loop():
+            return original_sign_out(client)
+        fallback = AgentClient(client.project_dir)
+        try:
+            return original_sign_out(fallback)
+        finally:
+            fallback.close()
+
+    host_target.sign_out_child_session = sign_out_child_session
 
     try:
         from ok.ui.qt.child_session.child_session_tab import ChildSessionTab
@@ -171,13 +220,17 @@ def install_child_session_patch() -> None:
         @wraps(original_on_disconnected)
         def on_disconnected_reset_auto_launch(self, reason):
             self._auto_launched_session = None
-            return original_on_disconnected(self, reason)
+            result = original_on_disconnected(self, reason)
+            _reset_child_connection(self)
+            return result
 
         @wraps(original_stop_session)
         def stop_session_reset_auto_launch(self):
+            generation = self._launch_generation
             result = original_stop_session(self)
-            if not getattr(self.view, "is_connected", False):
+            if self._stopping and self._launch_generation != generation:
                 self._auto_launched_session = None
+                _reset_child_connection(self)
             return result
 
         tab_target = cast(_PatchableChildSessionTab, ChildSessionTab)
@@ -186,7 +239,23 @@ def install_child_session_patch() -> None:
         tab_target._on_disconnected = on_disconnected_reset_auto_launch
         tab_target.stop_session = stop_session_reset_auto_launch
 
-    # 2. Preserve child-session WGC QPC timestamps across TCP frame fetches.
+    # 2. All callers (including the tab's independent status poll) discover the same Agent.
+    def agent_info(self):
+        sock = self._sock
+        info = child_agent_info(self.project_dir)
+        # _connect holds this RLock. Direct callers such as flash defense must not
+        # queue behind a frame RPC, or close a socket established in the meantime.
+        if info is None and sock is not None and self._lock.acquire(blocking=False):
+            try:
+                if self._sock is sock:
+                    self.close()
+            finally:
+                self._lock.release()
+        return info
+
+    cast(_PatchableClient, AgentClient).agent_info = agent_info
+
+    # Preserve child-session WGC QPC timestamps across TCP frame fetches.
     original_client_frame = AgentClient.frame
 
     @wraps(original_client_frame)
@@ -234,7 +303,41 @@ def install_child_session_patch() -> None:
     capture_target.get_frame = capture_get_frame
     capture_target.frame_timestamp = property(capture_frame_timestamp)
 
-    # 2b. Invalidate the 1s window_info cache whenever bring_to_front succeeds.
+    # 2b. RunBar and other Qt status readers must not wait for either RPC lock.
+    # Explicit refreshes (e.g. manual capture identity checks) stay synchronous.
+    original_info = ChildSessionWindow.info
+
+    def refresh_window(window):
+        try:
+            if not window.app_exit_event.is_set():
+                original_info(window)
+        finally:
+            with window._lock:
+                window._ap_refreshing = False
+
+    @wraps(original_info)
+    def window_info(self, refresh=False):
+        if refresh or not _in_gui_loop():
+            return original_info(self, refresh=refresh)
+        if not self._lock.acquire(blocking=False):
+            return self._info
+        try:
+            if (
+                time.monotonic() - self._info_time > INFO_TTL
+                and not getattr(self, "_ap_refreshing", False)
+                and not self.app_exit_event.is_set()
+            ):
+                self._ap_refreshing = True
+                threading.Thread(
+                    target=refresh_window, args=(self,), name="ChildSessionWindowInfo", daemon=True
+                ).start()
+            return self._info
+        finally:
+            self._lock.release()
+
+    cast(_PatchableChildWindow, ChildSessionWindow).info = window_info
+
+    # Invalidate the 1s window_info cache whenever bring_to_front succeeds.
     original_bring_to_front = ChildSessionWindow.bring_to_front
 
     @wraps(original_bring_to_front)

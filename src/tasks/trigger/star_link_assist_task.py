@@ -144,6 +144,7 @@ class _StarLinkEInput:
                 with self._lock:
                     self._star_link_detected_at = None
                     self._scene_detected_at = None
+                    self._scene_frame = None
                     self._toggle_requested_at = None
                 return
             # 只要监听常驻就维护星结界面状态，供自动战斗的 E/R 做场景隔离。
