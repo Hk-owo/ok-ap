@@ -210,8 +210,12 @@ def _wait_until_login_page(self, first_capture=None, *, wait_for_login=True, all
                 elif wait_for_login and any(
                     _is_page_login_visible(frame, executor.feature_set, page=page) for page in ready_pages
                 ):
-                    logger.info("page_login detected" if not allow_main else "game ready page detected")
-                    return True
+                    # 匹配期间可能取消或更换截图来源，旧画面不能证明当前设备已就绪。
+                    if self.exit_event.is_set() or self._cancelled():
+                        return False
+                    if og.device_manager is device_manager and device_manager.capture_method is method:
+                        logger.info("page_login detected" if not allow_main else "game ready page detected")
+                        return True
         except Exception as exc:
             now = time.monotonic()
             if last_error_log is None or now - last_error_log >= self.LOGIN_PAGE_ERROR_LOG_INTERVAL:

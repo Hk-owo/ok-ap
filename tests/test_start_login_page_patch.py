@@ -425,6 +425,43 @@ class TestStartLoginPagePatch(unittest.TestCase):
         self.assertFalse(controller.start_device())
         dm.interaction.click.assert_not_called()
 
+    def test_login_match_from_replaced_capture_requires_a_fresh_frame(self):
+        original, replacement = Mock(), Mock()
+        stale, fresh = object(), object()
+        replacement.connected.return_value = True
+        replacement.get_frame.return_value = fresh
+        controller, dm, _, _ = self._build_controller_env(connected=False, capture_method=original, feature_set=Mock())
+        checked = []
+
+        def match(frame, feature_set, page):
+            checked.append(frame)
+            if frame is stale:
+                dm.capture_method = replacement
+            return True
+
+        with (
+            patch.object(start_login_page_patch, "_find_resource_update_confirm", return_value=None),
+            patch.object(start_login_page_patch, "_is_page_login_visible", side_effect=match),
+        ):
+            self.assertTrue(start_login_page_patch._wait_until_login_page(controller, (original, stale)))
+        self.assertEqual(checked, [stale, fresh])
+        dm.interaction.click.assert_not_called()
+
+    def test_cancel_during_login_match_rejects_ready_frame(self):
+        method = Mock()
+        controller, dm, _, _ = self._build_controller_env(connected=False, capture_method=method, feature_set=Mock())
+
+        def match(frame, feature_set, page):
+            controller.cancel_start()
+            return True
+
+        with (
+            patch.object(start_login_page_patch, "_find_resource_update_confirm", return_value=None),
+            patch.object(start_login_page_patch, "_is_page_login_visible", side_effect=match),
+        ):
+            self.assertFalse(start_login_page_patch._wait_until_login_page(controller, (method, object())))
+        dm.interaction.click.assert_not_called()
+
     def test_failed_update_click_retries_only_after_delay_and_fresh_recognition(self):
         update = _update_frame()
         login = _load_login_source_frame()
