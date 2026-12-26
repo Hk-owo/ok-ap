@@ -59,6 +59,7 @@ from src.image.glow_target_detector import (
     GLOW_COLOR_LABELS,
     GlowTargetDetector,
 )
+from src.interaction.child_session import is_child_session_window
 from src.tasks.trigger.star_link_state import set_star_link_visible
 
 logger = Logger.get_logger(__name__)
@@ -136,7 +137,9 @@ class _StarLinkEInput:
             return
         try:
             executor = self.task.executor
-            if is_triggers_suspended(executor):
+            # 宿主机的物理 E/R 不能操作远端窗口，避免为按键监听发起跨会话取帧。
+            window = getattr(getattr(executor, "device_manager", None), "hwnd_window", None)
+            if is_triggers_suspended(executor) or is_child_session_window(window):
                 set_star_link_visible(False)
                 with self._lock:
                     self._star_link_detected_at = None

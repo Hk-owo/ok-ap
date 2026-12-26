@@ -249,6 +249,47 @@ class TestStarLinkAssistTask(unittest.TestCase):
             (ROI.x, ROI.y, ROI.width, ROI.height),
         )
 
+    def test_star_link_poll_skips_remote_child_and_resumes_locally(self):
+        from src.tasks.trigger import star_link_assist_task as mod
+        from src.tasks.trigger.star_link_state import is_star_link_visible, set_star_link_visible
+
+        dm = SimpleNamespace(hwnd_window=SimpleNamespace(is_child_session=True, hwnd=0))
+        executor = Mock(device_manager=dm, _frame=None)
+        executor.exit_event.is_set.return_value = False
+        executor.can_capture.return_value = True
+        task = Mock(executor=executor, _destroyed=False)
+        task.toggle_key_enabled.return_value = False
+        task.find_feature.return_value = True
+        with patch.object(mod.keyboard, "Listener"), patch.object(mod, "Handler") as handler:
+            listener = mod._StarLinkEInput(task)
+        self.addCleanup(set_star_link_visible, is_star_link_visible())
+        set_star_link_visible(True)
+        listener._star_link_detected_at = listener._scene_detected_at = listener._toggle_requested_at = 1.0
+
+        listener._poll()
+        executor.can_capture.assert_not_called()
+        executor.method.get_frame.assert_not_called()
+        self.assertFalse(is_star_link_visible())
+        self.assertIsNone(listener._star_link_detected_at)
+        self.assertIsNone(listener._scene_detected_at)
+        self.assertIsNone(listener._toggle_requested_at)
+        handler.return_value.post.assert_called_once_with(listener._poll, delay=mod.SCENE_POLL_INTERVAL)
+
+        executor._frame = object()
+        listener._poll()
+        task.find_feature.assert_not_called()
+
+        # 管家在子会话内直接运行脚本时，游戏仍是本地窗口。
+        dm.hwnd_window = SimpleNamespace(hwnd=123)
+        dm.in_child_session = True
+        executor._frame = None
+        listener._poll()
+        executor.method.get_frame.assert_called_once_with(busy_wait=0)
+        task.find_feature.assert_called_once_with(
+            feature_name=FeatureList.star_link_icon, frame=executor.method.get_frame.return_value
+        )
+        self.assertTrue(is_star_link_visible())
+
     def test_star_link_poll_avoids_task_frame_and_reads_executor_frame(self):
         import threading
 
