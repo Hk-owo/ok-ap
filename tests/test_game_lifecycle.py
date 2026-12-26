@@ -4,7 +4,7 @@ import os
 import threading
 import time
 import unittest
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -140,6 +140,34 @@ class GameStartupTests(unittest.TestCase):
         self.bus.restart_admin.emit.assert_called_once()
         self.execute.assert_not_called()
 
+    def test_cancel_during_argument_build_prevents_dispatch(self):
+        def arguments(device):
+            self.controller._cancelled.return_value = True
+            return "-test"
+
+        self.controller._launch_arguments.side_effect = arguments
+        self.assertEqual(self.lifecycle.start(self.controller), (False, False))
+        self.execute.assert_not_called()
+        self.controller._wait_until_started_window_stable.assert_not_called()
+
+    def test_cancel_during_resize_preserves_dispatch_but_not_readiness(self):
+        self.controller.resize_to_requested_size.side_effect = self.controller.exit_event.set
+        self.assertEqual(self.lifecycle.start(self.controller), (False, True))
+        self.execute.assert_called_once()
+        self.bus.starting_emulator.emit.assert_not_called()
+
+    def test_cancel_during_child_focus_does_not_report_ready(self):
+        client = Mock()
+        client.try_call.return_value = {"session": 9}
+        self.dm.child_session_client = lambda: client
+        self.dm.uses_child_session.return_value = True
+        self.dm.hwnd_window = Mock(is_child_session=True)
+        self.dm.hwnd_window.info.return_value = {"session": 9, "exists": True}
+        self.dm.hwnd_window.bring_to_front.side_effect = self.controller.exit_event.set
+        self.assertEqual(self.lifecycle.start(self.controller), (False, False))
+        self.dm.hwnd_window.bring_to_front.assert_called_once()
+        self.bus.starting_emulator.emit.assert_not_called()
+
     def test_concurrent_starts_share_dispatch_and_failure_then_allow_retry(self):
         for result in (False, True):
             with self.subTest(result=result), ThreadPoolExecutor(max_workers=2) as pool:
@@ -185,6 +213,23 @@ class GameStartupTests(unittest.TestCase):
                 release.set()
             self.assertEqual(first.result(timeout=4), (True, True))
         self.execute.assert_called_once()
+
+    def test_waiter_cancelled_as_owner_finishes_does_not_inherit_success(self):
+        waiter = Mock(exit_event=threading.Event())
+        waiter._cancelled.return_value = False
+        flight = Future()
+
+        def finish(flights, timeout):
+            waiter.exit_event.set()
+            flights[0].set_result((True, True))
+
+        with (
+            patch.object(self.lifecycle, "_flight", flight),
+            patch.object(self.lifecycle, "_backend", GameBackend.WINDOWS),
+            patch.object(game_lifecycle, "wait", side_effect=finish),
+        ):
+            self.assertEqual(self.lifecycle.start(waiter), (False, False))
+            self.assertEqual(flight.result(timeout=0), (True, True))
 
     def test_delayed_process_after_timeout_and_explicit_close(self):
         self.controller._wait_until_started_window_stable.return_value = False

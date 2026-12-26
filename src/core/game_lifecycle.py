@@ -514,11 +514,11 @@ class GameLifecycle:
         if blocked or flight is None:
             return _fail(controller, _START_FAILED), False
         if not owner:
-            while not flight.done():
-                if _cancelled(controller):
-                    return False, False
+            while not _cancelled(controller):
+                if flight.done():
+                    return flight.result()
                 wait([flight], timeout=_CANCEL_POLL_INTERVAL)
-            return flight.result()
+            return False, False
         try:
             result = self._start(controller, backend, initial_refresh_done, revisit)
             flight.set_result(result)
@@ -569,6 +569,8 @@ class GameLifecycle:
                 logger.warning("could not bring the game window in front in the child session")
         else:
             controller.resize_to_requested_size()
+        if _cancelled(controller):
+            return False, launched
         _startup_events().starting_emulator.emit(True, None, 0)
         return True, launched
 
@@ -602,6 +604,8 @@ class GameLifecycle:
             if not path:
                 return _fail(controller, _NO_PATH)
             args = controller._launch_arguments(device)
+            if not self._can_continue(controller, GameBackend.WINDOWS):
+                return False
             logger.info(f"starting game {path} {args or ''}")
             if not execute(path, arguments=args, start_method=controller.start_method):
                 return _fail(controller, _START_FAILED)
