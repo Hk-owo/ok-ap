@@ -415,7 +415,7 @@ class SuperQueueTask(BaseRouteTask):
             self.run_route(plan)
         else:
             self.run_patrol(plan.directory)
-        return ctx.result or Done()
+        return ctx.result or Done(detail=" ".join(ctx.blocked_segments.values()))
 
     def _produce(self, ctx):
         check_terminal_account(self, self.home_terminal)

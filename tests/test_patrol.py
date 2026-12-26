@@ -699,15 +699,93 @@ class PatrolTest(unittest.TestCase):
         task = scheduler.task
         scheduler.on_point = Mock()
         task._follow_line.side_effect = RoutePathBlocked("tree")
-        with self.assertRaisesRegex(RoutePathBlocked, "tree"):
-            scheduler.execute()
+        scheduler.execute()
         self.assertEqual(task._follow_line.call_count, 3)
         self.assertEqual(self.presses, ["space", "space"])
         scheduler.on_point.assert_not_called()
         self.assertFalse(self.held)
-        self.assertEqual(task.progress.state, "failed")
+        self.assertEqual(task.progress.state, "completed")
         self.assertEqual(task.progress.completed, set())
-        self.assertEqual(task.progress.segment, 0)
+        self.assertIsNone(task.progress.segment)
+        self.assertEqual(scheduler.remaining_seconds(), 0)
+        task.log_warning.assert_called_once()
+        self.assertIn("tree", task.log_warning.call_args.args[0])
+        self.assertEqual(load_report(task.progress.report).blocked_segments, ((0, task.log_warning.call_args.args[0]),))
+        tab = self._show_patrol(self.plan)
+        self._finish_report_load(tab)
+        self.assertIn("因受阻跳过", tab.status.text())
+        self.assertIn("tree", tab.status.text())
+
+    def test_patrol_skips_remaining_points_and_starts_the_next_subroute(self):
+        scheduler = self.flight()
+        key = self.plan.directory.name
+        scheduler.plan = self.store.merge("Two", [key, key])
+        task = scheduler.task
+        scheduler.on_point = Mock()
+        follow = task._follow_line.side_effect
+
+        def blocked(*args, **kwargs):
+            if scheduler.subroute == 0:
+                raise RoutePathBlocked("tree")
+            follow(*args, **kwargs)
+
+        task._follow_line.side_effect = blocked
+        scheduler.execute()
+        self.assertEqual(task.teleport_to.call_count, 2)
+        self.assertEqual(task._follow_line.call_count, 5)
+        self.assertEqual([c.args[0] for c in scheduler.on_point.call_args_list], [2, 3])
+        self.assertEqual(task.progress.completed, {2, 3})
+        self.assertEqual(scheduler.remaining_seconds(), 0)
+        self.assertFalse(self.held)
+        task.log_warning.assert_called_once()
+
+    def test_patrol_does_not_skip_on_point_failures(self):
+        scheduler = self.flight()
+        scheduler.on_point = Mock(side_effect=RoutePathBlocked("action"))
+        with self.assertRaisesRegex(RoutePathBlocked, "action"):
+            scheduler.execute()
+        scheduler.task.log_warning.assert_not_called()
+        self.assertEqual(scheduler.task.progress.state, "failed")
+
+    def test_blocked_patrol_yields_and_resumes_without_completing_skipped_points(self):
+        key = self.plan.directory.name
+        plan = self.store.merge("Two", [key, key])
+        scheduler = self.flight()
+        scheduler.plan = plan
+        task = scheduler.task
+        member = Member("patrol", plan.directory.name, retries=0)
+        queue = Scheduler(State(Plan((member,), production=False)))
+        run = queue.acquire(member.id, 1)
+        task.queue_context = session = MemberSession(task, queue, run)
+        session.should_yield = lambda *, allow_preemption=True: allow_preemption
+        follow = task._follow_line.side_effect
+
+        def blocked(locator, poses, keys, *args, **kwargs):
+            if scheduler.segment == 1:
+                keys.set("w")
+                raise RoutePathBlocked("tree")
+            follow(locator, poses, keys, *args, **kwargs)
+
+        task._follow_line.side_effect = blocked
+        scheduler.execute()
+        self.assertFalse(self.held)
+        self.assertEqual(task.progress.state, "yielded")
+        self.assertEqual(task.progress.completed, {0})
+        assert isinstance(session.result, Yield)
+        queue.apply(run, session.result, 2)
+        task.queue_context = MemberSession(task, queue, queue.acquire(member.id, 3))
+        task._follow_line.side_effect = follow
+        self.position = plan.origin
+        resumed = PatrolScheduler(task, plan)
+        resumed.detect = lambda frame: ()
+        resumed.execute()
+        self.assertEqual(task.teleport_to.call_count, 2)
+        self.assertEqual(task.progress.completed, {0, 2, 3})
+        self.assertEqual(resumed.remaining_seconds(), 0)
+        task.log_warning.assert_called_once()
+        report = load_report(task.progress.report)
+        self.assertEqual(report.completed, {0, 2, 3})
+        self.assertEqual(report.blocked_segments, ((1, task.log_warning.call_args.args[0]),))
 
     def test_no_navigation_retry_after_loss_of_control_or_failed_release(self):
         for error in (RouteInputReleaseError("release"), RoutePathBlocked("blocked")):
@@ -843,7 +921,7 @@ class PatrolTest(unittest.TestCase):
     def test_stopped_or_failed_patrol_always_restarts_from_first_subroute(self):
         key = self.plan.directory.name
         plan = self.store.merge("Two", [key, key])
-        for failure in (TaskDisabledException, RoutePathBlocked):
+        for failure in (TaskDisabledException, RouteNavigationError):
             with self.subTest(failure=failure):
                 task = self.interrupted_task(plan, failure=failure)
                 previous_report = task.progress.report

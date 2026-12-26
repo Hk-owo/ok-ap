@@ -21,6 +21,14 @@ def _route_subroutes(route):
     return route.subroutes if isinstance(route, Route) else (route,)
 
 
+def report_blocked_subroute(task, name, subroute, local_index, error):
+    message = task.tr("「{name}」子路线 {subroute} 的第 {segment} 段受阻，已跳过该子路线的剩余路段。{reason}").format(
+        name=name, subroute=subroute + 1, segment=local_index + 1, reason=error
+    )
+    task.log_warning(message, notify=True)
+    return message
+
+
 class RoutePause(TaskDisabledException):
     """Return control to the player after held inputs have been released."""
 

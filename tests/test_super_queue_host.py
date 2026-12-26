@@ -1232,6 +1232,8 @@ class HostCase(QueueFixture):
     def test_blocked_route_respects_disabled_retries_without_leaving_pending_work(self):
         member = Member("route", "demo")
         self.host._load(Plan((member,), production=False))
+        self.host._can_drive = Mock(return_value=True)
+        self.host.log_warning = Mock()
         actions = []
 
         class Demo(DefaultScheduler):
@@ -1249,12 +1251,53 @@ class HostCase(QueueFixture):
         self.host.run_route = lambda route: Demo(self.host, route).run()
         q = self.host.queue
         with patch("src.tasks.onetime.super_queue_task.route_store") as store:
-            store.load.return_value = SimpleNamespace(directory=self.root, runnable=True, points=[1, 2])
+            store.load.return_value = SimpleNamespace(directory=self.root, name="demo", runnable=True, points=[1, 2])
             self.host._run_member(q.acquire(member.id, time.time()))
         self.assertEqual(actions, [0])
         self.assertFalse(q.state.runs)
-        self.assertEqual(q.state.history[member.id].result, "failed")
-        self.assertIsNone(q.select(time.time()))
+        self.assertEqual(q.state.history[member.id].result, "done")
+        self.assertIn("blocked", q.state.history[member.id].detail)
+        self.host.log_warning.assert_called_once_with(q.state.history[member.id].detail, notify=True)
+
+    def test_blocked_route_continues_after_queue_retries_are_exhausted(self):
+        member = Member("route", "demo", retries=1, pause_on_failure=True)
+        self.host._load(Plan((member,), production=False))
+        self.host._can_drive = Mock(return_value=True)
+        self.host.log_warning = Mock()
+        self.host.next_frame = Mock(return_value=object())
+        self.host._handle_bond_level_up = Mock(return_value=False)
+        starts = []
+        visits = []
+
+        class Demo(DefaultScheduler):
+            retry_blocked = True
+
+            def begin_subroute(self, subroute, lap=1):
+                starts.append(subroute)
+
+            def go_to_point(self, index, **kwargs):
+                visits.append(index)
+                if index == 1:
+                    raise RoutePathBlocked("rock")
+
+        self.host.run_route = lambda route: Demo(self.host, route).run()
+        q = self.host.queue
+        with (
+            patch("src.tasks.onetime.super_queue_task.route_store") as store,
+            patch("src.route.default_scheduler._route_subroutes") as subs,
+        ):
+            store.load.return_value = SimpleNamespace(name="demo", runnable=True)
+            subs.return_value = [SimpleNamespace(points=pts) for pts in ([0], [1, 2], [3])]
+            run = q.acquire(member.id, time.time())
+            self.host._run_member(run)
+            self.assertEqual((run.phase, run.attempts), ("retry", 1))
+            self.host.log_warning.assert_not_called()
+            self.host._run_member(q.acquire(member.id, run.due))
+        self.assertEqual(starts, [0, 1, 1, 2])
+        self.assertEqual(visits, [0, 1, 1, 3])
+        self.assertEqual(q.state.history[member.id].result, "done")
+        self.assertIn("rock", q.state.history[member.id].detail)
+        self.host.log_warning.assert_called_once()
 
     def test_patrol_failure_checks_bond_after_cleanup_and_keeps_retry_budget(self):
         member = Member("patrol", "demo", retries=1)

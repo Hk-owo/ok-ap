@@ -116,6 +116,7 @@ class MemberSession:
         self.member = queue.members[run.member_id]
         self.entry = run.entry
         self.checkpoint = run.checkpoint
+        self.blocked_segments: dict[int, str] = dict(run.checkpoint.get("blocked_segments", {}))
         # 归位可以重新进入。路线和巡游开始后，由调度器明确给出可重入的子路线。
         self.replay_checkpoint: dict | None = run.checkpoint
         self.result = None
@@ -205,6 +206,16 @@ class MemberSession:
     @property
     def stalled(self):
         return self.member.stall_timeout > 0 and self.run.idle >= self.member.stall_timeout
+
+    @property
+    def can_retry_subroute(self):
+        return not self.queue.single_pass and self.run.attempts < self.member.retries
+
+    def subroute_checkpoint(self, index):
+        checkpoint = {"next_subroute": index}
+        if self.blocked_segments:
+            checkpoint["blocked_segments"] = self.blocked_segments.copy()
+        return checkpoint
 
     def check(self):
         self.elapsed()

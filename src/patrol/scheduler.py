@@ -22,6 +22,7 @@ from src.data.map_images import request_map
 from src.image.kibo_hunt import ShinyBadge, ShinyConfirmation, draw_shiny_badges
 from src.image.route_navigation import MinimapLocator, minimap_heading
 from src.patrol.progress import Discoveries, Progress, marker_bearing, marker_position, save_report
+from src.route.base_scheduler import report_blocked_subroute
 from src.route.navigation import (
     DIRECTIONS,
     FlightControl,
@@ -78,6 +79,7 @@ class PatrolScheduler:
         self.subroute: int | None = None
         self.segment = None
         self.completed = set()
+        self.blocked_segments: dict[int, str] = {}
         self.position = None
         self.track = []
         self.tracks: list[tuple[int, list[tuple[float, float]]]] = []
@@ -136,7 +138,8 @@ class PatrolScheduler:
                 and not ((offset + local_i) == self.segment and self._arrived)
             ]
             offset += len(sub.points)
-            if not pending:
+            # The blocked leg and all following legs in this subroute stay incomplete.
+            if not pending or pending[0][0] in self.blocked_segments:
                 continue
             if sub_index == self.subroute and self.position is not None:
                 here = self.position
@@ -165,6 +168,7 @@ class PatrolScheduler:
             subroute=self.subroute,
             started=self._started_at,
             disabled_subroutes=disabled,
+            blocked_segments=tuple(self.blocked_segments.items()),
         )
         self._last_publish = self.task.active_time()
 
@@ -219,15 +223,10 @@ class PatrolScheduler:
     def run(self):
         ctx = vars(self.task).get("queue_context") if type(self).run is PatrolScheduler.run else None
         start = ctx.checkpoint.get("next_subroute", 0) if ctx else 0
+        if ctx:
+            self.blocked_segments = ctx.blocked_segments
         states = self._enabled_subroutes()
-        last_enabled_point = max(
-            (
-                self.plan.subroute_offset(i) + len(sub.points) - 1
-                for i, (sub, on) in enumerate(zip(self.plan.subroutes, states, strict=True))
-                if on and sub.points
-            ),
-            default=-1,
-        )
+        last_enabled = max((i for i, on in enumerate(states) if on), default=-1)
         offset = 0
         for sub_index, (sub, enabled) in enumerate(zip(self.plan.subroutes, states, strict=True)):
             indices = range(offset, offset + len(sub.points))
@@ -235,20 +234,37 @@ class PatrolScheduler:
             if not enabled:
                 continue
             if sub_index < start:
-                self.completed.update(indices)
+                for index in indices:
+                    if index in self.blocked_segments:
+                        break
+                    self.completed.add(index)
                 continue
             if ctx:
-                ctx.replay_checkpoint = {"next_subroute": sub_index}
+                ctx.replay_checkpoint = ctx.subroute_checkpoint(sub_index)
             self.go_to_start(sub_index)
             for index in indices:
-                self.go_to_point(index)
+                end_of_subroute = index + 1 == indices.stop
+                try:
+                    self.go_to_point(index)
+                except RoutePathBlocked as exc:
+                    if self._arrived or (ctx and ctx.can_retry_subroute):
+                        raise
+                    self._check_control()
+                    self.blocked_segments[index] = report_blocked_subroute(
+                        self.task, self.plan.name, sub_index, index - indices.start, exc
+                    )
+                    self.segment = None
+                    self._speed_sample = None
+                    end_of_subroute = True
                 if ctx and ctx.boundary(
-                    {"next_subroute": sub_index + 1},
-                    final=index == last_enabled_point,
-                    allow_preemption=index + 1 == indices.stop,
+                    ctx.subroute_checkpoint(sub_index + 1),
+                    final=end_of_subroute and sub_index == last_enabled,
+                    allow_preemption=end_of_subroute,
                 ):
                     self._yielded = True
                     return
+                if end_of_subroute:
+                    break
 
     def _select_subroute(self, subroute):
         self._require_enabled(subroute)

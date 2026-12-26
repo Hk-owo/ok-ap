@@ -54,6 +54,7 @@ class Progress:
     started: datetime | None = None
     finished: datetime | None = None
     disabled_subroutes: frozenset[int] = frozenset()
+    blocked_segments: tuple[tuple[int, str], ...] = ()
 
     @property
     def active_subroute(self):
@@ -303,6 +304,8 @@ def save_report(progress, started, seconds, track, *, tracks=None, root=REPORTS_
         doc["tracks"] = [{"area": area_id, "points": pts} for area_id, pts in all_tracks]
     if progress.disabled_subroutes:
         doc["disabled_subroutes"] = [i + 1 for i in sorted(progress.disabled_subroutes)]
+    if progress.blocked_segments:
+        doc["blocked_segments"] = [{"segment": i + 1, "message": msg} for i, msg in progress.blocked_segments]
     output = BytesIO()
     map_image(progress.plan, progress=progress, tracks=all_tracks).save(output, format="PNG")
     atomic_write(folder / "map.png", output.getvalue())
@@ -407,6 +410,15 @@ def load_report(folder):
         type(i) is int and 1 <= i <= len(plan.subroutes) for i in raw_disabled
     ):
         raise ValueError("Invalid patrol report disabled subroutes")
+    blocked = doc.get("blocked_segments", [])
+    if not isinstance(blocked, list) or not all(
+        isinstance(row, dict)
+        and type(row.get("segment")) is int
+        and 1 <= row["segment"] <= len(plan.points)
+        and isinstance(row.get("message"), str)
+        for row in blocked
+    ):
+        raise ValueError("Invalid patrol report blocked segments")
     return Progress(
         plan,
         state,
@@ -421,6 +433,7 @@ def load_report(folder):
         _report_time(doc.get("started")),
         _report_time(doc.get("finished")),
         frozenset(i - 1 for i in raw_disabled),
+        tuple((row["segment"] - 1, row["message"]) for row in blocked),
     )
 
 

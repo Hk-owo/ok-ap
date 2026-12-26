@@ -7,7 +7,7 @@ from ok.task.exceptions import FinishedException, TaskDisabledException
 
 from src.interaction.key import InputReleaseError
 from src.interaction.mouse import InputFocusError
-from src.route.base_scheduler import BaseScheduler, _route_subroutes
+from src.route.base_scheduler import BaseScheduler, _route_subroutes, report_blocked_subroute
 from src.route.navigation import RouteFocusError, RoutePathBlocked
 
 
@@ -62,7 +62,7 @@ class DefaultScheduler(BaseScheduler):
                 offset += count
                 continue
             if ctx and self.retry_blocked:
-                ctx.replay_checkpoint = {"next_subroute": sub_index}
+                ctx.replay_checkpoint = ctx.subroute_checkpoint(sub_index)
             for _ in self.task.loop(time_out=math.inf, yield_frame=False):
                 moving_segment = None
                 try:
@@ -89,15 +89,23 @@ class DefaultScheduler(BaseScheduler):
                     # 失焦和松键失败不能由普通路线重试直接传送。RoutePause 也必须交回宿主。
                     raise
                 except Exception as exc:
+                    # The queue owns the retry budget and delay, the route decides safety.
+                    blocked_segment = moving_segment if isinstance(exc, RoutePathBlocked) else None
+                    budget_exhausted = blocked_segment is not None and ctx and not ctx.can_retry_subroute
+                    if not budget_exhausted and self._retry_route(exc, moving_segment, retried):
+                        if ctx:
+                            raise
+                        continue
                     if ctx:
-                        # The queue owns the retry budget and delay, the route decides safety.
-                        if not self._retry_route(exc, moving_segment, retried):
-                            ctx.replay_checkpoint = None
+                        ctx.replay_checkpoint = None
+                    if blocked_segment is None or not self.task._can_drive():
                         raise
-                    if not self._retry_route(exc, moving_segment, retried):
-                        raise
-                    continue
+                    message = report_blocked_subroute(
+                        self.task, self.route.name, sub_index, blocked_segment - offset, exc
+                    )
+                    if ctx:
+                        ctx.blocked_segments[blocked_segment] = message
                 break
             offset += count
-            if ctx and ctx.boundary({"next_subroute": sub_index + 1}, final=sub_index == last_enabled):
+            if ctx and ctx.boundary(ctx.subroute_checkpoint(sub_index + 1), final=sub_index == last_enabled):
                 return

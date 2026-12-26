@@ -143,6 +143,12 @@
     "ja_JP": "巡回管理",
     "ko_KR": "순찰 관리"
   },
+  "巡游结束，有路段因受阻跳过": {
+    "zh_TW": "巡遊結束，有路段因受阻跳過",
+    "en_US": "Patrol ended with segments skipped due to obstacles",
+    "ja_JP": "巡回終了（障害物により一部の区間をスキップ）",
+    "ko_KR": "순찰 종료 (장애물로 인해 일부 구간을 건너뜀)"
+  },
   "巡游路线": {
     "zh_TW": "巡遊路線",
     "en_US": "Patrol route",

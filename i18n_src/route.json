@@ -17,6 +17,12 @@
     "ja_JP": "{points} 区間",
     "ko_KR": "{points}구간"
   },
+  "「{name}」子路线 {subroute} 的第 {segment} 段受阻，已跳过该子路线的剩余路段。{reason}": {
+    "zh_TW": "「{name}」子路線 {subroute} 的第 {segment} 段受阻，已跳過該子路線的剩餘路段。{reason}",
+    "en_US": "“{name}” was blocked at segment {segment} of sub-route {subroute}. The rest of this sub-route was skipped. {reason}",
+    "ja_JP": "「{name}」のサブルート {subroute} の第 {segment} 区間で先に進めなかったため、このサブルートの残りをスキップしました。{reason}",
+    "ko_KR": "「{name}」의 하위 경로 {subroute}에서 {segment}번째 구간이 막혀 이 하위 경로의 나머지 구간을 건너뛰었습니다. {reason}"
+  },
   "上移子路线": {
     "zh_TW": "上移子路線",
     "en_US": "Move sub-route up",

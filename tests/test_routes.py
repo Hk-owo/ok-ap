@@ -1822,10 +1822,22 @@ class TestHuntSequence(unittest.TestCase):
         scheduler.retry_blocked = True
         blocked = RoutePathBlocked("ledge")
         task.replay_segment.side_effect = [None, blocked, blocked, blocked]
-        with self.assertRaises(RoutePathBlocked):
-            scheduler.execute()
+        scheduler.execute()
         self.assertEqual([c.args[1] for c in task.replay_segment.call_args_list], [0, 1, 0, 0])
         self.assertEqual(task.teleport_to.call_count, 3)
+        task.log_warning.assert_called_once()
+        self.assertIn("ledge", task.log_warning.call_args.args[0])
+
+    def test_blocked_exception_outside_movement_does_not_skip_a_subroute(self):
+        for hook in ("begin_subroute", "on_point"):
+            with self.subTest(hook=hook):
+                task = Mock(tr=str)
+                task.loop.return_value = range(2)
+                scheduler = DefaultScheduler(task, Mock(points=[(4, 8)]))
+                setattr(scheduler, hook, Mock(side_effect=RoutePathBlocked("hook")))
+                with self.assertRaisesRegex(RoutePathBlocked, "hook"):
+                    scheduler.execute()
+                task.log_warning.assert_not_called()
 
     def test_hunt_stops_after_three_consecutive_failed_teleports(self):
         task, route = Mock(tr=str), Mock(points=[(1, 2)])
@@ -2881,6 +2893,24 @@ class TestRouteSubroutes(unittest.TestCase):
         self.assertEqual(locator.area.id, self.area2.id)
         self.assertEqual(locator.position, flight[-1].xz)
         self.assertEqual(collect.call_count, 3)
+
+    def test_unrecoverable_block_skips_only_the_current_subroute(self):
+        north, south = self.r1.directory.name, self.r2.directory.name
+        route = self.store.merge("合集", [north, south, north], type_id="shiny")
+        for kind, attempts in ((DefaultScheduler, 1), (ShinyScheduler, 3)):
+            with self.subTest(scheduler=kind):
+                task = Mock(tr=str)
+                task.loop.side_effect = lambda **_: range(5)
+                task.replay_segment.side_effect = [None, *([RoutePathBlocked("rock")] * attempts), None]
+                scheduler = kind(task, route)
+                scheduler.on_point = Mock(return_value=PointResult.NEXT)
+                scheduler.execute()
+                self.assertEqual([c.args[1] for c in task.replay_segment.call_args_list], [0, *([1] * attempts), 3])
+                self.assertEqual(scheduler.on_point.call_args_list, [call(0, 1), call(3, 1)])
+                self.assertEqual(task.teleport_to.call_args, call(100000, 1000003))
+                task.log_warning.assert_called_once_with(
+                    "「合集」子路线 2 的第 1 段受阻，已跳过该子路线的剩余路段。rock", notify=True
+                )
 
     def test_multi_subroute_scheduler_teleports_retries_only_active_subroute_and_runs_custom_meta(self):
         merged = self.store.merge("双图合集", [self.r1.directory.name, self.r2.directory.name], type_id="shiny")

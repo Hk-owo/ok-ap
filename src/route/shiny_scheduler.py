@@ -1,5 +1,7 @@
 """Shiny hunting actions and continuous marker checks for recorded routes."""
 
+from collections import Counter
+
 from src.combat import Combat, CombatTeamError
 from src.config import config as app_config
 from src.core.base_mixin.map_mixin import MapLockedError, WaypointLockedError
@@ -7,7 +9,7 @@ from src.image.combat_hud import BOSS_BAR_WIDTH, battle_visible, boss_health_wid
 from src.image.kibo_hunt import ShinyConfirmation, draw_shiny_badges, has_kibo_target_lock
 from src.image.route_navigation import minimap_heading
 from src.route.default_scheduler import DefaultScheduler, PointResult
-from src.route.navigation import RouteFocusError, RouteNavigationError, party_and_minimap_visible
+from src.route.navigation import RouteFocusError, RouteNavigationError, RoutePathBlocked, party_and_minimap_visible
 from src.route.shiny_alert import ShinyAlert
 
 # Include the leading キ in the longer Japanese recall prompt.
@@ -57,12 +59,14 @@ class ShinyScheduler(DefaultScheduler):
     retry_blocked = True
     inspection_interval = 0.18
     max_start_attempts = 3
+    max_blocked_attempts = 3
 
     def __init__(self, task, route):
         super().__init__(task, route)
         self.combat = ShinyRouteCombat(task)
         self._shiny_confirmation = ShinyConfirmation()
         self._start_attempts = 0
+        self._blocked_attempts = Counter()
 
     def go_to_start(self, subroute: int = 0):
         self._shiny_confirmation = ShinyConfirmation()
@@ -82,6 +86,10 @@ class ShinyScheduler(DefaultScheduler):
         if self._start_attempts >= self.max_start_attempts:
             self.task.logger.error(f"Route start failed {self._start_attempts} times in a row, stopping retries: {exc}")
             return False
+        if isinstance(exc, RoutePathBlocked) and moving_segment is not None:
+            self._blocked_attempts[moving_segment] += 1
+            if self._blocked_attempts[moving_segment] >= self.max_blocked_attempts:
+                return False
         self.combat.reset_combat_state("restarting shiny route")
         # A failed capture can also break task.sleep(), which inspects frames.
         self.task.executor.sleep(0.2)

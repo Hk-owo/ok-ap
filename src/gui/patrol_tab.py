@@ -977,7 +977,7 @@ class PatrolTab(CustomTab):
             states = {
                 "starting": self.tr("正在传送"),
                 "running": self.tr("巡游中"),
-                "completed": self.tr("已完成"),
+                "completed": self.tr("巡游结束，有路段因受阻跳过") if progress.blocked_segments else self.tr("已完成"),
                 "yielded": self.tr("已让位"),
                 "stopped": self.tr("已停止"),
                 "failed": self.tr("失败"),
@@ -1002,6 +1002,7 @@ class PatrolTab(CustomTab):
                 parts.append(self.tr("预计完成 {time}").format(time=eta.strftime("%H:%M:%S")))
             if progress.error:
                 parts.append(progress.error)
+            parts.extend(message for _, message in progress.blocked_segments)
             if progress.started:
                 parts.append(self.tr("开始 {time}").format(time=progress.started.strftime("%Y-%m-%d %H:%M:%S")))
             if progress.finished:
