@@ -802,6 +802,8 @@ class HomeHibernationIntegrationTests(unittest.TestCase):
             patch("src.tasks.onetime.home_daily_task.claim_home"),
             patch("src.tasks.onetime.super_queue_task.time.time", side_effect=lambda: now[0]),
             patch("src.tasks.onetime.super_queue_task.check_terminal_account"),
+            patch("src.tasks.onetime.super_queue_task.switch_home", side_effect=lambda task, target: target) as travel,
+            patch.object(host, "ui_goto", return_value=True) as open_terminal,
             patch.object(ProductionJob, "advance", fake_advance),
             patch("src.tasks.onetime.super_queue_task.wait_with_game_closed", side_effect=fake_hibernate) as hibernate,
             self.assertRaises(TaskDisabledException),
@@ -811,6 +813,8 @@ class HomeHibernationIntegrationTests(unittest.TestCase):
         hibernate.assert_called_once()
         self.assertEqual(hibernate.call_args.args[1], 2500.0)
         self.assertEqual(calls, [100.25, 2500.0])
+        self.assertEqual(open_terminal.call_count, 2)
+        self.assertEqual([call.kwargs["target"] for call in travel.call_args_list], ["home", "world"] * 2)
 
 
 if __name__ == "__main__":
