@@ -131,6 +131,24 @@ class TestChildSessionConfig(unittest.TestCase):
                 "-start=azurpromilia_launcher -popupwindow -screen-fullscreen 0 -screen-width 1920 -screen-height 1080",
             )
 
+    def test_queue_resize_is_passed_at_launch_only_inside_an_existing_child_session(self):
+        launch_args = app_config["windows"].get("launch_arguments")
+        assert callable(launch_args)
+        default = "-start=azurpromilia_launcher"
+        for inside, size, expected in (
+            (True, (2560, 1440), f"{default} -popupwindow -screen-fullscreen 0 -screen-width 2560 -screen-height 1440"),
+            (True, None, default),
+            (False, (2560, 1440), default),
+        ):
+            dm = SimpleNamespace(in_child_session=inside, uses_child_session=lambda: False)
+            app = SimpleNamespace(args={"resize": size})
+            with (
+                self.subTest(inside=inside, size=size),
+                patch.object(og, "device_manager", dm),
+                patch.object(og, "ok", app),
+            ):
+                self.assertEqual(launch_args(), expected)
+
     def test_only_the_legacy_cloud_launcher_disables_child_sessions(self):
         import main as app_main
 
