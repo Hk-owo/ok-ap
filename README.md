@@ -4,183 +4,102 @@
 
   <h1>ok-ap</h1>
 
-  <p>QQ群 1121173471</p>
-
   <p>
-    面向《蓝色星原：旅谣》（Azur Promilia）的图像识别游戏自动化工具，基于 <a href="https://ok-script.com/">ok-script</a> 开发。
-    <br />
-    Game automation tool for Azur Promilia, built with <a href="https://ok-script.com/">ok-script</a>.
+    面向《蓝色星原：旅谣》（Azur Promilia）的开源游戏自动化工具，基于 <a href="https://ok-script.com/">ok-script</a>。
   </p>
 
   <p>
     <img src="https://img.shields.io/badge/platform-Windows-blue" alt="平台" />
-    <img src="https://img.shields.io/badge/python-3.12-skyblue" alt="Python 版本" />
-    <img src="https://img.shields.io/badge/ok--script-3.0.27-orange" alt="ok-script 版本" />
     <img src="https://img.shields.io/badge/license-AGPL--3.0-green" alt="许可证" />
   </p>
 
   <p>
-    <a href="README_en.md">English</a> | <b>简体中文</b>
+    <a href="README_en.md">English</a> | <b>简体中文</b> | <a href="README_ja.md">日本語</a>
+  </p>
+
+  <p>
+    <a href="https://longer-sausage.github.io/ok-ap/">在线文档</a> |
+    <a href="https://ok-ap-workshop.longersausage.com">创意工坊</a> |
+    <a href="https://github.com/longer-sausage/ok-ap/releases">下载发布页</a>
+  </p>
+
+  <p>
+    交流社区：
+    <a href="https://qm.qq.com/q/Bhyd5wM69q">QQ 群 1121173471</a> |
+    <a href="https://pd.qq.com/s/djmm6l44y">QQ 频道</a> |
+    <a href="https://discord.gg/vVyCatEBgA">Discord</a>
   </p>
 
 </div>
 
+## ✨ 项目特色
+
+- **纯外部识图**：仅通过画面识别与模拟键鼠交互，不读内存、不改文件、不注入进程。
+- **双端支持**：支持国服 / 日服本地客户端，以及官方云游戏最小化挂机与断线重连。
+- **社区工坊与自由定制**：内置创意工坊，可一键安装社区路线与战斗方案，也支持自录路线与自定义扩展。
+- **实用细节**：支持多账号轮换、五语界面、游戏改键映射，以及实时画面模糊防烧屏与截图
+  UID 遮挡。
+
+## 🎯 功能一览
+
+### 日常与活动
+
+| 功能 | 说明 |
+| --- | --- |
+| **一键日常** | 一键串跑多项日常并生成汇总，支持多账号轮换 |
+| **每日委托** | 自动刷材料、首领、装备本及活动本，按体力选倍率领奖 |
+| **每日收菜** | 自动领取邮件、惊喜盒子、活跃度与大月卡奖励 |
+| **闪亮奇珍** | 自动采购养成折扣商品与幻彩星结卡 |
+| **自动帕米邮局** | 自动查收并回复帕米邮局红点来信 |
+| **限时活动** | 自动推进特定活动拿满奖励（如源千代「狩猎盛典」） |
+
+### 家园管理
+
+| 功能 | 说明 |
+| --- | --- |
+| **家园每日** | 自动收菜、买种子、调耕作小屋、做订单及按行情制作出售 |
+| **家园终端** | 盘点背包库存，支持道具与装备下单排产、选星及低库存补货 |
+| **孵化奇波** | 自动领取已孵化奇波并补放新蛋 |
+| **奇波小屋管理** | 按属性或名称自动上锁保护，支持异色/星彩筛选清理与批量进化 |
+
+### 大世界探索
+
+| 功能 | 说明 |
+| --- | --- |
+| **地图巡游** | 彩色全图规划跨图飞行，自动标记特殊奇波并生成轨迹报告 |
+| **路线刷闪** | 自录步行或飞行路线自动清怪，发现闪光立即暂停提醒 |
+| **路线收集** | 沿录制路线自动砍树、挖矿、拾取与捡蛋 |
+
+### 战斗与玩法辅助
+
+| 功能 | 说明 |
+| --- | --- |
+| **自动战斗** | 内置 20+ 角色专属逻辑，支持多方案匹配、闪避弹反与音效识别 |
+| **角色识别** | 支持同角色绑定多套外观头像，换队换装后仍可识别 |
+| **自动小游戏** | 自动接管祖赞卡之梯、音游、宝箱开锁、奇波好伙伴 |
+| **自动收集** | 跑图自动拾取、挖矿、砍树，支持分类开关与黑名单 |
+| **星结契约辅助** | 星结缔结时自动瞄准光圈并点击 |
+| **跳剧情与冲刺** | 自动跳过剧情与确认弹窗，支持长按 Shift 切人接力冲刺 |
+
+### 队列与社区
+
+| 功能 | 说明 |
+| --- | --- |
+| **超级队列** | 将巡游、刷闪、收集、家园生产与日常混排为循环或定时方案 |
+| **创意工坊** | 与[工坊网站](https://ok-ap-workshop.longersausage.com)互通，一键安装、更新或分享路线、巡游与战斗方案 |
+
+## 📥 下载与文档
+
+提供 Windows 安装版与免安装便携版，支持应用内更新：
+
+- **下载渠道**：[GitHub Releases](https://github.com/longer-sausage/ok-ap/releases) | [Mirror酱](https://mirrorchyan.com/zh/projects?rid=OK-AzurPromilia) | [夸克网盘](https://pan.quark.cn/s/5f0cb1150fc4) | [百度网盘](https://pan.baidu.com/s/1gz4JZyMtvcXL6lL9xIPEQQ?pwd=okap)
+- **使用说明**：[在线文档](https://longer-sausage.github.io/ok-ap/) | [创意工坊指南](docs/workshop.md) | [云游戏说明](cloud/README.md) | [开发者文档](docs/dev/quickstart.md)
+
 ## ⚠️ 免责声明
 
-本软件为开源、免费的外部辅助工具，仅供**个人学习与技术交流**使用，通过模拟常规用户界面与游戏交互，
-旨在简化重复性操作。程序**不读取游戏内存、不修改游戏文件、不注入进程、不修改任何游戏数据**。
-
-- **使用目的**：仅为减少重复操作，无意破坏游戏平衡，也不提供任何不公平优势。
-- **风险自负**：您应充分了解并自愿承担使用本工具可能带来的所有后果，包括但不限于账号被警告、扣除收益或封禁。
-- **责任范围**：因使用本软件产生的一切问题及后果，均与本项目及贡献者无关。
-- **禁止商用**：请勿将本软件用于代练、售卖等任何商业或营利性目的。
-
-## 🎮 这是什么
-
-`ok-ap` 是面向《蓝色星原：旅谣》（Azur Promilia）的
-ok-script 自动化项目。ok-script 是一套
-「截图 → 图像识别 → 模拟键鼠」的游戏自动化框架，`ok-ap` 在此之上提供旅瑶这一款游戏所需要的
-应用配置、任务与游戏特化实现。
-
-### 角色管理与用户数据
-
-游戏中显示队伍头像时，在「角色管理」点击「截图」可一次采集三个槽位。点击「编辑」可选择已有专属角色类的角色并保存。未识别的头像显示为「默认」，绑定到基类
-`BaseChar`。编辑时选择「默认」可恢复基类绑定。
-同一角色可绑定多张头像，切换语言或调整配队顺序后仍可识别。备份头像时请复制整个
-`./user_data/char/`，其中包含 PNG 和 `bindings.json`。
-
-站到起始传送点旁，在「路线管理」中新建路线，类型选择「刷闪」或「收集」。从传送点或上一点点击「录制下一段」，自行走到或飞到下一点，停稳后点击「结束并保存」。脚本以角色实际坐标为终点，无需地图追踪。每段可单独重录或回放。点击顶部「运行路线」会将所选路线跑一次。
-
-录制「收集」路线时，靠近资源，等 F 提示出现再保存。
-运行时角色会在途径点下坐骑，连续按 F 砍树、挖矿、拾取或捡蛋，
-等提示持续消失后再出发。收集路线不索敌、不战斗，也不检测闪光。
-
-在[超级队列](docs/index.md#超级队列)中组合路线、巡游、家园终端下单和一次性任务。
-「试跑一轮」只跑一遍循环成员。「启动」持续轮转，到点的定时任务和待复核批次会在安全位置插队。
-终端下单后可点「制作」单独生产。新方案默认开启「随队制作」，可在「队列设置」中关闭。换设备时，复制
-`user_data/route/` 下的整条路线目录。[录制与回放说明](docs/index.md#固定路线刷闪与收集)
-
-在「路线管理」中选中路线，点击「打开路线目录」，编辑其中的 `meta.py` 即可单独更换这条路线的调度器。下次录制、回放或运行时生效。文件中附有单次导航示例。只使用来源可信的路线。[自定义调度器](docs/dev/development.md#路线导航与类型扩展)
-
-在「战斗方案」选择自动战斗、委托每日和刷闪使用的方案，并查看所需角色和缺少的头像模板。默认方案由程序内置，每个自定义方案独占
-`user_data/combat/` 下的一个目录。请只选择可信方案。[战斗方案说明](docs/index.md#战斗方案)
-
-在「巡游管理」选择地图和起始传送点，点击地图或从游戏添加途径点，设置到点升降。
-运行时可查看位置、进度、预计完成时间和特殊奇波标记。
-每条巡游可通过 `meta.py` 自定义行为。[巡游说明](docs/index.md#地图巡游)
-
-打开「创意工坊」或[工坊网站](https://ok-ap-workshop.longersausage.com)查找和分享路线、巡游、战斗方案。可按分享码安装，投稿和互动使用
-GitHub 登录。点击「安装」或「更新」后，客户端会自动校验并安装，完成后即可使用。
-作品包含可执行的 Python 代码，可在详情页查看源码。[工坊使用说明](docs/workshop.md)
-
-`./user_data/` 保存角色模板、战斗方案、路线、巡游、工坊安装记录、账号覆盖和报告。ok-script
-的任务参数和界面设置在
-`./configs/`，日志在 `./logs/`，诊断截图在 `./screenshots/`。
-
-## 📥 下载与安装
-
-- [Mirror酱](https://mirrorchyan.com/zh/projects?rid=OK-AzurPromilia)
-- [夸克网盘](https://pan.quark.cn/s/5f0cb1150fc4)
-- [百度网盘](https://pan.baidu.com/s/1gz4JZyMtvcXL6lL9xIPEQQ?pwd=okap)
-
-最新安装包和免安装包均可从 [GitHub Releases](https://github.com/longer-sausage/ok-ap/releases) 下载。
-
-首次安装推荐 **HTTP 更新版**。安装包自带 Python 和依赖，可在应用内增量更新。
-
-| 地区 | 推荐安装包 | 更新来源 |
-| --- | --- | --- |
-| 中国大陆 | `ok-ap-win32-China-setup-*-http-update.exe` | 有 CDK 可选 Mirror 酱加速，也可直接使用 GitHub |
-| 其他地区 | `ok-ap-win32-Global-setup-*-http-update.exe` | GitHub |
-
-选择免安装版时，下载对应地区的 `*-full-*.zip`，完整解压后运行
-`ok-ap\ok-ap.exe` 或 `ok-ap\ok-ap.cmd`。免安装版支持应用内更新，也可在退出应用后
-运行 `ok-ap\ok-ap-updater.cmd`。更新器会自动读取 `*-update.json`。
-
-原 Git 安装版仍通过 CNB（China）或 GitHub（Global）更新。要切换到 HTTP 更新，
-请另行安装带 `-http-update.exe` 后缀的版本，或将新版免安装包解压到新目录。
-切换前请备份 `configs/` 和 `user_data/`。
-
-> 💡 **提示**：安装包首次运行若被 Windows Defender 拦截，点击「更多信息」并选择「仍要运行」即可。
-
-## 🖥️ 运行环境
-
-- 操作系统：Windows（x64）。
-- 权限：**必须以管理员权限**启动终端 / PyCharm / VSCode（模拟键鼠输入需要）。
-- 源码运行：**Python 3.12**（仅此版本），依赖用 [uv](https://docs.astral.sh/uv/) 管理。
-- 游戏分辨率、画面滤镜、游戏语言等要求 —— **[待验证]**，尚未实机确认，确认后会补到这里。
-
-<a id="run-from-source"></a>
-
-## 🚀 从源码运行
-
-依赖管理使用 [uv](https://docs.astral.sh/uv/)（需先安装 uv），且**仅支持 Python 3.12**。
-
-```bash
-# 创建虚拟环境并安装/更新依赖
-uv sync
-
-# 运行 Release 版本
-uv run python main.py
-
-# 运行 Debug 版本（输出更多识别信息，开发识别逻辑时用这个）
-uv run python main_debug.py
-```
-
-使用官方云游戏时，照常启动 ok-ap，点击左上角「游戏窗口」，在下拉列表选择「官方云游戏」。
-默认使用 Microsoft Edge，也可在「设置 → 云游戏 → 浏览器路径」指定 Chromium 内核浏览器。
-在专用浏览器窗口登录并进入游戏后，可以最小化窗口运行任务。
-[云游戏接入与测试说明](cloud/README.md)
-
-## 游戏画面 UID 遮挡（OLED）
-
-在「设置 → 基本设置 → 模糊」中打开「启用模糊遮挡」（Enable Blur）。游戏窗口连接并取得画面后，前景遮罩会盖住左下角
-UID；不需要打开调试框。可在同一处选择模糊算法和刷新间隔。关闭此项只影响屏幕遮罩，不会关闭保存截图时的
-UID 黑框。
-
-## ⌨️ 命令行参数
-
-参数定义在框架的 `ok/util/process.py:571`：
-
-```pwsh
-# 启动后自动执行第 1 个任务，并在任务完成后退出程序
-ok-ap.exe -t 1 -e
-```
-
-| 参数 | 说明 |
-| --- | --- |
-| `-t <序号>` | 启动后自动执行第 N 个任务，序号对应 `src/config.py` 中 `onetime_tasks` 列表的顺序（**从 1 开始**）。**只接受序号，不接受任务名。** |
-| `-e` | 任务执行完毕后自动退出程序。 |
-| `-h` | 无头（headless）模式，不启动界面。**注意：这不是 `--help`。** |
-| `--help` | 查看帮助。 |
-
-## 🧪 开发与测试
-
-```bash
-# 执行 tests/ 下全部测试（PowerShell，逐文件调用 uv run）
-./run_tests.ps1
-
-# 或直接跑整个测试目录
-uv run python -m unittest discover -s tests
-```
-
-## ❤️ 致谢
-
-### 贡献者
-
-<a href="https://github.com/longer-sausage/ok-ap/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=longer-sausage/ok-ap"
-       alt="Contributors" />
-</a>
-
-### 特别感谢
-
-- [AliceJump](https://github.com/AliceJump) —— 本仓库的工程骨架与通用能力层。
-- [ok-oldking/ok-script](https://github.com/ok-oldking/ok-script) —— 所依赖的框架。
-
-### 第三方
-
-- [ok-oldking/OnnxOCR](https://github.com/ok-oldking/OnnxOCR)
-- [zhiyiYo/PyQt-Fluent-Widgets](https://github.com/zhiyiYo/PyQt-Fluent-Widgets)
+- 本项目开源免费，仅供个人学习与技术交流，仅模拟常规键鼠操作，不读内存、不改文件、不注入进程。
+- 使用外部辅助存在警告、扣除收益或封禁等风险，后果自负，项目与贡献者不承担相关责任。
+- 禁止用于代练、售卖等任何商业或营利行为。
 
 ## 📄 许可证
 
