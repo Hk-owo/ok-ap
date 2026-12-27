@@ -5,9 +5,16 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
-from src.image.home_items import reference_frame
+from src.image.home_items import crop, reference_frame
 
 _COLUMNS = (586, 713, 840, 967, 1094)
+
+
+def queue_slot_occupied(frame, index: int) -> bool:
+    """左侧四格从上到下排列。空位是暗灰色水印，放入后才会出现明亮的蛋或巢。"""
+    y = 600 + index * 99
+    slot = crop(frame, 225 / 1920, (y - 27) / 1080, 285 / 1920, (y + 27) / 1080)
+    return bool((slot[:, :, :3].max(axis=2) > 130).mean() > 0.10)
 
 
 @dataclass(frozen=True, slots=True)

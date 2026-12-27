@@ -1,8 +1,11 @@
 """逐桩领取已孵化的奇波，并按列表顺序填充空位。"""
 
+from ok import TaskDisabledException
+
 from src.core.base_game_task import BaseGameTask
+from src.data.page import page_main
 from src.home.hatch import HatchCollector
-from src.home.incubate import HatchIncubator
+from src.home.incubate import HatchIncubator, HatchPlacementFailed
 from src.icons import Icons
 
 
@@ -32,5 +35,16 @@ class HomeIncubateTask(BaseGameTask):
             HatchCollector(self).run()
             return
         incubator = HatchIncubator(self, include_special=self._include_special())
-        incubator.run()
+        try:
+            incubator.run()
+        except HatchPlacementFailed as exc:
+            self.log_warning(str(exc))
+            self.screenshot("HatchPlacementFailed")
+            self.info_set(self.tr("本次放入的奇波蛋"), incubator.started)
+            if not self.ui_goto(page_main, time_out=30, on_unknown=lambda task, frame: task.handle_confirm(frame)):
+                raise TaskDisabledException() from exc
+            ctx = vars(self).get("queue_context")
+            if ctx and ctx.pending_review == str(exc):
+                ctx.pending_review = ""
+            return False
         self.info_set(self.tr("本次放入的奇波蛋"), incubator.started)
