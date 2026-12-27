@@ -27,6 +27,29 @@ def save_plan(path, name, plan, *, overwrite=False):
     name = name.strip()
     if not name:
         raise ValueError("Missing plan name")
+
+    def save(plans):
+        if name in plans and not overwrite:
+            return False
+        plans[name] = plan
+        return True
+
+    return _update_plans(path, save)
+
+
+def delete_plan(path, name):
+    """Return False if the plan has already been removed."""
+
+    def delete(plans):
+        if name not in plans:
+            return False
+        del plans[name]
+        return True
+
+    return _update_plans(path, delete)
+
+
+def _update_plans(path, update):
     path.parent.mkdir(parents=True, exist_ok=True)
     lock = QLockFile(str(path) + ".lock")
     if not lock.tryLock(0):
@@ -34,9 +57,8 @@ def save_plan(path, name, plan, *, overwrite=False):
     temporary = None
     try:
         plans = read_plans(path)
-        if name in plans and not overwrite:
+        if not update(plans):
             return False
-        plans[name] = plan
         with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as stream:
             temporary = Path(stream.name)
             json.dump(plans, stream, ensure_ascii=False, separators=(",", ":"), allow_nan=False)

@@ -68,6 +68,17 @@ def load_plan(name, path=QUEUE_PLANS_FILE):
     return Plan.parse(queue_plans.read_plans(path)[name])
 
 
+def delete_plan(name, path=QUEUE_PLANS_FILE):
+    removed = queue_plans.delete_plan(path, name)
+    try:
+        if selected_plan(path) == name:
+            select_plan("", path)
+    except (OSError, ValueError) as exc:
+        # The deletion is committed. A stale selection cannot load a missing plan.
+        logging.getLogger(__name__).warning("Could not clear the queue selection: %s", exc)
+    return removed
+
+
 def select_plan(name: str, path=QUEUE_PLANS_FILE):
     atomic_write(queue_selection_file(path), json.dumps({"plan": name}, ensure_ascii=False).encode())
 

@@ -50,7 +50,7 @@ from src.route.navigation import (
 from src.route.task import RecordingControl
 from src.super_queue.model import PRODUCTION, Member, Plan, Schedule
 from src.super_queue.scheduler import Defer, Done, Entry, Yield
-from src.super_queue.store import TimingStore, legacy_plans, load_plan, save_plan
+from src.super_queue.store import TimingStore, legacy_plans, load_plan, save_plan, selected_plan
 from src.tasks.daily.daily_task_runner import DailyTaskRunner
 from src.tasks.home_production import ProductionJob
 from src.tasks.onetime.daily_task import DailyTask
@@ -2410,6 +2410,75 @@ class GuiCase(QueueFixture):
         self.assertEqual(self.tab.plans.read_bytes(), before)
         self.assertIsNone(self.host.pending_plan)
         self.controller.handler.post.assert_not_called()
+
+    def test_delete_plan_requires_selection_and_respects_cancel(self):
+        self.tab.delete_plan_button.click()
+        self.assertEqual(self.tab.message.text(), "暂无方案。")
+        path = self.tab.plans
+        save_plan("夜间", Plan(), path)
+        with patch("src.gui.super_queue_tab.choose_plan_name", return_value="日常"):
+            self.tab._save()
+        before = path.read_bytes()
+
+        def cancel(dialog):
+            choice = dialog.body.itemAt(0).widget()
+            self.assertFalse(choice.isEditable())
+            self.assertEqual(choice.currentIndex(), -1)
+            self.assertFalse(dialog.ok_button.isEnabled())
+            choice.setCurrentText("夜间")
+            self.assertTrue(dialog.ok_button.isEnabled())
+            return False
+
+        with patch("src.gui.queue_plan_dialogs.Dialog.exec", cancel):
+            self.tab._delete()
+        self.assertEqual(path.read_bytes(), before)
+        with patch("src.gui.super_queue_tab.choose_plan_to_delete", return_value="夜间"):
+            self.tab.delete_plan_button.click()
+        self.assertEqual(list(json.loads(path.read_bytes())), ["日常"])
+        self.assertEqual(self.tab.title.text(), "日常")
+        self.assertEqual(self.reopen_tab().plan, self.tab.plan)
+
+    def test_delete_selected_plan_keeps_edits_without_restoring_another_plan(self):
+        path = self.tab.plans
+        save_plan("夜间", Plan(), path)
+        with patch("src.gui.super_queue_tab.choose_plan_name", return_value="日常"):
+            self.tab._save()
+        self.tab.copy.click()
+        draft = self.tab.plan
+        with patch("src.gui.super_queue_tab.choose_plan_to_delete", return_value="日常"):
+            self.tab.delete_plan_button.click()
+        self.assertEqual(list(json.loads(path.read_bytes())), ["夜间"])
+        self.assertEqual(selected_plan(path), "")
+        self.assertEqual((self.tab.title.text(), self.tab.plan), ("新方案", draft))
+        self.assertEqual(self.reopen_tab().title.text(), "新方案")
+
+    def test_selection_cleanup_failure_does_not_hide_successful_delete(self):
+        with patch("src.gui.super_queue_tab.choose_plan_name", return_value="日常"):
+            self.tab._save()
+        with (
+            patch("src.gui.super_queue_tab.choose_plan_to_delete", return_value="日常"),
+            patch("src.super_queue.store.select_plan", side_effect=OSError),
+            self.assertLogs("src.super_queue.store", level="WARNING"),
+        ):
+            self.tab.delete_plan_button.click()
+        self.assertEqual(json.loads(self.tab.plans.read_bytes()), {})
+        self.assertEqual(self.tab.title.text(), "新方案")
+        self.assertEqual(self.reopen_tab().title.text(), "新方案")
+
+    def test_failed_delete_preserves_plan_and_selection(self):
+        path = self.tab.plans
+        with patch("src.gui.super_queue_tab.choose_plan_name", return_value="日常"):
+            self.tab._save()
+        before = path.read_bytes()
+        with (
+            patch("src.gui.super_queue_tab.choose_plan_to_delete", return_value="日常"),
+            patch("src.core.queue_plans.os.replace", side_effect=OSError("write failed")),
+        ):
+            self.tab.delete_plan_button.click()
+        self.assertEqual(self.tab.message.text(), "write failed")
+        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(selected_plan(path), "日常")
+        self.assertEqual(self.tab.title.text(), "日常")
 
     def test_missing_or_invalid_last_plan_falls_back_to_new_plan(self):
         with patch("src.gui.super_queue_tab.choose_plan_name", return_value="日常"):

@@ -1,4 +1,4 @@
-"""Name selection and overwrite confirmation for task queue plans."""
+"""Name selection and confirmation dialogs for task queue plans."""
 
 from ok import og
 from ok.ui.qt.kit.dialogs import Dialog
@@ -26,6 +26,28 @@ def choose_plan_name(parent, names, *, saving, load_prompt):
     QTimer.singleShot(0, choice.setFocus)
     try:
         return choice.currentText().strip() if dialog.exec() else ""
+    finally:
+        dialog.deleteLater()
+
+
+def choose_plan_to_delete(parent, names):
+    dialog = Dialog(
+        parent,
+        _tr("删除方案"),
+        _tr("请选择要删除的方案。删除后无法撤销。"),
+        ok_text=_tr("删除"),
+        cancel_text=_tr("取消"),
+        danger=True,
+    )
+    choice = ComboBox(names)
+    choice.setAccessibleName(_tr("方案名称"))
+    choice.setPlaceholderText(_tr("方案名称"))
+    choice.setCurrentIndex(-1)
+    dialog.ok_button.setEnabled(False)
+    choice.currentIndexChanged.connect(lambda index: dialog.ok_button.setEnabled(index >= 0))
+    dialog.body.addWidget(choice)
+    try:
+        return choice.currentText() if dialog.exec() else ""
     finally:
         dialog.deleteLater()
 

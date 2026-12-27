@@ -50,13 +50,21 @@ from src.gui.home_item_grid import (
     priority_names,
     warm_pinyin_async,
 )
-from src.gui.queue_plan_dialogs import choose_plan_name, confirm_overwrite
+from src.gui.queue_plan_dialogs import choose_plan_name, choose_plan_to_delete, confirm_overwrite
 from src.home.terminal import MAX_EQUIP_QUANTITY, MAX_QUANTITY
 from src.patrol.store import patrol_store
 from src.route.registry import route_labels
 from src.route.store import RouteStore, route_store
 from src.super_queue.model import PRODUCTION, Member, Plan, Schedule, new_id
-from src.super_queue.store import TimingStore, legacy_plans, load_plan, load_selected_plan, save_plan, select_plan
+from src.super_queue.store import (
+    TimingStore,
+    delete_plan,
+    legacy_plans,
+    load_plan,
+    load_selected_plan,
+    save_plan,
+    select_plan,
+)
 from src.tasks.onetime.super_queue_task import SuperQueueTask
 from src.tasks.queue_members import registered, task_options
 
@@ -384,6 +392,7 @@ class SuperQueueTab(CustomTab):
         super().__init__()
         self.plan = Plan()
         self.plans = plans
+        self._saved_name = ""
         self._restore_on_show = True
         self.host = None
         self.preview = None
@@ -429,6 +438,7 @@ class SuperQueueTab(CustomTab):
         self._button(row, self.tr("新建"), lambda: self.set_plan(Plan()))
         self._button(row, self.tr("读取方案"), self._open)
         self._button(row, self.tr("保存方案"), self._save)
+        self.delete_plan_button = self._button(row, self.tr("删除方案"), self._delete)
         self._button(row, self.tr("导入旧方案"), self._import)
         self._button(row, self.tr("队列设置"), self._settings)
         bar = QHBoxLayout()
@@ -518,9 +528,10 @@ class SuperQueueTab(CustomTab):
             return {item.key: format_graded_name(item.label, item.grade) for item in self.order_choices()}
         return _folders(route_store if kind == "route" else patrol_store)
 
-    def set_plan(self, plan, name=""):
+    def set_plan(self, plan, name="", *, draft=False):
         self._restore_on_show = False
         self.plan = plan
+        self._saved_name = "" if draft else name
         self.title.setText(name or self.tr("新方案"))
         self._names = {}
         self._render()
@@ -553,8 +564,24 @@ class SuperQueueTab(CustomTab):
             and (name not in names or confirm_overwrite(self, name))
             and save_plan(name, self.plan, self.plans, overwrite=name in names)
         ):
+            self._saved_name = name
             self.title.setText(name)
             select_plan(name, self.plans)
+
+    def _delete(self):
+        names = plan_names(self.plans)
+        if not names:
+            self.message.setText(self.tr("暂无方案。"))
+            return
+        name = choose_plan_to_delete(self, names)
+        if not name:
+            return
+        removed = delete_plan(name, self.plans)
+        if name == self._saved_name:
+            self._saved_name = ""
+            self.title.setText(self.tr("新方案"))
+        message = self.tr("已删除方案「{name}」。") if removed else self.tr("方案「{name}」已不存在。")
+        self.message.setText(message.format(name=name))
 
     def _import(self):
         skipped = []
@@ -566,7 +593,7 @@ class SuperQueueTab(CustomTab):
         self.message.setText(warning)
         name = choose_plan_name(self, list(plans), saving=False, load_prompt=self.tr("只读导入，原配置不会更改。"))
         if name:
-            self.set_plan(plans[name], name)
+            self.set_plan(plans[name], name, draft=True)
             self.message.setText(self.tr("已导入草稿。试跑只执行一轮，启动后持续循环。") + warning)
 
     def _settings(self):

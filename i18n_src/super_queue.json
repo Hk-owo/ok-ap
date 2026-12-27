@@ -83,6 +83,12 @@
     "ja_JP": "クールダウン（秒）",
     "ko_KR": "재사용 대기(초)"
   },
+  "删除方案": {
+    "zh_TW": "刪除方案",
+    "en_US": "Delete plan",
+    "ja_JP": "プランを削除",
+    "ko_KR": "계획 삭제"
+  },
   "参数覆盖（JSON）": {
     "zh_TW": "參數覆蓋（JSON）",
     "en_US": "Overrides (JSON)",
@@ -154,6 +160,12 @@
     "en_US": "Game closed, next run",
     "ja_JP": "ゲーム終了済み、次回実行",
     "ko_KR": "게임 종료됨, 다음 실행"
+  },
+  "已删除方案「{name}」。": {
+    "zh_TW": "已刪除方案「{name}」。",
+    "en_US": "Deleted plan “{name}”.",
+    "ja_JP": "プラン「{name}」を削除しました。",
+    "ko_KR": "‘{name}’ 계획을 삭제했습니다."
   },
   "已到期，等待安全位置。": {
     "zh_TW": "已到期，等待安全位置。",
@@ -298,6 +310,12 @@
     "en_US": "New plan",
     "ja_JP": "新規プラン",
     "ko_KR": "새 계획"
+  },
+  "方案「{name}」已不存在。": {
+    "zh_TW": "方案「{name}」已不存在。",
+    "en_US": "Plan “{name}” no longer exists.",
+    "ja_JP": "プラン「{name}」はすでに存在しません。",
+    "ko_KR": "‘{name}’ 계획이 더 이상 존재하지 않습니다."
   },
   "方案名称": {
     "zh_TW": "方案名稱",
@@ -478,6 +496,12 @@
     "en_US": "Check which account owns the home terminal.",
     "ja_JP": "アカウントと農園端末の所有者を確認してください。",
     "ko_KR": "계정과 홈 단말기의 소유자를 확인하세요."
+  },
+  "请选择要删除的方案。删除后无法撤销。": {
+    "zh_TW": "請選擇要刪除的方案。刪除後無法復原。",
+    "en_US": "Select a plan to delete. This action cannot be undone.",
+    "ja_JP": "削除するプランを選択してください。削除すると元に戻せません。",
+    "ko_KR": "삭제할 계획을 선택하세요. 삭제하면 되돌릴 수 없습니다."
   },
   "读取方案": {
     "zh_TW": "讀取方案",
