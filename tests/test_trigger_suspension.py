@@ -9,6 +9,7 @@ from unittest.mock import MagicMock, Mock, patch
 
 import numpy as np
 from ok import ExitEvent, FinishedException, TriggerTask, WaitFailedException, og
+from ok.core.start_controller import StartController
 from ok.task.task import BaseTask
 from ok.task.TaskExecutor import TaskExecutor
 from ok.ui.qt.tasks.tasks_page import TaskDetail, TaskRow
@@ -98,6 +99,16 @@ class TestTriggerSuspension(unittest.TestCase):
         self.stack.enter_context(patch.object(TaskExecutor, "_finish_task", TaskExecutor._finish_task))
         self.stack.enter_context(patch.object(TaskExecutor, "start", TaskExecutor.start))
         self.stack.enter_context(patch.object(TaskExecutor, "next_task", TaskExecutor.next_task))
+        # install_task_login_patch 同时替换启动方法，测试结束时一并还原，避免重复包装。
+        self.stack.enter_context(
+            patch.multiple(
+                StartController,
+                start=StartController.start,
+                start_device=StartController.start_device,
+                _do_start=StartController._do_start,
+                _mark_task_enabled=staticmethod(StartController._mark_task_enabled),
+            )
+        )
         self.stack.enter_context(patch.object(trigger_suspension_patch, "_PATCH_INSTALLED", False))
         self.stack.enter_context(patch.object(trigger_suspension, "_PATCH_ACTIVE", False))
         self.stack.enter_context(patch.object(task_login_patch, "_PATCH_INSTALLED", False))
