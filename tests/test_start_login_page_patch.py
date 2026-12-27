@@ -618,6 +618,53 @@ class TestStartLoginPagePatch(unittest.TestCase):
             self.assertFalse(controller.start_device())
             wait_login.assert_not_called()
 
+    def test_login_side_bars_require_both_dark_edges_and_visible_content(self):
+        check = start_login_page_patch._has_login_side_bars
+        self.assertFalse(check(None))
+        frame = np.zeros((1080, 1920, 3), np.uint8)
+        self.assertFalse(check(frame))
+        frame[:, 420:1500] = 160
+        self.assertTrue(check(frame))
+        frame[:, :420] = 160
+        self.assertFalse(check(frame))
+        self.assertFalse(check(frame[:, ::-1]))
+
+    def test_persistent_side_bars_warn_once_and_keep_waiting_for_login(self):
+        bars = np.zeros((720, 1280, 4), np.uint8)
+        bars[:, :, 3] = 255
+        bars[:, 280:1000, :3] = 120
+        blank = np.zeros_like(bars)
+        normal = np.full_like(bars, 120)
+        login = normal.copy()
+        method = Mock()
+        method.connected.return_value = True
+        controller, dm, _, _ = self._build_controller_env(connected=False, capture_method=method, feature_set=Mock())
+        clock = Mock()
+        frames = iter(
+            [(0, bars), (20, blank), (40, bars), (45, normal), (60, bars), (91, bars), (130, bars), (131, login)]
+        )
+
+        def capture(busy_wait):
+            now, frame = next(frames)
+            clock.monotonic.return_value = now
+            return frame
+
+        method.get_frame.side_effect = capture
+        with (
+            patch.object(start_login_page_patch, "time", clock),
+            patch.object(start_login_page_patch, "_find_resource_update_confirm", return_value=None),
+            patch.object(
+                start_login_page_patch, "_is_page_login_visible", side_effect=lambda f, *_a, **_kw: f is login
+            ),
+            patch.object(start_login_page_patch.logger, "warning") as warn,
+        ):
+            warning_times = []
+            warn.side_effect = lambda *_: warning_times.append(clock.monotonic())
+            self.assertTrue(start_login_page_patch._wait_until_login_page(controller))
+        self.assertEqual(warning_times, [91])
+        self.assertEqual(method.get_frame.call_count, 8)
+        dm.interaction.click.assert_not_called()
+
     def test_is_page_login_visible_respects_page_kwargs_and_relative_box(self):
         frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
         feature_set = Mock()

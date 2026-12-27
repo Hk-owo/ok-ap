@@ -42,6 +42,7 @@ LOGIN_PAGE_REFRESH_INTERVAL = 2.0
 LOGIN_PAGE_ERROR_LOG_INTERVAL = 10.0
 LOGIN_PAGE_CAPTURE_BUSY_WAIT = 0.5
 UPDATE_CONFIRM_RETRY_INTERVAL = 5.0
+LOGIN_SIDE_BAR_WARNING_DELAY = 30.0
 
 
 def _get_login_page():
@@ -143,6 +144,20 @@ def _startup_capture(device):
     return nullcontext(method)
 
 
+def _has_login_side_bars(frame) -> bool:
+    """采样两侧及中间的颜色，排除透明度、全黑过场和只有单侧变暗的画面。"""
+    if getattr(frame, "ndim", 0) != 3:
+        return False
+    height, width, channels = frame.shape
+    if height < 64 or width < 128 or channels < 3:
+        return False
+    sample = frame[:: height // 64, :: width // 128, :3]
+    edge = sample.shape[1] // 6
+    return bool(
+        sample[:, :edge].max() <= 8 and sample[:, -edge:].max() <= 8 and sample[:, 2 * edge : -2 * edge].mean() > 20
+    )
+
+
 def _wait_until_login_page(self, first_capture=None, *, wait_for_login=True, allow_main=False) -> bool:
     """更新耗时不占用设备启动或任务导航的超时，直到登录页出现、取消或退出。"""
     if wait_for_login:
@@ -154,6 +169,8 @@ def _wait_until_login_page(self, first_capture=None, *, wait_for_login=True, all
     last_refresh = None
     last_error_log = None
     retry_update_at = 0.0
+    bars_since = bars_method = None
+    warned_about_bars = False
 
     while not self.exit_event.is_set():
         if self._cancelled():
@@ -176,6 +193,8 @@ def _wait_until_login_page(self, first_capture=None, *, wait_for_login=True, all
 
             if self.exit_event.is_set() or self._cancelled():
                 return False
+            if not connected or frame is None or method is not bars_method:
+                bars_since = None
             if not connected:
                 if allow_main and (
                     isinstance(method, CloudCapture)
@@ -196,6 +215,7 @@ def _wait_until_login_page(self, first_capture=None, *, wait_for_login=True, all
                     raise RuntimeError("feature_set is unavailable")
                 confirm = _find_resource_update_confirm(frame, executor)
                 if confirm is not None:
+                    bars_since = None
                     wait_for_login = True
                     # OCR 期间用户可能取消启动或切换设备。重试也必须重新核对弹窗。
                     if self.exit_event.is_set() or self._cancelled():
@@ -216,7 +236,21 @@ def _wait_until_login_page(self, first_capture=None, *, wait_for_login=True, all
                     if og.device_manager is device_manager and device_manager.capture_method is method:
                         logger.info("page_login detected" if not allow_main else "game ready page detected")
                         return True
+                elif wait_for_login and not warned_about_bars:
+                    # 窗口可能已是 16:9，但游戏内容仍是正方形。仅提示，不跳过登录或中断更新。
+                    if not _has_login_side_bars(frame):
+                        bars_since = None
+                    elif bars_since is None:
+                        bars_since, bars_method = time.monotonic(), method
+                    elif time.monotonic() - bars_since >= LOGIN_SIDE_BAR_WARNING_DELAY:
+                        height, width = frame.shape[:2]
+                        logger.warning(
+                            f"等待登录页时连续检测到左右黑边，截图为 {width}x{height}，"
+                            "登录设置图标可能位于识别区域外，请检查游戏内分辨率和画面比例。"
+                        )
+                        warned_about_bars = True
         except Exception as exc:
+            bars_since = None
             now = time.monotonic()
             if last_error_log is None or now - last_error_log >= self.LOGIN_PAGE_ERROR_LOG_INTERVAL:
                 last_error_log = now
