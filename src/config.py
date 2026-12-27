@@ -123,7 +123,7 @@ def _windows_launch_arguments() -> str:
     if getattr(dm, "in_child_session", False) is True:
         args = getattr(og.ok, "args", None) or {}
         if size := args.get("resize"):
-            return child_session_launch_arguments({"child_session": {"resolution": size}}, include_dx11=False)
+            return child_session_launch_arguments({"child_session": {"resolution": size}}, existing_session=True)
     return BASE_WINDOWS_LAUNCH_ARGUMENTS
 
 

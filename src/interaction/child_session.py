@@ -52,7 +52,18 @@ _SINGLE_RPC_KEY_MAX_DOWN_TIME = 0.25
 BASE_WINDOWS_LAUNCH_ARGUMENTS = "-start=azurpromilia_launcher"
 
 
-def child_session_launch_arguments(app_config: Mapping[str, Any] | None = None, *, include_dx11: bool = False) -> str:
+def _matches_current_desktop(width: int, height: int) -> bool:
+    """仅在目标子会话内查询物理像素，避免误用主桌面的分辨率。"""
+    try:
+        mode = win32api.EnumDisplaySettings(None, win32con.ENUM_CURRENT_SETTINGS)
+    except pywintypes.error:
+        return False
+    return mode is not None and (mode.PelsWidth, mode.PelsHeight) == (width, height)
+
+
+def child_session_launch_arguments(
+    app_config: Mapping[str, Any] | None = None, *, include_dx11: bool = False, existing_session: bool = False
+) -> str:
     """Build Unity borderless-fullscreen launch arguments matching the child-session resolution."""
     cfg = app_config or {}
     resolution = (cfg.get("child_session") or {}).get("resolution", (1920, 1080))
@@ -65,7 +76,12 @@ def child_session_launch_arguments(app_config: Mapping[str, Any] | None = None, 
             if dx11_cfg and dx11_cfg.get("Launch with DX11"):
                 parts.append("-dx11 -d3d11 -force-d3d11")
     parts.append(BASE_WINDOWS_LAUNCH_ARGUMENTS)
-    parts.append(f"-popupwindow -screen-fullscreen 0 -screen-width {width} -screen-height {height}")
+    # 同尺寸时直接进入无边框全屏，避免游戏启动后从窗口模式切换时重新选择显示尺寸。
+    if existing_session and _matches_current_desktop(width, height):
+        parts.append("-screen-fullscreen 1 -window-mode borderless")
+    else:
+        parts.append("-popupwindow -screen-fullscreen 0")
+    parts.append(f"-screen-width {width} -screen-height {height}")
     return " ".join(parts)
 
 

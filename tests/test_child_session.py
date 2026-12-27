@@ -125,11 +125,12 @@ class TestChildSessionConfig(unittest.TestCase):
 
         dm_child = Mock()
         dm_child.uses_child_session.return_value = True
-        with patch.object(og, "device_manager", dm_child):
+        with patch.object(og, "device_manager", dm_child), patch.object(cs.win32api, "EnumDisplaySettings") as query:
             self.assertEqual(
                 launch_args(),
                 "-start=azurpromilia_launcher -popupwindow -screen-fullscreen 0 -screen-width 1920 -screen-height 1080",
             )
+            query.assert_not_called()
 
     def test_queue_resize_is_passed_at_launch_only_inside_an_existing_child_session(self):
         launch_args = app_config["windows"].get("launch_arguments")
@@ -146,8 +147,49 @@ class TestChildSessionConfig(unittest.TestCase):
                 self.subTest(inside=inside, size=size),
                 patch.object(og, "device_manager", dm),
                 patch.object(og, "ok", app),
+                patch.object(
+                    cs.win32api, "EnumDisplaySettings", return_value=SimpleNamespace(PelsWidth=1920, PelsHeight=1080)
+                ) as query,
             ):
                 self.assertEqual(launch_args(), expected)
+                if not inside or size is None:
+                    query.assert_not_called()
+
+    def test_native_queue_size_starts_borderless_without_a_windowed_transition(self):
+        launch_args = app_config["windows"].get("launch_arguments")
+        assert callable(launch_args)
+        dm = SimpleNamespace(in_child_session=True, uses_child_session=lambda: False)
+        app = SimpleNamespace(args={"resize": (1920, 1080)})
+        mode = SimpleNamespace(PelsWidth=1920, PelsHeight=1080)
+        with (
+            patch.object(og, "device_manager", dm),
+            patch.object(og, "ok", app),
+            patch.object(cs.win32api, "EnumDisplaySettings", return_value=mode) as query,
+        ):
+            self.assertEqual(
+                launch_args(),
+                "-start=azurpromilia_launcher -screen-fullscreen 1 -window-mode borderless -screen-width 1920 -screen-height 1080",
+            )
+            query.assert_called_once_with(None, cs.win32con.ENUM_CURRENT_SETTINGS)
+
+    def test_queue_keeps_windowed_arguments_on_display_query_failure(self):
+        launch_args = app_config["windows"].get("launch_arguments")
+        assert callable(launch_args)
+        dm = SimpleNamespace(in_child_session=True, uses_child_session=lambda: False)
+        app = SimpleNamespace(args={"resize": (1920, 1080)})
+        with (
+            patch.object(og, "device_manager", dm),
+            patch.object(og, "ok", app),
+            patch.object(
+                cs.win32api,
+                "EnumDisplaySettings",
+                side_effect=cs.pywintypes.error(87, "EnumDisplaySettings", "unavailable"),
+            ),
+        ):
+            self.assertEqual(
+                launch_args(),
+                "-start=azurpromilia_launcher -popupwindow -screen-fullscreen 0 -screen-width 1920 -screen-height 1080",
+            )
 
     def test_only_the_legacy_cloud_launcher_disables_child_sessions(self):
         import main as app_main
