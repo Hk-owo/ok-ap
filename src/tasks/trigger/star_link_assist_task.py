@@ -100,10 +100,22 @@ class _StarLinkEInput:
         self.listener = keyboard.Listener(win32_event_filter=self._filter)
         self._handler = Handler(task.executor.exit_event, name="star-link-e-toggle", daemon=True)
 
-    def start(self) -> None:
+    def _stopping(self) -> bool:
+        return self._closed or self.task._destroyed or self.task.executor.exit_event.is_set()
+
+    def _schedule_poll(self) -> bool:
+        # 等待监听就绪或取帧期间可能已经退出，投递前重新确认，和 stop() 串行。
+        with self._lock:
+            if self._stopping():
+                return False
+            return bool(self._handler.post(self._poll, delay=SCENE_POLL_INTERVAL))
+
+    def start(self) -> bool:
+        if self._stopping():
+            return False
         self.listener.start()
         self.listener.wait()
-        self._handler.post(self._poll, delay=SCENE_POLL_INTERVAL)
+        return self._schedule_poll()
 
     def stop(self) -> None:
         with self._lock:
@@ -130,7 +142,7 @@ class _StarLinkEInput:
 
     def _poll(self) -> None:
         """Handler 线程：维护星结识别状态，消费一次 toggle 请求，然后继续轮询。"""
-        if self._closed or self.task._destroyed or self.task.executor.exit_event.is_set():
+        if self._stopping():
             return
         try:
             executor = self.task.executor
@@ -186,8 +198,7 @@ class _StarLinkEInput:
         except Exception:
             logger.exception("辅助星结 E 键轮询失败")
         finally:
-            if not self._closed:
-                self._handler.post(self._poll, delay=SCENE_POLL_INTERVAL)
+            self._schedule_poll()
 
     def _can_toggle(self) -> bool:
         executor = self.task.executor
@@ -337,7 +348,9 @@ class StarLinkAssistTask(BaseGameTask, TriggerTask):
             if enabled:
                 e_input = _StarLinkEInput(self)
                 try:
-                    e_input.start()
+                    if not e_input.start():
+                        e_input.stop()
+                        return
                 except Exception:
                     e_input.stop()
                     logger.exception("辅助星结 E 键监听启动失败，已降级为纯任务列表开关")

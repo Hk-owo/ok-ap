@@ -249,6 +249,50 @@ class TestStarLinkAssistTask(unittest.TestCase):
             (ROI.x, ROI.y, ROI.width, ROI.height),
         )
 
+    def test_exit_during_e_listener_start_does_not_post_or_keep_listener(self):
+        import threading
+
+        from ok.util.handler import ExitEvent
+
+        from src.tasks.trigger import star_link_assist_task as mod
+
+        exit_event = ExitEvent()
+        task = StarLinkAssistTask.__new__(StarLinkAssistTask)
+        task._executor = SimpleNamespace(exit_event=exit_event)
+        task._lifecycle_lock = threading.Lock()
+        task._destroyed = False
+        task._e_input = None
+        task.config = {"按 E 开关星结": True}
+
+        with patch.object(mod.keyboard, "Listener") as keyboard, patch.object(mod, "Handler") as handler:
+            # 日常结束后恢复监听的同时，主线程可能已发出退出信号。
+            keyboard.return_value.wait.side_effect = exit_event.set
+            task._sync_e_input()
+
+        keyboard.return_value.wait.assert_called_once()
+        handler.return_value.post.assert_not_called()
+        keyboard.return_value.stop.assert_called_once()
+        handler.return_value.stop.assert_called_once()
+        self.assertIsNone(task._e_input)
+
+    def test_exit_during_star_link_poll_does_not_repost(self):
+        import threading
+
+        from src.tasks.trigger import star_link_assist_task as mod
+
+        exit_event = threading.Event()
+        executor = SimpleNamespace(exit_event=exit_event, can_capture=Mock(side_effect=exit_event.set))
+        task = Mock(executor=executor, _destroyed=False)
+        task.toggle_key_enabled.return_value = False
+        with patch.object(mod.keyboard, "Listener"), patch.object(mod, "Handler") as handler:
+            listener = mod._StarLinkEInput(task)
+            self.addCleanup(listener.stop)
+            listener.start()
+            listener._poll()
+
+        executor.can_capture.assert_called_once()
+        handler.return_value.post.assert_called_once_with(listener._poll, delay=mod.SCENE_POLL_INTERVAL)
+
     def test_star_link_poll_skips_remote_child_and_resumes_locally(self):
         from src.tasks.trigger import star_link_assist_task as mod
         from src.tasks.trigger.star_link_state import is_star_link_visible, set_star_link_visible
