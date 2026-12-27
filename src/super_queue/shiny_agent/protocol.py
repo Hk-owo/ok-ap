@@ -8,6 +8,9 @@ from src.super_queue.shiny_agent.process import AgentConfig, launch
 _MCP_TOOL_RE = re.compile(
     r"\b(get_skill|reference_icons|screenshot|list_tasks|run_code|run_file|play|report_capture)\b"
 )
+_ACP_TOOL_RE = re.compile(
+    r"^(?:read|ls|write|edit|multiedit|glob|grep|bash|bashoutput|killshell|powershell|shell|terminal|run_command)\b"
+)
 
 
 def arguments(config, *, probe=False):
@@ -20,6 +23,8 @@ def arguments(config, *, probe=False):
         return ["acp"]
     if name == "agy":
         return ["acp", "--disable-telemetry"]
+    if name == "codebuddy":
+        return ["--acp", "--strict-mcp-config", "--no-session-persistence", "--permission-mode", "default"]
     args = [
         "-p",
         "--input-format",
@@ -37,7 +42,7 @@ def arguments(config, *, probe=False):
         "--mcp-config",
         "mcp.json",
         "--allowedTools",
-        "mcp__promilia,WebSearch,WebFetch,Read,Write,Edit,Glob,Grep",
+        "mcp__promilia,WebSearch,WebFetch,Read,Write,Edit,Glob,Grep,Bash,PowerShell",
         "--permission-mode",
         "dontAsk",
     ]
@@ -71,7 +76,11 @@ class Session:
             if message["method"] == "session/request_permission":
                 params = message["params"]
                 tool_call = params["toolCall"]
-                title = tool_call.get("title", "").lower()
+                meta = tool_call.get("_meta")
+                tool_name = meta.get("codebuddy.ai/toolName", "") if isinstance(meta, dict) else ""
+                if not isinstance(tool_name, str):
+                    tool_name = ""
+                title = (tool_call.get("title") or tool_name).lower()
                 kind = tool_call.get("kind")
                 allow = next((o for o in params["options"] if o["kind"] == "allow_once"), None)
                 outcome = {"outcome": "cancelled"}
@@ -80,7 +89,8 @@ class Session:
                     and self.session
                     and params["sessionId"] == self.session
                     and (
-                        kind in ("fetch", "read", "search", "edit")
+                        kind in ("fetch", "read", "search", "edit", "execute")
+                        or _ACP_TOOL_RE.match(title) is not None
                         or _MCP_TOOL_RE.search(title) is not None
                         or any(k in title for k in ("promilia", "webfetch", "websearch"))
                     )
@@ -93,9 +103,14 @@ class Session:
         if message.get("method") == "session/update":
             params = message["params"]
             update = params["update"]
-            if params["sessionId"] == self.session and update["sessionUpdate"] == "agent_message_chunk":
-                content = update["content"]
-                if content["type"] == "text":
+            meta = update.get("_meta")
+            if (
+                params["sessionId"] == self.session
+                and update.get("sessionUpdate") == "agent_message_chunk"
+                and not (isinstance(meta, dict) and meta.get("codebuddy.ai/isCompactInternal"))
+            ):
+                content = update.get("content")
+                if isinstance(content, dict) and content.get("type") == "text":
                     self.chunks.append(content["text"])
         return message
 

@@ -34,8 +34,11 @@ Windows 计划任务（桌面入口生成 `-t cloud.window_route.SuperQueueTask`
 `Member.options.auto_catch`，仅布尔值 `true` 生效。旧方案缺省关闭，管理页单独执行没有成员上下文。
 
 [协议适配](../../src/super_queue/shiny_agent/protocol.py)只在用户读取模型或查询所选模型的档位时做目录探测。
-Claude 使用 stream-json 的 initialize 控制消息，Codex 使用 app-server 的 model/list，
-agy、dsh 和 OpenCode 使用 ACP v1 的 session/new 和 session/set_config_option。
+Claude Code 使用 stream-json 的 initialize 控制消息，
+Codex CLI 使用 app-server 的 model/list，
+Antigravity CLI（agy）、DeepSeek Harness（dsh）、
+OpenCode 和 CodeBuddy Code 使用 ACP v1 的
+session/new 和 session/set_config_option。
 探测不提交用户消息。每次调用使用临时工作目录，
 Windows 子进程挂起创建，加入关闭时清理整个进程树的 Job 后才执行。
 

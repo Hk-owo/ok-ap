@@ -12,7 +12,7 @@ from ok.ui.qt.kit.labels import Label
 from PySide6.QtCore import QSignalBlocker, Signal
 from PySide6.QtWidgets import QCheckBox, QFileDialog, QFormLayout, QHBoxLayout, QLineEdit, QVBoxLayout, QWidget
 
-from src.super_queue.shiny_agent.process import HARNESSES, AgentConfig, discover
+from src.super_queue.shiny_agent.process import HARNESS_LABELS, HARNESSES, AgentConfig, discover
 from src.super_queue.shiny_agent.protocol import catalog
 
 logger = Logger.get_logger(__name__)
@@ -50,8 +50,11 @@ class AgentSettings(QWidget):
             )
         )
         self.harness = ComboBox()
-        self.harness.addItems(HARNESSES)
-        self.harness.setCurrentText(config.harness)
+        for key, label in HARNESS_LABELS.items():
+            self.harness.addItem(label, key)
+        index = self.harness.findData(config.harness)
+        if index >= 0:
+            self.harness.setCurrentIndex(index)
         form.addRow(self.tr("代理程序"), self.harness)
         row = QHBoxLayout()
         self.path = QLineEdit(config.path or discover(config.harness))
@@ -77,16 +80,19 @@ class AgentSettings(QWidget):
         self.save = Button(self.tr("保存"), variant="primary")
         self.save.clicked.connect(self._save)
         form.addRow(self.save, self.status)
-        self.harness.currentTextChanged.connect(self._change)
+        self.harness.currentIndexChanged.connect(self._change)
         self.path.textChanged.connect(self._reset)
         self.model.currentIndexChanged.connect(self._levels)
         self.enabled.toggled.connect(self.status.clear)
         self.effort.currentIndexChanged.connect(self.status.clear)
         self.loaded.connect(self._populate)
 
+    def _harness(self):
+        return self.harness.currentData() or HARNESSES[0]
+
     def _add_model(self, key):
         label = key
-        if self.harness.currentText() == "dsh":
+        if self._harness() == "dsh":
             # The ACP value is an opaque ID, even when it encodes a provider/model pair.
             with suppress(ValueError):
                 parts = json.loads(key)
@@ -97,15 +103,15 @@ class AgentSettings(QWidget):
     def _config(self):
         return AgentConfig(
             self.enabled.isChecked(),
-            self.harness.currentText(),
+            self._harness(),
             self.path.text().strip(),
             self.model.currentData() or "",
             self.effort.currentData() or "",
         )
 
-    def _change(self, name):
+    def _change(self):
         self._reset()
-        self.path.setText(discover(name))
+        self.path.setText(discover(self._harness()))
 
     def _reset(self):
         self._probe_seq += 1

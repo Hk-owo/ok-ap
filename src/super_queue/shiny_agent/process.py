@@ -16,7 +16,15 @@ from typing import Any, cast
 
 from src.core.user_data import EXTERNAL_AGENT_FILE
 
-HARNESSES = ("claude", "codex", "agy", "dsh", "opencode")
+HARNESS_LABELS = {
+    "claude": "Claude Code",
+    "codex": "Codex CLI",
+    "agy": "Antigravity CLI",
+    "dsh": "DeepSeek Harness",
+    "opencode": "OpenCode",
+    "codebuddy": "CodeBuddy Code",
+}
+HARNESSES = tuple(HARNESS_LABELS)
 
 
 def discover(name: str) -> str:
@@ -161,6 +169,8 @@ def launch(config, args, *, deadline: float, skill=None):
                 **os.environ,
                 "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
                 "OPENCODE_DISABLE_AUTOUPDATE": "true",
+                "DISABLE_AUTOUPDATER": "1",
+                "DISABLE_TELEMETRY": "1",
             },
         )
         stderr_lock = threading.Lock()

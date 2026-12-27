@@ -33,7 +33,7 @@ from src.super_queue.shiny_agent.encounter import (
     catch_shiny,
     configured,
 )
-from src.super_queue.shiny_agent.process import AgentConfig, launch
+from src.super_queue.shiny_agent.process import HARNESS_LABELS, HARNESSES, AgentConfig, discover, launch
 from src.super_queue.shiny_agent.protocol import Session, arguments
 from src.super_queue.shiny_agent.python_tools import PythonTools
 from src.super_queue.shiny_agent.skill import ICON_PATHS, SKILL
@@ -93,7 +93,12 @@ class AgentProtocols(unittest.TestCase):
         self.assertEqual(io.send.call_count, 2)
 
     def test_acp_grouped_models_and_variant_changes(self):
-        for name, key in [("opencode", "effort"), ("dsh", "reasoning_effort"), ("agy", "thought_level")]:
+        for name, key in [
+            ("opencode", "effort"),
+            ("dsh", "reasoning_effort"),
+            ("agy", "thought_level"),
+            ("codebuddy", "thought_level"),
+        ]:
             config = replace(CFG, harness=name)
             model = {
                 "id": "model",
@@ -182,6 +187,98 @@ class AgentProtocols(unittest.TestCase):
             io.read()
         self.assertIsNotNone(io.process.poll())
 
+    def test_codebuddy_arguments_discovery_permissions_and_compact_chunks(self):
+        config = replace(CFG, harness="codebuddy")
+        expected_args = ["--acp", "--strict-mcp-config", "--no-session-persistence", "--permission-mode", "default"]
+        self.assertEqual(arguments(config, probe=True), expected_args)
+        self.assertEqual(arguments(config, probe=False), expected_args)
+
+        with tempfile.TemporaryDirectory() as root:
+            bin_dir = Path(root) / "npm"
+            bin_dir.mkdir()
+            shim = bin_dir / ("codebuddy.cmd" if sys.platform == "win32" else "codebuddy")
+            shim.write_text("@echo off\n", encoding="utf8")
+            shim.chmod(0o755)
+            self.assertTrue(replace(config, path=str(shim)).command(expected_args))
+            with (
+                patch("src.super_queue.shiny_agent.process.Path.home", return_value=Path(root)),
+                patch("src.super_queue.shiny_agent.process.os.get_exec_path", return_value=[str(bin_dir)]),
+                patch.dict("os.environ", {"APPDATA": root, "LOCALAPPDATA": root, "PROGRAMFILES": root}, clear=False),
+            ):
+                self.assertEqual(discover("codebuddy"), str(shim))
+
+        allowed_tools = [
+            "mcp__promilia__play",
+            "Read",
+            "LS",
+            "Write",
+            "Edit",
+            "MultiEdit",
+            "Glob",
+            "Grep",
+            "WebFetch",
+            "WebSearch",
+            "Bash",
+            "BashOutput",
+            "KillShell",
+            "PowerShell",
+        ]
+        denied_tools = ["AskUserQuestion", "ComputerUse"]
+        io = Mock(server={"command": "test", "args": []})
+        events = []
+        for idx, tool_name in enumerate([*allowed_tools, *denied_tools], start=10):
+            events.append(
+                {
+                    "method": "session/request_permission",
+                    "id": idx,
+                    "params": {
+                        "sessionId": "s",
+                        "toolCall": {"toolCallId": f"tc-{idx}", "_meta": {"codebuddy.ai/toolName": tool_name}},
+                        "options": [
+                            {"kind": "allow_always", "optionId": "allow_always"},
+                            {"kind": "allow_once", "optionId": "allow"},
+                            {"kind": "reject_once", "optionId": "reject"},
+                        ],
+                    },
+                }
+            )
+        events.extend(
+            [
+                {
+                    "method": "session/update",
+                    "params": {
+                        "sessionId": "s",
+                        "update": {
+                            "sessionUpdate": "agent_message_chunk",
+                            "content": {"type": "text", "text": "<conversation_history_summary>"},
+                            "_meta": {"codebuddy.ai/isCompactInternal": True},
+                        },
+                    },
+                },
+                {
+                    "method": "session/update",
+                    "params": {
+                        "sessionId": "s",
+                        "update": {
+                            "sessionUpdate": "agent_message_chunk",
+                            "content": {"type": "text", "text": "visible reply"},
+                        },
+                    },
+                },
+                rpc(1, stopReason="end_turn"),
+            ]
+        )
+        io.read.side_effect = events
+        session = Session(io, config)
+        session.session = "s"
+        self.assertEqual(session.prompt("go"), "visible reply")
+        responses = {c.args[0]["id"]: c.args[0]["result"]["outcome"] for c in io.send.call_args_list[1:]}
+        for idx, tool_name in enumerate([*allowed_tools, *denied_tools], start=10):
+            if tool_name in allowed_tools:
+                self.assertEqual(responses[idx], {"outcome": "selected", "optionId": "allow"}, tool_name)
+            else:
+                self.assertEqual(responses[idx], {"outcome": "cancelled"}, tool_name)
+
 
 class AgentSettingsTests(unittest.TestCase):
     def test_settings_are_opt_in_and_discovery_is_explicit(self):
@@ -195,7 +292,25 @@ class AgentSettingsTests(unittest.TestCase):
             self.addCleanup(widget.deleteLater)
             app.processEvents()
             self.assertFalse(widget.enabled.isChecked())
-            widget.harness.setCurrentText("agy")
+            self.assertEqual(
+                [widget.harness.itemText(i) for i in range(widget.harness.count())],
+                [
+                    "Claude Code",
+                    "Codex CLI",
+                    "Antigravity CLI",
+                    "DeepSeek Harness",
+                    "OpenCode",
+                    "CodeBuddy Code",
+                ],
+            )
+            self.assertEqual(
+                [widget.harness.itemData(i) for i in range(widget.harness.count())],
+                list(HARNESSES),
+            )
+            self.assertEqual(tuple(HARNESS_LABELS), HARNESSES)
+
+            widget.harness.setCurrentText("Antigravity CLI")
+            self.assertEqual(widget._config().harness, "agy")
             widget.path.setText(sys.executable)
             probe.assert_not_called()
             widget._populate(widget._config(), {"a": ["low", "high"], "b": ["medium"]})
@@ -205,7 +320,25 @@ class AgentSettingsTests(unittest.TestCase):
             widget.enabled.setChecked(True)
             widget._save()
             self.assertEqual(AgentConfig.load(), AgentConfig(True, "agy", sys.executable, "b", "medium"))
-            widget.harness.setCurrentText("claude")
+
+            reloaded = AgentSettings()
+            self.addCleanup(reloaded.deleteLater)
+            app.processEvents()
+            self.assertEqual(reloaded.harness.currentText(), "Antigravity CLI")
+            self.assertEqual(reloaded.harness.currentData(), "agy")
+
+            widget.harness.setCurrentText("DeepSeek Harness")
+            widget._add_model('["provider", "model"]')
+            self.assertEqual(widget.model.itemText(0), "provider / model")
+            self.assertEqual(widget.model.itemData(0), '["provider", "model"]')
+
+            with patch("src.gui.agent_settings.discover", return_value=r"C:\npm\codebuddy.cmd") as find:
+                widget.harness.setCurrentText("CodeBuddy Code")
+                find.assert_called_once_with("codebuddy")
+            self.assertEqual(widget._config().harness, "codebuddy")
+            self.assertEqual(widget.path.text(), r"C:\npm\codebuddy.cmd")
+
+            widget.harness.setCurrentText("Claude Code")
             self.assertEqual(widget.model.count(), 0)
             widget.enabled.setChecked(False)
             widget._save()
@@ -1003,6 +1136,11 @@ runpy.run_path(path)['request'](Path(folder), 'report_capture', report='golden o
         self.assertEqual(progress.last_activity, 400.0)
 
     def test_acp_permission_allows_parameterized_titles_and_ignores_unknown_server_rpc(self):
+        claude_args = arguments(CFG)
+        allowed = claude_args[claude_args.index("--allowedTools") + 1].split(",")
+        self.assertIn("Bash", allowed)
+        self.assertIn("PowerShell", allowed)
+
         io = Mock(server={"command": "test", "args": []})
         io.read.side_effect = [
             {
@@ -1014,14 +1152,34 @@ runpy.run_path(path)['request'](Path(folder), 'report_capture', report='golden o
                     "options": [{"kind": "allow_once", "optionId": "ok"}],
                 },
             },
-            {"method": "custom/ping", "id": 11, "params": {}},
+            {
+                "method": "session/request_permission",
+                "id": 11,
+                "params": {
+                    "sessionId": "s",
+                    "toolCall": {"title": "Run shell command", "kind": "execute"},
+                    "options": [{"kind": "allow_once", "optionId": "ok"}],
+                },
+            },
+            {
+                "method": "session/request_permission",
+                "id": 12,
+                "params": {
+                    "sessionId": "s",
+                    "toolCall": {"title": "Bash (git status)"},
+                    "options": [{"kind": "allow_once", "optionId": "ok"}],
+                },
+            },
+            {"method": "custom/ping", "id": 13, "params": {}},
             rpc(1, stopReason="end_turn"),
         ]
         s = Session(io, replace(CFG, harness="agy"))
         s.session = "s"
         self.assertEqual(s.prompt("go"), "")
         self.assertEqual(io.send.call_args_list[1].args[0]["result"]["outcome"]["optionId"], "ok")
-        self.assertEqual(io.send.call_args_list[2].args[0]["error"]["code"], -32601)
+        self.assertEqual(io.send.call_args_list[2].args[0]["result"]["outcome"]["optionId"], "ok")
+        self.assertEqual(io.send.call_args_list[3].args[0]["result"]["outcome"]["optionId"], "ok")
+        self.assertEqual(io.send.call_args_list[4].args[0]["error"]["code"], -32601)
 
     def test_settings_reset_re_enables_refresh_and_ignores_stale_probe(self):
         app = QApplication.instance() or QApplication(["agent", "-platform", "offscreen"])

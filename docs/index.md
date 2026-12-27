@@ -50,8 +50,8 @@
 
 #### 使用外部 AI Agent 自动抓闪（可选，默认关闭）
 
-1. 先在本机安装并登录 Claude Code、Codex、Antigravity CLI（agy）、
-   DeepSeek Harness（dsh）或 OpenCode。
+1. 先在本机安装并登录 Claude Code、Codex CLI、Antigravity CLI（agy）、
+   DeepSeek Harness（dsh）、OpenCode 或 CodeBuddy Code。
 2. 打开「设置 → 外部 AI Agent」，选择代理程序。应用会查找常用安装目录和 PATH。
    找不到时点「浏览」，选择可信的 `.exe`、`.cmd` 或 `.bat`。
 3. 点「读取模型」，选择模型与思考档位。建议选能看图、响应快的模型。
