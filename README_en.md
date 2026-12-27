@@ -71,6 +71,7 @@
 | --- | --- |
 | **Map Patrol** | Plan cross-map flight patrols on full-color maps, log rare Kibo sightings, and export route reports |
 | **Shiny Hunt Routes** | Record walking or flying routes to clear spots automatically and pause with an alert on shiny spawns |
+| **AI Agent Auto-Catch** | Automatically aim and throw cards at special Kibo during Super Queue hunts and patrols |
 | **Gathering Routes** | Follow recorded routes to chop trees, mine ore, pick up items, and collect eggs |
 
 ### Combat & Assists
