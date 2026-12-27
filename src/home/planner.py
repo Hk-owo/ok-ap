@@ -1464,7 +1464,7 @@ def _finalize(problem, result, jobs, machines, balance, now, limit, *, fixed_mix
     jobs = _compact_intervals(problem, intervals, jobs, machines, limit)
     scheduled = []
     for i, part in jobs.items():
-        if not fixed_mix and limit is not None and limit._external_cancelled():
+        if not fixed_mix and limit is not None and limit.current_state() is opt.LimitState.EXTERNAL:
             raise _BudgetExpired
         interval = intervals.get(i)
         if not interval:

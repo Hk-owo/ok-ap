@@ -1070,3 +1070,92 @@ class GlobalSchedulingTests(unittest.TestCase):
             fixed_mix=True,
         )
         self.assertEqual([(s.runs, s.inputs) for s in plan_var.steps], [(2, ((300000, 3),)), (3, ((300001, 3),))])
+
+    def test_finalize_preserves_latched_external_cancel_and_allows_time_limit(self):
+        r_a = TERMINAL_RECIPES[350000]
+        m0 = f"{HomeBuilding.WORKSHOP}:0"
+        machines = {m0: (HomeBuilding.WORKSHOP, 0)}
+        jobs = {0: planner.Step(350000, r_a, 2, ((300000, 3),), 1)}
+        iv = (opt.Interval(m0, 0, 6),)
+        prob = opt.Problem(
+            (opt.Task((opt.Mode(m0, 6),), reward=(2,)),),
+            reservoirs=(opt.Reservoir(6, starts={0: -6}),),
+        )
+        # 1) One-shot cancel callback latches EXTERNAL inside _compact_intervals, then returns False.
+        armed = [False]
+        true_hits = [0]
+
+        def one_shot_cancel():
+            if armed[0] and true_hits[0] == 0:
+                true_hits[0] += 1
+                return True
+            return False
+
+        latched = opt.TimeLimit(1500, cancel=one_shot_cancel)
+        orig_compact = planner._compact_intervals
+
+        def latch_in_compact(p, ivs, js, ms, lim):
+            armed[0] = True
+            self.assertTrue(lim.reached())
+            self.assertIs(lim.current_state(), opt.LimitState.EXTERNAL)
+            return orig_compact(p, ivs, js, ms, lim)
+
+        with (
+            patch.object(planner, "_compact_intervals", side_effect=latch_in_compact),
+            self.assertRaises(planner._BudgetExpired),
+        ):
+            planner._finalize(
+                prob,
+                opt.Solution("optimal", iv, (), 0),
+                dict(jobs),
+                machines,
+                BalanceResult({}, Counter(), (), "optimal"),
+                0,
+                latched,
+                fixed_mix=False,
+            )
+        self.assertEqual(true_hits[0], 1)
+        self.assertIs(latched.current_state(), opt.LimitState.EXTERNAL)
+
+        # 2) Fresh external cancel triggered at finalize time still raises _BudgetExpired.
+        flag = [False]
+        fresh = opt.TimeLimit(1500, cancel=lambda: flag[0])
+        with (
+            patch.object(
+                planner,
+                "_compact_intervals",
+                side_effect=lambda p, ivs, js, ms, lim: (flag.__setitem__(0, True), js)[1],
+            ),
+            self.assertRaises(planner._BudgetExpired),
+        ):
+            planner._finalize(
+                prob,
+                opt.Solution("optimal", iv, (), 0),
+                dict(jobs),
+                machines,
+                BalanceResult({}, Counter(), (), "optimal"),
+                0,
+                fresh,
+                fixed_mix=False,
+            )
+
+        # 3) Pure TIME exhaustion inside _compact_intervals still returns the valid plan.
+        timed = opt.TimeLimit(1500)
+
+        def timeout_in_compact(p, ivs, js, ms, lim):
+            lim.mark_timeout()
+            return js
+
+        with patch.object(planner, "_compact_intervals", side_effect=timeout_in_compact):
+            res, status = planner._finalize(
+                prob,
+                opt.Solution("optimal", iv, (), 0),
+                dict(jobs),
+                machines,
+                BalanceResult({}, Counter(), (), "optimal"),
+                0,
+                timed,
+                fixed_mix=False,
+            )
+        self.assertEqual(status, "optimal")
+        self.assertEqual([(s.runs, s.start, s.end) for s in res.steps], [(2, 0, 6)])
