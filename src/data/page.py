@@ -260,13 +260,18 @@ page_main.link(_send_key("esc"), page_menu, back_button=_send_key("esc"))
 page_home = Page(FeatureList.home_kibo_manage)
 page_menu.link(_click_box(0.2932, 0.8861, 0.3099, 0.9204), page_home, back_button=_send_key("esc"))
 
-# 后续任务可按 Esc 逐级返回：种子仓库 → 耕作小屋 → 家园中枢。
-page_home_farm_hut = Page(FeatureList.home_seed_manage).link(_send_key("esc"), page_home)
-page_home_seed_storage = Page(FeatureList.home_seed_storage).link(_send_key("esc"), page_home_farm_hut)
+# 耕作小屋唯一固定特征就是种子管理入口本身；首次点击若被吞导致悬停放大，放宽阈值仍能识别并重试。
+page_home_farm_hut = Page(FeatureList.home_seed_manage, check_kwargs={"threshold": 0.6})
+page_home_seed_storage = Page(FeatureList.home_seed_storage)
+page_home.link(_click_box(0.6615, 0.8704, 0.6823, 0.9074), page_home_farm_hut, back_button=_send_key("esc"))
+page_home_farm_hut.link(
+    _click_box(0.8125, 0.8704, 0.8354, 0.9074), page_home_seed_storage, back_button=_send_key("esc")
+)
 
-# 建筑只能由业务按目标选入，导航只负责逐层退出。队列折角在详情页位置固定，
+# 建筑详情只能由业务按目标选入，导航只负责逐层退出。队列折角在详情页位置固定，
 # 扩大搜索范围会误匹配商店、邮件等页面的卡片边缘。
-page_home_buildings = Page(FeatureList.home_building_check).link(_send_key("esc"), page_home)
+page_home_buildings = Page(FeatureList.home_building_check)
+page_home.link(_click_box(0.0417, 0.6481, 0.0625, 0.6852), page_home_buildings, back_button=_send_key("esc"))
 page_home_building_detail = Page(FeatureList.home_production_queue, check_kwargs={"threshold": 0.94}).link(
     _send_key("esc"), page_home_buildings
 )
@@ -274,6 +279,15 @@ page_home_building_detail = Page(FeatureList.home_production_queue, check_kwargs
 # page_home_order
 page_home_order = Page(FeatureList.home_order_sell)
 page_home.link(_click_box(0.7917, 0.8769, 0.8130, 0.9120), page_home_order, back_button=_send_key("esc"))
+
+# page_home_shiny_treasure
+# 购买弹窗会压暗左侧分类光圈（置信度约 0.75），0.85 阈值同时排除弹窗与其他界面误匹配。
+page_home_shiny_treasure = Page(
+    FeatureList.shiny_selected,
+    check_kwargs={"threshold": 0.85},
+    relative_box=(0.049, 232 / 1080, 0.092, 716 / 1080),
+)
+page_home.link(_click_box(0.1510, 0.8963, 0.1729, 0.9333), page_home_shiny_treasure, back_button=_send_key("esc"))
 
 # commission
 page_commission = Page(FeatureList.commission_check)

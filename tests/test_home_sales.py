@@ -315,6 +315,16 @@ class HomeSalesTests(_Storage):
                 self.task.ui_ensure.assert_called_once_with(page_home)
                 self.assertEqual(self.inputs, [(91, 950)])
 
+    def test_open_from_home_clicks_fixed_entry_without_ocr_and_retries_swallowed_clicks(self):
+        home = self.unknown.copy()
+        self.task.ocr = Mock(side_effect=AssertionError("HomeSales.open must not use OCR on page_home"))
+        self.task._ui_page_appear_in_frame.side_effect = lambda page, frame: page is page_home and frame is home
+        self.replay(home, home, home, None, self.unknown, home, self.empty, self.empty)
+        self.assertIsNone(self.sales.open())
+        self.assertEqual(self.inputs, [(270, 860)] * 2)
+        self.task.ui_ensure.assert_not_called()
+        self.task.ocr.assert_not_called()
+
     def test_shipping_report_retries_until_the_journal_replaces_it(self):
         self.replay(
             self.report,

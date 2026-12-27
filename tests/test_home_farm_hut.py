@@ -13,6 +13,7 @@ import numpy as np
 from src.data.feature_list import FeatureList as F
 from src.data.home_orders import BACKPACK_ITEMS
 from src.data.home_seeds import SEED_KINDS, SEED_PRODUCTS, SLOT_COUNT, SeedKind, SeedStack
+from src.data.page import page_home_seed_storage
 from src.home.farm_hut import FarmHut, _read_slots
 from src.home.reading import HomeReadError
 from src.home.seed_plan import (
@@ -578,6 +579,7 @@ class SeedImageTest(unittest.TestCase):
             result = FarmHut(task).read_slots()
         self.assertEqual(len(result), SLOT_COUNT)
         self.assertIsNone(result[-1])
+        task.ui_ensure.assert_called_once_with(page_home_seed_storage)
         slots_read.assert_called_once()
         ocr.assert_called_once()
         bar.assert_not_called()

@@ -8,8 +8,7 @@ from ok import Box, WaitFailedException
 from ok.feature.FeatureSet import FeatureSet
 
 from src.config import config
-from src.data.feature_list import FeatureList
-from src.data.page import page_home, page_main
+from src.data.page import page_home_buildings, page_main
 from src.home.hatch import HatchClaimFailed, HatchCollector
 from src.tasks.onetime.home_incubate_task import HomeIncubateTask
 
@@ -69,8 +68,6 @@ class HatchClaimTests(unittest.TestCase):
         home = cv2.resize(_read("ok_templates/screenshot_20261127_220754.png"), (1280, 720))
         self.replay(
             home,
-            home,
-            self.grid,
             self.grid,
             self.grid,
             self.transition,
@@ -87,10 +84,8 @@ class HatchClaimTests(unittest.TestCase):
         self.collector.process_building = Mock()
         self.collector.run()
         self.collector.process_building.assert_called_once_with()
-        self.assertEqual(
-            self.actions, [(2, FeatureList.home_building_manage), (5, "hatch_station"), (8, "esc"), (10, "esc")]
-        )
-        self.assertEqual(task.ui_ensure.call_args_list, [call(page_home), call(page_main)])
+        self.assertEqual(self.actions, [(3, "hatch_station"), (6, "esc"), (8, "esc")])
+        self.assertEqual(task.ui_ensure.call_args_list, [call(page_home_buildings), call(page_main)])
 
     def test_missing_grid_after_exit_does_not_repeat_escape_or_start_navigation(self):
         self.replay(None, *([self.transition] * 4))

@@ -10,7 +10,16 @@ from ok.feature.FeatureSet import FeatureSet
 from src.config import config
 from src.data.feature_list import FeatureList
 from src.data.home_seeds import SHOP_SEEDS, SeedKind
-from src.data.page import Page, page_home, page_home_farm_hut, page_home_seed_storage, page_main
+from src.data.page import (
+    Page,
+    page_home,
+    page_home_buildings,
+    page_home_farm_hut,
+    page_home_order,
+    page_home_seed_storage,
+    page_home_shiny_treasure,
+    page_main,
+)
 from src.home.farm_hut import FarmHut
 from src.home.harvest import claim_home
 from src.home.hatch import HatchClaimFailed
@@ -328,12 +337,26 @@ class TestHomeHarvest(unittest.TestCase):
     def test_add_seeds_retries_each_entry_until_the_next_page_appears(self):
         hut = _imread(SCREENSHOTS / "home_seed_manage.png")
         storage = _imread(SCREENSHOTS / "home_seed_storage.png")
+        # 模拟首击被吞后入口悬停放大，验证路由在两个层级都可继续重试。
+        hovered_home = self.home.copy()
+        farm_patch = self.home[917:1007, 1245:1335]
+        farm_scaled = cv2.resize(farm_patch, (round(90 * 1.1), round(90 * 1.1)), interpolation=cv2.INTER_LINEAR)
+        fx, fy = (farm_scaled.shape[1] - 90) // 2, (farm_scaled.shape[0] - 90) // 2
+        hovered_home[917:1007, 1245:1335] = farm_scaled[fy : fy + 90, fx : fx + 90]
+
+        hovered_hut = hut.copy()
+        seed_patch = hut[906:1016, 1527:1637]
+        seed_scaled = cv2.resize(seed_patch, (round(110 * 1.1), round(110 * 1.1)), interpolation=cv2.INTER_LINEAR)
+        sx, sy = (seed_scaled.shape[1] - 110) // 2, (seed_scaled.shape[0] - 110) // 2
+        hovered_hut[906:1016, 1527:1637] = seed_scaled[sy : sy + 110, sx : sx + 110]
+
         executor = Mock(feature_set=self.templates, pause_start=None)
         executor.method.height, executor.method.width = self.home.shape[:2]
         executor.device_manager.supported_ratio = 16 / 9
         executor.exit_event.is_set.return_value = False
         executor.frame = self.home
-        frames = iter([self.home, self.home, hut, hut] + [storage] * 8)
+        # 帧 1 为 ui_ensure 快速检查，随后进入 ui_goto 经悬停重试两跳到达种子仓库。
+        frames = iter([self.home, self.home, hovered_home, hut, hovered_hut] + [storage] * 9)
 
         def next_frame():
             executor.frame = next(frames)
@@ -341,20 +364,24 @@ class TestHomeHarvest(unittest.TestCase):
 
         executor.next_frame.side_effect = next_frame
         task = HomeDailyTask(executor, Mock())
-        task.ui_ensure = Mock(return_value=True)
-        task.click_box = Mock()
+        self.assertIsNone(task.find_one(FeatureList.home_farm_hut, frame=hovered_home))
+        self.assertIsNone(task.find_one(FeatureList.home_seed_manage, frame=hovered_hut))
         actions = Mock()
         task.click = actions.click
         task.sleep = actions.sleep
         task.active_time = lambda: executor.next_frame.call_count * 0.6
         FarmHut(task).add_all()
-        self.assertGreater(task.click.call_count, 1)
-        self.assertTrue(all(c == call(0.884, 0.896, after_sleep=0.6) for c in task.click.call_args_list))
+        farm_box = task.box_of_screen(0.6615, 0.8704, 0.6823, 0.9074)
+        seed_box = task.box_of_screen(0.8125, 0.8704, 0.8354, 0.9074)
+        nav_clicks = [c.args[0] for c in task.click.call_args_list[:4]]
+        add_clicks = task.click.call_args_list[4:]
         self.assertEqual(
-            [c.args[0].name for c in task.click_box.call_args_list],
-            [FeatureList.home_farm_hut] * 2 + [FeatureList.home_seed_manage] * 2,
+            [(b.x, b.y, b.width, b.height) for b in nav_clicks],
+            [(farm_box.x, farm_box.y, farm_box.width, farm_box.height)] * 2
+            + [(seed_box.x, seed_box.y, seed_box.width, seed_box.height)] * 2,
         )
-        task.ui_ensure.assert_called_once_with(page_home)
+        self.assertGreater(len(add_clicks), 1)
+        self.assertTrue(all(c == call(0.884, 0.896, after_sleep=0.6) for c in add_clicks))
 
     def test_seed_storage_keeps_retrying_while_space_and_backpack_seeds_are_visible(self):
         from src.image.seed_shop import storage_state
@@ -377,9 +404,23 @@ class TestHomeHarvest(unittest.TestCase):
         self.assertEqual(task.click.call_count, 9)
 
     def test_seed_storage_returns_through_farm_hut(self):
+        self.addCleanup(Page.clear_connection)
         Page.init_connection(page_main)
         self.assertIs(page_home_seed_storage.parent, page_home_farm_hut)
         self.assertIs(page_home_farm_hut.parent, page_home)
+        self.assertIs(page_home_buildings.parent, page_home)
+        self.assertIs(page_home_order.parent, page_home)
+        self.assertIs(page_home_shiny_treasure.parent, page_home)
+
+        Page.init_connection(page_home_seed_storage)
+        self.assertIs(page_home.parent, page_home_farm_hut)
+        self.assertIs(page_home_farm_hut.parent, page_home_seed_storage)
+
+        Page.init_connection(page_home_buildings)
+        self.assertIs(page_home.parent, page_home_buildings)
+
+        Page.init_connection(page_home_shiny_treasure)
+        self.assertIs(page_home.parent, page_home_shiny_treasure)
 
     def test_claim_retries_escape_before_opening_home(self):
         grid = _imread(SCREENSHOTS / "home_buildings_idle.png")

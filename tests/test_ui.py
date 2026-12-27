@@ -8,7 +8,16 @@ from ok.task.TaskExecutor import TaskExecutor
 
 from src.core.base_game_task import BaseGameTask
 from src.core.base_mixin.ui_mixin import UIMixin
-from src.data.page import Page, PageNotFoundError
+from src.data.page import (
+    Page,
+    PageNotFoundError,
+    page_home,
+    page_home_buildings,
+    page_home_farm_hut,
+    page_home_order,
+    page_home_seed_storage,
+    page_home_shiny_treasure,
+)
 
 
 class MockTask(UIMixin):
@@ -392,6 +401,16 @@ class TestUIMixin(unittest.TestCase):
         self.task.click = mock_click
         self.assertTrue(self.task.ui_ensure("dest"))
         self.assertEqual(self.task.clicks, ["go_btn"])
+
+
+class TestRegisteredPageGraph(unittest.TestCase):
+    def test_registered_page_graph_is_valid_and_home_entrances_are_bidirectional(self):
+        self.assertEqual(Page.validate_graph(), [])
+        for subpage in (page_home_buildings, page_home_farm_hut, page_home_order, page_home_shiny_treasure):
+            self.assertIn(subpage, page_home.links)
+            self.assertIn(page_home, subpage.links)
+        self.assertIn(page_home_seed_storage, page_home_farm_hut.links)
+        self.assertIn(page_home_farm_hut, page_home_seed_storage.links)
 
 
 if __name__ == "__main__":

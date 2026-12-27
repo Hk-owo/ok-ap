@@ -256,14 +256,7 @@ class HomeSales:
             if task._ui_page_appear_in_frame(page_home_order, frame):
                 task.click(91 / 1920, 950 / 1080)
             elif task._ui_page_appear_in_frame(page_home, frame):
-                titles = task.lang.home_sales.matchers_for_all_locales("title")
-                buttons = task.ocr(0.12, 0.75, 0.22, 0.82, frame=frame, match=titles)
-                if not buttons:
-                    # 客户端语言没有可用的入口文本时，走已有的看板路由。
-                    if not task.ui_ensure(page_home_order):
-                        raise HomeReadError("Could not enter the order board")
-                    continue
-                task.click(buttons[0])
+                task.click(270 / 1920, 860 / 1080)
             # 背包盘点后停在菜单。路由的 parent 指针仅在 ui_goto 内有效。
             elif any(task._ui_page_appear_in_frame(page, frame) for page in (page_menu, page_main)):
                 if not task.ui_ensure(page_home):

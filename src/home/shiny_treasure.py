@@ -4,7 +4,7 @@ from ok import TaskDisabledException
 
 from src.core.base_game_task import BaseGameTask
 from src.data.feature_list import FeatureList
-from src.data.page import page_home, page_main
+from src.data.page import page_home, page_home_shiny_treasure, page_main
 
 
 class ShinyTreasureShop:
@@ -34,7 +34,7 @@ class ShinyTreasureShop:
         return None
 
     def _wait_page(self, target: int) -> None:
-        """进入闪亮奇珍并点击目标分类，直到对应光圈亮起。"""
+        """点击目标分类，直到对应光圈亮起。"""
         for frame in self.task.loop(10):
             if frame is None:
                 continue
@@ -43,8 +43,6 @@ class ShinyTreasureShop:
                 return
             if current in self.CATEGORIES:
                 self.task.click(0.07, target / 1080, after_sleep=1)
-            elif current is None and (entry := self.task.find_one(FeatureList.shiny_entry, frame=frame)):
-                self.task.click_box(entry, after_sleep=1)
 
     def _find_item(self, frame, features: list[FeatureList]):
         """以折扣标记定位商品，仅在同一张商品卡内检查其余模板。"""
@@ -103,7 +101,7 @@ class ShinyTreasureShop:
 
     def run(self) -> None:
         """家园中枢 → 闪亮奇珍 → 角色养成 → 幻彩星结卡 → 奇波养成。"""
-        if not self.task.ui_ensure(page_home):
+        if not self.task.ui_ensure(page_home_shiny_treasure):
             raise TaskDisabledException()
 
         for page, features in (
@@ -117,9 +115,10 @@ class ShinyTreasureShop:
         for frame in self.task.loop(10):
             if frame is None:
                 continue
-            if self.task.find_one(FeatureList.shiny_entry, frame=frame):
-                break
-            if self._get_page(frame) is not None:
+            current = self._get_page(frame)
+            if current in (self.PURCHASE, self.PURCHASE_MAX):
                 self.task.send_key("esc", after_sleep=1)
+            elif current in self.CATEGORIES or self.task._ui_page_appear_in_frame(page_home, frame):
+                break
         if not self.task.ui_ensure(page_main):
             raise TaskDisabledException()

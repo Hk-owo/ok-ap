@@ -12,7 +12,7 @@ from src.core.base_game_task import BaseGameTask
 from src.data.feature_list import FeatureList
 from src.data.home_buildings import HomeBuilding
 from src.data.home_orders import CRAFTS_BY_BUILDING
-from src.data.page import page_home, page_main, page_menu
+from src.data.page import page_home, page_home_buildings, page_main, page_menu
 from src.home.reading import HomeReadError
 from src.image.home_buildings import (
     BUILDING_GRID,
@@ -160,7 +160,7 @@ class BuildingNavigator:
         raise WaitFailedException("Could not leave Building Management")
 
     def ensure_list(self) -> None:
-        """复用已打开的列表，从生产详情返回，或从家园主页点击管理入口。"""
+        """复用已打开的列表，从生产详情返回，或通过页面路由进入建筑管理。"""
         frame = self.task.next_frame()
         if frame is None:
             raise WaitFailedException("Missing frame while opening Building Management")
@@ -172,21 +172,8 @@ class BuildingNavigator:
         if self.detail_visible(frame):
             self.close()
             return
-        if not self.task.ui_ensure(page_home):
-            raise WaitFailedException("Could not reach home")
-        # 家园淡入时入口已经可见，但游戏可能忽略第一次点击。只在同一帧
-        # 仍能确认家园和管理入口时重试，翻书或进入列表后不再点旧位置。
-        retry_at = 0.0
-        for frame in self.task.loop(10, raise_if_time_out=False):
-            if self.list_visible(frame):
-                return
-            now = self.task.active_time()
-            if frame is None or now < retry_at or not self.task._ui_page_appear_in_frame(page_home, frame):
-                continue
-            if target := self.task.find_one(FeatureList.home_building_manage, frame=frame):
-                self.task.click_box(target, after_sleep=0)
-                retry_at = now + 1
-        raise WaitFailedException("Building Management did not appear")
+        if not self.task.ui_ensure(page_home_buildings):
+            raise WaitFailedException("Building Management did not appear")
 
     def scroll(self, *, down: bool) -> bool:
         """滚动两行并等待列表停稳。观测到弹性回弹即确认边界，否则连续三次停回原页判定边界。"""

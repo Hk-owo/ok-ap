@@ -10,7 +10,7 @@ from ok import TaskDisabledException, WaitFailedException
 from src.core.base_game_task import BaseGameTask
 from src.data.feature_list import FeatureList as F
 from src.data.home_seeds import SEED_KINDS, SEED_PRODUCTS, SLOT_COUNT, SeedKind, SeedStack
-from src.data.page import page_home
+from src.data.page import page_home_seed_storage
 from src.home.inventory import HomeInventory
 from src.home.reading import HomeReadError, recognize
 from src.home.seed_plan import (
@@ -97,34 +97,26 @@ class FarmHut:
     def __init__(self, task: BaseGameTask):
         self.task = task
 
-    def _enter_home(self) -> None:
-        if not self.task.ui_ensure(page_home):
+    def _open(self) -> None:
+        if not self.task.ui_ensure(page_home_seed_storage):
             raise TaskDisabledException()
 
-    def _frames(self, timeout: float, error: Exception, *, navigate: bool = False) -> Iterator:
-        """家园中枢 → 耕作小屋 → 种子仓库。到达后失去来源时不再点击外层入口。"""
+    def _frames(self, timeout: float, error: Exception) -> Iterator:
         task = self.task
-        next_input = 0.0
         for frame in task.loop(timeout, raise_if_time_out=error):
             if frame is None or task.is_loading_screen(frame):
                 yield None
                 continue
             if task.find_one(F.home_seed_storage, frame=frame):
-                navigate = False
                 yield frame
                 continue
-            if navigate and task.active_time() >= next_input:
-                button = task.find_one(F.home_seed_manage, frame=frame) or task.find_one(F.home_farm_hut, frame=frame)
-                if button:
-                    task.click_box(button, after_sleep=0)
-                    next_input = task.active_time() + 0.5
             yield None
 
     def add_all(self) -> None:
         """家园每日原有的一键添加，保持游戏默认的选种顺序。"""
-        self._enter_home()
+        self._open()
         stable_since = None
-        for frame in self._frames(25, WaitFailedException("Could not verify seed storage"), navigate=True):
+        for frame in self._frames(25, WaitFailedException("Could not verify seed storage")):
             if frame is None:
                 stable_since = None
                 continue
@@ -140,24 +132,11 @@ class FarmHut:
             if enabled:
                 self.task.click(0.884, 0.896, after_sleep=0.6)
 
-    def _open(self) -> None:
-        frame = self.task.next_frame()
-        if (
-            frame is not None
-            and not self.task.is_loading_screen(frame)
-            and (
-                self.task.find_one(F.home_seed_storage, frame=frame)
-                or self.task.find_one(F.home_seed_manage, frame=frame)
-            )
-        ):
-            return
-        self._enter_home()
-
     def read_slots(self) -> tuple[SeedStack | None, ...]:
         """入仓时等画面停稳，再对十二格批量识别一次。"""
         self._open()
         settle = None
-        for frame in self._frames(12, HomeReadError("Could not read seed slots"), navigate=True):
+        for frame in self._frames(12, HomeReadError("Could not read seed slots")):
             if frame is None:
                 settle = None
                 continue
