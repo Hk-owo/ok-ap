@@ -305,7 +305,10 @@ def ocr_examples(game: GameText, stages, maps):
             "click_continue": [{"cn": "点击继续", "jp": "タップして続行", "tw": "點擊繼續"}[game.server]],
             "click_end": [{"cn": "点击结束", "jp": "タップして終了", "tw": "點擊結束"}[game.server]],
         },
-        "login": {"resource_update": [word("client_not_latest"), text("errorCode", 1909)]},
+        "login": {
+            "cpu_warning": [word("processor_compatibility_main_text")],
+            "resource_update": [word("client_not_latest"), text("errorCode", 1909)],
+        },
         "map_names": {k: [v] for k, v in maps.items()},
         "map_ui": {
             "mount": [hints[16]],
