@@ -937,6 +937,88 @@ class TestChildSessionHostPatch(unittest.TestCase):
                 self.assertEqual(window.info(refresh=True), {"exists": False})
             self.assertIs(calls[1][1], threading.current_thread())
 
+    def _connected_tab(self):
+        client, _, _ = self._isolated_client()
+        window = ChildSessionWindow(client, threading.Event())
+        window._info = {"exists": True, "session": 7}
+        dm = SimpleNamespace(hwnd_window=window, _child_session_client=client)
+        return client, window, SimpleNamespace(device_manager=dm, _launch_generation=1)
+
+    def test_disconnect_hides_cached_window_while_reset_waits_for_rpc(self):
+        client, window, tab = self._connected_tab()
+        started, release, closed = threading.Event(), threading.Event(), threading.Event()
+        client._sock = Mock()
+        client._sock.close.side_effect = closed.set
+
+        def slow_call(cmd):
+            started.set()
+            release.wait(2)
+            return {"exists": True, "session": 7}
+
+        with (
+            patch.object(child_session_patch, "_in_gui_loop", return_value=True),
+            patch.object(client, "call", side_effect=slow_call) as rpc,
+        ):
+            worker = threading.Thread(target=window.info, kwargs={"refresh": True})
+            worker.start()
+            try:
+                self.assertTrue(started.wait(2))
+                self.assertTrue(window.exists)
+                child_session_patch._reset_child_connection(tab)
+                self.assertFalse(window.exists)
+                self.assertFalse(closed.is_set())
+            finally:
+                release.set()
+                worker.join(2)
+                self.assertTrue(closed.wait(2))
+            self.assertEqual(window._info, {})
+            self.assertEqual(window._info_time, 0)
+            rpc.assert_called_once_with("window_info")
+
+    def test_gui_does_not_enqueue_window_refresh_while_old_client_is_closing(self):
+        client, window, tab = self._connected_tab()
+        closing, release = threading.Event(), threading.Event()
+
+        def slow_close():
+            closing.set()
+            release.wait(2)
+
+        client._sock = Mock()
+        client._sock.close.side_effect = slow_close
+        child_session_patch._reset_child_connection(tab)
+        try:
+            self.assertTrue(closing.wait(2))
+            with (
+                patch.object(child_session_patch, "_in_gui_loop", return_value=True),
+                patch.object(threading, "Thread") as refresh,
+            ):
+                self.assertEqual(window.info(), {})
+                refresh.assert_not_called()
+        finally:
+            release.set()
+            client.close()
+
+    def test_delayed_reset_does_not_clear_reconnected_window_or_socket(self):
+        client, window, tab = self._connected_tab()
+        with (
+            patch.object(child_session_patch, "_in_gui_loop", return_value=True),
+            patch.object(threading, "Thread") as worker,
+        ):
+            child_session_patch._reset_child_connection(tab)
+            previous = worker.call_args.kwargs["target"]
+            tab._launch_generation += 1
+            child_session_patch._reset_child_connection(tab)
+            previous()
+            self.assertEqual(window.info(), {})
+
+            tab._launch_generation += 1
+            sock = client._sock = Mock()
+            window._info = {"exists": True, "session": 8}
+            window._info_time = time.monotonic()
+            worker.call_args.kwargs["target"]()
+            self.assertEqual(window.info(), {"exists": True, "session": 8})
+            sock.close.assert_not_called()
+
     def test_stop_cancellation_preserves_cache_and_confirmed_stop_resets_it(self):
         from ok.ui.qt.child_session import child_session_tab
 

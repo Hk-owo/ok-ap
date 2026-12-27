@@ -92,20 +92,30 @@ def _reset_child_connection(tab) -> None:
     client = getattr(dm, "_child_session_client", None)
     window = getattr(dm, "hwnd_window", None)
     generation = tab._launch_generation
+    if not is_child_session_window(window):
+        window = None
+    # Hide old snapshots and skip new GUI refreshes until both locks are released.
+    # A superseded worker must only signal its own reset.
+    reset_done = threading.Event()
 
     def reset():
-        if window is not None and is_child_session_window(window):
-            with window._lock:
-                if tab._launch_generation != generation:
-                    return
-                window._info = {}
-                window._info_time = 0
-        if client is not None:
-            with client._lock:
-                if tab._launch_generation == generation:
-                    client.close()
+        try:
+            if window is not None:
+                with window._lock:
+                    if tab._launch_generation != generation:
+                        return
+                    window._info = {}
+                    window._info_time = 0
+            if client is not None:
+                with client._lock:
+                    if tab._launch_generation == generation:
+                        client.close()
+        finally:
+            reset_done.set()
 
     threading.Thread(target=reset, name="ChildSessionReset", daemon=True).start()
+    if window is not None:
+        window._ap_reset_done = reset_done
 
 
 def install_child_session_patch() -> None:
@@ -319,6 +329,9 @@ def install_child_session_patch() -> None:
     def window_info(self, refresh=False):
         if refresh or not _in_gui_loop():
             return original_info(self, refresh=refresh)
+        reset_done = getattr(self, "_ap_reset_done", None)
+        if reset_done is not None and not reset_done.is_set():
+            return {}
         if not self._lock.acquire(blocking=False):
             return self._info
         try:
