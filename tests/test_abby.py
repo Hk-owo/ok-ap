@@ -313,6 +313,26 @@ class TestAbby(unittest.TestCase):
         combat3.state.boss = BossState(present=True, broken=True)
         self.assertEqual(abby3.get_switch_priority(), SwitchPriority.NO)
 
+    def test_dual_breakers_do_not_mutually_yield_on_broken_boss(self):
+        from src.char.cathbelle import Cathbelle
+
+        combat = make_combat()
+        combat.team_manager.observe = Mock(
+            return_value=(
+                TeamSlot(char_name="Abby", similarity=1.0),
+                TeamSlot(char_name="Cathbelle", similarity=1.0),
+                TeamSlot(char_name="Luruka", similarity=1.0),
+            )
+        )
+        self.assertTrue(combat.in_combat())
+        abby = combat.require_char(Abby)
+        cath = combat.require_char(Cathbelle)
+        combat.state.boss = BossState(present=True, broken=True)
+        self.assertGreater(abby.get_switch_priority(), SwitchPriority.NO)
+        self.assertGreater(cath.get_switch_priority(), SwitchPriority.NO)
+        self.assertFalse(abby._should_yield_break())
+        self.assertFalse(cath._should_yield_break())
+
     def test_solo_abby_continues_combos_across_subsequent_performs_after_max_field_duration(self):
         combat = make_rotation_combat(Abby)
         self.assertTrue(combat.in_combat())

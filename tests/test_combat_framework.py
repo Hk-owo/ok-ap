@@ -1833,6 +1833,28 @@ class TestCombatScheduling(unittest.TestCase):
             self.assertIs(char.cast_skill_once("e"), SkillCastResult.CONFIRMED)
             self.assertEqual(remember.call_count, 2)
 
+    def test_switch_cooldown_remaining_matches_on_switch_cooldown_when_frozen(self):
+        combat = make_combat()
+        self.assertTrue(combat.in_combat())
+        first, second, _ = combat.chars
+        combat.switch_cd = 1.0
+        slot = combat.slot_state(first)
+        slot.last_switch_time = combat.task.now
+        # 回退路径（无 timer stamp）：模拟战斗时钟冻结 2.0s，active_time 前进但有效耗时仍为 0.2s
+        slot._switch_cd_stamp = None
+        combat.add_freeze_duration(combat.task.now + 0.01, duration=2.0, freeze_time=0.0)
+        combat.task.now += 2.2
+        self.assertTrue(combat.on_switch_cooldown(first))
+        self.assertAlmostEqual(combat.switch_cooldown_remaining(first), 0.8, places=3)
+        # 计时器路径：直接读取 timers.remaining(("switch_cd", char.index))
+        slot._switch_cd_stamp = slot.last_switch_time
+        combat.state.timers.set(("switch_cd", first.index), 0.6)
+        self.assertTrue(combat.on_switch_cooldown(first))
+        self.assertAlmostEqual(combat.switch_cooldown_remaining(first), 0.6, places=3)
+        # second 未切出，剩余冷却应为 0
+        self.assertFalse(combat.on_switch_cooldown(second))
+        self.assertEqual(combat.switch_cooldown_remaining(second), 0.0)
+
 
 if __name__ == "__main__":
     unittest.main()

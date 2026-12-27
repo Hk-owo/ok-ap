@@ -55,6 +55,26 @@ class TestMaple(unittest.TestCase):
 
         self.assertEqual(actions, ["hold", "once:q", "once:e", "once:e"])
 
+    def test_swallowed_e1_does_not_open_and_swallowed_e2_preserves_window(self) -> None:
+        combat, maple = _make_maple_team("TushanXiaoyu", "Maple", "Metsa")
+        combat.switch_to(maple)
+        combat.state.timers.set(maple._cat_timer_key(), maple.CAT_DURATION)
+
+        with (
+            patch.object(maple, "skill_ready", side_effect=lambda k, **_kw: k == "e"),
+            patch.object(maple, "cast_skill_once", return_value=SkillCastResult.SENT),
+        ):
+            maple.perform()
+        self.assertFalse(maple._has_e2_window())
+
+        combat.state.timers.set(maple._e2_timer_key(), maple.E2_WINDOW_DURATION)
+        with (
+            patch.object(maple, "skill_ready", side_effect=lambda k, **_kw: k == "e"),
+            patch.object(maple, "cast_skill_once", return_value=SkillCastResult.SENT),
+        ):
+            maple.perform()
+        self.assertTrue(maple._has_e2_window())
+
     def test_e2_window_overrides_cooldown_defer(self) -> None:
         combat, maple = _make_maple_team("TushanXiaoyu", "Maple", "Metsa")
         combat.state.timers.set(("skill_cd", maple.index, "e"), 20.0)

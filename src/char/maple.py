@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from src.char.base_char import BaseChar, SwitchPriority
+from src.char.base_char import BaseChar, SkillCastResult, SwitchPriority
 from src.combat.combat_events import InterruptKind
 
 
@@ -64,12 +64,12 @@ class Maple(BaseChar):
         if self.skill_ready("e") and not self._has_e2_window():
             had_cat = self._has_cat()
             with self.combat.uninterruptible(InterruptKind.PREEMPT):
-                if self.cast_skill_once("e", settle=self.FIRST_E_SETTLE).sent and had_cat:
+                if self.cast_skill_once("e", settle=self.FIRST_E_SETTLE) is SkillCastResult.CONFIRMED and had_cat:
                     self._mark_timer(self._e2_timer_key(), self.E2_WINDOW_DURATION)
         if not self._can_continue():
             return
 
         if self._has_e2_window() and self.skill_ready("e"):
             with self.combat.uninterruptible(InterruptKind.PREEMPT):
-                if self.cast_skill_once("e").sent and self.state.policy.track_timers:
+                if self.cast_skill_once("e") is SkillCastResult.CONFIRMED and self.state.policy.track_timers:
                     self.state.timers.cancel(self._e2_timer_key())

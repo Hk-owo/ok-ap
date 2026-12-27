@@ -129,9 +129,10 @@ class Ruby(BaseChar):
                 continue
             if sampled and not self.wait_action():
                 return False
+            click_at = self.task.active_time()
             if self.task.click(down_time=self.ATTACK_DOWN_TIME) is False:
                 continue
-            next_click = now + self.FIRE_CLICK_INTERVAL
+            next_click = click_at + self.FIRE_CLICK_INTERVAL
         return self.wait_action()
 
     def _burst_fire_time(self) -> float | None:

@@ -76,15 +76,7 @@ class DefaultScheduler(BaseScheduler):
         return self._pick_switch_target(current, skip_deferred=False)
 
     def _cooldown_remaining(self, char: BaseChar) -> float:
-        if not self.combat.on_switch_cooldown(char):
-            return 0.0
-        switch_cd = getattr(self.combat, "switch_cd", 0.0)
-        if switch_cd <= 0:
-            return 0.0
-        last = self.combat.slot_state(char).last_switch_time
-        if last < 0:
-            return 0.0
-        return max(0.0, switch_cd - (self.combat.task.active_time() - last))
+        return self.combat.switch_cooldown_remaining(char)
 
     def _pick_switch_target(self, current: BaseChar, *, skip_deferred: bool) -> BaseChar | None:
         candidates = []
@@ -93,8 +85,9 @@ class DefaultScheduler(BaseScheduler):
                 continue
             priority = char.get_switch_priority(current_char=current)
             if priority > SwitchPriority.NO:
-                remaining = self._cooldown_remaining(char)
+                on_cd = self.combat.on_switch_cooldown(char)
+                remaining = self._cooldown_remaining(char) if on_cd else 0.0
                 score = priority - self.SWITCH_COOLDOWN_PENALTY * remaining
-                rank = (-score, remaining > 0, char.last_switch_in_time, char.index)
+                rank = (-score, on_cd, char.last_switch_in_time, char.index)
                 candidates.append((rank, char))
         return min(candidates, key=lambda candidate: candidate[0])[1] if candidates else None

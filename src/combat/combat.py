@@ -477,6 +477,18 @@ class Combat:
             return self.state.timers.is_active(("switch_cd", char.index))
         return last >= 0 and self.time_elapsed_accounting_for_freeze(last) <= self.switch_cd
 
+    def switch_cooldown_remaining(self, char: BaseChar) -> float:
+        """与 on_switch_cooldown() 同源的剩余切人冷却秒数（秒）。"""
+        if self.switch_cd <= 0:
+            return 0.0
+        slot = self.slot_state(char)
+        last = slot.last_switch_time
+        if self.state.policy.track_timers and slot._switch_cd_stamp is not None and last == slot._switch_cd_stamp:
+            return self.state.timers.remaining(("switch_cd", char.index))
+        if last < 0:
+            return 0.0
+        return max(0.0, self.switch_cd - self.time_elapsed_accounting_for_freeze(last))
+
     def slot_state(self, char: BaseChar) -> SlotState:
         if not 0 <= char.index < len(self.chars) or self.chars[char.index] is not char:
             raise ValueError("Character is not in this combat's team")
