@@ -12,9 +12,7 @@ from ok import ExitEvent, FinishedException, TriggerTask, WaitFailedException, o
 from ok.core.start_controller import StartController
 from ok.task.task import BaseTask
 from ok.task.TaskExecutor import TaskExecutor
-from ok.ui.qt.tasks.tasks_page import TaskDetail, TaskRow
 from ok.util.config import Config
-from PySide6.QtWidgets import QApplication
 
 from cloud.route import SuperQueueTask as CloudSuperQueueTask
 from cloud.window_route import SuperQueueTask as WindowSuperQueueTask
@@ -569,6 +567,9 @@ class TestTriggerSuspension(unittest.TestCase):
         )
 
     def test_ui_switches_sync_off_during_suspension_and_back_on_after(self):
+        from ok.ui.qt.tasks.tasks_page import TaskDetail, TaskRow
+        from PySide6.QtWidgets import QApplication
+
         app = QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
         with TemporaryDirectory() as tmp:
             executor = _make_executor()
