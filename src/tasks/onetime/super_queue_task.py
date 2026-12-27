@@ -90,9 +90,12 @@ class SuperQueueTask(BaseRouteTask):
         return super().next_frame()
 
     def _inspect_frame(self, frame):
-        # 归位和随队制作时没有路线移动，空帧交给页面循环跳过。
+        # 归位、随队制作和 Agent 接管时由各自的画面循环处理空帧。
         ctx = self.queue_context
-        if frame is None and (self._preparing_member or (ctx and (ctx.recovering or ctx.member == PRODUCTION))):
+        if frame is None and (
+            self._preparing_member
+            or (ctx and (ctx.recovering or ctx.member == PRODUCTION or ctx.agent_deadline is not None))
+        ):
             return
         super()._inspect_frame(frame)
 

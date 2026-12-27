@@ -14,7 +14,7 @@ import win32gui
 from ok.device.interaction import BaseInteraction, PostMessageInteraction
 from pynput.keyboard import Controller, Key, KeyCode
 
-from src.interaction.key import InputReleaseError, release_held_input
+from src.interaction.key import InputReleaseError, release_held_input, require_input
 from src.interaction.key_mapping import KEYS, key_mapping, normalize_key
 from src.interaction.mouse import require_foreground, require_pointer_target
 
@@ -109,14 +109,17 @@ class GameInteraction(PostMessageInteraction):
 
     @_serialized_input
     def swipe(self, x1, y1, x2, y2, duration=500, settle_time=0):
+        require_input("drag")
         return super().swipe(x1, y1, x2, y2, duration, settle_time)
 
     @_serialized_input
     def scroll(self, x, y, scroll_amount):
+        require_input("scroll")
         return super().scroll(x, y, scroll_amount)
 
     @_serialized_input
     def input_text(self, text, activate=True):
+        require_input("text")
         require_foreground(self.hwnd_window.hwnd, activate=activate)
         return super().input_text(text, activate=False)
 
@@ -136,6 +139,7 @@ class GameInteraction(PostMessageInteraction):
 
     @_serialized_input
     def mouse_down(self, x=-1, y=-1, name=None, key="left", *, activate=True, keep_cursor=False):
+        require_input(f"mouse:{key}")
         if key not in ("left", "right", "middle"):
             raise ValueError(f"不支持的鼠标按键 {key}")
         if key in self._held_buttons:
@@ -208,10 +212,11 @@ class GameInteraction(PostMessageInteraction):
     @_serialized_input
     def send_key_down(self, key, activate=True):
         """发送按键按下。所有按键统一走 pynput，需要窗口处于前台。"""
+        source = normalize_key(key)
+        require_input(source)
         hwnd = self.hwnd_window.hwnd
         if activate:
             self.try_activate()
-        source = normalize_key(key)
         if source in self._pending_key_releases:
             self.send_key_up(source)
         target, count = self._pressed_keys.get(source) or (key_mapping.resolve(source), 0)

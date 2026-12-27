@@ -17,8 +17,9 @@ _FILE = re.compile(r"shiny-[0-9]{8}-[0-9]{6}-[0-9]{6}\.png")
 class ShinyAlert(RoutePause):
     """The detector has already marked the badge and masked the player ID."""
 
-    def __init__(self, message, frame, *, notification_frame):
+    def __init__(self, message, frame, *, notification_frame, badges=()):
         super().__init__(message, frame, notification_frame=notification_frame)
+        self.badges = badges
         self.saved_path: Path | None = None
 
     def save_notification(self):

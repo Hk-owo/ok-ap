@@ -60,6 +60,9 @@ import cv2
 import numpy as np
 from ok import Box
 
+#: 星结瞄准区，按 1920x1080 画面实测。
+STAR_LINK_ROI = (0.4724, 0.4426, 0.5365, 0.5611)
+
 #: HSV 三元组 (H, S, V)
 HSV = tuple[int, int, int]
 
@@ -228,6 +231,21 @@ class GlowTargetDetector:
         """
         self.thresholds = thresholds or DEFAULT_GLOW_THRESHOLDS
         self.colors = tuple(colors) if colors else ALL_GLOW_COLORS
+
+    @classmethod
+    def for_star_link(cls, scale: float, *, colors=None, min_area=60, require_arc=True):
+        """辅助星结和队列抓闪共用同一套分辨率缩放规则。"""
+        limits = DEFAULT_GLOW_THRESHOLDS
+        return cls(
+            limits.with_(
+                min_area=max(20, round(min_area * scale**2)),
+                require_arc=require_arc,
+                min_radius=limits.min_radius * scale,
+                max_radius=limits.max_radius * scale,
+                min_span=limits.min_span * scale,
+            ),
+            colors=colors,
+        )
 
     # ── 对外 API ─────────────────────────────────────────────
 

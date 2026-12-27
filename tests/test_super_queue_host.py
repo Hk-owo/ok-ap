@@ -798,6 +798,44 @@ class QueueRecoveryCase(QueueFixture):
         self.executor.next_frame.side_effect = capture
         task.click = task.send_key = record
 
+    def test_agent_owns_timeout_and_empty_frames_only_while_active(self):
+        host = self.host
+        member = Member("route", "test", stall_timeout=15)
+        host._load(Plan((member,), production=False))
+        run = host.queue.acquire(member.id, time.time())
+        ctx = host.queue_context = MemberSession(host, host.queue, run)
+        self.replay(host, [(6, None), (7, self.main)])
+        self.now = 5
+        deadline = time.monotonic() + 1800
+        with self.assertRaises(RouteNavigationError):
+            host._inspect_frame(None)
+        with self.assertRaisesRegex(RuntimeError, "agent failed"), ctx.agent_control(deadline):
+            frames = host.loop(time_out=12)
+            self.assertIsNone(next(frames))
+            self.assertIs(next(frames), self.main)
+            self.now = 350
+            ctx.check()
+            ctx.progress()
+            self.assertEqual(run.idle, 5)
+            self.assertEqual(run.active, 350)
+            raise RuntimeError("agent failed")
+        self.assertIsNone(ctx.agent_deadline)
+        with self.assertRaises(RouteNavigationError):
+            host._inspect_frame(None)
+        self.now = 360
+        with self.assertRaises(TimeoutError):
+            ctx.check()
+        self.assertEqual(run.idle, 15)
+
+    def test_agent_deadline_stops_task_loops_even_when_stall_is_disabled(self):
+        host = self.host
+        member = Member("patrol", "test", stall_timeout=0)
+        host._load(Plan((member,), production=False))
+        ctx = host.queue_context = MemberSession(host, host.queue, host.queue.acquire(member.id, time.time()))
+        with self.assertRaises(TimeoutError), ctx.agent_control(time.monotonic() - 1):
+            next(host.loop(time_out=1, yield_frame=False))
+        self.assertIsNone(ctx.agent_deadline)
+
     def test_focus_recovery_detects_real_hud_and_does_not_repeat_previous_back_action(self):
         window = self.executor.device_manager.hwnd_window = SimpleNamespace(hwnd=42)
         self.executor.interaction = Mock(spec=GameInteraction, hwnd_window=window, has_held_inputs=False)
@@ -2192,6 +2230,27 @@ class GuiCase(QueueFixture):
         self.assertEqual(dlg.member.id, self.member.id)
         self.assertEqual(dlg.member.schedule.mode, "weekly")
         self.assertEqual(dlg.member.options, {"count": 7})
+
+    def test_auto_catch_is_opt_in_for_each_route_and_patrol_member(self):
+        with patch("src.gui.super_queue_tab._folders", return_value={"a": "A"}):
+            for kind in ("route", "patrol"):
+                dialog = MemberDialog(self.tab, Member(kind, "a"))
+                self.addCleanup(dialog.deleteLater)
+                dialog.open()
+                self.assertTrue(dialog.auto_catch.isVisible())
+                self.assertFalse(dialog.auto_catch.isChecked())
+                dialog.auto_catch.click()
+                self.assertTrue(dialog.validate())
+                assert dialog.member
+                self.assertEqual(dialog.member.options, {"auto_catch": True})
+                dialog.close()
+                edited = MemberDialog(self.tab, dialog.member)
+                self.addCleanup(edited.deleteLater)
+                edited.open()
+                self.assertTrue(edited.auto_catch.isChecked())
+                edited.kind.setCurrentIndex(edited.kind.findData("task"))
+                self.assertFalse(edited.auto_catch.isVisible())
+                edited.close()
 
     def test_home_member_placeholder_shows_effective_crafting_switch(self):
         for cls, key in ((HomeInventoryTask, "自动开始制作"),):

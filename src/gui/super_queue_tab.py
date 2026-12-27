@@ -145,6 +145,10 @@ class MemberDialog(Dialog):
         self.options = QPlainTextEdit()
         self.options.setMaximumHeight(115)
         self.enabled = _check(self.tr("启用"), m.enabled)
+        self.auto_catch = _check(
+            self.tr("使用外部 AI Agent 自动抓闪"),
+            m.kind in ("route", "patrol") and m.options.get("auto_catch") is True,
+        )
         self.hint = Label("", "secondary", word_wrap=True)
         self.hint.setTextFormat(Qt.TextFormat.PlainText)
         form.addRow(self.tr("类型"), self.kind)
@@ -153,6 +157,7 @@ class MemberDialog(Dialog):
         form.addRow(self.tr("下单数量"), self.quantity)
         form.addRow("", self.kiln)
         form.addRow(self.tr("参数覆盖（JSON）"), self.options)
+        form.addRow("", self.auto_catch)
         form.addRow("", self.enabled)
         form.addRow(self.hint)
         self.options.setPlainText(
@@ -271,6 +276,7 @@ class MemberDialog(Dialog):
                 self.target.setCurrentIndex(-1)
         self.target.setEnabled(bool(self.target.choice_model.rowCount()))
         self.form.setRowVisible(self.options, kind == "task")
+        self.form.setRowVisible(self.auto_catch, kind in ("route", "patrol"))
         self._hint()
 
     def _sync_order_fields(self):
@@ -318,7 +324,9 @@ class MemberDialog(Dialog):
             mode = self.mode.currentData()
             kind = self.kind.currentData()
             options = {}
-            if kind == "order":
+            if kind in ("route", "patrol") and self.auto_catch.isChecked():
+                options["auto_catch"] = True
+            elif kind == "order":
                 is_equip = isinstance(target, str) and target.isdecimal() and int(target) in EQUIPMENT_TARGETS_BY_ID
                 options = {
                     "quantity": self.quantity.value(),

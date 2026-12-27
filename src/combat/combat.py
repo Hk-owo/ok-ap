@@ -33,6 +33,7 @@ from src.image.kibo_hunt import has_kibo_target_lock
 from src.image.team_portraits import SLOT_COUNT, valid_frame
 from src.interaction.child_session import GameChildSessionInteraction
 from src.interaction.game_interaction import GameInteraction
+from src.interaction.key import require_input
 
 if TYPE_CHECKING:
     import numpy as np
@@ -418,6 +419,7 @@ class Combat:
 
     def acquire_target(self) -> np.ndarray | None:
         """执行一次锁定手势，调用方用新帧判断锁定或继续索敌。"""
+        require_input("combat")
         with self.input_lock:
             self.task.middle_click(name="acquire target", down_time=0.05, after_sleep=0.20)
         return self.task.next_frame()
@@ -937,6 +939,7 @@ class Combat:
                 return
 
     def combat_once(self, wait_combat_time: float = 0.0, raise_if_not_found: bool = True) -> bool:
+        require_input("combat")
         if not self._dispatch_lock.acquire(blocking=False):
             raise RuntimeError("combat_once is already running for this Combat")
         try:

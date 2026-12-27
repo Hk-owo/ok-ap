@@ -12,7 +12,7 @@ from src.interaction import mouse
 from src.interaction.child_session import is_child_session_interaction, is_child_session_window
 from src.interaction.cloud_game import CLOUD_SCROLL_CHUNK_TICKS, CloudInteraction
 from src.interaction.game_interaction import GameInteraction
-from src.interaction.key import release_held_input
+from src.interaction.key import release_held_input, require_input
 from src.interaction.mouse import run_at_window_pos
 
 
@@ -346,6 +346,7 @@ class FrameworkOverrideMixin(TaskMixinBase):
         ``step > 0`` 时按最多 ``step`` 格分批发送，批间等待 ``step_sleep`` 秒；
         本机模式下在同一次光标停靠内发完全部批次，避免反复移动光标。
         """
+        require_input("scroll")
         if 0 < x < 1 or 0 < y < 1:
             return self.scroll_relative(x, y, count, after_sleep=after_sleep, step=step, step_sleep=step_sleep)
         px, py = int(x), int(y)

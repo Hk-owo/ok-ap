@@ -1,0 +1,104 @@
+{
+  "仅在勾选自动抓闪的成员发现特殊奇波后调用。Agent 可用本机权限执行任意 Python、操作游戏、读写文件、联网并保存记忆。游戏画面可能发送给模型，抓捕会消耗星结卡和模型额度。请只启用可信程序和模型。": {
+    "zh_TW": "僅在勾選自動抓閃的成員發現特殊奇波後呼叫。Agent 可用本機權限執行任意 Python、操作遊戲、讀寫檔案、連網並儲存記憶。遊戲畫面可能傳送給模型，捕捉會消耗星結卡和模型額度。請只啟用可信的程式和模型。",
+    "en_US": "Only runs when an opted-in member finds a special Kibo. The agent can run arbitrary Python with your local permissions, control the game, read and write files, access the internet and save memories. Game images may be sent to the model. Catching uses Star Link cards and model credits. Enable only trusted programs and models.",
+    "ja_JP": "自動捕獲を有効にしたメンバーが特殊なキボを発見した場合のみ起動します。エージェントはローカル権限で任意の Python を実行し、ゲーム操作、ファイルの読み書き、ネット接続、記憶の保存ができます。ゲーム画面がモデルに送信される場合があります。捕獲にはスターリンクカードとモデルの利用枠を消費します。信頼できるプログラムとモデルのみ有効にしてください。",
+    "ko_KR": "자동 포획을 켠 멤버가 특수 키보를 발견할 때만 호출합니다. 에이전트는 로컬 권한으로 임의의 Python 실행, 게임 조작, 파일 읽기 및 쓰기, 인터넷 접속과 기억 저장이 가능합니다. 게임 화면이 모델에 전송될 수 있으며 포획 시 스타링크 카드와 모델 사용량이 소모됩니다. 신뢰할 수 있는 프로그램과 모델만 사용하세요."
+  },
+  "代理程序": {
+    "zh_TW": "代理程式",
+    "en_US": "Harness",
+    "ja_JP": "エージェント CLI",
+    "ko_KR": "에이전트 프로그램"
+  },
+  "使用外部 AI Agent 自动抓闪": {
+    "zh_TW": "使用外部 AI Agent 自動捕捉閃光奇波",
+    "en_US": "Use an external AI agent to catch shiny Kibo",
+    "ja_JP": "外部 AI エージェントで光るキボを自動捕獲",
+    "ko_KR": "외부 AI 에이전트로 빛나는 키보 자동 포획"
+  },
+  "保存失败": {
+    "zh_TW": "儲存失敗",
+    "en_US": "Save failed",
+    "ja_JP": "保存できませんでした",
+    "ko_KR": "저장 실패"
+  },
+  "发现闪光奇波，外部 AI Agent 正在接管。": {
+    "zh_TW": "發現閃光奇波，外部 AI Agent 正在接手。",
+    "en_US": "Shiny Kibo found. The external AI agent is taking control.",
+    "ja_JP": "光るキボを発見しました。外部 AI エージェントに操作を引き継ぎます。",
+    "ko_KR": "빛나는 키보를 발견했습니다. 외부 AI 에이전트가 조작을 시작합니다."
+  },
+  "启用外部 AI Agent": {
+    "zh_TW": "啟用外部 AI Agent",
+    "en_US": "Enable external AI agent",
+    "ja_JP": "外部 AI エージェントを有効にする",
+    "ko_KR": "외부 AI 에이전트 사용"
+  },
+  "外部 AI Agent": {
+    "zh_TW": "外部 AI Agent",
+    "en_US": "External AI Agent",
+    "ja_JP": "外部 AI エージェント",
+    "ko_KR": "외부 AI 에이전트"
+  },
+  "外部 AI Agent 报告已捕获特殊奇波，继续执行超级队列。{report}": {
+    "zh_TW": "外部 AI Agent 回報已捕獲特殊奇波，繼續執行超級佇列。{report}",
+    "en_US": "The external agent reports a special Kibo catch. Resuming Super Queue. {report}",
+    "ja_JP": "外部 AI エージェントから特殊なキボの捕獲報告がありました。スーパーキューを再開します。{report}",
+    "ko_KR": "외부 AI 에이전트가 특수 키보 포획을 보고했습니다. 슈퍼 대기열을 재개합니다. {report}"
+  },
+  "已保存": {
+    "zh_TW": "已儲存",
+    "en_US": "Saved",
+    "ja_JP": "保存しました",
+    "ko_KR": "저장됨"
+  },
+  "思考档位": {
+    "zh_TW": "思考強度",
+    "en_US": "Reasoning effort",
+    "ja_JP": "推論レベル",
+    "ko_KR": "추론 강도"
+  },
+  "模型": {
+    "zh_TW": "模型",
+    "en_US": "Model",
+    "ja_JP": "モデル",
+    "ko_KR": "모델"
+  },
+  "正在读取模型…": {
+    "zh_TW": "正在讀取模型…",
+    "en_US": "Loading models…",
+    "ja_JP": "モデルを読み込み中…",
+    "ko_KR": "모델 불러오는 중…"
+  },
+  "浏览": {
+    "zh_TW": "瀏覽",
+    "en_US": "Browse",
+    "ja_JP": "参照",
+    "ko_KR": "찾아보기"
+  },
+  "程序路径": {
+    "zh_TW": "程式路徑",
+    "en_US": "Executable path",
+    "ja_JP": "実行ファイルのパス",
+    "ko_KR": "실행 파일 경로"
+  },
+  "请先读取并选择模型。": {
+    "zh_TW": "請先讀取並選擇模型。",
+    "en_US": "Load and select a model first.",
+    "ja_JP": "先にモデルを読み込んで選択してください。",
+    "ko_KR": "먼저 모델을 불러와 선택하세요."
+  },
+  "读取失败，请检查程序路径、版本和登录状态。": {
+    "zh_TW": "讀取失敗，請檢查程式路徑、版本和登入狀態。",
+    "en_US": "Could not load models. Check the executable path, version and sign-in status.",
+    "ja_JP": "読み込めません。パス、バージョン、ログイン状態をご確認ください。",
+    "ko_KR": "불러오지 못했습니다. 경로, 버전 및 로그인 상태를 확인하세요."
+  },
+  "读取模型": {
+    "zh_TW": "讀取模型",
+    "en_US": "Load models",
+    "ja_JP": "モデルを読み込む",
+    "ko_KR": "모델 불러오기"
+  }
+}

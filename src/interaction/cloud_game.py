@@ -9,6 +9,7 @@ from collections.abc import Callable
 from ok.device.capture import BaseCaptureMethod
 from ok.device.interaction import BaseInteraction
 
+from src.interaction.key import allow_inputs, require_input
 from src.interaction.key_mapping import key_fields, key_mapping, normalize_key
 
 
@@ -112,6 +113,7 @@ class CloudInteraction(BaseInteraction):
 
     def _press_key(self, key, expires, *, keep_held=False, can_move=None, target=None):
         key = normalize_key(key)
+        require_input(key)
         self._suspended.pop(key, None)
         previous = self._targets.get(key)
         if previous and key_fields(previous)[1] in self._releasing_keys:
@@ -180,6 +182,7 @@ class CloudInteraction(BaseInteraction):
                 self.send_key_up(key)
 
     def input_text(self, text):
+        require_input("text")
         self._call("text", text=text)
 
     def _mouse(self, event, x, y, button=None, **extra):
@@ -208,6 +211,7 @@ class CloudInteraction(BaseInteraction):
             self._mouse("mouseMoved", x, y, next(iter(self.buttons - self._releasing_buttons), None))
 
     def mouse_down(self, x=-1, y=-1, name=None, key="left"):
+        require_input(f"mouse:{key}")
         with self.lock:
             if key in self._releasing_buttons:
                 self.mouse_up(key=key)
@@ -236,6 +240,7 @@ class CloudInteraction(BaseInteraction):
         self, key: str, button: str | None, duration: float, timeout: float, wait: Callable[[float], object]
     ) -> bool:
         """Return whether the browser confirmed the press, independently of the release receipt."""
+        require_input("combat")
         if not self.lock.acquire(blocking=False):
             return False
         try:
@@ -275,6 +280,7 @@ class CloudInteraction(BaseInteraction):
             self.lock.release()
 
     def scroll(self, x, y, scroll_amount):
+        require_input("scroll")
         ticks = int(scroll_amount)
         if not ticks:
             return
@@ -321,7 +327,8 @@ class CloudInteraction(BaseInteraction):
                 self._suspended[key] = ticket
             own_alt = "alt" not in self._targets and not (self._modifiers(self.keys) & 1)
             if own_alt:
-                self.send_key_down("alt")
+                with allow_inputs("alt"):
+                    self.send_key_down("alt")
         try:
             time.sleep(0.18)
             self.move(960, 540)

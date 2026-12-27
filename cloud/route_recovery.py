@@ -1,5 +1,7 @@
 """Bound recovery of cloud input failures without changing a recorded route."""
 
+import math
+
 from ok.task.exceptions import FinishedException, TaskDisabledException
 from playwright.async_api import Error as PlaywrightError
 
@@ -50,7 +52,7 @@ class CloudRouteRecovery(NativeSuperQueueTask):
             return super().run_route(route, scheduler=scheduler)
         device = self.executor.interaction
         remaining = 2
-        for _ in self.loop(time_out=300, yield_frame=False):
+        for _ in self.loop(time_out=math.inf, yield_frame=False):
             self.executor.check_enabled()
             self._watch_stream = True
             try:
@@ -139,6 +141,7 @@ class ShinyProgress:
         self.inspect = scheduler.on_frame
         self.at_point = scheduler.on_point
         self.allow_retry = scheduler._retry_route
+        self.handle_shiny = getattr(scheduler, "_handle_shiny", None)
         self.last_fight = None
         self.recovering = False
         self.timeout_raised = False
@@ -150,6 +153,17 @@ class ShinyProgress:
         self.scheduler.on_frame = self.frame
         self.scheduler.on_point = self.point
         self.scheduler._retry_route = self.retry
+        if callable(self.handle_shiny):
+            self.scheduler._handle_shiny = self.shiny
+
+    def shiny(self, alert):
+        assert callable(self.handle_shiny)
+        handled = self.handle_shiny(alert)
+        if handled:
+            self.last_point = self.last_activity = self.task.active_time()
+            self.failures = 0
+            self.timeout_raised = False
+        return handled
 
     def frame(self, frame):
         self.inspect(frame)  # A shiny or manual cancellation takes precedence.

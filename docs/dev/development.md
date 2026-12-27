@@ -47,7 +47,8 @@ Python 模块文件统一用 `snake_case.py`，`tests/` 中的测试文件用 `t
 | `src/home/optimization/` | 通用约束建模与求解，不依赖家园数据、游戏操作或任务入口 |
 | `src/home/orders/` | 订单看板识别、需求读取和交单确认 |
 | `src/home/sales.py`、`src/home/market.py` | 货品定量和整堆出售、行商手记查询、按账号和行情更新周期缓存行情及计算出售窗口、保存待核对的出售记录 |
-| `src/super_queue/` | [超级队列](super_queue.md)的方案、日历、定时与冷却记录和本次运行的调度状态。游戏调用与任务配置隔离放在 `src/tasks/` |
+| `src/super_queue/` | [超级队列](super_queue.md)的方案、日历、定时与冷却记录和本次运行的调度状态。成员调度与任务配置隔离放在 `src/tasks/` |
+| `src/super_queue/shiny_agent/` | [外部 AI Agent 抓闪](super_queue.md#外部-ai-agent-抓闪)的协议适配、进程管理、Skill、MCP 和接管会话 |
 | `src/route/` | 路线与运行方案存储、分段录制、导航回放、每条路线的配置加载与调度器（刷闪、收集） |
 | `src/patrol/` | 巡游计划存储、飞行调度、发现定位、进度快照和报告。复用路线的定位、转向、停稳和按键释放 |
 | `src/tasks/trigger/` | 触发式任务 |
@@ -55,7 +56,7 @@ Python 模块文件统一用 `snake_case.py`，`tests/` 中的测试文件用 `t
 | `src/tasks/daily/` | 家园每日配置、一键日常的单轮队列、账号轮次、五态统计与汇总报告 |
 | `src/tasks/home_production.py` | 手动任务、单轮日常和超级队列共用的制作回访与到点出售，独立制作的等待循环 |
 | `src/tasks/account_session.py` | 解析本次任务的终端账号，核对当前会话与账本账号 |
-| `src/gui/` | 按键映射设置、账号配置、角色管理、战斗方案、家园每日、家园终端、路线管理和创意工坊页。工坊的网络请求、打包和安装由后台线程处理，界面线程更新控件 |
+| `src/gui/` | 按键映射设置、外部 AI Agent 设置、账号配置、角色管理、战斗方案、家园每日、家园终端、路线管理和创意工坊页。工坊的网络请求、打包和安装由后台线程处理，界面线程更新控件 |
 | `src/workshop/` | [创意工坊](../workshop.md)的包校验、地图预览、HTTP 客户端与发布签名验证、安装事务、回退、撤销检查和运行时快照 |
 | `src/patches/` | 启动补丁。**是对框架内部实现的猴子补丁，升级 ok-script 前必须逐个复核** |
 | `src/data/feature_list.py` | 模板名枚举（**由标注自动生成**，代码里不要写裸字符串模板名） |
@@ -918,7 +919,8 @@ META = {"shiny": {"name": "刷闪·扫描切人", "scheduler": ScanSwitchSchedul
 刷闪和巡游通过 `src/image/kibo_hunt.py` 调用同一个闪光图标检测器。
 小地图取 1080p 等效的 256×256 原帧裁区，野外遮住同一裁区后按长边 960 等比检测。
 检测框映射回 960×540 坐标系的右耳位置。
-巡游据此换算地图坐标，刷闪在确认后暂停，由玩家接手捕捉。红色锁定星标由战斗逻辑独立识别。
+巡游据此换算地图坐标，刷闪默认在确认后暂停，由玩家接手捕捉。红色锁定星标由战斗逻辑独立识别。
+超级队列可为各成员单独启用[外部 AI Agent 抓闪](super_queue.md#外部-ai-agent-抓闪)，仅在移动键释放后接管。
 OpenCV 定位单个清晰图标，在同一位置核对蓝紫主体、粉耳和金色底座，再用线性 SVM 确认轮廓。
 图标的外观统计和分类参数分别存放在
 `assets/data/shiny_profiles.npz` 和 `assets/data/shiny_verifier.npz`。

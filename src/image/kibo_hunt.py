@@ -20,6 +20,52 @@ def hunt_view(frame):
     return cv2.resize(frame[:, :, :3], (960, 540), interpolation=cv2.INTER_AREA)
 
 
+def capture_notice_visible(frame) -> bool:
+    """左侧获得条的名称白底、深色字、下方天赋与提示。只提示查看，不判定品质或数量。"""
+    h, w = frame.shape[:2]
+    roi = frame[round(h * 250 / 540) : round(h * 365 / 540), : round(w * 220 / 960), :3]
+    if not roi.size:
+        return False
+    gray = cv2.resize(cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY), (220, 115), interpolation=cv2.INTER_AREA)
+    header = gray[25:52, :205]
+    name = gray[32:46, 111:192]
+    talents = gray[60:94, :170]
+    return bool(
+        np.mean(header > 180) > 0.68
+        and np.mean(name < 128) > 0.04
+        and np.mean(talents < 128) > 0.5
+        and np.mean(talents[:18] > 185) > 0.035
+        and np.mean(gray[97:111, 20:117] > 185) > 0.015
+    )
+
+
+class AimPatch:
+    """Track a selected pixel through a short pan. Discard ambiguous or textureless matches."""
+
+    def __init__(self, frame, x, y):
+        gray = cv2.cvtColor(hunt_view(frame), cv2.COLOR_BGR2GRAY)
+        left, top = max(x - 18, 0), max(y - 18, 0)
+        self.patch = gray[top : y + 19, left : x + 19].copy()
+        self.anchor = x - left, y - top
+        self.origin = x, y
+
+    def locate(self, frame):
+        if self.patch.std() < 5:
+            return None
+        x, y = self.origin
+        left, top = max(0, min(x, 480) - 100), max(0, min(y, 270) - 100)
+        gray = cv2.cvtColor(hunt_view(frame), cv2.COLOR_BGR2GRAY)
+        search = gray[top : max(y, 270) + 101, left : max(x, 480) + 101]
+        scores = cv2.matchTemplate(search, self.patch, cv2.TM_CCOEFF_NORMED)
+        _, score, _, (u, v) = cv2.minMaxLoc(scores)
+        if score < 0.6:
+            return None
+        scores[max(0, v - 14) : v + 15, max(0, u - 14) : u + 15] = -1
+        if scores.max() > score - 0.05:
+            return None
+        return left + u + self.anchor[0], top + v + self.anchor[1]
+
+
 def _in_range(image: np.ndarray, lower: tuple[int, int, int], upper: tuple[int, int, int]) -> np.ndarray:
     return cv2.inRange(image, np.array(lower, dtype=np.uint8), np.array(upper, dtype=np.uint8))
 

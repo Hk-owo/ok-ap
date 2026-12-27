@@ -9,6 +9,7 @@ from src.interaction.key import InputReleaseError
 from src.interaction.mouse import InputFocusError
 from src.route.base_scheduler import BaseScheduler, _route_subroutes, report_blocked_subroute
 from src.route.navigation import RouteFocusError, RoutePathBlocked
+from src.route.shiny_alert import ShinyAlert
 
 
 class PointResult(Enum):
@@ -33,6 +34,9 @@ class DefaultScheduler(BaseScheduler):
 
     def on_point(self, index: int, lap: int) -> PointResult:
         return PointResult.NEXT
+
+    def _handle_shiny(self, alert: ShinyAlert) -> bool:
+        return False
 
     def _retry_route(self, exc: Exception, moving_segment: int | None, retried: set[int]) -> bool:
         if not self.retry_blocked or not isinstance(exc, RoutePathBlocked):
@@ -79,6 +83,18 @@ class DefaultScheduler(BaseScheduler):
                             ctx.progress()
                         if action is PointResult.STOP:
                             return
+                except ShinyAlert as alert:
+                    # All held inputs have unwound. Only an agent report permits a
+                    # fresh departure from this subroute's known origin.
+                    from src.super_queue.shiny_agent.encounter import EncounterSkipped
+
+                    try:
+                        handled = self._handle_shiny(alert)
+                    except EncounterSkipped:
+                        return
+                    if not handled:
+                        raise
+                    continue
                 except (
                     TaskDisabledException,
                     FinishedException,

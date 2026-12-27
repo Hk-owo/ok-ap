@@ -46,6 +46,10 @@ class _ShinyScan:
     saved: bool = False
 
 
+class _AgentHandoff(Exception):
+    """Unwind RouteKeys before starting any potentially blocking external work."""
+
+
 class _TrackingLocator(MinimapLocator):
     """Notify on the exact frame used for steering, including turns and settling."""
 
@@ -85,6 +89,7 @@ class PatrolScheduler:
         self.tracks: list[tuple[int, list[tuple[float, float]]]] = []
         self.discoveries = Discoveries()
         self._next_scan = self._next_switch = 0.0
+        self._agent_enabled = False
         self._shiny_evidence: _ShinyScan | None = None
         self._shiny_confirmation = ShinyConfirmation()
         self._slot = 1
@@ -241,30 +246,50 @@ class PatrolScheduler:
                 continue
             if ctx:
                 ctx.replay_checkpoint = ctx.subroute_checkpoint(sub_index)
-            self.go_to_start(sub_index)
-            for index in indices:
-                end_of_subroute = index + 1 == indices.stop
+            member = getattr(ctx, "member", None)
+            self._agent_enabled = member is not None and member.options.get("auto_catch") is True
+            attempts = self.task.loop(time_out=math.inf, yield_frame=False) if self._agent_enabled else (None,)
+            for _ in attempts:
                 try:
-                    self.go_to_point(index)
-                except RoutePathBlocked as exc:
-                    if self._arrived or (ctx and ctx.can_retry_subroute):
-                        raise
-                    self._check_control()
-                    self.blocked_segments[index] = report_blocked_subroute(
-                        self.task, self.plan.name, sub_index, index - indices.start, exc
-                    )
-                    self.segment = None
-                    self._speed_sample = None
-                    end_of_subroute = True
-                if ctx and ctx.boundary(
-                    ctx.subroute_checkpoint(sub_index + 1),
-                    final=end_of_subroute and sub_index == last_enabled,
-                    allow_preemption=end_of_subroute,
-                ):
-                    self._yielded = True
-                    return
-                if end_of_subroute:
+                    if self._run_subroute(sub_index, indices, ctx, last_enabled):
+                        return
                     break
+                except _AgentHandoff as handoff:
+                    from src.super_queue.shiny_agent.encounter import EncounterSkipped, catch_shiny
+
+                    # Recover altitude and localization from the known origin. Keep
+                    # discoveries, but after failure just report for this subroute.
+                    try:
+                        self._agent_enabled = catch_shiny(self.task, *handoff.args)
+                    except EncounterSkipped:
+                        return
+
+    def _run_subroute(self, sub_index, indices, ctx, last_enabled):
+        self.go_to_start(sub_index)
+        for index in indices:
+            end_of_subroute = index + 1 == indices.stop
+            try:
+                self.go_to_point(index)
+            except RoutePathBlocked as exc:
+                if self._arrived or (ctx and ctx.can_retry_subroute):
+                    raise
+                self._check_control()
+                self.blocked_segments[index] = report_blocked_subroute(
+                    self.task, self.plan.name, sub_index, index - indices.start, exc
+                )
+                self.segment = None
+                self._speed_sample = None
+                end_of_subroute = True
+            if ctx and ctx.boundary(
+                ctx.subroute_checkpoint(sub_index + 1),
+                final=end_of_subroute and sub_index == last_enabled,
+                allow_preemption=end_of_subroute,
+            ):
+                self._yielded = True
+                return True
+            if end_of_subroute:
+                break
+        return False
 
     def _select_subroute(self, subroute):
         self._require_enabled(subroute)
@@ -543,6 +568,11 @@ class PatrolScheduler:
             try:
                 for xz, source in self.detect(frame):
                     self.mark(xz, source)
+                if self._agent_enabled and self._shiny_evidence.saved:
+                    from src.super_queue.shiny_agent.encounter import configured
+
+                    if config := configured(self.task, "patrol"):
+                        raise _AgentHandoff(config, self._shiny_evidence.badges)
             finally:
                 self._shiny_evidence = previous_evidence
         if now - self._last_publish >= 0.15:

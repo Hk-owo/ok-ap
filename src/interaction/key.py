@@ -1,5 +1,38 @@
 import time
 from contextlib import ExitStack, contextmanager
+from contextvars import ContextVar
+
+_allowed_inputs: ContextVar[frozenset[str] | None] = ContextVar("allowed_inputs", default=None)
+
+
+@contextmanager
+def restrict_inputs(allowed: frozenset[str]):
+    """Scope logical presses to the current executor call. Never restrict releases."""
+    token = _allowed_inputs.set(allowed)
+    try:
+        yield
+    finally:
+        _allowed_inputs.reset(token)
+
+
+@contextmanager
+def allow_inputs(*controls: str):
+    """Temporarily permit extra internal controls without widening unrestricted calls."""
+    allowed = _allowed_inputs.get()
+    if allowed is None:
+        yield
+        return
+    token = _allowed_inputs.set(allowed | frozenset(controls))
+    try:
+        yield
+    finally:
+        _allowed_inputs.reset(token)
+
+
+def require_input(control: str):
+    allowed = _allowed_inputs.get()
+    if allowed is not None and control not in allowed:
+        raise PermissionError(f"Input {control!r} is disabled during this task")
 
 
 class InputReleaseError(RuntimeError):

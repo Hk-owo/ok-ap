@@ -432,6 +432,36 @@ class PatrolTest(unittest.TestCase):
         scheduler.detect = lambda frame: [(self.plan.points[0].xz, "minimap")]
         return scheduler
 
+    def test_agent_releases_flight_keys_and_keeps_discovery_on_failure(self):
+        scheduler = self.flight()
+        task = scheduler.task
+        member = Member("patrol", self.plan.directory.name, options={"auto_catch": True})
+        queue = Scheduler(State(Plan((member,), production=False)))
+        task.queue_context = session = MemberSession(task, queue, queue.acquire(member.id, 1))
+        session.should_yield = lambda **kwargs: False
+        loop = task.loop
+        task.loop = lambda time_out, **kw: range(3) if math.isinf(time_out) else loop(time_out, **kw)
+        scheduler.detect = PatrolScheduler.detect.__get__(scheduler)
+        badge = ShinyBadge(300, 200, 18, 20, 0.95, False)
+
+        def handoff(*_):
+            self.assertFalse(self.held)
+            self.assertIsNone(scheduler._shiny_evidence)
+            self.assertEqual(len(scheduler.discoveries.items), 1)
+            return False
+
+        with (
+            patch("src.patrol.scheduler.ShinyConfirmation.scan", side_effect=lambda *_: (badge,) if self.held else ()),
+            patch("src.patrol.scheduler.draw_shiny_badges"),
+            patch("src.super_queue.shiny_agent.encounter.configured", return_value=object()),
+            patch("src.super_queue.shiny_agent.encounter.catch_shiny", side_effect=handoff) as takeover,
+        ):
+            scheduler.execute()
+        takeover.assert_called_once()
+        self.assertEqual(task.progress.state, "completed")
+        self.assertEqual(task.progress.completed, {0, 1})
+        self.assertTrue(task.progress.discoveries)
+
     def test_start_height_overrides_launch_before_the_first_leg_including_zero(self):
         for height in (9, -4, 0, None):
             with self.subTest(height=height):

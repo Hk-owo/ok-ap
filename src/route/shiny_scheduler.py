@@ -105,6 +105,16 @@ class ShinyScheduler(DefaultScheduler):
         if self.combat.state.active:
             self.task.next_frame()
 
+    def _handle_shiny(self, alert):
+        from src.super_queue.shiny_agent.encounter import catch_shiny, configured
+
+        config = configured(self.task, "route")
+        if not config or not catch_shiny(self.task, config, alert.badges):
+            return False
+        self.combat.reset_combat_state("shiny caught")
+        self._start_attempts = 0
+        return True
+
     def on_frame(self, frame):
         if badges := self._shiny_confirmation.scan(frame, self.task.executor.method):
             # Apply UID masking before notification providers receive the screenshot.
@@ -113,6 +123,7 @@ class ShinyScheduler(DefaultScheduler):
                 self.task.tr("发现闪光奇波！已停止操作，请前往捕捉。"),
                 frame,
                 notification_frame=annotated,
+                badges=badges,
             )
 
     def _target_visible(self, frame):

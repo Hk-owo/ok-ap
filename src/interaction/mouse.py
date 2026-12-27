@@ -12,6 +12,8 @@ import win32api
 import win32con
 import win32gui
 
+from src.interaction.key import require_input
+
 
 def _load_user32() -> ctypes.CDLL:
     if sys.platform != "win32":
@@ -120,6 +122,7 @@ def smooth_drag(
         duration: 本次拖动耗时
     """
 
+    require_input("drag")
     sx, sy = win32gui.ClientToScreen(hwnd, start)
     ex, ey = win32gui.ClientToScreen(hwnd, end)
 
@@ -190,6 +193,7 @@ def click_down(hwnd, x, y, key="left"):
     在指定窗口内模拟鼠标按下事件。
     """
 
+    require_input(f"mouse:{key}")
     MOUSEEVENTF_LEFTDOWN = 0x0002
     MOUSEEVENTF_RIGHTDOWN = 0x0008
 

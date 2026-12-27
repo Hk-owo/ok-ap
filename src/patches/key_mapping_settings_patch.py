@@ -22,10 +22,13 @@ def install_key_mapping_settings_patch():
 
     @wraps(original)
     def add_global_configs(self):
+        from src.gui.agent_settings import AgentSettings
         from src.gui.key_mapping_settings import KeyMappingSettings
 
         section = KeyMappingSettings()
         self._add_section(section.title, section)
+        agent = AgentSettings()
+        self._add_section(agent.title, agent)
         original(self)
 
     cast(_PatchableSettings, SettingsPage)._add_global_configs = add_global_configs
