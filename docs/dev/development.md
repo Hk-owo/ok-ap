@@ -1153,7 +1153,12 @@ ok-script 维护安装根目录的 `configs/`（任务参数和界面设置）�
 ### 自定义战斗元数据
 
 默认方案直接使用 `src/combat/meta.py` 的 `META`，并固定排在优先级列表末尾作为兜底。
-自定义方案使用 `user_data/combat/<目录名>/meta.py`。「战斗方案」把有序的自定义方案目录名列表写入
+可选内置方案由 `src/combat/registry.py` 的 `BUILTIN_PLANS` 注册。
+`builtin:event_scheduler` 指向 `src/combat/event_scheduler/meta.py`，实例化时才导入调度器。
+`axes/` 按队伍选择排轴，`chars/` 包装现有角色实例，`vision/` 提供角色专属识别。
+内置方案只保存优先级，不写入本地方案目录，也不能作为工坊作品分享。
+
+自定义方案使用 `user_data/combat/<目录名>/meta.py`。「战斗方案」把有序的方案标识列表（本地目录名或内置标识）写入
 `user_data/combat/selected.json`（`{"plans": ["plan_a", "plan_b"]}`），
 兼容读取旧版 `{"plan": "..."}` 单选格式。
 可添加下拉框仅静态读取名称，不会执行未加入列表方案的代码；

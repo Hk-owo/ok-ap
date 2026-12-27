@@ -936,10 +936,35 @@ class TestMetadataDictionary(unittest.TestCase):
         with self.assertRaisesRegex(NotImplementedError, "DefaultScheduler"):
             combat.combat_once()
 
+    def test_builtin_event_plan_coexists_with_local_copy(self):
+        from src.combat.event_scheduler.scheduler import EventScheduler
+
+        directory = Path(self.enterContext(TemporaryDirectory())) / "combat"
+        self.enterContext(patch.object(registry, "COMBAT_DIR", directory))
+        local = directory / "event_scheduler"
+        local.mkdir(parents=True)
+        source = local / "meta.py"
+        source.write_text('META = {"name": "Local"}', encoding="utf-8")
+        key = registry.EVENT_KEY
+        registry.select_plans([local.name, key])
+        registry.move_selected_plan(key, -1)
+        self.assertEqual(registry.selected_plans(), (key, local.name))
+        with registry.load_plan(key) as meta:
+            combat = make_combat(meta=meta)
+            validated, required = registry.validate_meta(meta, combat.team_manager.factory)
+            self.assertFalse(required)
+            self.assertIsInstance(validated["scheduler"](combat), EventScheduler)
+        with self.assertRaises(ValueError):
+            registry.append_selected_plan(key)
+        self.assertTrue(registry.remove_selected_plan(key))
+        self.assertEqual(registry.selected_plans(), (local.name,))
+        with registry.load_plan(local.name) as local_meta:
+            self.assertEqual(local_meta["name"], "Local")
+
     def test_selected_plans_are_loaded_in_priority_order_and_skip_remaining(self):
         directory = Path(self.enterContext(TemporaryDirectory())) / "combat"
         self.enterContext(patch.object(registry, "COMBAT_DIR", directory))
-        self.assertEqual(registry.plan_labels(), {"": META["name"]})
+        self.assertEqual(registry.plan_labels(), {"": META["name"], registry.EVENT_KEY: "事件调度器（内置）"})
         self.assertEqual(registry.selected_plans(), ())
         with registry.load_plan("") as meta:
             self.assertIs(meta, META)

@@ -20,6 +20,12 @@
     "ja_JP": "音声検出を使用する",
     "ko_KR": "소리 감지 사용"
   },
+  "事件调度器（内置）": {
+    "zh_TW": "事件調度器（內建）",
+    "en_US": "Event scheduler (built-in)",
+    "ja_JP": "イベントスケジューラー（内蔵）",
+    "ko_KR": "이벤트 스케줄러(내장)"
+  },
   "任意": {
     "zh_TW": "任意",
     "en_US": "Any",
@@ -69,6 +75,12 @@
     "en_US": "Built-in fallback scheduler",
     "ja_JP": "内蔵フォールバックスケジューラ",
     "ko_KR": "내장 기본 스케줄러"
+  },
+  "内置方案": {
+    "zh_TW": "內建方案",
+    "en_US": "Built-in plan",
+    "ja_JP": "内蔵プラン",
+    "ko_KR": "내장 계획"
   },
   "切换战斗方案失败。{error}": {
     "zh_TW": "切換戰鬥方案失敗。{error}",

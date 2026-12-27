@@ -597,7 +597,7 @@ class CombatTab(CustomTab):
     def _share(self) -> None:
         from src.gui.workshop_tab import share_work
 
-        if not self.active_key:
+        if not self.active_key or self.active_key in registry.BUILTIN_PLANS:
             return
         entry = self._entries.get(self.active_key)
         if entry is None or entry.error:
@@ -684,6 +684,8 @@ class CombatTab(CustomTab):
     def _source_parts(self, key: str, entry: registry.PlanPreview) -> list[str]:
         if not key:
             return [self.tr("内置兜底调度器")]
+        if key in registry.BUILTIN_PLANS:
+            return [self.tr("内置方案")]
         source = [self.tr("创意工坊")] if entry.is_workshop else [key]
         if entry.version:
             source.append(f"{self.tr('版本')} {entry.version}")
@@ -765,7 +767,8 @@ class CombatTab(CustomTab):
         order: list[str] = []
         try:
             labels = registry.plan_labels()
-            labels[""] = self.tr(labels[""])
+            for key in ("", *registry.BUILTIN_PLANS):
+                labels[key] = self.tr(labels[key])
         except Exception as exc:
             errors.append(self.tr("加载战斗方案失败。{error}").format(error=exc))
         try:
@@ -1020,7 +1023,7 @@ class CombatTab(CustomTab):
             self._error("\n".join(errors))
         else:
             self.error.hide()
-        self.share.setEnabled(bool(key))
+        self.share.setEnabled(bool(key) and key not in registry.BUILTIN_PLANS)
         self._show_plan_info(key, entry)
         if not entry.required:
             text = (

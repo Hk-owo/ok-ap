@@ -1,0 +1,666 @@
+"""用真实事件板、微队列与交接复核驱动源千代，不向游戏发送输入。"""
+
+from __future__ import annotations
+
+import unittest
+from unittest.mock import MagicMock, patch
+
+from src.char.base_char import BaseChar, SkillCastResult
+from src.combat.combat import Combat
+from src.combat.combat_state import BossState, CombatState, SlotState
+from src.combat.event_scheduler.actions import act_char, act_normal
+from src.combat.event_scheduler.axes.minamoto_chiyo_team import MinamotoChiyoTeamAxis
+from src.combat.event_scheduler.axes.registry import resolve_team_axes_with_report
+from src.combat.event_scheduler.chars.roster import resolve_behaviors
+from src.combat.event_scheduler.meta import META
+from src.combat.event_scheduler.scheduler import EventScheduler
+from src.combat.event_scheduler.tags import TAG_ACTION_OPEN_SPEND
+from src.combat.event_scheduler.vision.minamoto_chiyo_fire import CHIYO_FIRE_SNAPSHOT_KEY
+
+CORE = "MinamotoChiyo"
+
+
+class ChiyoTests(unittest.TestCase):
+    def team(self, *names: str) -> None:
+        task = MagicMock()
+        c = Combat(task, meta=META)
+        c.chars = [BaseChar(c, i, n) for i, n in enumerate((CORE, *names))]
+        c.state = CombatState(active=True, hud_visible=True, current_index=0, slots=tuple(SlotState() for _ in c.chars))
+        self.c = c
+        self.s = EventScheduler(c)
+        c._scheduler = self.s
+        self.s._opening = False
+        task.active_time.side_effect = lambda: 1 + c.state.clock.now
+        self.blocked: set[int] = set()
+
+        def switch(target: BaseChar, *, post_action=None, abort_on_unexpected_switch=False) -> BaseChar:
+            c.state.current_index = target.index
+            if post_action:
+                post_action(target)
+            return target
+
+        self.enterContext(patch.object(c, "switch_to", side_effect=switch))
+        self.enterContext(patch.object(c, "on_switch_cooldown", side_effect=lambda char: char.index in self.blocked))
+        self.s.reload_axis_rules()
+        axis = self.s.axes.axes[0]
+        assert isinstance(axis, MinamotoChiyoTeamAxis)
+        self.axis = axis
+        self.b = axis._chiyo
+        self.attack = self.enterContext(patch.object(self.b, "normal_attack", return_value=True))
+        self.ready = self.enterContext(patch.object(self.b, "skill_ready", return_value=False))
+
+    def emit(self, index: int, event: str) -> None:
+        self.c.state.current_index = index
+        self.c.emit(event, source=self.c.chars[index])
+        self.s.process_events()
+
+    def handoff(self, index: int, event: str, target: int) -> None:
+        self.emit(index, event)
+        self.assertTrue(self.s.apply_pending_switch(self.c.chars[index]), event)
+        self.assertEqual(self.c.state.current_index, target)
+        self.assertIsNone(self.s.board.latest(event, now=self.c.state.clock.now))
+
+    def broken(self) -> None:
+        self.c.state.boss = BossState(broken=True, present=True)
+        self.c.emit("boss.broken")
+        self.s.process_events()
+
+    def test_modes_and_openers(self) -> None:
+        for a, b, mode, opener in (
+            ("Cathbelle", "LanXiangzi", "cathbelle_lanxiangzi", 1),
+            ("Cathbelle", "Luruka", "cathbelle_luruka", 1),
+            ("Cathbelle", "Starborn", "cathbelle_starborn", 1),
+            ("Abby", "Luruka", "generic_roles", 2),
+            ("Nono", "Starborn", "generic_roles", 1),
+            ("Faridah", "Starborn", "generic_roles", 1),
+            ("Nono", "Lily", "generic_roles", 2),
+        ):
+            with self.subTest(mode=mode):
+                self.team(a, b)
+                self.assertEqual(self.axis._resolve_mode(), mode)
+                self.assertIs(self.axis.choose_opener(), self.c.chars[opener])
+                for rule in self.axis.get_axis_rules():
+                    if rule.enabled and rule.switch:
+                        self.assertTrue(rule.consume_events)
+                        self.assertEqual(rule.revalidate, self.axis._can_switch_to)
+                self.c.state.boss = BossState(broken=True)
+                self.assertIs(self.axis.choose_opener(), self.b.char)
+
+    def test_exclusive(self) -> None:
+        self.team("Nono", "Lily")
+        for other in ("TushanXiaoyu", "Morwyn", "Peipei", "Ruby", "Shalle"):
+            self.c.chars[1].char_name = other
+            result = resolve_team_axes_with_report(self.c, resolve_behaviors(self.c))
+            self.assertFalse(result.conflicts or result.load_errors)
+            self.assertEqual(len(result.matched), 1)
+            self.assertNotIsInstance(result.matched[0], MinamotoChiyoTeamAxis)
+
+    def test_fire_feedback(self) -> None:
+        self.team()
+        self.assertEqual(self.b.HEAVY_DURATION, 1.2)
+        self.assertEqual(self.b.BURST_SETTLE, 5.7)
+        self.assertEqual(self.b.MAX_FIELD_DURATION, 20.0)
+        self.s.update_snapshot(CHIYO_FIRE_SNAPSHOT_KEY, 6)
+        self.assertTrue(self.b._needs_e())
+        self.c.state.element_marks["dark"] = 2
+        self.assertFalse(self.b._needs_e())
+        for sequence, count in (
+            ([6, 6, 5, 4, 3, 2, 1, 0], 7),
+            ([0, 0, 0], 0),
+            ([0, 6, 0], 1),
+            ([None] * 9, 8),
+            ([6] * 12, 11),
+        ):
+            self.s.clear_actions()
+            self.attack.reset_mock()
+            self.s.enqueue_actions((act_char("fire_attack", prefix="open"), act_normal(name="stop")))
+            for i, fire in enumerate(sequence):
+                self.c.state.clock.now = i * 0.36
+                self.s.update_snapshot(CHIYO_FIRE_SNAPSHOT_KEY, fire)
+                self.s.step()
+                if fire == 5:
+                    self.attack.assert_called_with(interval=0.22)
+            self.assertEqual(self.attack.call_count, count)
+            self.assertEqual(self.s.next_action_name(), "stop")
+        self.s.advance_epoch()
+        self.assertIsNone(self.b._fire())
+
+    def test_fire_rise_refreshes_stall_and_keeps_initial_timeout(self) -> None:
+        self.team()
+        # t=0..1.98 保持 4 层，t=2.20 涨到 5 层刷新 progress_at 且不提前切 0.22s 间隔。
+        # 未消耗前停滞窗口为 3.8s，因此会在 t=6.16 (6.16 - 2.20 >= 3.8) 停手。
+        sequence = [4] * 10 + [5] * 19
+        self.s.enqueue_actions((act_char("fire_attack", prefix="open"), act_normal(name="stop")))
+        for i, fire in enumerate(sequence):
+            self.c.state.clock.now = i * 0.22
+            self.s.update_snapshot(CHIYO_FIRE_SNAPSHOT_KEY, fire)
+            self.s.step()
+            if self.s.next_action_name() == "stop":
+                self.assertEqual(i, 28)
+                break
+        else:
+            self.fail("expected stall stop at t=6.16")
+        for call in self.attack.call_args_list:
+            self.assertIsNone(call.kwargs.get("interval"))
+
+    def test_op_cast_r_waits_only_when_confirmed(self) -> None:
+        from src.char.base_char import SkillCastResult
+
+        self.team()
+        self.ready.return_value = True
+        for result, elapsed, expected_wait in (
+            (SkillCastResult.CONFIRMED, 0.45, 5.25),
+            (SkillCastResult.CONFIRMED, 6.0, None),
+            (SkillCastResult.SENT, 0.45, None),
+            (SkillCastResult.NOT_SENT, 0.0, None),
+        ):
+            with self.subTest(result=result, elapsed=elapsed):
+                self.c.state.clock.now = 0.0
+
+                def cast_once(
+                    key: str,
+                    *,
+                    settle: float,
+                    elapsed: float = elapsed,
+                    result: SkillCastResult = result,
+                ) -> SkillCastResult:
+                    self.assertEqual((key, settle), ("r", 0.45))
+                    self.c.state.clock.now += elapsed
+                    return result
+
+                with (
+                    patch.object(self.b, "cast_skill_once", side_effect=cast_once),
+                    patch.object(self.b.char, "wait_action", return_value=True) as wait_action,
+                ):
+                    self.b.op_cast_r()
+                if expected_wait is None:
+                    wait_action.assert_not_called()
+                else:
+                    wait_action.assert_called_once()
+                    self.assertAlmostEqual(wait_action.call_args.args[0], expected_wait, places=6)
+
+    def test_extend_burst_spends_fire_when_break_ends_after_r(self) -> None:
+        self.team()
+        self.ready.side_effect = lambda key, frame=None: key == "e"
+        self.c.state.boss = BossState(present=True, broken=True)
+        self.ready.return_value = True
+        self.b.op_extend_burst(double_ghost_hand_on_break=True)
+        steps = []
+        while step := self.s._action_queue.pop_ready(lambda step: True):
+            steps.append(step)
+        # 模拟 R 期间破防刚结束
+        self.c.state.boss = BossState(present=True, broken=False)
+        skip_steps = [step for step in steps if "skip_a" in step.name or "dodge" in step.name]
+        for step in skip_steps:
+            self.assertFalse(step.condition and step.condition(self.c, self.b), step.name)
+        refill_a1 = next(step for step in steps if step.name == "chiyo_refill_a1")
+        assert refill_a1.condition is not None
+        self.assertTrue(refill_a1.condition(self.c, self.b))
+
+    def test_broken_on_field_skips_mid_open_when_fire_high(self) -> None:
+        self.team("Cathbelle", "Luruka")
+        self.axis._phase = "chiyo_burst"
+        self.c.state.boss = BossState(present=True, broken=True)
+        for fire, expected in ((4, "chiyo_open_a2"), (3, "chiyo_open_a2"), (2, "chiyo_broken_r")):
+            with self.subTest(fire=fire):
+                self.s.clear_actions()
+                self.s.enqueue_actions(
+                    (act_char("fire_attack", prefix="open", name="chiyo_open_a2", tags=(TAG_ACTION_OPEN_SPEND,)),)
+                )
+                self.s.update_snapshot(CHIYO_FIRE_SNAPSHOT_KEY, fire)
+                self.c.emit("boss.broken")
+                self.s.process_events()
+                self.assertEqual(self.s.next_action_name(), expected)
+
+    def test_burst_and_parry(self) -> None:
+        self.team()
+        self.b.op_extend_burst()
+        self.assertFalse(self.s.next_action_name())
+        self.broken()
+        for ready in (False, True):
+            self.ready.return_value = ready
+            self.b.op_extend_burst()
+            steps = []
+            while step := self.s._action_queue.pop_ready(lambda step: True):
+                steps.append(step)
+            self.assertEqual([step.kind for step in steps[-5:]], ["normal", "dodge", "normal", "dodge", "char_op"])
+            self.assertEqual(steps[-1].params["prefix"], "refill")
+            self.assertEqual(
+                [step.key or step.op for step in steps if step.kind == "skill_once" or step.op == "cast_r"],
+                ["e", "cast_r"] if ready else ["e"],
+            )
+            self.assertEqual([step.duration for step in steps if step.kind == "hold"], [] if ready else [1.2])
+            self.assertNotIn("chiyo_cancel_e", [step.name for step in steps])
+        self.s.enqueue_actions((act_normal(name="pending"),))
+        self.emit(0, "combat.flash_yellow")
+        self.assertEqual(self.s.next_action_name(), "chiyo_parry_a3")
+
+    def test_ck_waits_for_cathbelle_after_first_e(self) -> None:
+        self.team("Cathbelle", "Luruka")
+        self.axis._phase = "chiyo_warmup_1"
+        self.blocked.add(1)
+        steps = self.axis.plan_for(self.b.char)
+        assert steps
+
+        def update(frame: int) -> None:
+            if frame == 2:
+                self.blocked.clear()
+
+        with (
+            patch.object(self.c.task, "loop", return_value=iter((1, 2, 3))) as loop,
+            patch.object(self.c, "update_state", side_effect=update) as refresh,
+        ):
+            self.b.execute_step(steps[-1])
+            loop.assert_called_once_with(time_out=self.c.switch_cd + 0.15, raise_if_time_out=False)
+            self.assertEqual(refresh.call_count, 2)
+        self.s.process_events()
+        self.assertEqual(self.axis._phase, "chiyo_warmup_1")
+        self.assertTrue(self.s.apply_pending_switch(self.b.char))
+        self.assertEqual(self.c.state.current_index, 1)
+        self.assertEqual(self.axis._phase, "cathbelle_ult")
+
+    def test_ck_wait_ends_on_break_exit_or_timeout(self) -> None:
+        for reason in ("broken", "exit", "switch", "timeout"):
+            with self.subTest(reason=reason):
+                self.team("Cathbelle", "Luruka")
+                self.axis._phase = "chiyo_warmup_1"
+                self.blocked.add(1)
+                steps = self.axis.plan_for(self.b.char)
+                assert steps
+
+                def update(frame: int, reason: str = reason) -> None:
+                    if reason == "broken":
+                        self.c.state.boss = BossState(present=True, broken=True)
+                    elif reason == "exit":
+                        self.c.state.active = False
+                    elif reason == "switch":
+                        self.c.state.current_index = 2
+
+                with (
+                    patch.object(self.c.task, "loop", return_value=iter((1, 2))),
+                    patch.object(self.c, "update_state", side_effect=update) as refresh,
+                ):
+                    self.b.execute_step(steps[-1])
+                    self.assertEqual(refresh.call_count, 2 if reason == "timeout" else 1)
+                if reason in ("exit", "switch"):
+                    self.assertFalse(self.c.state.events.drain())
+                    continue
+                self.s.process_events()
+                if reason == "broken":
+                    self.assertEqual(self.axis._phase, "chiyo_burst")
+                    self.assertEqual(self.s.next_action_name(), "chiyo_q")
+                else:
+                    self.assertTrue(self.s.apply_pending_switch(self.b.char))
+                    self.assertEqual(self.axis._phase, "luruka_buff")
+
+    def test_only_ck_first_warmup_waits(self) -> None:
+        for support, phase in (
+            ("Luruka", "chiyo_warmup_2"),
+            ("Starborn", "chiyo_warmup_1"),
+            ("LanXiangzi", "chiyo_warmup_1"),
+        ):
+            self.team("Cathbelle", support)
+            self.axis._phase = phase
+            self.blocked.add(1)
+            steps = self.axis.plan_for(self.b.char)
+            assert steps
+            with patch.object(self.c.task, "loop") as loop:
+                self.b.execute_step(steps[-1])
+                loop.assert_not_called()
+
+    def test_setup_requires_confirmed_skill_and_does_not_refresh_on_empty_visit(self) -> None:
+        for name, code in (("LanXiangzi", "cl"), ("Luruka", "ck"), ("Starborn", "cs")):
+            with self.subTest(name=name):
+                self.team("Cathbelle", name)
+                self.c.state.current_index = 2
+                ally = self.s.behavior_for(self.c.chars[2])
+                steps = self.axis.plan_for(ally.char)
+                assert steps
+                marker = f"chiyo.{code}_buff_ready"
+
+                def finish_at(now, ally=ally, steps=steps, marker=marker):
+                    self.s.handoffs.clear()
+                    self.c.state.clock.now = now
+                    ally.execute_step(steps[-1])
+                    self.s.process_events()
+                    return self.s.board.latest(marker, now=now)
+
+                with patch.object(ally.char, "cast_skill_once", return_value=SkillCastResult.SENT):
+                    ally.cast_skill_once("e")
+                with patch.object(ally.char, "cast_skill_once", return_value=SkillCastResult.CONFIRMED):
+                    ally.cast_skill_once("q")
+                    self.assertIsNone(finish_at(1.0))
+                    self.assertTrue(self.s.handoffs.pending)
+                    ally.cast_skill_once("e")
+                first = finish_at(2.0)
+                assert first is not None
+                self.s.board.clear(marker)
+                reused = finish_at(6.0)
+                assert reused is not None
+                self.assertEqual(reused.expires_at, first.expires_at)
+                self.assertIsNone(finish_at(14.0))
+
+    def test_cath_cycles(self) -> None:
+        for support, code, buff in (
+            ("LanXiangzi", "cl", "lanxiangzi_buff"),
+            ("Luruka", "ck", "luruka_buff"),
+            ("Starborn", "cs", "starborn_buff"),
+        ):
+            self.team("Cathbelle", support)
+            self.c.state.current_index = 1
+            middle = [(1, "cathbelle_ult"), (2, buff)] if code == "ck" else [(2, buff), (1, "cathbelle_ult")]
+            for idx, phase in [
+                (1, "cathbelle_open"),
+                (0, "chiyo_warmup_1"),
+                *middle,
+                (0, "chiyo_warmup_2"),
+                (1, "cathbelle_break"),
+                (0, "chiyo_burst"),
+            ]:
+                self.assertEqual(self.c.state.current_index, idx)
+                self.assertEqual(self.axis._phase, phase)
+                steps = self.axis.plan_for(self.c.chars[idx])
+                assert steps
+                if phase == buff:
+                    ally = self.s.behavior_for(self.c.chars[idx])
+                    with patch.object(ally.char, "cast_skill_once", return_value=SkillCastResult.CONFIRMED):
+                        ally.cast_skill_once("e")
+                if phase == "starborn_buff":
+                    self.assertEqual([x.key for x in steps if x.key], ["q", "e", "r"])
+                if phase == "chiyo_warmup_2":
+                    expected_normals = (
+                        [1] if (code == "ck" and not self.b.skill_ready("e")) else ([] if code == "ck" else [2])
+                    )
+                    self.assertEqual([x.count for x in steps if x.kind == "normal"], expected_normals)
+                self.s.behavior_for(self.c.chars[idx]).execute_step(steps[-1])
+                self.s.process_events()
+                self.assertEqual(self.axis._phase, phase)
+                self.assertTrue(self.s.apply_pending_switch(self.c.chars[idx]))
+            self.assertEqual(self.axis._phase, "cathbelle_open")
+            self.assertEqual(self.c.state.current_index, 1)
+
+    def test_replacement_and_off_field(self) -> None:
+        for support in ("LanXiangzi", "Luruka", "Starborn"):
+            for phase in ("chiyo_warmup_1", "chiyo_warmup_2"):
+                self.team("Cathbelle", support)
+                self.ready.return_value = True
+                self.axis._phase = phase
+                self.s.enqueue_actions(self.axis.plan_for(self.b.char) or ())
+                self.broken()
+                self.assertEqual(self.s.next_action_name(), "chiyo_q")
+                self.assertEqual(self.axis._phase, "chiyo_burst")
+                self.s.update_snapshot(CHIYO_FIRE_SNAPSHOT_KEY, 6)
+                self.s._pop_next_step(self.b.char)
+                step = self.s._pop_next_step(self.b.char)
+                assert step
+                self.assertEqual(step.name, "chiyo_open_a1")
+            self.team("Cathbelle", support)
+            self.c.state.current_index = 2
+            self.broken()
+            self.assertEqual(self.axis._phase, "cathbelle_open")
+            self.assertTrue(self.s.apply_pending_switch(self.c.chars[2]))
+            self.assertEqual(self.axis._phase, "chiyo_burst")
+            self.assertEqual(self.c.state.current_index, 0)
+
+    def test_cath_no_r_and_fallback(self) -> None:
+        self.team("Cathbelle", "Starborn")
+        self.blocked.add(0)
+        self.handoff(1, "chiyo.cs_cath_open_done", 2)
+        self.assertEqual(self.axis._phase, "starborn_buff")
+        self.handoff(2, "chiyo.cs_starborn_done", 1)
+        cath = self.s.behavior_for(self.c.chars[1])
+        steps = self.axis.plan_for(cath.char)
+        assert steps
+        with patch.object(cath, "skill_ready", return_value=False):
+            cath.execute_step(steps[0])
+        self.assertEqual(
+            [step.kind for step in steps[1:] if not step.condition or step.condition(self.c, cath)],
+            ["normal", "char_op", "custom"],
+        )
+
+    def test_short_cycles(self) -> None:
+        self.team("Abby", "Luruka")
+        self.handoff(2, "role.endow_ready", 1)
+        self.handoff(1, "role.break_done", 0)
+        self.handoff(0, self.b.ROTATION_DONE, 2)
+        for name in ("Faridah", "Nono"):
+            self.team(name, "Starborn")
+            self.handoff(1, "role.break_done", 2)
+            self.assertEqual([s.key for s in self.axis.plan_for(self.c.chars[2]) or () if s.key], ["q", "e", "r"])
+            self.handoff(2, "role.amplify_ready", 0)
+            self.handoff(0, self.b.ROTATION_DONE, 1)
+
+    def test_generic_matrix(self) -> None:
+        for names in (
+            ("Lily", "Nono"),
+            ("Luruka", "Lily"),
+            ("Lily", "Mitty"),
+            ("Luruka", "Anais"),
+            ("Lily",),
+            ("Nono",),
+            ("Terara",),
+        ):
+            with self.subTest(names=names):
+                self.team(*names)
+                for idx in range(1, len(names) + 1):
+                    ally = self.s.behavior_for(self.c.chars[idx])
+                    self.handoff(idx, ally.DONE_EVENT, (idx + 1) % len(self.c.chars))
+                self.handoff(0, self.b.ROTATION_DONE, 1)
+        self.team()
+        self.assertFalse(any(r.switch for r in self.axis.get_axis_rules()))
+        self.assertIs(self.axis.choose_opener(), self.b.char)
+
+    def test_alternate_outputs(self) -> None:
+        # 现有其他爆发均有互斥主轴，用职业基类模拟后续加入的普通爆发。
+        from src.combat.event_scheduler.chars.roles import RoleAssault, RoleBurst
+
+        for role in (RoleAssault, RoleBurst):
+            self.team("Lily", "Terara")
+            self.axis.behaviors[2] = role(self.c.chars[2])
+            self.s.reload_axis_rules()
+            self.handoff(1, "role.amplify_ready", 0)
+            self.handoff(0, self.b.ROTATION_DONE, 1)
+            self.handoff(1, "role.amplify_ready", 2)
+            self.handoff(2, "role.dps_done", 1)
+
+    def test_revalidate_before_switch(self) -> None:
+        self.team("Cathbelle", "LanXiangzi")
+        self.emit(1, "chiyo.cl_cath_open_done")
+        self.blocked.add(0)
+        self.assertFalse(self.s.apply_pending_switch(self.c.chars[1]))
+        self.assertEqual(self.axis._phase, "cathbelle_open")
+        self.s.process_events()
+        self.assertTrue(self.s.apply_pending_switch(self.c.chars[1]))
+        self.assertEqual(self.axis._phase, "lanxiangzi_buff")
+
+    def test_full_burst_queue(self) -> None:
+        from src.char.base_char import SkillCastResult
+
+        self.team("Cathbelle", "Luruka")
+        self.axis._phase = "chiyo_burst"
+        self.c.state.boss = BossState(present=True, broken=True)
+        self.ready.return_value = True
+        actions: list[str] = []
+
+        def cast_once(key: str, *, settle: float) -> SkillCastResult:
+            actions.append(key)
+            return SkillCastResult.CONFIRMED
+
+        self.enterContext(patch.object(self.b, "cast_skill_once", side_effect=cast_once))
+        self.enterContext(patch.object(self.b.char, "wait_action", return_value=True))
+        self.enterContext(patch.object(self.b, "dodge", side_effect=lambda: actions.append("dodge")))
+        self.attack.side_effect = lambda *args, **kwargs: actions.append("a")
+        for i in range(40):
+            self.c.state.clock.now = i * 0.18
+            hits = actions.count("a")
+            remaining = max(0, 14 - hits) if "r" in actions else max(0, 6 - hits)
+            self.s.update_snapshot(CHIYO_FIRE_SNAPSHOT_KEY, min(remaining, 6))
+            self.s.step()
+            if self.c.state.current_index != 0:
+                break
+        self.assertEqual(actions, ["q"] + ["a"] * 6 + ["dodge", "e", "r", "a", "dodge", "a", "dodge"] + ["a"] * 6)
+        self.assertEqual(self.c.state.current_index, 1)
+        self.assertEqual(self.axis._phase, "cathbelle_open")
+        for event in (self.b.ROTATION_DONE, self.b.DONE_EVENT):
+            self.assertIsNone(self.s.board.latest(event, now=self.c.state.clock.now))
+
+    def test_recheck_break_window_and_reserve(self) -> None:
+        self.team("Nono", "Starborn")
+        self.ready.return_value = True
+        self.c.state.boss = BossState(present=True)
+        self.s.enqueue_actions(self.axis.plan_for(self.b.char) or ())
+        self.s._pop_next_step(self.b.char)
+        self.s.update_snapshot(CHIYO_FIRE_SNAPSHOT_KEY, 2)
+        step = self.s._pop_next_step(self.b.char)
+        assert step
+        self.assertEqual(step.key, "e")
+        self.broken()
+        self.assertEqual(self.s.next_action_name(), "chiyo_broken_r")
+        self.c.state.boss = BossState(present=True)
+        step = self.s._pop_next_step(self.b.char)
+        assert step
+        self.assertEqual(step.kind, "hold")
+        self.assertEqual(step.duration, 1.2)
+        self.assertEqual(step.settle, 0.3)
+
+    def test_dual_burst_cooldown(self) -> None:
+        from src.combat.event_scheduler.chars.roles import RoleBurst
+
+        for blocked in (True, False):
+            self.team("Lily", "Terara")
+            self.axis.behaviors[2] = RoleBurst(self.c.chars[2])
+            self.s.reload_axis_rules()
+            self.c.state.current_index = 1
+            if blocked:
+                self.c.state.timers.set(("skill_cd", 0, "e"), 5)
+            self.broken()
+            self.assertTrue(self.s.apply_pending_switch(self.c.chars[1]))
+            self.assertEqual(self.c.state.current_index, 2 if blocked else 0)
+
+    def test_late_break_spends_before_skills(self) -> None:
+        for phase in ("chiyo_burst", "chiyo_burst_partial"):
+            for fire in (5, 6, 4, None):
+                with self.subTest(phase=phase, fire=fire):
+                    self.team("Cathbelle", "Luruka")
+                    self.ready.return_value = True
+                    self.axis._phase = phase
+                    self.c.state.boss = BossState(present=True)
+                    self.s.update_snapshot(CHIYO_FIRE_SNAPSHOT_KEY, fire)
+                    self.s.enqueue_actions(self.axis.plan_for(self.b.char) or ())
+                    q = self.s._pop_next_step(self.b.char)
+                    assert q
+                    self.assertEqual(q.key, "q")
+                    first = self.s._pop_next_step(self.b.char)
+                    assert first
+                    self.assertEqual(first.name, "chiyo_open_a1" if fire in (5, 6) else "chiyo_e")
+
+    def test_already_broken_without_new_event(self) -> None:
+        for support, code in (("Luruka", "ck"), ("LanXiangzi", "cl"), ("Starborn", "cs")):
+            for event, source in (
+                ("cath_open", 1),
+                ("cath_ult", 1),
+                ("luruka" if code == "ck" else "lan" if code == "cl" else "starborn", 2),
+            ):
+                with self.subTest(event=event, code=code):
+                    self.team("Cathbelle", support)
+                    self.c.state.boss = BossState(present=True, broken=True)
+                    self.handoff(source, f"chiyo.{code}_{event}_done", 0)
+                    self.assertEqual(self.axis._phase, "chiyo_burst")
+
+    def test_single_refill_cancel_requires_confirmed_e(self) -> None:
+        from src.char.base_char import SkillCastResult
+
+        self.team()
+        self.ready.side_effect = lambda key, frame=None: key == "e"
+        self.c.state.boss = BossState(present=True, broken=True)
+        for result in (SkillCastResult.CONFIRMED, SkillCastResult.SENT, SkillCastResult.NOT_SENT):
+            self.s.clear_actions()
+            self.b.op_extend_burst(double_ghost_hand_on_break=False)
+            self.s._pop_next_step(self.b.char)
+            self.s._pop_next_step(self.b.char)
+            skill = self.s._pop_next_step(self.b.char)
+            assert skill
+            with patch.object(self.b, "cast_skill_once", return_value=result):
+                self.b.execute_step(skill)
+            after = self.s._pop_next_step(self.b.char)
+            assert after
+            self.assertEqual(after.name, "chiyo_cancel_e" if result is SkillCastResult.CONFIRMED else "chiyo_refill_a1")
+
+    def test_setup_order_window_and_consumption(self) -> None:
+        for support, code in (("Luruka", "ck"), ("LanXiangzi", "cl"), ("Starborn", "cs")):
+            w1, buff = f"chiyo.{code}_chiyo_w1_done", f"chiyo.{code}_buff_ready"
+            for events, elapsed, full in (
+                ((w1, buff), 11.9, True),
+                ((w1,), 1, False),
+                ((buff,), 1, False),
+                ((buff, w1), 2, False),
+                ((w1, buff), 12.1, False),
+            ):
+                with self.subTest(code=code, events=events, elapsed=elapsed):
+                    self.team("Cathbelle", support)
+                    self.c.state.current_index = 1
+                    for event in events:
+                        self.c.emit(event, _ttl=12.0)
+                    self.s.process_events()
+                    self.c.state.clock.now = elapsed
+                    self.c.emit("role.break_done", source=self.c.chars[1])
+                    done = f"chiyo.{code}_cath_break_done"
+                    self.handoff(1, done, 0)
+                    self.assertEqual(self.axis._phase, "chiyo_burst" if full else "chiyo_burst_partial")
+                    for event in (w1, buff, "role.break_done"):
+                        self.assertIsNone(self.s.board.latest(event, now=elapsed))
+                    self.handoff(1, done, 0)
+                    self.assertEqual(self.axis._phase, "chiyo_burst_partial")
+
+    def test_setup_expires_while_switch_blocked(self) -> None:
+        self.team("Cathbelle", "LanXiangzi")
+        self.c.state.current_index = 1
+        self.c.emit("chiyo.cl_chiyo_w1_done", _ttl=12.0)
+        self.c.emit("chiyo.cl_buff_ready", _ttl=12.0)
+        self.s.process_events()
+        self.blocked.add(0)
+        self.blocked.add(2)
+        self.c.state.clock.now = 11.99
+        self.emit(1, "chiyo.cl_cath_break_done")
+        self.assertFalse(self.s.apply_pending_switch(self.c.chars[1]))
+        self.blocked.clear()
+        self.c.state.clock.now = 12.01
+        self.s.process_events()
+        self.assertTrue(self.s.apply_pending_switch(self.c.chars[1]))
+        self.assertEqual(self.axis._phase, "chiyo_burst_partial")
+
+    def test_break_clears_markers(self) -> None:
+        for owner in (0, 1):
+            self.team("Cathbelle", "Luruka")
+            self.axis._phase = "chiyo_warmup_2"
+            self.c.state.current_index = owner
+            self.c.emit("chiyo.ck_buff_ready", _ttl=12.0)
+            self.broken()
+            if owner:
+                self.assertTrue(self.s.apply_pending_switch(self.c.chars[owner]))
+            self.assertEqual(self.axis._phase, "chiyo_burst")
+            self.assertIsNone(self.s.board.latest("chiyo.ck_buff_ready", now=0))
+
+    def test_generic_breaker_reserves_first_r_until_break(self) -> None:
+        for broken in (False, True):
+            self.team("Abby", "Luruka")
+            self.ready.return_value = True
+            self.c.state.boss = BossState(present=True, broken=broken)
+            steps = self.axis.plan_for(self.b.char)
+            assert steps and steps[1].condition
+            self.assertEqual(steps[1].condition(self.c, self.b), broken)
+
+    def test_ck_ult_q_before_r(self) -> None:
+        self.team("Cathbelle", "Luruka")
+        self.axis._phase = "cathbelle_ult"
+        cath = self.s.behavior_for(self.c.chars[1])
+        steps = self.axis.plan_for(cath.char)
+        assert steps
+        with patch.object(cath, "_r_casted_for_heavy", True):
+            active = [step for step in steps if not step.condition or step.condition(self.c, cath)]
+        self.assertEqual(
+            [step.name for step in active[:4]],
+            ["chiyo_ck_ult_q", "chiyo_cath_r", "chiyo_axe_land", "chiyo_cath_heavy3"],
+        )
+        self.assertEqual(active[2].duration, 0.35)
+        self.assertEqual(active[3].params["heavy_kind"], 3)

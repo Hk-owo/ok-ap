@@ -20,6 +20,7 @@ from src.char import BASE_CHAR_NAME, normalize_binding_name
 from src.char.base_char import BaseChar
 from src.combat.base_scheduler import BaseScheduler
 from src.combat.char_factory import CharFactory
+from src.combat.event_scheduler.meta import META as EVENT_META
 from src.combat.meta import META
 from src.core.local_meta import local_meta, local_package, meta_fields, meta_label
 from src.core.user_data import COMBAT_DIR
@@ -109,8 +110,21 @@ def _validate_scheduler(factory: object) -> None:
         raise TypeError("scheduler factory must accept a Combat argument") from exc
 
 
+# Reserved namespace, distinct from all Windows directory names.
+EVENT_KEY = "builtin:event_scheduler"
+BUILTIN_PLANS = {EVENT_KEY: EVENT_META}
+
+
+def _check_plan(key: str, *, check_exists: bool = False) -> None:
+    if key in BUILTIN_PLANS:
+        return
+    path = _plan_path(key)
+    if check_exists and not path.is_file():
+        raise FileNotFoundError(path)
+
+
 def _plan_path(key: str) -> Path:
-    if not key or Path(key).name != key or key in (".", ".."):
+    if not key or ":" in key or Path(key).name != key or key in (".", ".."):
         raise ValueError(f"Invalid combat plan directory: {key!r}")
     folder = COMBAT_DIR / key
     path = folder / "meta.py"
@@ -128,6 +142,7 @@ def plan_labels() -> dict[str, str]:
         except (OSError, SyntaxError, ValueError):
             # Keep a broken plan selectable so the page can show its error.
             result[key] = key
+    result.update({key: str(meta["name"]) for key, meta in BUILTIN_PLANS.items()})
     return result
 
 
@@ -149,7 +164,7 @@ def selected_plans() -> tuple[str, ...]:
         for key in raw_plans:
             if not isinstance(key, str) or not key:
                 raise ValueError(f"Invalid combat selection: {selection}")
-            _plan_path(key)
+            _check_plan(key)
             folded = key.casefold()
             if folded not in seen:
                 seen.add(folded)
@@ -160,7 +175,7 @@ def selected_plans() -> tuple[str, ...]:
         # Older selections stored the generated default folder by name. A real user folder still wins.
         if not key or (key == "default" and not (COMBAT_DIR / key).exists()):
             return ()
-        _plan_path(key)
+        _check_plan(key)
         return (key,)
     raise ValueError(f"Invalid combat selection: {selection}")
 
@@ -185,12 +200,10 @@ def _write_selection(keys: Iterable[str], *, check_exists: bool) -> tuple[str, .
     for key in keys:
         if not isinstance(key, str) or not key:
             raise ValueError(f"Invalid combat plan directory: {key!r}")
-        path = _plan_path(key)
+        _check_plan(key, check_exists=check_exists)
         folded = key.casefold()
         if folded in seen:
             raise ValueError(f"Duplicate combat plan in priority list: {key!r}")
-        if check_exists and not path.is_file():
-            raise FileNotFoundError(path)
         seen.add(folded)
         normalized.append(key)
     payload = json.dumps({"plans": normalized}, ensure_ascii=False).encode("utf-8")
@@ -207,9 +220,7 @@ def select_plans(keys: Iterable[str], *, check_exists: bool = True) -> tuple[str
 def append_selected_plan(key: str) -> None:
     with _locked_selection() as current:
         # Existing missing entries must stay editable, but a new entry must still exist.
-        path = _plan_path(key)
-        if not path.is_file():
-            raise FileNotFoundError(path)
+        _check_plan(key, check_exists=True)
         _write_selection((*current, key), check_exists=False)
 
 
@@ -237,6 +248,8 @@ def remove_selected_plan(key: str) -> bool:
 
 
 def load_plan(key: str):
+    if key in BUILTIN_PLANS:
+        return nullcontext(BUILTIN_PLANS[key])
     return local_meta(_plan_path(key)) if key else nullcontext(META)
 
 
@@ -347,6 +360,8 @@ def _resolve_static_char_names(meta_path: Path, chars_node: object, factory: Cha
 
 def plan_fingerprint(key: str) -> tuple[tuple[str, int, int], ...] | None:
     """Stat plan sources and workshop state without reading or executing Python code."""
+    if key in BUILTIN_PLANS:
+        return ()
     path = _plan_path(key)
     if not path.is_file():
         return None
@@ -381,8 +396,8 @@ def plan_fingerprint(key: str) -> tuple[tuple[str, int, int], ...] | None:
 
 def static_plan_preview(key: str, factory: CharFactory, display_name: str) -> PlanPreview:
     """Build an instant zero-execution preview from manifest.json and META AST fields."""
-    if not key:
-        validated, required = validate_meta(META, factory)
+    if not key or key in BUILTIN_PLANS:
+        validated, required = validate_meta(BUILTIN_PLANS[key], factory) if key else validate_meta(META, factory)
         return plan_preview_from_meta(key, validated, required, None, factory, display_name)
     path = _plan_path(key)
     if not path.is_file():
@@ -467,8 +482,8 @@ def plan_preview_from_meta(
 @contextmanager
 def load_plan_preview(key: str):
     """Read display metadata from the same snapshot as the selected plan."""
-    if not key:
-        yield META, None
+    if not key or key in BUILTIN_PLANS:
+        yield BUILTIN_PLANS[key] if key else META, None
         return
     with local_package(_plan_path(key)) as (meta, folder):
         yield meta, _read_manifest(folder)
