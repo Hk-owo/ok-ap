@@ -1159,3 +1159,117 @@ class GlobalSchedulingTests(unittest.TestCase):
             )
         self.assertEqual(status, "optimal")
         self.assertEqual([(s.runs, s.start, s.end) for s in res.steps], [(2, 0, 6)])
+
+    def test_finalize_preserves_plan_when_time_expires_in_trim_or_close_gaps(self):
+        r_a = TERMINAL_RECIPES[350000]
+        r_b = TERMINAL_RECIPES[350001]
+        m0 = f"{HomeBuilding.WORKSHOP}:0"
+        m1 = f"{HomeBuilding.WORKBENCH}:0"
+        machines = {m0: (HomeBuilding.WORKSHOP, 0), m1: (HomeBuilding.WORKBENCH, 0)}
+        # Producer 0 makes 4 A on m0 (only 2 needed by rewarded consumer 1 on m1).
+        jobs = {
+            0: planner.Step(350000, r_a, 4, ((300000, 3),), 1),
+            1: planner.Step(350001, r_b, 2, ((300001, 3),), 2),
+        }
+        iv = (opt.Interval(m0, 0, 12), opt.Interval(m1, 12, 36))
+        prob = opt.Problem(
+            (opt.Task((opt.Mode(m0, 12),)), opt.Task((opt.Mode(m1, 24),), reward=(2,))),
+            reservoirs=(
+                opt.Reservoir(12, starts={0: -12}),
+                opt.Reservoir(6, starts={1: -6}),
+                opt.Reservoir(0, starts={1: -2}, ends={0: 4}),
+            ),
+        )
+        # 1) Already TIME-expired before entering _trim_producers.
+        expired = opt.TimeLimit(0)
+        expired.mark_timeout()
+        res_pre, st_pre = planner._finalize(
+            prob,
+            opt.Solution("optimal", iv, (), 0),
+            dict(jobs),
+            machines,
+            BalanceResult({}, Counter(), (), "optimal"),
+            0,
+            expired,
+            fixed_mix=False,
+        )
+        self.assertEqual(st_pre, "optimal")
+        self.assertEqual([(s.item, s.runs) for s in res_pre.steps], [(350000, 4), (350001, 2)])
+
+        # 2) TIME expires inside _trim_producers binary search (after first _resize).
+        lim_trim = opt.TimeLimit(1500)
+        orig_resize = planner._resize
+
+        def timeout_on_resize(*args, **kwargs):
+            lim_trim.mark_timeout()
+            return orig_resize(*args, **kwargs)
+
+        with patch.object(planner, "_resize", side_effect=timeout_on_resize):
+            res_trim, st_trim = planner._finalize(
+                prob,
+                opt.Solution("optimal", iv, (), 0),
+                dict(jobs),
+                machines,
+                BalanceResult({}, Counter(), (), "optimal"),
+                0,
+                lim_trim,
+                fixed_mix=False,
+            )
+        self.assertEqual(st_trim, "optimal")
+        self.assertTrue(any(s.item == 350001 and s.runs == 2 for s in res_trim.steps))
+        self.assertTrue(any(s.item == 350000 and 2 <= s.runs <= 4 for s in res_trim.steps))
+
+        # 3) TIME expires inside _close_gaps after trimming completes.
+        lim_gap = opt.TimeLimit(1500)
+        orig_close = planner._close_gaps
+
+        def timeout_in_close(p, ivs, lim):
+            lim.mark_timeout()
+            return orig_close(p, ivs, lim)
+
+        with patch.object(planner, "_close_gaps", side_effect=timeout_in_close):
+            res_gap, st_gap = planner._finalize(
+                prob,
+                opt.Solution("optimal", iv, (), 0),
+                dict(jobs),
+                machines,
+                BalanceResult({}, Counter(), (), "optimal"),
+                0,
+                lim_gap,
+                fixed_mix=False,
+            )
+        self.assertEqual(st_gap, "optimal")
+        self.assertEqual([(s.item, s.runs) for s in res_gap.steps], [(350000, 2), (350001, 2)])
+
+        # 4) One-shot EXTERNAL cancel inside _close_gaps still raises _BudgetExpired.
+        armed = [False]
+        hits = [0]
+
+        def one_shot():
+            if armed[0] and hits[0] == 0:
+                hits[0] += 1
+                return True
+            return False
+
+        lim_ext = opt.TimeLimit(1500, cancel=one_shot)
+
+        def arm_in_close(p, ivs, lim):
+            armed[0] = True
+            return orig_close(p, ivs, lim)
+
+        with (
+            patch.object(planner, "_close_gaps", side_effect=arm_in_close),
+            self.assertRaises(planner._BudgetExpired),
+        ):
+            planner._finalize(
+                prob,
+                opt.Solution("optimal", iv, (), 0),
+                dict(jobs),
+                machines,
+                BalanceResult({}, Counter(), (), "optimal"),
+                0,
+                lim_ext,
+                fixed_mix=False,
+            )
+        self.assertEqual(hits[0], 1)
+        self.assertIs(lim_ext.current_state(), opt.LimitState.EXTERNAL)

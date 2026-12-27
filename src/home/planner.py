@@ -1009,18 +1009,35 @@ def _resize(problem, index, old, new):
     return replace(problem, tasks=tuple(tasks), reservoirs=reservoirs)
 
 
+def _stop_refining(limit) -> bool:
+    """Abort on genuine external cancel; return True to stop optional post-processing on TIME."""
+    if limit is None:
+        return False
+    state = limit.current_state()
+    if state is opt.LimitState.EXTERNAL:
+        root = limit
+        while root._parent is not None:
+            root = root._parent
+        if root.current_state() is opt.LimitState.EXTERNAL:
+            raise _BudgetExpired
+        return True
+    return state is opt.LimitState.TIME
+
+
 def _close_gaps(problem, intervals, limit):
     # Keep machine order. The earliest feasible start is a release, an
     # arrival or a producer completion. Check all consumers after each move.
     free = Counter()
     events = {t for r in problem.reservoirs for t in r.arrivals}
     for i, job in sorted(intervals.items(), key=lambda pair: pair[1].start):
-        _check_limit(limit)
+        if _stop_refining(limit):
+            return
         ready = free[job.machine]
         for start in sorted({ready} | {t for t in events if ready < t < job.start}):
             if start >= job.start:
                 break
-            _check_limit(limit)
+            if _stop_refining(limit):
+                return
             earlier = replace(job, start=start, end=start + job.end - job.start)
             if opt.delays(problem, intervals | {i: earlier}) is None:
                 intervals[i] = earlier
@@ -1382,7 +1399,7 @@ def _compact_intervals(problem, intervals, jobs, machines, limit):
         # when shifting the intervening block(s) forward keeps every reservoir feasible.
         last_seen: dict[tuple, int] = {}
         for idx in range(len(line)):
-            if limit is not None and limit.reached():
+            if _stop_refining(limit):
                 return jobs
             curr = line[idx]
             if not compactable(curr):
@@ -1417,7 +1434,7 @@ def _compact_intervals(problem, intervals, jobs, machines, limit):
         # consumption earlier and delaying output still satisfies all reservoirs.
         pos = 1
         while pos < len(line):
-            if limit is not None and limit.reached():
+            if _stop_refining(limit):
                 return jobs
             prev, curr = line[pos - 1], line[pos]
             if (
@@ -1460,12 +1477,12 @@ def _compact_intervals(problem, intervals, jobs, machines, limit):
 def _finalize(problem, result, jobs, machines, balance, now, limit, *, fixed_mix=False):
     intervals = {i: job for i, job in enumerate(result.intervals) if job is not None}
     if not fixed_mix:
-        _trim_producers(problem, intervals, jobs, limit)
+        problem = _trim_producers(problem, intervals, jobs, limit)
     jobs = _compact_intervals(problem, intervals, jobs, machines, limit)
     scheduled = []
     for i, part in jobs.items():
-        if not fixed_mix and limit is not None and limit.current_state() is opt.LimitState.EXTERNAL:
-            raise _BudgetExpired
+        if not fixed_mix:
+            _stop_refining(limit)
         interval = intervals.get(i)
         if not interval:
             continue
@@ -1480,7 +1497,8 @@ def _trim_producers(problem, intervals, jobs, limit):
     # Exact search may choose redundant producers on parallel machines.
     changed = False
     for i in sorted(intervals, key=lambda j: intervals[j].end, reverse=True):
-        _check_limit(limit)
+        if _stop_refining(limit):
+            return problem
         if problem.tasks[i].reward:
             continue
         job = intervals.pop(i)
@@ -1496,7 +1514,8 @@ def _trim_producers(problem, intervals, jobs, limit):
         low, high = 1, part.runs
         base = problem
         while low < high:
-            _check_limit(limit)
+            if _stop_refining(limit):
+                return problem
             n = (low + high) // 2
             trial = _resize(base, i, part.runs, n)
             shorter = replace(job, end=job.start + (job.end - job.start) // part.runs * n)
@@ -1510,3 +1529,4 @@ def _trim_producers(problem, intervals, jobs, limit):
                 low = n + 1
     if changed:
         _close_gaps(problem, intervals, limit)
+    return problem
