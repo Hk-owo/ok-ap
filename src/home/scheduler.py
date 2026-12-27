@@ -661,31 +661,66 @@ class ProductionSession:
             for s in result.steps
             if not isinstance(s.recipe, (dict, ForgingRecipe)) and s.building != HomeBuilding.FORGE
         ]
-        # Stable within each priority group. A serial successor may already be
-        # enqueued when its ingredients are on hand and a queue slot is free.
-        steps.sort(key=lambda s: (s.building, s.number) != self.session.current)
-        queued = {}
+        # 先按原计划顺序用当前现货与空位预留本轮可立即入队的步骤，
+        # 防止跨建筑重排时提前抢走其他建筑链路启动所需的原料；
+        # 再按建筑实例分组连续派发，避免 A -> B -> A 来回切换。
+        sim_stock = available_stock(self.snapshot)
+        sim_free = {loc: obs.free_slots for loc, obs in self.observations.items()}
+        sim_queued = {}
+        ready_steps = []
         for step in steps:
-            self.task.executor.check_enabled()
             assert step.building is not None and step.number is not None
             location = step.building, step.number
-            if step.start > 0 and step.start != queued.get(location):
+            if step.start > 0 and step.start != sim_queued.get(location):
                 continue
-            obs = self.observations[location]
-            if not obs.free_slots:
+            if not sim_free.get(location, 0):
                 continue
-            stock = available_stock(self.snapshot)
-            planned = step.runs
-            runs = min([planned, *(stock[k] // n for k, n in step.costs().items())])
+            costs = step.costs()
+            runs = min([step.runs, *(sim_stock[k] // n for k, n in costs.items())])
             if not runs:
                 continue
-            self.attempted_keys.add(step.key)
-            if transition := self._submit(step, runs):
-                self.current_plan = None
-                return transition
-            queued[location] = step.end
-            if runs < planned:
-                return State.SYNC_INVENTORY
+            ready_steps.append(step)
+            if runs < step.runs:
+                # 部分开工后会触发 SYNC_INVENTORY，不再越过它预留共享原料。
+                break
+            for k, n in costs.items():
+                sim_stock[k] -= n * runs
+            sim_free[location] -= 1
+            sim_queued[location] = step.end
+
+        grouped: dict[Location, list[Step]] = {}
+        order: list[Location] = []
+        for step in ready_steps:
+            assert step.building is not None and step.number is not None
+            location = step.building, step.number
+            if location not in grouped:
+                order.append(location)
+                grouped[location] = []
+            grouped[location].append(step)
+        order.sort(key=lambda loc: loc != self.session.current)
+
+        queued = {}
+        for location in order:
+            for step in grouped[location]:
+                self.task.executor.check_enabled()
+                assert step.building is not None and step.number is not None
+                if step.start > 0 and step.start != queued.get(location):
+                    continue
+                obs = self.observations[location]
+                if not obs.free_slots:
+                    break
+                stock = available_stock(self.snapshot)
+                planned = step.runs
+                runs = min([planned, *(stock[k] // n for k, n in step.costs().items())])
+                if not runs:
+                    continue
+                self.attempted_keys.add(step.key)
+                if transition := self._submit(step, runs):
+                    self.current_plan = None
+                    return transition
+                queued[location] = step.end
+                if runs < planned:
+                    return State.SYNC_INVENTORY
         if queued:
             if result.degraded:
                 return State.SYNC_INVENTORY

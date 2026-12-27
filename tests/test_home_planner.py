@@ -919,3 +919,154 @@ class GlobalSchedulingTests(unittest.TestCase):
         improved = tabu(problem, initial, set(), Random(0), opt.TimeLimit(), rounds=1, budget=20, dispatch=True)
         self.assertEqual(improved.makespan, 11)
         self.assertIsNone(opt.delays(problem, {i: j for i, j in enumerate(improved.intervals) if j}))
+
+    def test_compact_clusters_and_merges_interleaved_identical_batches(self):
+        r_a = TERMINAL_RECIPES[350000]
+        r_b = TERMINAL_RECIPES[350001]
+        machine = f"{HomeBuilding.WORKSHOP}:0"
+        machines = {machine: (HomeBuilding.WORKSHOP, 0)}
+        jobs = {
+            0: planner.Step(350000, r_a, 4, ((300000, 3),), 1),
+            1: planner.Step(350001, r_b, 5, ((300001, 3),), 2),
+            2: planner.Step(350000, r_a, 6, ((300000, 3),), 1),
+        }
+        intervals = (
+            opt.Interval(machine, 0, 12),
+            opt.Interval(machine, 12, 72),
+            opt.Interval(machine, 72, 90),
+        )
+        problem = opt.Problem(
+            tuple(opt.Task((opt.Mode(machine, j.end - j.start),)) for j in intervals),
+            reservoirs=(
+                opt.Reservoir(30, starts={0: -12, 2: -18}),
+                opt.Reservoir(15, starts={1: -15}),
+                opt.Reservoir(0, ends={0: 4, 2: 6}),
+                opt.Reservoir(0, ends={1: 5}),
+            ),
+        )
+        result = opt.Solution("optimal", intervals, (), 0)
+        plan_res, status = planner._finalize(
+            problem, result, jobs, machines, BalanceResult({}, Counter(), (), "optimal"), 0, None, fixed_mix=True
+        )
+        self.assertEqual(status, "optimal")
+        self.assertEqual(
+            [(s.item, s.runs, s.start, s.end) for s in plan_res.steps], [(350000, 10, 0, 30), (350001, 5, 30, 90)]
+        )
+
+    def test_compact_respects_batch_limit_after_clustering(self):
+        r_a = TERMINAL_RECIPES[350000]
+        r_b = TERMINAL_RECIPES[350001]
+        machine = f"{HomeBuilding.WORKSHOP}:0"
+        machines = {machine: (HomeBuilding.WORKSHOP, 0)}
+        jobs = {
+            0: planner.Step(350000, r_a, 250, ((300000, 3),), 1),
+            1: planner.Step(350001, r_b, 10, ((300001, 3),), 2),
+            2: planner.Step(350000, r_a, 250, ((300000, 3),), 1),
+            3: planner.Step(350000, r_a, 200, ((300000, 3),), 1),
+        }
+        intervals = (
+            opt.Interval(machine, 0, 750),
+            opt.Interval(machine, 750, 870),
+            opt.Interval(machine, 870, 1620),
+            opt.Interval(machine, 1620, 2220),
+        )
+        problem = opt.Problem(
+            tuple(opt.Task((opt.Mode(machine, j.end - j.start),)) for j in intervals),
+            reservoirs=(
+                opt.Reservoir(2100, starts={0: -750, 2: -750, 3: -600}),
+                opt.Reservoir(30, starts={1: -30}),
+            ),
+        )
+        result = opt.Solution("optimal", intervals, (), 0)
+        plan_res, _ = planner._finalize(
+            problem, result, jobs, machines, BalanceResult({}, Counter(), (), "optimal"), 0, None, fixed_mix=True
+        )
+        self.assertEqual(
+            [(s.item, s.runs, s.start, s.end) for s in plan_res.steps],
+            [(350000, 500, 0, 1500), (350000, 200, 1500, 2100), (350001, 10, 2100, 2220)],
+        )
+
+    def test_compact_preserves_downstream_dependency_and_arrival_cuts_and_variants(self):
+        r_a = TERMINAL_RECIPES[350000]
+        r_b = TERMINAL_RECIPES[350001]
+        m0 = f"{HomeBuilding.WORKSHOP}:0"
+        m1 = f"{HomeBuilding.WORKBENCH}:0"
+        machines = {m0: (HomeBuilding.WORKSHOP, 0), m1: (HomeBuilding.WORKBENCH, 0)}
+
+        # 1) Downstream consumer on m1 needs B(5) at t=72; reordering A(6) ahead of B(5) must be blocked.
+        jobs = {
+            0: planner.Step(350000, r_a, 4, ((300000, 3),), 1),
+            1: planner.Step(350001, r_b, 5, ((300001, 3),), 2),
+            2: planner.Step(350000, r_a, 6, ((300000, 3),), 1),
+            3: planner.Step(350000, r_a, 1, ((300000, 3),), 3),
+        }
+        intervals = (
+            opt.Interval(m0, 0, 12),
+            opt.Interval(m0, 12, 72),
+            opt.Interval(m0, 72, 90),
+            opt.Interval(m1, 72, 75),
+        )
+        problem = opt.Problem(
+            tuple(opt.Task((opt.Mode(j.machine, j.end - j.start),)) for j in intervals),
+            reservoirs=(
+                opt.Reservoir(33, starts={0: -12, 2: -18, 3: -3}),
+                opt.Reservoir(15, starts={1: -15}),
+                opt.Reservoir(0, starts={3: -5}, ends={1: 5}),
+            ),
+        )
+        plan_res, _ = planner._finalize(
+            problem,
+            opt.Solution("optimal", intervals, (), 0),
+            jobs,
+            machines,
+            BalanceResult({}, Counter(), (), "optimal"),
+            0,
+            None,
+            fixed_mix=True,
+        )
+        m0_steps = [(s.item, s.runs, s.start, s.end) for s in plan_res.steps if s.building == HomeBuilding.WORKSHOP]
+        self.assertEqual(m0_steps, [(350000, 4, 0, 12), (350001, 5, 12, 72), (350000, 6, 72, 90)])
+
+        # 2) Arrival cut at t=6 must not merge A(2) + A(8).
+        jobs_arr = {
+            0: planner.Step(350000, r_a, 2, ((300000, 3),), 1),
+            1: planner.Step(350000, r_a, 8, ((300000, 3),), 1),
+        }
+        iv_arr = (opt.Interval(m0, 0, 6), opt.Interval(m0, 6, 30))
+        prob_arr = opt.Problem(
+            tuple(opt.Task((opt.Mode(m0, j.end - j.start),)) for j in iv_arr),
+            reservoirs=(opt.Reservoir(6, starts={0: -6, 1: -24}, arrivals={6: 24}),),
+        )
+        plan_arr, _ = planner._finalize(
+            prob_arr,
+            opt.Solution("optimal", iv_arr, (), 0),
+            jobs_arr,
+            machines,
+            BalanceResult({}, Counter(), (), "optimal"),
+            0,
+            None,
+            fixed_mix=True,
+        )
+        self.assertEqual([(s.runs, s.start, s.end) for s in plan_arr.steps], [(2, 0, 6), (8, 6, 30)])
+
+        # 3) Different input tuples must never merge even for the same item and recipe.
+        jobs_var = {
+            0: planner.Step(350000, r_a, 2, ((300000, 3),), 1),
+            1: planner.Step(350000, r_a, 3, ((300001, 3),), 1),
+        }
+        iv_var = (opt.Interval(m0, 0, 6), opt.Interval(m0, 6, 15))
+        prob_var = opt.Problem(
+            tuple(opt.Task((opt.Mode(m0, j.end - j.start),)) for j in iv_var),
+            reservoirs=(opt.Reservoir(6, starts={0: -6}), opt.Reservoir(9, starts={1: -9})),
+        )
+        plan_var, _ = planner._finalize(
+            prob_var,
+            opt.Solution("optimal", iv_var, (), 0),
+            jobs_var,
+            machines,
+            BalanceResult({}, Counter(), (), "optimal"),
+            0,
+            None,
+            fixed_mix=True,
+        )
+        self.assertEqual([(s.runs, s.inputs) for s in plan_var.steps], [(2, ((300000, 3),)), (3, ((300001, 3),))])
