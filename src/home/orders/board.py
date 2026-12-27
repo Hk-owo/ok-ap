@@ -190,6 +190,11 @@ class OrderBoard:
                 continue
             image = reference_frame(frame)
             cards = board_row(image)
+            # 打开看板时可能仍停在底部。下排徽章完整可见时先回顶，不能当成第一排交单。
+            if row == 0 and cards and all(565 <= c.y <= 622 for c in cards):
+                self.task.scroll_relative(0.665, 0.5, 15, after_sleep=0.45)
+                previous = None
+                continue
             if previous_y is not None and cards and abs(cards[0].y - previous_y) <= 3:
                 self.task.scroll_relative(0.665, 0.5, -15, after_sleep=0.45)
                 previous = None

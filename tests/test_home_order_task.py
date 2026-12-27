@@ -451,6 +451,28 @@ class BoardAndInventoryTests(unittest.TestCase):
         task.click.assert_called_once()
         self.assertFalse(confirmed)
 
+    def test_first_row_scrolls_back_from_lower_row_and_waits_for_settled_cards(self):
+        task = Mock()
+        first = fixture_frame("mixed_board.jpg", 618, 79)
+        lower = fixture_frame("ja_second_row.webp", 618, 430)
+        # 第一次滚轮未生效，短暂回到顶部后又看到了下一排。
+        task.loop.return_value = [lower, None, lower, first, lower, first, first]
+        _, cards = OrderBoard(task)._row(0, 4)
+        self.assertEqual(cards, board_row(first))
+        self.assertEqual(task.scroll_relative.call_args_list, [call(0.665, 0.5, 15, after_sleep=0.45)] * 3)
+        task.click.assert_not_called()
+
+    def test_stuck_lower_row_is_never_submitted_as_the_first_row(self):
+        task = Mock()
+        board = OrderBoard(task)
+        board._read_count = Mock(return_value=8)
+        lower = fixture_frame("ja_second_row.webp", 618, 430)
+        task.loop.return_value = [lower, lower, None]
+        with self.assertRaises(HomeReadError):
+            board.scan(ordinary=True)
+        self.assertEqual(task.scroll_relative.call_count, 2)
+        task.click.assert_not_called()
+
     def test_row_retries_wheel_before_returning_a_settled_new_row(self):
         task = Mock()
         first = fixture_frame("mixed_board.jpg", 618, 79)
