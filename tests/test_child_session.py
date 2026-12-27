@@ -389,8 +389,37 @@ class TestChildSessionAgentEnhancements(unittest.TestCase):
         self.stack.enter_context(patch.object(agent_server.Agent, "restart", agent_server.Agent.restart))
         self.stack.enter_context(patch.object(agent_server.Agent, "serve", agent_server.Agent.serve))
         self.stack.enter_context(patch.object(agent_server, "_relaunch_elevated", agent_server._relaunch_elevated))
+        self.stack.enter_context(patch.object(protocol, "write_json", protocol.write_json))
 
         child_session_agent.install_agent_enhancements()
+
+    def test_agent_publication_retries_while_old_record_is_open(self):
+        root = self.stack.enter_context(tempfile.TemporaryDirectory())
+        self.stack.enter_context(patch.object(protocol, "state_dir", return_value=root))
+        path = protocol.agent_file(root)
+        protocol.write_json(path, {"pid": 1})
+        with (
+            open(path, "rb") as reader,
+            patch.object(child_session_agent.time, "sleep", side_effect=lambda _: reader.close()) as retry,
+        ):
+            protocol.write_json(path, {"pid": 2})
+        retry.assert_called_once()
+        self.assertEqual(protocol.read_json(path), {"pid": 2})
+
+    def test_agent_publication_gives_up_without_replacing_a_locked_record_or_retrying_config(self):
+        root = self.stack.enter_context(tempfile.TemporaryDirectory())
+        self.stack.enter_context(patch.object(protocol, "state_dir", return_value=root))
+        for path, retries in ((protocol.agent_file(root), 3), (protocol.config_file(root), 0)):
+            with self.subTest(path=path):
+                protocol.write_json(path, {"pid": 1})
+                with (
+                    open(path, "rb"),
+                    patch.object(child_session_agent.time, "sleep") as retry,
+                    self.assertRaises(PermissionError),
+                ):
+                    protocol.write_json(path, {"pid": 2})
+                self.assertEqual(retry.call_count, retries)
+                self.assertEqual(protocol.read_json(path), {"pid": 1})
 
     def test_move_relative_uses_send_input_with_steps(self):
         inp = cast(Any, object.__new__(agent_input.Input))

@@ -54,6 +54,10 @@ class _PatchableAgentServer(Protocol):
     _relaunch_elevated: Callable[..., bool]
 
 
+class _PatchableProtocol(Protocol):
+    write_json: Callable[..., None]
+
+
 def _parse_project_arg(argv: list[str]) -> str | None:
     for idx, arg in enumerate(argv):
         if arg == "--project" and idx + 1 < len(argv):
@@ -310,7 +314,8 @@ class _WgcCaptureWorker:
 
 def install_agent_enhancements() -> None:
     """Install OK-AzurPromilia enhancements onto ok-script's child-session agent."""
-    from ok.child_session import agent_input, agent_server, host, win_api
+    import winerror
+    from ok.child_session import agent_input, agent_server, host, protocol, win_api
 
     from src.core.game_process import LaunchState, SessionGame, game_running
     from src.interaction.game_interaction import keyboard_key
@@ -322,6 +327,27 @@ def install_agent_enhancements() -> None:
     # Keep relaunch/restart pointing at this wrapper script.
     script_path = os.path.realpath(__file__)
     cast(_PatchableHost, host).agent_script = lambda: script_path
+
+    # Host polling can briefly hold the old record open. A failed os.replace would
+    # otherwise abort Agent.serve before the new agent accepts its first request.
+    original_write_json = protocol.write_json
+
+    @wraps(original_write_json)
+    def write_json(path: str, data) -> None:
+        for attempt in range(4):
+            try:
+                return original_write_json(path, data)
+            except PermissionError as exc:
+                if (
+                    attempt == 3
+                    or exc.winerror not in (winerror.ERROR_ACCESS_DENIED, winerror.ERROR_SHARING_VIOLATION)
+                    or exc.filename2 != path
+                    or not path.endswith(".agent.json")
+                ):
+                    raise
+                time.sleep(0.05)
+
+    cast(_PatchableProtocol, protocol).write_json = write_json
 
     # 1. Input enhancements: real SendInput(MOUSEEVENTF_MOVE), smooth_drag, full key_mapping VKs,
     #    and snapping off-screen borderless popup windows onto the child-session desktop.
