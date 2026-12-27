@@ -74,8 +74,14 @@ class Cathbelle(BaseChar):
             return 0.0
         return self.time_elapsed_accounting_for_freeze(start)
 
+    def _has_other_carry(self) -> bool:
+        return any(ally is not self and ally.defer_opening for ally in self.combat.chars)
+
     def _can_continue(self) -> bool:
         return self.state.active and self.is_current_char and not self.combat.should_yield_perform(self)
+
+    def _should_yield_break(self) -> bool:
+        return self.state.boss.broken and self._has_other_carry()
 
     def _should_qte_heavy2(self) -> bool:
         switch_in = self.last_switch_in_time
@@ -159,7 +165,7 @@ class Cathbelle(BaseChar):
             has_other_carry = any(ally is not self and ally.defer_opening for ally in self.combat.chars)
             if not has_other_carry and (not has_openers or openers_acted):
                 return SwitchPriority.HIGH + 15
-            return SwitchPriority.LOW
+            return SwitchPriority.NO
         if has_openers and not openers_acted:
             return SwitchPriority.LOW
         if self.combat.allies_acted_since(self, self.last_perform_end) or has_openers:
@@ -194,6 +200,9 @@ class Cathbelle(BaseChar):
         if not self._perform_burst_heavy3():
             return
 
+        if self._should_yield_break():
+            return
+
         if (
             not parried
             and self._turn_elapsed() < self.MAX_FIELD_DURATION
@@ -201,5 +210,5 @@ class Cathbelle(BaseChar):
         ):
             return
 
-        if self.skill_ready("e"):
+        if not self._should_yield_break() and self.skill_ready("e"):
             self._perform_e_heavy()

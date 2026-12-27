@@ -238,7 +238,7 @@ class TestCathbelle(unittest.TestCase):
         self.assertTrue(combat3.in_combat())
         cath3 = combat3.require_char(Cathbelle)
         combat3.state.boss = BossState(present=True, broken=True)
-        self.assertEqual(cath3.get_switch_priority(), SwitchPriority.LOW)
+        self.assertEqual(cath3.get_switch_priority(), SwitchPriority.NO)
 
 
 if __name__ == "__main__":

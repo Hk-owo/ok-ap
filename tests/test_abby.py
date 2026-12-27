@@ -311,7 +311,7 @@ class TestAbby(unittest.TestCase):
         self.assertTrue(combat3.in_combat())
         abby3 = combat3.require_char(Abby)
         combat3.state.boss = BossState(present=True, broken=True)
-        self.assertEqual(abby3.get_switch_priority(), SwitchPriority.LOW)
+        self.assertEqual(abby3.get_switch_priority(), SwitchPriority.NO)
 
     def test_solo_abby_continues_combos_across_subsequent_performs_after_max_field_duration(self):
         combat = make_rotation_combat(Abby)

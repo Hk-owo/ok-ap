@@ -69,10 +69,8 @@ class TestPeipei(unittest.TestCase):
             [
                 "skill:q",
                 "skill:e",
-                "normal:2",
                 heavy_tag,
                 heavy_tag,
-                "normal:2",
                 heavy_tag,
                 heavy_tag,
                 "skill:r",
@@ -111,10 +109,8 @@ class TestPeipei(unittest.TestCase):
                 "skill:q",
                 "skill:e",
                 "skill:r",
-                "normal:2",
                 heavy_tag,
                 heavy_tag,
-                "normal:2",
                 heavy_tag,
                 heavy_tag,
                 "skill:r",
@@ -139,6 +135,7 @@ class TestPeipei(unittest.TestCase):
             return True
 
         with (
+            patch.object(combat, "meta", {"peipei_combo_mode": "aa_hh"}),
             patch.object(peipei, "cast_skill", side_effect=cast_skill),
             patch.object(peipei, "skill_ready", return_value=True),
             patch.object(peipei, "normal_attack", side_effect=normal),

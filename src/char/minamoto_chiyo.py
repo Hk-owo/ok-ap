@@ -124,7 +124,7 @@ class MinamotoChiyo(BaseChar):
                 break
             if self.task.click(down_time=self.ATTACK_DOWN_TIME) is False:
                 continue
-            next_click = self.task.active_time() + (self.FOLLOWUP_INTERVAL if consumed else self.ATTACK_INTERVAL)
+            next_click = now + (self.FOLLOWUP_INTERVAL if consumed else self.ATTACK_INTERVAL)
         return self._can_act(deadline)
 
     def _fill_fire(self, fire: int | None, deadline: float) -> bool:

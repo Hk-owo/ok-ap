@@ -482,10 +482,14 @@ class Combat:
             raise ValueError("Character is not in this combat's team")
         return self.state.slots[char.index]
 
-    def remember_skill_cooldown(self, char: BaseChar, *, frame: np.ndarray | None = None) -> None:
-        """记录当前角色的 E 倒计时和 R 就绪状态，供后台排轴使用。"""
+    def remember_skill_cooldown(self, char: BaseChar, *, frame: np.ndarray | None = None) -> bool:
+        """记录当前角色的 E 倒计时和 R 就绪状态，供后台排轴使用。
+
+        返回 True 表示获得确定结果（确认无倒计时笔画或 OCR 读出高置信度倒计时），
+        返回 False 表示本次未能确定冷却时间，调用方可在后续帧补读。
+        """
         if not self.state.policy.collect_skill_cooldowns or not self.state.policy.track_timers:
-            return
+            return False
         if frame is None:
             frame = self.task.frame
         if (
@@ -493,14 +497,14 @@ class Combat:
             or not valid_frame(frame)
             or self.team_manager.team_state(frame) != (True, char.index, len(self.chars))
         ):
-            return
+            return False
         slot = self.slot_state(char)
         slot.burst_ready = skill_ready(frame, "r")
         key = ("skill_cd", char.index, "e")
         crop = skill_e_cooldown_crop(frame)
         if crop is None:
             self.state.timers.cancel(key)
-            return
+            return True
         try:
             ocr = self.task.executor.ocr_lib()
             rows = ocr.ocr(crop, det=False, cls=False) if ocr is not None else None
@@ -514,12 +518,14 @@ class Combat:
                     and 0 < int(text) <= 60
                 ):
                     self.state.timers.set(key, int(text))
-                    return
+                    return True
         except (TaskDisabledException, NotInCombatException):
             raise
         except Exception as exc:
             self.task.logger.debug(f"Skill cooldown OCR unavailable: {exc}")
-        self.state.timers.set(key, 2.0)
+        # OCR 未拿到确定数字时保留更长的既有冷却，避免把 16~24s 冷却误缩短为 2s。
+        self.state.timers.set(key, 2.0, mode="max")
+        return False
 
     def skill_cooldown_blocks_turn(self, char: BaseChar, *, allow_burst: bool = True) -> bool:
         """E 明确仍在冷却且切出前 R 未就绪时，暂缓安排技能回合。"""
@@ -897,8 +903,7 @@ class Combat:
                     self.sleep(self.switch_poll_interval)
                     continue
                 if last_send < 0 or now - last_send >= self.switch_key_interval:
-                    if observed is not recorded:
-                        self.remember_skill_cooldown(observed, frame=frame)
+                    if observed is not recorded and self.remember_skill_cooldown(observed, frame=frame):
                         recorded = observed
                     self.send_switch_char_key(target)
                     last_send = self.task.active_time()
