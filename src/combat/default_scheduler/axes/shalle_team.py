@@ -19,7 +19,7 @@ if TYPE_CHECKING:
     from src.combat.combat import Combat
 
     from ..chars.base import BaseBehavior
-    from ..scheduler import EventScheduler
+    from ..scheduler import DefaultScheduler
 
 
 class ShalleTeamAxis(TeamAxis):
@@ -182,7 +182,7 @@ class ShalleTeamAxis(TeamAxis):
         assert self._core is not None
         if self._phase != "shalle_refill" or not self._core.is_current_char or not combat.state.boss.broken:
             return False
-        scheduler = cast("EventScheduler | None", combat.scheduler)
+        scheduler = cast("DefaultScheduler | None", combat.scheduler)
         if scheduler is None:
             return False
         return not scheduler.next_action_name() or scheduler.next_action_has_tag(TAG_ACTION_WARMUP_REPLACEABLE)

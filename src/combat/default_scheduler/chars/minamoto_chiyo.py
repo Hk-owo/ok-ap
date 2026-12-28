@@ -16,7 +16,7 @@ from .roles import RoleBurst
 if TYPE_CHECKING:
     from src.combat.combat import Combat
 
-    from ..scheduler import EventScheduler
+    from ..scheduler import DefaultScheduler
     from .base import BaseBehavior
 
 
@@ -47,7 +47,7 @@ class MinamotoChiyoBehavior(RoleBurst):
     def _fire(self) -> int | None:
         if not self.state.hud_visible or not self.is_current_char:
             return None
-        scheduler = cast("EventScheduler", self.combat.scheduler)
+        scheduler = cast("DefaultScheduler", self.combat.scheduler)
         snapshot = scheduler.get_snapshot(CHIYO_FIRE_SNAPSHOT_KEY, require_current_epoch=True)
         if snapshot is None or not 0 <= self.clock.now - snapshot.timestamp <= 0.3:
             return None
@@ -104,7 +104,7 @@ class MinamotoChiyoBehavior(RoleBurst):
             return
 
         # 先挂下一拍再输入，闪光打断本次点击时仍能按新快照继续。切人会清空整条队列。
-        scheduler = cast("EventScheduler", self.combat.scheduler)
+        scheduler = cast("DefaultScheduler", self.combat.scheduler)
         scheduler.enqueue_actions(
             (
                 act_char(
@@ -283,7 +283,9 @@ class MinamotoChiyoBehavior(RoleBurst):
             )
         )
         if self._can_continue():
-            cast("EventScheduler", self.combat.scheduler).enqueue_actions(steps, mode="prepend", owner_index=self.index)
+            cast("DefaultScheduler", self.combat.scheduler).enqueue_actions(
+                steps, mode="prepend", owner_index=self.index
+            )
 
     def op_finish_rotation(self) -> PerformResult:
         if self._can_continue():

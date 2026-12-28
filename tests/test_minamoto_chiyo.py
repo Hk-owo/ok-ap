@@ -45,6 +45,10 @@ class TestMinamotoChiyo(unittest.TestCase):
         self.combat.switch_to(abby)
         self.combat.state.boss = BossState(present=True, broken=True)
         self.assertEqual(c.get_switch_priority(), SwitchPriority.HIGH + 10)
+        self.assertIs(scheduler.choose_switch_target(abby), self.combat.chars[2])
+        self.combat.task.now += 2
+        self.combat.update_state()
+        self.combat.state.boss = BossState(present=True, broken=True)
         self.assertIs(scheduler.choose_switch_target(abby), c)
 
     def test_dark_marks_and_hidden_hud(self) -> None:

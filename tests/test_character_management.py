@@ -325,14 +325,6 @@ class TestCharacterManagement(unittest.TestCase):
         self.assertFalse(tab.warning.isVisible())
         self.assertFalse((broken / "meta.ran").exists())
 
-        tab.available.setCurrentIndex(tab.available.findData(registry.EVENT_KEY))
-        tab.add_button.click()
-        self.assertEqual(registry.selected_plans(), (registry.EVENT_KEY,))
-        self.assertFalse(tab.share.isEnabled())
-        self.assertFalse((registry.COMBAT_DIR / "event_scheduler").exists())
-        tab._remove(registry.EVENT_KEY)
-        self.assertEqual(registry.selected_plans(), ())
-
         def assert_row_geometry() -> None:
             app.processEvents()
             for row in tab.rows:

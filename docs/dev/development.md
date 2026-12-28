@@ -1089,8 +1089,11 @@ ok-script 维护安装根目录的 `configs/`（任务参数和界面设置）�
 连招、切人等待和战斗睡眠检查均可触发。
 提示持续时每隔至少 0.35 秒重试，消失后继续原动作。
 
-`DefaultScheduler.step()` 调用出战角色的 `perform()`，动作返回后选择下一位。
-它排除优先级为 `SwitchPriority.NO` 的队员，在最高优先级中优先选择切人冷却已结束、最久未上场的角色。
+`src/combat/default_scheduler/` 实现默认战斗调度器。`run()` 在战斗帧回调中更新视觉快照并处理事件，
+退出时恢复原回调。`step(frame)` 先处理首发和待执行的切人，再按照队伍轴、角色行为的顺序选择动作计划。
+动作队列逐步执行，没有计划时调用角色行为的 `perform()`。一帧不一定完成一轮行动。
+通用轮换会过滤切人冷却中、需要延后行动或优先级不高于 `SwitchPriority.NO` 的队员，
+再依次按切人优先级、职业顺序、上场时间和槽位选择。
 
 `combat.allies_acted_since(char, since, predicate=None)` 查询其他队友是否全部在指定时间之后完成过行动，
 可用 `predicate=lambda ally: not ally.defer_opening` 只等待先手队友。
@@ -1108,10 +1111,10 @@ ok-script 维护安装根目录的 `configs/`（任务参数和界面设置）�
 | `dodge()`、`jump()`、`block()` | 分别短按左 Shift、空格和鼠标右键。布尔值表示是否向当前出战者发出了输入，格挡是否命中取决于敌人的攻击时机。 |
 | `wait_action(duration=0)` | 等到指定的活跃时长过去，且 HUD 确认仍是当前角色时返回 `True`。适合技能后摇和连招衔接。 |
 
-`BaseChar` 与星临者依次使用就绪的 R、E、Q，根据充能环和冷却秒数确认施放。涂山小玉使用同一套技能顺序。
-在角色管理中将头像绑定为「涂山小玉」后，每轮先由另外两名队员各完成一次行动，再切入小玉。开战时小玉已经在场也会先让队友行动。
-小玉打完技能后用普攻衔接长按重击积攒缘结值。缘结值满 100 点或星决技施放成功都能触发「与君结缘」，蓄能中星决技转为就绪也会施放。
-效果生效后粉色扇面逐渐合拢，小玉持续短按普攻至效果结束。扇子受特效遮挡时，按已确认生效的时间和最后可见的开度等待。整场未触发时，小玉会持续攻击到脱战。[涂山小玉技能说明](https://wiki.biligame.com/ap/涂山小玉)
+默认调度器在 `default_scheduler/chars/roster.py` 中按角色名匹配行为，
+队伍轴定义在 `default_scheduler/axes/`。
+没有专属行为的角色使用 `BaseBehavior`，其默认动作调用角色的 `do_perform()`。
+
 自定义打法从 `src.combat` 导入所需的基类。
 
 | 继承的类 | 实现或覆写的方法 | 适用场景 |
@@ -1119,7 +1122,7 @@ ok-script 维护安装根目录的 `configs/`（任务参数和界面设置）�
 | `BaseScheduler` | `run()` | 唯一的抽象方法。接管整场流程，按需迭代 `self.combat.frames()`，自行决定破盾时机 |
 | `DefaultScheduler` | `choose_opener(current)` | 每场第一次行动时选择首发。返回当前队员可直接开打，返回另一名队员则先等待 HUD 确认切换。 |
 | `DefaultScheduler` | `choose_switch_target(current)` | 调整轮换顺序，沿用角色的专属动作和自动破盾 |
-| `DefaultScheduler` | `step()` | 由默认循环优先处理破盾，再逐帧执行自定义技能、按键或切人 |
+| `DefaultScheduler` | `step(frame=None)` | 由默认循环优先处理破盾，再逐帧执行自定义技能、按键或切人 |
 | `DefaultScheduler` | `try_break_shield()` | 自定义破盾响应，返回 `True` 时本帧跳过常规动作 |
 
 旧脚本中直接配置或实例化 `BaseScheduler` 的位置改用 `DefaultScheduler`。
@@ -1140,7 +1143,7 @@ ok-script 维护安装根目录的 `configs/`（任务参数和界面设置）�
 对应的 `combat.flash_red` 或 `combat.flash_yellow` 才会在发键成功后进入事件队列。
 关闭事件收集时，监控线程仍会发送弹反输入，自定义调度器不应等待这两种事件。
 事件表示输入已发送，不能证明游戏内防御成功。
-`DefaultScheduler` 继续当前连招，只有声明 `preempt_on_parry = True` 的角色会因黄光在检查点让出行动。
+默认调度器允许红光和黄光抢占可中断的动作。抢占后重新检查出战者和本轮时限，再决定后续动作。
 游戏取消的动作不会自动重试。
 
 自定义调度器用 `with combat.preempt_perform_on_flash() as preempted:` 包裹动作时，
@@ -1153,12 +1156,7 @@ ok-script 维护安装根目录的 `configs/`（任务参数和界面设置）�
 ### 自定义战斗元数据
 
 默认方案直接使用 `src/combat/meta.py` 的 `META`，并固定排在优先级列表末尾作为兜底。
-可选内置方案由 `src/combat/registry.py` 的 `BUILTIN_PLANS` 注册。
-`builtin:event_scheduler` 指向 `src/combat/event_scheduler/meta.py`，实例化时才导入调度器。
-`axes/` 按队伍选择排轴，`chars/` 包装现有角色实例，`vision/` 提供角色专属识别。
-内置方案只保存优先级，不写入本地方案目录，也不能作为工坊作品分享。
-
-自定义方案使用 `user_data/combat/<目录名>/meta.py`。「战斗方案」把有序的方案标识列表（本地目录名或内置标识）写入
+自定义方案使用 `user_data/combat/<目录名>/meta.py`。「战斗方案」把有序的自定义方案目录名列表写入
 `user_data/combat/selected.json`（`{"plans": ["plan_a", "plan_b"]}`），
 兼容读取旧版 `{"plan": "..."}` 单选格式。
 可添加下拉框仅静态读取名称，不会执行未加入列表方案的代码；

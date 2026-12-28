@@ -76,12 +76,13 @@ def make_combat(meta=None, slots=None, task=None):
 
 
 class TestCombatEventInterfaces(unittest.TestCase):
-    def test_default_scheduler_continues_normal_combo_after_successful_flash_input(self):
+    def test_default_scheduler_interrupts_normal_combo_after_successful_flash_input(self):
         for color in ("red", "yellow"):
             with self.subTest(color=color):
                 combat = make_combat()
                 self.assertTrue(combat.in_combat())
                 scheduler = DefaultScheduler(combat)
+                scheduler._opening = False
                 current = combat.get_current_char()
                 defense = CombatFlashDefense(combat, FlashDefenseSettings(enabled=True))
                 monitor = defense._make_monitor()
@@ -97,12 +98,12 @@ class TestCombatEventInterfaces(unittest.TestCase):
                     ThreadPoolExecutor(max_workers=1) as worker,
                     patch.object(defense, "_is_game_foreground", return_value=True),
                     patch.object(defense, "_send_flash_key", return_value=True),
-                    patch.object(current, "perform", side_effect=perform),
+                    patch.object(current, "do_perform", side_effect=perform),
                     patch.object(scheduler, "choose_switch_target", return_value=None) as choose_switch,
                 ):
                     scheduler.step()
-                    continued.assert_called_once()
-                    choose_switch.assert_called_once_with(current)
+                    continued.assert_not_called()
+                    choose_switch.assert_not_called()
                     self.assertIn(f"combat.flash_{color}", [e.name for e in combat.state.events.drain()])
 
     def test_workshop_flash_preemption_defaults_and_per_color_filter(self):
@@ -121,10 +122,11 @@ class TestCombatEventInterfaces(unittest.TestCase):
                     self.assertEqual(interrupted.is_set(), options.get("dodge" if color == "red" else "parry", True))
                     self.assertIn(f"combat.flash_{color}", [e.name for e in combat.state.events.drain()])
 
-    def test_flash_after_final_checkpoint_preserves_switch_selection(self):
+    def test_flash_after_final_checkpoint_defers_switch_selection(self):
         combat = make_combat()
         self.assertTrue(combat.in_combat())
         scheduler = DefaultScheduler(combat)
+        scheduler._opening = False
         current = combat.get_current_char()
         defense = CombatFlashDefense(combat, FlashDefenseSettings(enabled=True))
         monitor = combat.flash_monitor = defense._make_monitor()
@@ -142,7 +144,7 @@ class TestCombatEventInterfaces(unittest.TestCase):
             scheduler.step()
 
         self.assertGreater(current.last_perform_end, 0)
-        choose_switch.assert_called_once_with(current)
+        choose_switch.assert_not_called()
 
     def test_middle_click_focus_loss_does_not_send_or_preempt(self):
         task = EventTestTask()

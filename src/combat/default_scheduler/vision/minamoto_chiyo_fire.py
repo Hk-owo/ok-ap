@@ -7,12 +7,12 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     import numpy as np
 
-    from ..scheduler import EventScheduler
+    from ..scheduler import DefaultScheduler
 
 CHIYO_FIRE_SNAPSHOT_KEY = "minamoto_chiyo.fire"
 
 
-def update_minamoto_chiyo_fire_vision(scheduler: EventScheduler, frame: np.ndarray) -> None:
+def update_minamoto_chiyo_fire_vision(scheduler: DefaultScheduler, frame: np.ndarray) -> None:
     combat = scheduler.combat
     if not combat.state.active or not combat.state.hud_visible:
         return

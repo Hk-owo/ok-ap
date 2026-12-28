@@ -8,14 +8,14 @@ from unittest.mock import MagicMock, patch
 from src.char.base_char import BaseChar, SkillCastResult
 from src.combat.combat import Combat
 from src.combat.combat_state import BossState, CombatState, SlotState
-from src.combat.event_scheduler.actions import act_char, act_normal
-from src.combat.event_scheduler.axes.minamoto_chiyo_team import MinamotoChiyoTeamAxis
-from src.combat.event_scheduler.axes.registry import resolve_team_axes_with_report
-from src.combat.event_scheduler.chars.roster import resolve_behaviors
-from src.combat.event_scheduler.meta import META
-from src.combat.event_scheduler.scheduler import EventScheduler
-from src.combat.event_scheduler.tags import TAG_ACTION_OPEN_SPEND
-from src.combat.event_scheduler.vision.minamoto_chiyo_fire import CHIYO_FIRE_SNAPSHOT_KEY
+from src.combat.default_scheduler import DefaultScheduler
+from src.combat.default_scheduler.actions import act_char, act_normal
+from src.combat.default_scheduler.axes.minamoto_chiyo_team import MinamotoChiyoTeamAxis
+from src.combat.default_scheduler.axes.registry import resolve_team_axes_with_report
+from src.combat.default_scheduler.chars.roster import resolve_behaviors
+from src.combat.default_scheduler.tags import TAG_ACTION_OPEN_SPEND
+from src.combat.default_scheduler.vision.minamoto_chiyo_fire import CHIYO_FIRE_SNAPSHOT_KEY
+from src.combat.meta import META
 
 CORE = "MinamotoChiyo"
 
@@ -27,7 +27,9 @@ class ChiyoTests(unittest.TestCase):
         c.chars = [BaseChar(c, i, n) for i, n in enumerate((CORE, *names))]
         c.state = CombatState(active=True, hud_visible=True, current_index=0, slots=tuple(SlotState() for _ in c.chars))
         self.c = c
-        self.s = EventScheduler(c)
+        scheduler = c._create_scheduler()
+        assert isinstance(scheduler, DefaultScheduler)
+        self.s = scheduler
         c._scheduler = self.s
         self.s._opening = False
         task.active_time.side_effect = lambda: 1 + c.state.clock.now
@@ -452,7 +454,7 @@ class ChiyoTests(unittest.TestCase):
 
     def test_alternate_outputs(self) -> None:
         # 现有其他爆发均有互斥主轴，用职业基类模拟后续加入的普通爆发。
-        from src.combat.event_scheduler.chars.roles import RoleAssault, RoleBurst
+        from src.combat.default_scheduler.chars.roles import RoleAssault, RoleBurst
 
         for role in (RoleAssault, RoleBurst):
             self.team("Lily", "Terara")
@@ -524,7 +526,7 @@ class ChiyoTests(unittest.TestCase):
         self.assertEqual(step.settle, 0.3)
 
     def test_dual_burst_cooldown(self) -> None:
-        from src.combat.event_scheduler.chars.roles import RoleBurst
+        from src.combat.default_scheduler.chars.roles import RoleBurst
 
         for blocked in (True, False):
             self.team("Lily", "Terara")

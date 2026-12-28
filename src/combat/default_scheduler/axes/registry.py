@@ -111,7 +111,7 @@ def format_axis_issues(
 
 
 class AxisCoordinator:
-    """统一管理队伍轴解析、同优先级仲裁与冲突面板上报（从 EventScheduler 解耦）。"""
+    """统一管理队伍轴解析、同优先级仲裁与冲突面板上报（从 DefaultScheduler 解耦）。"""
 
     def __init__(self, combat: Combat) -> None:
         self.combat = combat

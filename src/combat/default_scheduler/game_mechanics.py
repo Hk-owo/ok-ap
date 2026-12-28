@@ -215,7 +215,7 @@ class SkillStateTracker:
 
 
 class GameMechanics:
-    """挂接在 EventScheduler 上的游戏级原语容器。"""
+    """挂接在 DefaultScheduler 上的游戏级原语容器。"""
 
     def __init__(self, combat: Combat) -> None:
         self.switch_skills = SwitchSkillTracker(combat)

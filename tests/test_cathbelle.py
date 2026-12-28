@@ -3,8 +3,7 @@ from unittest.mock import Mock, patch
 
 from src.char.base_char import SkillCastResult, SwitchPriority
 from src.char.cathbelle import Cathbelle
-from src.char.mitty import Mitty
-from src.char.starborn import Starborn
+from src.combat.combat_events import FlashDefensePreempted
 from src.combat.combat_policy import CombatPolicy
 from src.combat.default_scheduler import DefaultScheduler
 from src.combat.flash_defense import CombatFlashDefense, FlashDefenseSettings
@@ -153,12 +152,10 @@ class TestCathbelle(unittest.TestCase):
         self.assertIs(combat.require_char(Cathbelle), cath)
         self.assertFalse(cath._has_poise_active())
 
-    def test_yellow_flash_parry_triggers_heavy3_after_default_scheduler_restart(self):
+    def test_yellow_flash_parry_triggers_heavy3_after_interruption(self):
         combat = make_rotation_combat(Cathbelle)
         self.assertTrue(combat.in_combat())
         cath = combat.require_char(Cathbelle)
-        scheduler = DefaultScheduler(combat)
-        scheduler._opening = False
         defense = CombatFlashDefense(combat, FlashDefenseSettings(enabled=True))
         monitor = combat.flash_monitor = defense._make_monitor()
         actions = []
@@ -178,14 +175,14 @@ class TestCathbelle(unittest.TestCase):
                 cath, "hold_attack", side_effect=lambda dur, settle=0.0: actions.append(f"hold:{dur}") or True
             ),
             patch.object(cath, "normal_attack", side_effect=normal),
-            patch.object(scheduler, "choose_switch_target", return_value=None),
         ):
-            scheduler.step()
-            scheduler.step()
+            with self.assertRaises(FlashDefensePreempted), combat.preempt_perform_on_flash():
+                cath.perform()
+            cath.perform()
 
         self.assertEqual(actions, ["normal:2", "hold:0.85", "normal:4", "hold:0.9"])
 
-    def test_cathbelle_team_order_and_broken_priority(self):
+    def test_cathbelle_team_opener_and_broken_priority(self):
         combat = make_combat()
         combat.task.hud = (True, 2, 3)
         combat.team_manager.observe = Mock(
@@ -195,21 +192,9 @@ class TestCathbelle(unittest.TestCase):
                 TeamSlot(char_name="Cathbelle", similarity=1.0),
             )
         )
-        order = []
-
-        def record_turn(char):
-            order.append(type(char).__name__)
-            if len(order) == 6:
-                char.task.battle_visible = False
-
-        with (
-            patch.object(Starborn, "do_perform", record_turn),
-            patch.object(Mitty, "do_perform", record_turn),
-            patch.object(Cathbelle, "do_perform", record_turn),
-        ):
-            self.assertTrue(combat.combat_once())
-
-        self.assertEqual(order, ["Starborn", "Mitty", "Cathbelle", "Starborn", "Mitty", "Cathbelle"])
+        self.assertTrue(combat.in_combat())
+        scheduler = DefaultScheduler(combat)
+        self.assertIs(scheduler.choose_opener(combat.get_current_char()), combat.chars[0])
 
         # 无其他主 C 时，破防后姬瑟贝露保持高优先级；有其他爆发/猛攻位时让位
         combat2 = make_combat()

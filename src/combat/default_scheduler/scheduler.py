@@ -1,4 +1,4 @@
-"""内置事件调度器，协调队伍轴、角色行为、动作队列与切人交接。"""
+"""内置默认调度器，协调队伍轴、角色行为、动作队列与切人交接。"""
 
 from __future__ import annotations
 
@@ -32,10 +32,10 @@ if TYPE_CHECKING:
 
     from src.combat.combat import Combat
 
-__all__ = ["EventScheduler", "PendingHandoff"]
+__all__ = ["DefaultScheduler", "PendingHandoff"]
 
 
-class EventScheduler(BaseScheduler):
+class DefaultScheduler(BaseScheduler):
     """根据战斗事件、队伍轴和角色状态安排下一步动作。"""
 
     policy = CombatPolicy(auto_break_shield=True)

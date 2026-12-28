@@ -15,7 +15,7 @@ from .roles import RoleAssault, RoleBreak
 if TYPE_CHECKING:
     from src.char.base_char import BaseChar
 
-    from ..scheduler import EventScheduler
+    from ..scheduler import DefaultScheduler
 
 
 class RubyBehavior(RoleAssault):
@@ -75,7 +75,7 @@ class RubyBehavior(RoleAssault):
         return PerformResult.COMPLETE
 
     def _read_ammo_snapshot(self) -> AsyncSnapshot | None:
-        scheduler = cast("EventScheduler | None", self.combat.scheduler)
+        scheduler = cast("DefaultScheduler | None", self.combat.scheduler)
         if scheduler is None or not hasattr(scheduler, "get_snapshot"):
             return None
         return scheduler.get_snapshot(RUBY_AMMO_SNAPSHOT_KEY, require_current_epoch=True)
@@ -281,7 +281,7 @@ class RubyBehavior(RoleAssault):
         if observed_ammo is None or observed_ammo > 0:
             # 现有弹打完或未读到弹量兜底射击后，仅在 E 能补弹时再开下一段。
             self._mag_allow_heavy = False
-            scheduler = cast("EventScheduler", self.combat.scheduler)
+            scheduler = cast("DefaultScheduler", self.combat.scheduler)
             scheduler.enqueue_actions(
                 (
                     act_char(
@@ -361,7 +361,7 @@ class RubyBehavior(RoleAssault):
             if now - last_decrease >= fire_duration:
                 return PerformResult.COMPLETE
 
-        scheduler = cast("EventScheduler", self.combat.scheduler)
+        scheduler = cast("DefaultScheduler", self.combat.scheduler)
         can_click = (not stop_on_empty or previous_ammo != 0) and now >= next_click
         next_click_at = (now + self.FIRE_CLICK_INTERVAL) if can_click else next_click
 

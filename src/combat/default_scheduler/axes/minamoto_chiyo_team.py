@@ -24,7 +24,7 @@ if TYPE_CHECKING:
     from src.combat.combat_events import CombatEvent
 
     from ..chars.base import BaseBehavior
-    from ..scheduler import EventScheduler
+    from ..scheduler import DefaultScheduler
 
 
 # 模式名对应事件前缀、辅助角色及完成事件后缀，顺序即匹配优先级。
@@ -578,12 +578,12 @@ class MinamotoChiyoTeamAxis(TeamAxis):
 
             def _start_luruka_break_r(c: Combat, e: CombatEvent) -> None:
                 self._luruka_break_r_active = True
-                self._luruka_break_r_epoch = cast("EventScheduler", c.scheduler).epoch
+                self._luruka_break_r_epoch = cast("DefaultScheduler", c.scheduler).epoch
 
             def _luruka_break_r_running(c: Combat) -> bool:
                 if not self._luruka_break_r_active:
                     return False
-                scheduler = cast("EventScheduler", c.scheduler)
+                scheduler = cast("DefaultScheduler", c.scheduler)
                 if (
                     not luruka_beh.is_current_char
                     or not c.state.boss.broken
@@ -632,7 +632,7 @@ class MinamotoChiyoTeamAxis(TeamAxis):
         def can_insert(combat: Combat, event: CombatEvent) -> bool:
             if not core.is_current_char or not combat.state.boss.broken or self._phase.startswith("chiyo_warmup"):
                 return False
-            scheduler = cast("EventScheduler", combat.scheduler)
+            scheduler = cast("DefaultScheduler", combat.scheduler)
             if not scheduler.next_action_name() or scheduler.next_action_has_tag(TAG_ACTION_NO_BREAK_INSERT):
                 return False
             fire = core._fire() or 0

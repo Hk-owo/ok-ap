@@ -22,7 +22,7 @@ if TYPE_CHECKING:
     from src.combat.combat_state import CombatState
     from src.core.base_game_task import BaseGameTask
 
-    from ..scheduler import EventScheduler
+    from ..scheduler import DefaultScheduler
 
 
 class BaseBehavior:
@@ -143,7 +143,7 @@ class BaseBehavior:
         return self.combat.uninterruptible(block, preempt=preempt, frame_action=frame_action, switch=switch)
 
     def emit(self, name: str, *, _ttl: float | None = None, **payload: object) -> CombatEvent:
-        scheduler = cast("EventScheduler | None", self.combat.scheduler)
+        scheduler = cast("DefaultScheduler | None", self.combat.scheduler)
         if "_epoch" not in payload and scheduler is not None and hasattr(scheduler, "epoch"):
             payload["_epoch"] = scheduler.epoch
         if _ttl is not None and "_ttl" not in payload:
@@ -223,7 +223,7 @@ class BaseBehavior:
         return self.char.get_switch_priority(current_char=current_char)
 
     def _allies_behaviors(self) -> list[BaseBehavior]:
-        scheduler = cast("EventScheduler | None", self.combat.scheduler)
+        scheduler = cast("DefaultScheduler | None", self.combat.scheduler)
         if scheduler is not None and hasattr(scheduler, "behavior_for"):
             return [scheduler.behavior_for(ally) for ally in self.combat.chars if ally is not self.char]
         return [BaseBehavior(ally) for ally in self.combat.chars if ally is not self.char]
@@ -250,7 +250,7 @@ class BaseBehavior:
         )
 
     def turn_elapsed(self) -> float:
-        scheduler = cast("EventScheduler | None", self.combat.scheduler)
+        scheduler = cast("DefaultScheduler | None", self.combat.scheduler)
         if scheduler is not None and hasattr(scheduler, "turn_elapsed"):
             return scheduler.turn_elapsed(self.char)
         start = self.last_switch_in_time if self.last_switch_in_time >= 0 else self.last_perform
@@ -263,7 +263,7 @@ class BaseBehavior:
 
     def apply_effect(self, effect: GameplayEffect) -> None:
         """统一通过调度器 EffectManager 施加 GAS GameplayEffect（计时、标签与事件同源提交）。"""
-        scheduler = cast("EventScheduler | None", self.combat.scheduler)
+        scheduler = cast("DefaultScheduler | None", self.combat.scheduler)
         effects = getattr(scheduler, "effects", None)
         if effects is not None:
             effects.apply(effect, self.clock.now, combat=self.combat, behavior=self)

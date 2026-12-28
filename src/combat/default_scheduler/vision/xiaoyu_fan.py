@@ -9,13 +9,13 @@ from src.image.xiaoyu_fan import FanReading, read_xiaoyu_fan
 if TYPE_CHECKING:
     import numpy as np
 
-    from ..scheduler import EventScheduler
+    from ..scheduler import DefaultScheduler
 
 
 XIAOYU_FAN_SNAPSHOT_KEY = "xiaoyu.fan"
 
 
-def update_xiaoyu_fan_vision(scheduler: EventScheduler, frame: np.ndarray | None = None) -> FanReading | None:
+def update_xiaoyu_fan_vision(scheduler: DefaultScheduler, frame: np.ndarray | None = None) -> FanReading | None:
     """当涂山小玉在场时，基于当前帧更新折扇快照（按帧对象与代际号去重，不拷贝图片）。"""
     combat = scheduler.combat
     if not combat.state.active or not combat.state.hud_visible:

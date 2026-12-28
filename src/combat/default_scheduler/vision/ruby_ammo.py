@@ -9,14 +9,14 @@ from src.image.ruby_ammo import read_ruby_ammo
 if TYPE_CHECKING:
     import numpy as np
 
-    from ..scheduler import EventScheduler
+    from ..scheduler import DefaultScheduler
 
 
 RUBY_AMMO_SNAPSHOT_KEY = "ruby.ammo"
 RUBY_AMMO_SAMPLE_INTERVAL = 0.25
 
 
-def update_ruby_ammo_vision(scheduler: EventScheduler, frame: np.ndarray | None = None) -> int | None:
+def update_ruby_ammo_vision(scheduler: DefaultScheduler, frame: np.ndarray | None = None) -> int | None:
     """当红宝石在场时，基于当前帧更新弹药快照（按帧对象、代际号去重并按采样间隔节流）。"""
     combat = scheduler.combat
     if not combat.state.active or not combat.state.hud_visible:

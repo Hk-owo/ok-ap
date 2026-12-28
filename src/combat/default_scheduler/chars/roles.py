@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
-    from ..scheduler import EventScheduler
+    from ..scheduler import DefaultScheduler
 
 from src.char.base_char import BaseChar, SwitchPriority
 from src.char.roles import RoleAmplify as _CoreRoleAmplify
@@ -250,7 +250,7 @@ class RoleAssault(RoleDPS):
     def _enqueue_assault_tick_if_remaining(self) -> None:
         if self.FIELD_DURATION - self.turn_elapsed() <= 0:
             return
-        scheduler = cast("EventScheduler | None", self.combat.scheduler)
+        scheduler = cast("DefaultScheduler | None", self.combat.scheduler)
         if scheduler is not None and hasattr(scheduler, "enqueue_actions"):
             scheduler.enqueue_actions(
                 (

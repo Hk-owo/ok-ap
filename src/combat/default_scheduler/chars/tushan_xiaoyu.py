@@ -16,7 +16,7 @@ from .roles import RoleAssault
 if TYPE_CHECKING:
     from src.char.base_char import BaseChar
 
-    from ..scheduler import EventScheduler
+    from ..scheduler import DefaultScheduler
 
 
 class TushanXiaoyuBehavior(RoleAssault):
@@ -35,7 +35,7 @@ class TushanXiaoyuBehavior(RoleAssault):
         return self.clock.now < self._burst_until
 
     def _read_fan_snapshot(self) -> AsyncSnapshot | None:
-        scheduler = cast("EventScheduler | None", self.combat.scheduler)
+        scheduler = cast("DefaultScheduler | None", self.combat.scheduler)
         if scheduler is None or not hasattr(scheduler, "get_snapshot"):
             return None
         return scheduler.get_snapshot(XIAOYU_FAN_SNAPSHOT_KEY, require_current_epoch=True)
@@ -173,7 +173,7 @@ class TushanXiaoyuBehavior(RoleAssault):
             last_snap_ts = snapshot.timestamp
 
         charging = not bonded and now >= self._burst_until
-        scheduler = cast("EventScheduler", self.combat.scheduler)
+        scheduler = cast("DefaultScheduler", self.combat.scheduler)
 
         if frame is not None and charging and now >= next_burst and self.skill_ready("r", frame=frame):
             scheduler.enqueue_actions(
@@ -264,7 +264,7 @@ class TushanXiaoyuBehavior(RoleAssault):
         do_attack = now >= next_attack
         next_attack_at = (now + 0.15) if do_attack else next_attack
 
-        scheduler = cast("EventScheduler", self.combat.scheduler)
+        scheduler = cast("DefaultScheduler", self.combat.scheduler)
         scheduler.enqueue_actions(
             (
                 act_char(

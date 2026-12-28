@@ -10,20 +10,20 @@ from unittest.mock import MagicMock, patch
 from src.char.base_char import BaseChar, SkillCastResult
 from src.combat.combat import Combat
 from src.combat.combat_state import BossState, CombatState, SlotState
-from src.combat.event_scheduler.actions import act_char, act_normal
-from src.combat.event_scheduler.axes.morwyn_team import MorwynTeamAxis
-from src.combat.event_scheduler.axes.peipei_team import PeipeiTeamAxis
-from src.combat.event_scheduler.axes.registry import resolve_team_axes_with_report
-from src.combat.event_scheduler.axes.ruby_team import RubyTeamAxis
-from src.combat.event_scheduler.axes.shalle_team import ShalleTeamAxis
-from src.combat.event_scheduler.axes.tushan_team import TushanXiaoyuTeamAxis
-from src.combat.event_scheduler.chars.roles import RoleEndow
-from src.combat.event_scheduler.chars.roster import resolve_behaviors
-from src.combat.event_scheduler.chars.tushan_xiaoyu import TushanXiaoyuBehavior
-from src.combat.event_scheduler.meta import META
-from src.combat.event_scheduler.scheduler import EventScheduler
-from src.combat.event_scheduler.vision.ruby_ammo import RUBY_AMMO_SNAPSHOT_KEY
-from src.combat.event_scheduler.vision.xiaoyu_fan import XIAOYU_FAN_SNAPSHOT_KEY
+from src.combat.default_scheduler import DefaultScheduler
+from src.combat.default_scheduler.actions import act_char, act_normal
+from src.combat.default_scheduler.axes.morwyn_team import MorwynTeamAxis
+from src.combat.default_scheduler.axes.peipei_team import PeipeiTeamAxis
+from src.combat.default_scheduler.axes.registry import resolve_team_axes_with_report
+from src.combat.default_scheduler.axes.ruby_team import RubyTeamAxis
+from src.combat.default_scheduler.axes.shalle_team import ShalleTeamAxis
+from src.combat.default_scheduler.axes.tushan_team import TushanXiaoyuTeamAxis
+from src.combat.default_scheduler.chars.roles import RoleEndow
+from src.combat.default_scheduler.chars.roster import resolve_behaviors
+from src.combat.default_scheduler.chars.tushan_xiaoyu import TushanXiaoyuBehavior
+from src.combat.default_scheduler.vision.ruby_ammo import RUBY_AMMO_SNAPSHOT_KEY
+from src.combat.default_scheduler.vision.xiaoyu_fan import XIAOYU_FAN_SNAPSHOT_KEY
+from src.combat.meta import META
 
 
 class FiveTeamsBaselineTest(unittest.TestCase):
@@ -39,7 +39,8 @@ class FiveTeamsBaselineTest(unittest.TestCase):
             slots=tuple(SlotState() for _ in c.chars),
         )
         c.state.boss = BossState(present=True, broken=False)
-        s = EventScheduler(c)
+        s = c._create_scheduler()
+        assert isinstance(s, DefaultScheduler)
         c._scheduler = s
         s._opening = False
         task.active_time.side_effect = lambda: 1.0 + c.state.clock.now

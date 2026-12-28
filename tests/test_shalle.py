@@ -201,5 +201,9 @@ class TestShalle(unittest.TestCase):
         combat.state.boss = BossState(present=True, broken=True)
         combat.slot_state(abby).last_perform_end = combat.task.active_time() + 1.0
         combat.slot_state(combat.chars[2]).last_perform_end = combat.task.active_time() + 1.0
+        self.assertIs(scheduler.choose_switch_target(abby), combat.chars[2])
+        combat.task.sleep(2)
+        combat.update_state()
+        combat.state.boss = BossState(present=True, broken=True)
         target = scheduler.choose_switch_target(abby)
         self.assertIs(target, shalle)

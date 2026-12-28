@@ -10,7 +10,7 @@ from .updaters import VISION_UPDATERS
 if TYPE_CHECKING:
     import numpy as np
 
-    from ..scheduler import EventScheduler
+    from ..scheduler import DefaultScheduler
 
 
 @dataclass(frozen=True)
@@ -22,7 +22,7 @@ class AsyncSnapshot:
     timestamp: float
 
 
-def update_vision(scheduler: EventScheduler, frame: np.ndarray | None) -> None:
+def update_vision(scheduler: DefaultScheduler, frame: np.ndarray | None) -> None:
     if frame is None:
         return
     for updater in VISION_UPDATERS:

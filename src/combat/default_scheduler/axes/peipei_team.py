@@ -21,7 +21,7 @@ if TYPE_CHECKING:
     from src.combat.combat_events import CombatEvent
 
     from ..chars.base import BaseBehavior
-    from ..scheduler import EventScheduler
+    from ..scheduler import DefaultScheduler
 
 
 class PeipeiTeamAxis(TeamAxis):
@@ -278,7 +278,7 @@ class PeipeiTeamAxis(TeamAxis):
             return ()
 
         def can_skip_setup(combat: Combat, _event: CombatEvent) -> bool:
-            scheduler = cast("EventScheduler | None", combat.scheduler)
+            scheduler = cast("DefaultScheduler | None", combat.scheduler)
             if (
                 not behavior.is_current_char
                 or not combat.state.boss.broken
@@ -337,12 +337,12 @@ class PeipeiTeamAxis(TeamAxis):
 
             def _start_abby_break_r(c, e):
                 self._abby_break_r_active = True
-                self._abby_break_r_epoch = cast("EventScheduler", c.scheduler).epoch
+                self._abby_break_r_epoch = cast("DefaultScheduler", c.scheduler).epoch
 
             def _abby_break_r_running(c) -> bool:
                 if not self._abby_break_r_active:
                     return False
-                scheduler = cast("EventScheduler", c.scheduler)
+                scheduler = cast("DefaultScheduler", c.scheduler)
                 if (
                     not breaker.is_current_char
                     or not c.state.boss.broken

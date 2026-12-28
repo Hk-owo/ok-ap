@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     from src.combat.combat_events import CombatEvent
     from src.combat.combat_state import SlotState
 
-    from ..scheduler import EventScheduler
+    from ..scheduler import DefaultScheduler
 
 
 class FaridahBehavior(MarkedBreakBehavior):
@@ -212,7 +212,7 @@ class FaridahBehavior(MarkedBreakBehavior):
     def _should_parry_pursuit(self, combat: Combat, event: CombatEvent) -> bool:
         if not self._can_follow_parry(combat, event):
             return False
-        return not cast("EventScheduler", combat.scheduler).next_action_has_tag(TAG_ACTION_PARRY_COUNTER)
+        return not cast("DefaultScheduler", combat.scheduler).next_action_has_tag(TAG_ACTION_PARRY_COUNTER)
 
     def _pursuit_chain_steps(
         self,

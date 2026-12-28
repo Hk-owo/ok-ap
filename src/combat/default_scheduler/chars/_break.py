@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     from src.combat.combat import Combat
     from src.combat.combat_events import CombatEvent
 
-    from ..scheduler import EventScheduler
+    from ..scheduler import DefaultScheduler
 
 
 class _HeavyParams(TypedDict, total=False):
@@ -86,7 +86,7 @@ class HeavyBreakBehavior(MarkedBreakBehavior):
     def _should_parry_heavy3(self, combat: Combat, event: CombatEvent) -> bool:
         if not self._can_follow_parry(combat, event):
             return False
-        return not cast("EventScheduler", combat.scheduler).next_action_has_tag(TAG_ACTION_PARRY_COUNTER)
+        return not cast("DefaultScheduler", combat.scheduler).next_action_has_tag(TAG_ACTION_PARRY_COUNTER)
 
     def get_axis_rules(self) -> tuple[AxisRule, ...]:
         return (
