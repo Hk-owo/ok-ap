@@ -664,3 +664,21 @@ class ChiyoTests(unittest.TestCase):
         )
         self.assertEqual(active[2].duration, 0.35)
         self.assertEqual(active[3].params["heavy_kind"], 3)
+
+    def test_broken_stays_resets_only_after_handoff_succeeds(self) -> None:
+        self.team("Cathbelle", "Luruka")
+        self.axis._phase = "chiyo_burst"
+        self.b._broken_stays = 1
+        self.c.state.boss = BossState(present=True, broken=True)
+        self.blocked.add(1)
+        self.blocked.add(2)
+        self.emit(0, self.b.ROTATION_DONE)
+        # 条件检查与被阻塞的复核不能清零 _broken_stays。
+        self.assertFalse(self.s.apply_pending_switch(self.b.char))
+        self.assertEqual(self.b._broken_stays, 1)
+        # 交接真正成功后才重置续场计数。
+        self.blocked.clear()
+        self.emit(0, self.b.ROTATION_DONE)
+        self.assertTrue(self.s.apply_pending_switch(self.b.char))
+        self.assertEqual(self.c.state.current_index, 1)
+        self.assertEqual(self.b._broken_stays, 0)

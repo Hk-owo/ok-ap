@@ -52,6 +52,7 @@ class TransitionSpec:
     priority: int = 40
     unbroken: bool = False
     when: Callable[[], bool] | None = None
+    post_action: Callable[[BaseChar], object] | None = None
     consume: tuple[str, ...] | None = None
     extra_consume: tuple[str, ...] = ()
     record_dps_end: bool = False
@@ -140,6 +141,7 @@ def compile_transitions(
                     priority=spec.priority,
                     unbroken=spec.unbroken,
                     when=spec.when,
+                    post_action=spec.post_action,
                     consume=consume,
                     extra_consume=spec.extra_consume,
                     record_dps_end=spec.record_dps_end,

@@ -143,6 +143,7 @@ class TeamAxis(ABC):
         priority: int = 40,
         unbroken: bool = False,
         when: Callable[[], bool] | None = None,
+        post_action: Callable[[BaseChar], object] | None = None,
         consume: tuple[str, ...] | None = None,
         extra_consume: tuple[str, ...] = (),
         record_dps_end: bool = False,
@@ -152,11 +153,13 @@ class TeamAxis(ABC):
         def valid(combat: Combat, _msg: CombatEvent) -> bool:
             return combat.get_current_char() is source.char and (when is None or when())
 
-        def arrived(_char: BaseChar) -> None:
+        def arrived(char: BaseChar) -> None:
             if phase:
                 self._phase = phase
             if record_dps_end and isinstance(source, (RoleBurst, RoleAssault)):
                 self.combat.slot_state(source.char).last_perform_end = self.combat.task.active_time()
+            if post_action is not None:
+                post_action(char)
 
         if consume is None:
             base_events = event if isinstance(event, tuple) else (event,)
@@ -169,7 +172,7 @@ class TeamAxis(ABC):
             source_index=source.index,
             consume=consume,
             condition=valid,
-            post_action=arrived if (phase or record_dps_end) else None,
+            post_action=arrived if (phase or record_dps_end or post_action is not None) else None,
             priority=priority,
             block_tags=(TAG_BOSS_BROKEN,) if unbroken else (),
         )
