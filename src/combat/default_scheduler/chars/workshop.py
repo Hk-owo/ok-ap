@@ -35,6 +35,7 @@ def pick_teammate(current: BaseChar, *, opening: bool = False) -> BaseChar | Non
             continue
         priority = char.get_switch_priority(current_char=current)
         if priority > SwitchPriority.NO:
-            rank = (-priority, combat.on_switch_cooldown(char), char.last_switch_in_time, char.index)
+            score = priority - 60 * combat.switch_cooldown_remaining(char)
+            rank = (-score, combat.on_switch_cooldown(char), char.last_switch_in_time, char.index)
             candidates.append((rank, char))
     return min(candidates, key=lambda item: item[0])[1] if candidates else None

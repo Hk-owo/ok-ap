@@ -367,9 +367,6 @@ class MinamotoChiyoTeamAxis(TeamAxis):
         def _can_leave_broken_stay() -> bool:
             return self._phase != "chiyo_broken_extend" and not self._can_chiyo_stay_broken()
 
-        def _reset_broken_stays(_char: BaseChar) -> None:
-            core._broken_stays = 0
-
         specs: list[TransitionSpec] = [
             TransitionSpec(
                 f"chiyo.{code}_open_to_w1",
@@ -441,7 +438,6 @@ class MinamotoChiyoTeamAxis(TeamAxis):
                 "Cathbelle",
                 phase="cathbelle_open",
                 when=_can_leave_broken_stay,
-                post_action=_reset_broken_stays,
             ),
             TransitionSpec(
                 f"chiyo.{code}_core_to_buff_fallback",
@@ -451,7 +447,6 @@ class MinamotoChiyoTeamAxis(TeamAxis):
                 phase=buff_phase,
                 priority=35,
                 when=_can_leave_broken_stay,
-                post_action=_reset_broken_stays,
             ),
         ]
 

@@ -294,9 +294,18 @@ class FaridahBehavior(MarkedBreakBehavior):
         )
 
     def _e_pursuit_steps(self, name_prefix: str, *, condition) -> tuple[ActionStep, ...]:
+        # 每组只跟随本组 E；队伍轴仍可读取本轮是否已执行追击。
+        followup = False
+
+        def cast_e(_combat, behavior) -> PerformResult:
+            nonlocal followup
+            result = behavior.op_skill_e_brand()
+            followup = behavior._e_followup_active
+            return result
+
         return (
-            act_char(
-                "skill_e_brand",
+            act_custom(
+                cast_e,
                 condition=condition,
                 on_fail="skip",
                 name=f"{name_prefix}_e",
@@ -304,7 +313,7 @@ class FaridahBehavior(MarkedBreakBehavior):
             *self._pursuit_chain_steps(
                 name_prefix,
                 chains=self.PURSUIT_CHAIN_COUNT,
-                condition=lambda c, b: b._e_followup_active,
+                condition=lambda c, b: followup,
                 on_fail="skip",
             ),
         )

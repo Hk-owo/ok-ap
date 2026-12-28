@@ -11,16 +11,20 @@ from src.char.base_char import BaseChar, SkillCastResult
 from src.combat.combat import Combat
 from src.combat.combat_state import BossState, CombatState, SlotState
 from src.combat.default_scheduler import DefaultScheduler
-from src.combat.default_scheduler.actions import act_char, act_normal
+from src.combat.default_scheduler.actions import PerformResult, act_char, act_normal
 from src.combat.default_scheduler.axes.morwyn_team import MorwynTeamAxis
 from src.combat.default_scheduler.axes.peipei_team import PeipeiTeamAxis
 from src.combat.default_scheduler.axes.registry import resolve_team_axes_with_report
 from src.combat.default_scheduler.axes.ruby_team import RubyTeamAxis
 from src.combat.default_scheduler.axes.shalle_team import ShalleTeamAxis
 from src.combat.default_scheduler.axes.tushan_team import TushanXiaoyuTeamAxis
+from src.combat.default_scheduler.chars.cathbelle import CathbelleBehavior
+from src.combat.default_scheduler.chars.faridah import FaridahBehavior
+from src.combat.default_scheduler.chars.luruka import LurukaBehavior
 from src.combat.default_scheduler.chars.roles import RoleEndow
 from src.combat.default_scheduler.chars.roster import resolve_behaviors
 from src.combat.default_scheduler.chars.tushan_xiaoyu import TushanXiaoyuBehavior
+from src.combat.default_scheduler.rules import AxisRule
 from src.combat.default_scheduler.vision.ruby_ammo import RUBY_AMMO_SNAPSHOT_KEY
 from src.combat.default_scheduler.vision.xiaoyu_fan import XIAOYU_FAN_SNAPSHOT_KEY
 from src.combat.meta import META
@@ -79,6 +83,120 @@ class FiveTeamsBaselineTest(unittest.TestCase):
         self.assertEqual(self.c.state.current_index, target)
 
     # ---- 互斥优先级 ----
+
+    def test_blocked_handoffs_keep_stay_counts_until_departure(self) -> None:
+        for team, event, attr in (
+            (("Shalle", "Abby", "Luruka"), "shalle.rotation_ended", "_break_extends"),
+            (("TushanXiaoyu", "Maple", "Starborn"), "tushan.bond_done", "_bond_stays"),
+        ):
+            with self.subTest(team=team):
+                c, scheduler, axis = self.setup_team(*team)
+                setattr(axis, attr, 1)
+                self.blocked.update((1, 2))
+                self.emit(0, event)
+                self.assertFalse(scheduler.apply_pending_switch(c.chars[0]))
+                self.assertEqual(getattr(axis, attr), 1)
+                self.blocked.clear()
+                self.handoff(0, event, 1)
+                self.assertEqual(getattr(axis, attr), 0)
+
+    def test_peipei_breaker_skipped_skills_do_not_reuse_combo_flags(self) -> None:
+        c, scheduler, axis = self.setup_team("Peipei", "Pengpeng", "Cathbelle")
+        assert isinstance(axis, PeipeiTeamAxis)
+        c.state.current_index = 2
+        cath = scheduler.behavior_for(c.chars[2])
+        assert isinstance(cath, CathbelleBehavior)
+        cath._e_casted_for_heavy = cath._r_casted_for_heavy = True
+        with (
+            patch.object(cath, "skill_ready", return_value=False),
+            patch.object(cath, "hold_attack") as hold,
+            patch.object(cath, "sleep") as sleep,
+        ):
+            for st in axis._plan_breaker(cath.char) or ():
+                if st.name.startswith("peipei_cathbelle_"):
+                    cath.execute_step(st)
+            hold.assert_not_called()
+            sleep.assert_not_called()
+        self.assertFalse(cath._e_casted_for_heavy or cath._r_casted_for_heavy)
+
+    def test_shalle_luruka_r_timer_only_committed_during_execution(self) -> None:
+        c, scheduler, axis = self.setup_team("Shalle", "Abby", "Luruka")
+        assert isinstance(axis, ShalleTeamAxis)
+        c.state.current_index = 2
+        luruka = scheduler.behavior_for(c.chars[2])
+        assert isinstance(luruka, LurukaBehavior)
+        key = luruka._r_used_key()
+        with (
+            patch.object(luruka, "skill_ready", return_value=True),
+            patch.object(luruka, "_should_skip_heavy", return_value=True),
+        ):
+            steps = axis._luruka_turn_steps(luruka, "ult", include_r=True)
+        self.assertFalse(c.state.timers.is_active(key))
+        r = next(st for st in steps if st.op == "luruka_r")
+        with patch.object(luruka, "skill_ready", return_value=False):
+            luruka.execute_step(r)
+        self.assertEqual(c.state.timers.remaining(key), luruka.R_MISS_BACKOFF)
+        with (
+            patch.object(luruka, "skill_ready", return_value=True),
+            patch.object(luruka, "cast_skill_once", return_value=SkillCastResult.SENT),
+        ):
+            luruka.execute_step(r)
+        self.assertEqual(c.state.timers.remaining(key), luruka.WISDOM_BUFF_DURATION)
+
+    def test_faridah_skipped_second_e_does_not_repeat_first_chain(self) -> None:
+        c, scheduler, _ = self.setup_team("Ruby", "Luruka", "Faridah")
+        c.state.current_index = 2
+        faridah = scheduler.behavior_for(c.chars[2])
+        assert isinstance(faridah, FaridahBehavior)
+        first = faridah._e_pursuit_steps("first", condition=lambda c, b: True)
+        second = faridah._e_pursuit_steps("second", condition=lambda c, b: False)
+        with (
+            patch.object(faridah, "skill_ready", side_effect=lambda key: key == "e"),
+            patch.object(faridah, "cast_skill", return_value=True),
+            patch.object(faridah, "op_pursuit_hit", return_value=PerformResult.COMPLETE) as hit,
+        ):
+            for st in (*first, *second):
+                faridah.execute_step(st)
+            self.assertEqual(hit.call_count, 3)
+
+    def test_endow_buff_uses_only_current_confirmations(self) -> None:
+        c, scheduler, _ = self.setup_team("TushanXiaoyu", "Anais", "Shalle")
+        c.state.current_index = 1
+        endow = scheduler.behavior_for(c.chars[1])
+        assert isinstance(endow, RoleEndow)
+        timer = ("team", "endow_buff")
+        now = 0.0
+        c.state.clock.bind(lambda: now)
+        c.state.clock.reset()
+        with patch.object(endow.char, "cast_skill", side_effect=[False, True]):
+            for succeeds in (False, True):
+                steps = endow.plan_actions()
+                assert steps
+                self.assertEqual(endow.cast_skill("e"), succeeds)
+                now += 2.0
+                c.state.clock.advance()
+                endow.execute_step(steps[3])
+                self.assertEqual(scheduler.tags.has("Buff.Team.endow_buff"), succeeds)
+                self.assertEqual(c.state.timers.remaining(timer), endow.BUFF_DURATION - 2 if succeeds else 0)
+        with patch.object(endow, "apply_effect") as apply:
+            empty = endow.plan_actions()
+            assert empty
+            endow.execute_step(empty[3])
+            apply.assert_not_called()
+
+    def test_external_switch_keeps_actions_from_new_owner_event(self) -> None:
+        c, scheduler, _ = self.setup_team("Morwyn", "Mitty", "Starborn")
+        scheduler._sync_turn_owner(c.chars[0])
+        c.state.current_index = 1
+        c.task.executor.nullable_frame.return_value = None
+        scheduler._axis_rules = [
+            AxisRule(event="test.new", source_index=1, switch=False, steps=(act_normal(1, name="new"),))
+        ]
+        c.emit("test.new", source=c.chars[1])
+        scheduler._on_frame()
+        self.assertEqual(scheduler.next_action_name(), "new")
+        scheduler._prepare_turn()
+        self.assertEqual(scheduler.next_action_name(), "new")
 
     def test_role_skills_check_readiness_at_execution(self) -> None:
         behavior = MagicMock()

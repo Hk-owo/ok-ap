@@ -213,6 +213,9 @@ class BaseBehavior:
     def get_axis_rules(self) -> Sequence[AxisRule]:
         return ()
 
+    def on_switch_out(self) -> None:
+        """确认已切换到其他角色后清理本次驻场状态。"""
+
     def can_take_turn(self) -> bool:
         return True
 
@@ -275,15 +278,18 @@ class BaseBehavior:
         for ev_name, ttl in effect.events:
             self.emit(ev_name, _ttl=ttl if ttl > 0 else None)
 
-    def _mark_buff(self, combat: Combat | None = None, behavior: BaseBehavior | None = None) -> PerformResult:
-        if self.BUFF_NAME and self.BUFF_DURATION > 0:
+    def _mark_buff(
+        self, combat: Combat | None = None, behavior: BaseBehavior | None = None, *, duration: float | None = None
+    ) -> PerformResult:
+        duration = self.BUFF_DURATION if duration is None else duration
+        if self.BUFF_NAME and duration > 0:
             self.apply_effect(
                 GameplayEffect(
                     name=f"buff.{self.BUFF_NAME}",
                     policy=EffectPolicy.DURATION,
-                    duration=self.BUFF_DURATION,
+                    duration=duration,
                     granted_tags=(f"Buff.Team.{self.BUFF_NAME}",),
-                    buff_timer=(self.BUFF_NAME, self.BUFF_DURATION),
+                    buff_timer=(self.BUFF_NAME, duration),
                 )
             )
         return PerformResult.COMPLETE

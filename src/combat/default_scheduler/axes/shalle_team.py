@@ -115,13 +115,8 @@ class ShalleTeamAxis(TeamAxis):
             steps.append(LurukaBehavior.half_heavy_step(f"shalle_al_luruka_{kind}_z"))
             acted = True
         if include_r:
-            if behavior.skill_ready("r"):
-                steps.append(self._skill("r", f"shalle_al_luruka_{kind}_r", require_ready=True))
-                if isinstance(behavior, LurukaBehavior):
-                    behavior._mark_r_used()
-                acted = True
-            elif isinstance(behavior, LurukaBehavior):
-                behavior.mark_r_checked_unavailable()
+            steps.append(act_char("luruka_r", uninterruptible=True, on_fail="skip", name=f"shalle_al_luruka_{kind}_r"))
+            acted = acted or behavior.skill_ready("r")
         if not acted:
             steps.append(act_normal(2, on_fail="skip", name=f"shalle_al_luruka_{kind}_fill"))
         steps.append(
@@ -300,11 +295,8 @@ class ShalleTeamAxis(TeamAxis):
                 priority=45,
             )
 
-            def _leave_shalle_burst() -> bool:
-                if self._can_extend_shalle_break():
-                    return False
+            def _left_shalle(_char: BaseChar) -> None:
                 self._break_extends = 0
-                return True
 
             refill_replace = AxisRule(
                 event="boss.broken",
@@ -411,7 +403,8 @@ class ShalleTeamAxis(TeamAxis):
                     "Shalle",
                     "Abby",
                     phase="abby_open",
-                    when=_leave_shalle_burst,
+                    when=lambda: not self._can_extend_shalle_break(),
+                    post_action=_left_shalle,
                     extra_consume=("role.dps_done",),
                 ),
                 TransitionSpec(
@@ -421,7 +414,8 @@ class ShalleTeamAxis(TeamAxis):
                     "Luruka",
                     phase="luruka_setup",
                     priority=35,
-                    when=_leave_shalle_burst,
+                    when=lambda: not self._can_extend_shalle_break(),
+                    post_action=_left_shalle,
                     extra_consume=("role.dps_done",),
                 ),
             )

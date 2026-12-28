@@ -12,6 +12,7 @@ from src.combat.default_scheduler import DefaultScheduler
 from src.combat.default_scheduler.actions import act_char, act_normal
 from src.combat.default_scheduler.axes.minamoto_chiyo_team import MinamotoChiyoTeamAxis
 from src.combat.default_scheduler.axes.registry import resolve_team_axes_with_report
+from src.combat.default_scheduler.chars.cathbelle import CathbelleBehavior
 from src.combat.default_scheduler.chars.roster import resolve_behaviors
 from src.combat.default_scheduler.tags import TAG_ACTION_OPEN_SPEND
 from src.combat.default_scheduler.vision.minamoto_chiyo_fire import CHIYO_FIRE_SNAPSHOT_KEY
@@ -684,3 +685,34 @@ class ChiyoTests(unittest.TestCase):
         self.assertTrue(self.s.apply_pending_switch(self.b.char))
         self.assertEqual(self.c.state.current_index, 1)
         self.assertEqual(self.b._broken_stays, 0)
+
+    def test_timeout_resets_broken_stays_only_on_confirmed_exit(self) -> None:
+        self.team("Cathbelle", "Luruka")
+        self.b._broken_stays = 1
+        with patch.object(self.s, "_turn_timed_out", return_value=True):
+            with patch.object(self.s, "choose_switch_target", return_value=None):
+                self.s._expire_turn(self.b.char, self.b)
+                self.assertEqual(self.b._broken_stays, 1)
+            with patch.object(self.s, "choose_switch_target", return_value=self.c.chars[1]):
+                self.s._expire_turn(self.b.char, self.b)
+        self.assertEqual(self.c.state.current_index, 1)
+        self.assertEqual(self.b._broken_stays, 0)
+
+    def test_cathbelle_heavy_reservation_and_c1_poise(self) -> None:
+        self.team("Cathbelle", "Luruka")
+        self.c.state.current_index = 1
+        self.c.meta["cathbelle_c1"] = True
+        cath = self.s.behavior_for(self.c.chars[1])
+        assert isinstance(cath, CathbelleBehavior)
+        self.c.state.element_marks.update(dark=3, lightning=0)
+        with patch.object(cath, "hold_attack", side_effect=[True, False, True]) as hold:
+            cath.op_heavy_hold(heavy_kind=3)
+            self.assertFalse(cath._has_poise_active())
+            cath._e_casted_for_heavy = True
+            cath.op_heavy_hold(consume_e_casted=True)
+            self.assertFalse(cath._has_poise_active())
+            cath.op_heavy_hold(consume_e_casted=True)
+            self.assertTrue(cath._has_poise_active())
+            self.assertFalse(cath._e_casted_for_heavy)
+            cath.op_heavy_hold(heavy_kind=3)
+            self.assertEqual(hold.call_count, 3)

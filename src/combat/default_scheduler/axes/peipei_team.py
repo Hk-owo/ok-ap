@@ -108,7 +108,6 @@ class PeipeiTeamAxis(TeamAxis):
                 act_char(
                     "cast_e_for_heavy",
                     uninterruptible=True,
-                    condition=lambda c, b: b.skill_ready("e"),
                     on_fail="skip",
                     name="peipei_abby_e",
                 ),
@@ -146,13 +145,13 @@ class PeipeiTeamAxis(TeamAxis):
                 act_char(
                     "cast_e_for_heavy",
                     uninterruptible=True,
-                    condition=lambda c, b: b.skill_ready("e"),
                     on_fail="skip",
                     name="peipei_cathbelle_e",
                 ),
                 act_char(
                     "heavy_hold",
                     heavy_kind=None,
+                    consume_e_casted=True,
                     uninterruptible=True,
                     condition=lambda c, b: b._e_casted_for_heavy,
                     on_fail="skip",
@@ -161,7 +160,6 @@ class PeipeiTeamAxis(TeamAxis):
                 act_char(
                     "cast_r_for_heavy",
                     uninterruptible=True,
-                    condition=lambda c, b: b.skill_ready("r"),
                     on_fail="skip",
                     name="peipei_cathbelle_r",
                 ),
@@ -217,7 +215,6 @@ class PeipeiTeamAxis(TeamAxis):
                         act_char(
                             "cast_e_for_heavy",
                             uninterruptible=True,
-                            condition=lambda c2, b2: b2.skill_ready("e"),
                             on_fail="skip",
                             name="peipei_la_abby_e",
                         ),

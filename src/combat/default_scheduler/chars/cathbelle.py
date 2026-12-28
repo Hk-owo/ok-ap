@@ -88,8 +88,8 @@ class CathbelleBehavior(HeavyBreakBehavior):
             and self.turn_elapsed() <= self.QTE_ENTRY_WINDOW
         )
 
-    def _complete_heavy(self, heavy_kind: int) -> None:
-        if heavy_kind == 2:
+    def _complete_heavy(self, heavy_kind: int, *, from_e: bool = False) -> None:
+        if heavy_kind == 2 or from_e:
             self._mark_poise()
         if self._can_continue():
             ttl = self.POISE_DURATION if heavy_kind == 2 else self.BUFF_DURATION
@@ -134,6 +134,11 @@ class CathbelleBehavior(HeavyBreakBehavior):
         kind = (3 if self._is_c1() else 2) if heavy_kind is None else heavy_kind
         if kind not in (2, 3):
             raise ValueError(f"Invalid cathbelle heavy_kind: {kind!r}; expected 2 or 3")
+        from_e = consume_e_casted and self._e_casted_for_heavy
+        if self._has_poise_active() and self._would_spend_dark_below_2(cost=kind - 1):
+            if consume_e_casted:
+                self._e_casted_for_heavy = False
+            return PerformResult.COMPLETE
         default_hold = self.HEAVY2_HOLD_TIME if kind == 2 else self.HEAVY3_HOLD_TIME
         hold_time = default_hold if duration is None else duration
         wait = self.HEAVY_SETTLE_TIME if settle is None else settle
@@ -141,7 +146,7 @@ class CathbelleBehavior(HeavyBreakBehavior):
             return PerformResult.RETRY
         if consume_e_casted:
             self._e_casted_for_heavy = False
-        self._complete_heavy(kind)
+        self._complete_heavy(kind, from_e=from_e)
         return PerformResult.COMPLETE
 
     def _e_heavy_steps(self, name_prefix: str, *, condition) -> tuple[ActionStep, ...]:

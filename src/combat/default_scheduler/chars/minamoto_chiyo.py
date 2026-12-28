@@ -40,6 +40,9 @@ class MinamotoChiyoBehavior(RoleBurst):
         self._e_was_ready_at_extend: bool = False
         self._broken_stays: int = 0
 
+    def on_switch_out(self) -> None:
+        self._broken_stays = 0
+
     def should_defer_skill_turn(self) -> bool:
         # 无 R、E 时仍能靠满蓄和普攻输出。
         return False

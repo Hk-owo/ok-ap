@@ -943,6 +943,22 @@ class TestMetadataDictionary(unittest.TestCase):
         with self.assertRaisesRegex(NotImplementedError, "DefaultScheduler"):
             combat.combat_once()
 
+    def test_retired_event_plan_is_ignored_without_accepting_other_reserved_keys(self):
+        directory = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(patch.object(registry, "COMBAT_DIR", directory))
+        selection = directory / "selected.json"
+        obsolete = "builtin:event_scheduler"
+        for keys, expected in (
+            ([obsolete], ()),
+            (["first", obsolete, "second", "FIRST"], ("first", "second")),
+            (["first", obsolete], ("first",)),
+        ):
+            selection.write_text(json.dumps({"plans": keys}), encoding="utf8")
+            self.assertEqual(registry.selected_plans(), expected)
+        selection.write_text(json.dumps({"plans": ["builtin:invalid"]}), encoding="utf8")
+        with self.assertRaises(ValueError):
+            registry.selected_plans()
+
     def test_selected_plans_are_loaded_in_priority_order_and_skip_remaining(self):
         directory = Path(self.enterContext(TemporaryDirectory())) / "combat"
         self.enterContext(patch.object(registry, "COMBAT_DIR", directory))
@@ -1339,6 +1355,34 @@ class TestMetadataDictionary(unittest.TestCase):
 
 
 class TestWorkshopActions(unittest.TestCase):
+    def test_break_only_override_uses_character_actions_with_explicit_meta(self):
+        class BreakPlan(DefaultScheduler):
+            def try_break_shield(self):
+                return False
+
+        combat = make_combat(meta=META | {"scheduler": BreakPlan})
+        self.assertTrue(combat.in_combat())
+        scheduler = combat._create_scheduler()
+        current = combat.chars[0]
+        combat.emit("workshop.keep")
+        with patch.object(current, "perform") as perform, patch.object(combat, "frames", return_value=[object()]):
+            scheduler.run()
+        perform.assert_called_once()
+        self.assertIn("workshop.keep", [event.name for event in combat.state.events.drain()])
+
+    def test_workshop_priority_discounts_remaining_switch_cooldown(self):
+        combat = make_combat()
+        self.assertTrue(combat.in_combat())
+        current, high, ready = combat.chars
+        choose = CharacterPlan(combat).choose_switch_target
+        high.get_switch_priority = lambda current_char: SwitchPriority.NORMAL + 12
+        ready.get_switch_priority = lambda current_char: SwitchPriority.NORMAL
+        combat.slot_state(high).last_switch_time = combat.task.now - 0.5
+        self.assertIs(choose(current), ready)
+        combat.task.now += 0.4
+        self.assertTrue(combat.on_switch_cooldown(high))
+        self.assertIs(choose(current), high)
+
     def test_default_unknown_char_uses_only_native_skills(self):
         combat = make_combat()
         self.assertTrue(combat.in_combat())

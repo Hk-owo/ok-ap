@@ -205,6 +205,6 @@ class LurukaBehavior(RoleEndow):
                 on_fail="skip",
                 name="luruka_r",
             ),
-            act_custom(self._mark_buff, on_fail="skip", name="mark_endow_buff"),
+            self._endow_buff_step(("e",)),
             act_custom(self._emit_done, on_fail="skip", name="emit_endow_ready"),
         )

@@ -55,6 +55,7 @@ class DefaultScheduler(BaseScheduler):
                 or cls.choose_opener is not DefaultScheduler.choose_opener
                 or cls.choose_switch_target is not DefaultScheduler.choose_switch_target
                 or cls.run is not DefaultScheduler.run
+                or cls.try_break_shield is not DefaultScheduler.try_break_shield
                 or has_custom_chars(combat)
             )
         self._character_actions = mode
@@ -149,6 +150,8 @@ class DefaultScheduler(BaseScheduler):
             old_char = self.combat.chars[self._turn_owner_index]
         if old_char is new_char:
             old_char = None
+        if old_char is not None and not self._character_actions:
+            self.behavior_for(old_char).on_switch_out()
         self.mechanics.switch_skills.record_switch(old_char, new_char)
 
     def _sync_turn_owner(self, current: BaseChar) -> None:
@@ -365,6 +368,8 @@ class DefaultScheduler(BaseScheduler):
     def apply_pending_switch(self, current: BaseChar) -> bool:
         if self._character_actions:
             return False
+        if self._turn_owner_index is None:
+            self._sync_turn_owner(current)
         self._sync_state()
         return self.handoffs.apply_pending(
             current,
@@ -396,6 +401,8 @@ class DefaultScheduler(BaseScheduler):
         return False
 
     def _rotate(self, current: BaseChar) -> None:
+        if self._turn_owner_index is None:
+            self._sync_turn_owner(current)
         target = self.choose_switch_target(current)
         if target is None:
             self._reset_turn_clock(current)
@@ -409,6 +416,9 @@ class DefaultScheduler(BaseScheduler):
     # ---- 主循环与逐拍执行 ----
 
     def _on_frame(self) -> bool:
+        current = self.combat.get_current_char()
+        if current is not None and not self.handoffs.switch_in_progress:
+            self._sync_turn_owner(current)
         frame = self.combat.task.executor.nullable_frame()
         if frame is not None:
             update_vision(self, frame)

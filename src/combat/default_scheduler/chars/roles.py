@@ -49,13 +49,22 @@ class RoleEndow(BaseBehavior):
             return SwitchPriority.HIGH + 30
         return SwitchPriority.LOW
 
+    def _endow_buff_step(self, keys: tuple[str, ...]) -> ActionStep:
+        previous = self._confirmed_skills.copy()
+
+        def mark(_combat, _behavior) -> PerformResult:
+            confirmed = tuple(k for k in keys if self._confirmed_skills.get(k) != previous.get(k))
+            return self._mark_buff(duration=self.confirmed_remaining(confirmed, self.BUFF_DURATION))
+
+        return act_custom(mark, on_fail="skip", name="mark_endow_buff")
+
     def _endow_heavy_step(self) -> ActionStep:
         return act_hold(0.6, settle=0.25, uninterruptible=True)
 
     def plan_actions(self) -> Sequence[ActionStep] | None:
         return (
             *_ready_skills("req"),
-            act_custom(self._mark_buff, on_fail="skip", name="mark_endow_buff"),
+            self._endow_buff_step(("r", "e", "q")),
             act_normal(4),
             self._endow_heavy_step(),
             act_custom(self._emit_done, on_fail="skip", name="emit_endow_ready"),

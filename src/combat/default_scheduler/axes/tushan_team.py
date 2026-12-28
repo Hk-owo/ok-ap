@@ -177,11 +177,8 @@ class TushanXiaoyuTeamAxis(TeamAxis):
             def _not_staying() -> bool:
                 return not staying_this_event and not self._should_xiaoyu_stay_short_axis(first_name, second_name)
 
-            def _leave_reset() -> bool:
-                if not _not_staying():
-                    return False
+            def _left_xiaoyu(_char: BaseChar) -> None:
                 self._bond_stays = 0
-                return True
 
             stay_short = AxisRule(
                 name=f"tushan.{tag}_xiaoyu_stay_short",
@@ -234,7 +231,8 @@ class TushanXiaoyuTeamAxis(TeamAxis):
                     "TushanXiaoyu",
                     first_name,
                     priority=42,
-                    when=lambda: _leave_reset() and self._ally_has_useful_turn(first_name),
+                    when=lambda: _not_staying() and self._ally_has_useful_turn(first_name),
+                    post_action=_left_xiaoyu,
                     extra_consume=("role.dps_done",),
                 ),
                 TransitionSpec(
@@ -243,7 +241,8 @@ class TushanXiaoyuTeamAxis(TeamAxis):
                     "TushanXiaoyu",
                     second_name,
                     priority=40,
-                    when=lambda: _leave_reset() and self._ally_has_useful_turn(second_name),
+                    when=lambda: _not_staying() and self._ally_has_useful_turn(second_name),
+                    post_action=_left_xiaoyu,
                     extra_consume=("role.dps_done",),
                 ),
                 TransitionSpec(
@@ -252,7 +251,8 @@ class TushanXiaoyuTeamAxis(TeamAxis):
                     "TushanXiaoyu",
                     first_name,
                     priority=35,
-                    when=_leave_reset,
+                    when=_not_staying,
+                    post_action=_left_xiaoyu,
                     extra_consume=("role.dps_done",),
                 ),
                 TransitionSpec(
@@ -261,7 +261,8 @@ class TushanXiaoyuTeamAxis(TeamAxis):
                     "TushanXiaoyu",
                     second_name,
                     priority=30,
-                    when=_leave_reset,
+                    when=_not_staying,
+                    post_action=_left_xiaoyu,
                     extra_consume=("role.dps_done",),
                 ),
             )
