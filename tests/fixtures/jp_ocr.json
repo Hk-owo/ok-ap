@@ -441,6 +441,27 @@
       ],
       "square": [
         "中央広場へ移動"
+      ],
+      "world_level_1": [
+        "原点の星溯"
+      ],
+      "world_level_2": [
+        "智慧の星泉"
+      ],
+      "world_level_3": [
+        "躍動の星湧"
+      ],
+      "world_level_4": [
+        "瑩明の星洄"
+      ],
+      "world_level_5": [
+        "霊妙の星流"
+      ],
+      "world_level_6": [
+        "幽玄の星洋"
+      ],
+      "world_level_7": [
+        "恒久の星淵"
       ]
     },
     "navigation": {

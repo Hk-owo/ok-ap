@@ -433,6 +433,12 @@ class PatrolTest(unittest.TestCase):
         return scheduler
 
     def test_agent_releases_flight_keys_and_keeps_discovery_on_failure(self):
+        self._run_failed_handoff(level_error=None)
+
+    def test_patrol_still_hands_off_if_adjustment_fails(self):
+        self._run_failed_handoff(level_error=MapUnavailableError("in combat"))
+
+    def _run_failed_handoff(self, level_error):
         scheduler = self.flight()
         task = scheduler.task
         member = Member("patrol", self.plan.directory.name, options={"auto_catch": True})
@@ -444,20 +450,33 @@ class PatrolTest(unittest.TestCase):
         scheduler.detect = PatrolScheduler.detect.__get__(scheduler)
         badge = ShinyBadge(300, 200, 18, 20, 0.95, False)
 
-        def handoff(*_):
+        def set_max():
             self.assertFalse(self.held)
             self.assertIsNone(scheduler._shiny_evidence)
             self.assertEqual(len(scheduler.discoveries.items), 1)
+            if level_error:
+                raise level_error
+            return 4
+
+        task.set_max_world_level.side_effect = set_max
+
+        def handoff(*_):
+            self.assertFalse(self.held)
+            task.set_max_world_level.assert_called_once_with()
             return False
 
         with (
+            patch("src.route.settings.auto_world_level_enabled", return_value=True),
             patch("src.patrol.scheduler.ShinyConfirmation.scan", side_effect=lambda *_: (badge,) if self.held else ()),
             patch("src.patrol.scheduler.draw_shiny_badges"),
             patch("src.super_queue.shiny_agent.encounter.configured", return_value=object()),
             patch("src.super_queue.shiny_agent.encounter.catch_shiny", side_effect=handoff) as takeover,
         ):
             scheduler.execute()
+        task.set_max_world_level.assert_called_once_with()
         takeover.assert_called_once()
+        if level_error:
+            task.log_warning.assert_called_once()
         self.assertEqual(task.progress.state, "completed")
         self.assertEqual(task.progress.completed, {0, 1})
         self.assertTrue(task.progress.discoveries)

@@ -440,6 +440,27 @@
       ],
       "square": [
         "前往中央广场"
+      ],
+      "world_level_1": [
+        "初之星溯"
+      ],
+      "world_level_2": [
+        "启之星泉"
+      ],
+      "world_level_3": [
+        "跃之星涌"
+      ],
+      "world_level_4": [
+        "莹之星洄"
+      ],
+      "world_level_5": [
+        "灵之星流"
+      ],
+      "world_level_6": [
+        "幽之星洋"
+      ],
+      "world_level_7": [
+        "恒之星渊"
       ]
     },
     "navigation": {

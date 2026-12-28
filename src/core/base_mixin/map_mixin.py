@@ -2,9 +2,10 @@
 
 import math
 import unicodedata
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from difflib import SequenceMatcher
 from itertools import chain
+from typing import Literal
 
 from ok import Box
 from opencc import OpenCC
@@ -15,6 +16,26 @@ from src.data.page import page_main, page_menu
 from src.image.button_detector import ButtonThresholds
 from src.image.map_location import MapView, PlayerPosition, locate_map_view, locate_player, player_arrow
 from src.image.stability import hamming_distance, perceptual_hash
+from src.image.world_level import (
+    AREA_MIN_WORLD_LEVEL,
+    MAX_WORLD_LEVEL,
+    MIN_WORLD_LEVEL,
+    PILL_CLICK,
+    PILL_ROMAN_REGION,
+    PILL_TEXT_REGION,
+    REGION_NAME_TITLE,
+    SELECTOR_ENABLE_CLICK,
+    SELECTOR_LEFT_ARROW,
+    SELECTOR_RIGHT_ARROW,
+    WORLD_LEVEL_RANGE,
+    SelectorState,
+    detect_selector_state,
+    isolate_roman_badge,
+    parse_roman_level,
+    parse_world_level_range,
+    world_level_pill_visible,
+    world_level_selector_visible,
+)
 from src.interaction.child_session import is_child_session_interaction, is_child_session_window
 from src.interaction.game_interaction import GameInteraction
 from src.interaction.key import InputReleaseError, release_held_input
@@ -46,6 +67,10 @@ class MapLocalizationError(MapUnavailableError):
 
 class MapArrivalTimeout(MapUnavailableError):
     """Travel was requested, but the HUD did not stabilize within the wait."""
+
+
+class WorldLevelUnavailableError(MapUnavailableError):
+    """The requested world level is locked or unavailable on this map."""
 
 
 _SIMPLIFY = OpenCC("t2s")
@@ -111,9 +136,10 @@ class MapMixin(TaskMixinBase):
         return bool(self.find_feature(page_main.check_feature, frame=frame, **page_main.check_kwargs))
 
     def map_panel_visible(self, frame) -> bool:
-        """地图标题、进出家园弹窗或可配准的地图地形允许按 Esc 返回。"""
+        """地图标题、世界等级切换页、进出家园弹窗或可配准的地图地形允许按 Esc 返回。"""
         return bool(
-            self._map_text(frame, "region_title", TITLE)
+            world_level_selector_visible(frame)
+            or self._map_text(frame, "region_title", TITLE)
             or self._map_text(frame, "world_title", TITLE)
             or self._map_text(frame, "leave_home", (0.31, 0.44, 0.69, 0.55))
             or self._map_text(frame, "enter_home", (0.31, 0.44, 0.69, 0.55))
@@ -566,14 +592,563 @@ class MapMixin(TaskMixinBase):
             position = new
         raise MapUnavailableError(f"Could not reach an available home roadsign for {point.name}")
 
-    def teleport_to(self, area_id: int, waypoint: int | str) -> PlayerPosition:
+    @contextmanager
+    def teleport_world_level(self, level: int | Literal["min", "max"] | None, *, best_effort: bool = False):
+        """Scope a world-level target to teleport_to() calls without changing their signature."""
+        previous = vars(self).get("_teleport_world_level")
+        self._teleport_world_level = (level, best_effort)
+        try:
+            yield
+        finally:
+            if previous is None:
+                vars(self).pop("_teleport_world_level", None)
+            else:
+                self._teleport_world_level = previous
+
+    def _on_region_map(self, frame) -> bool:
+        return bool(
+            frame is not None
+            and not self.is_loading_screen(frame)
+            and (
+                world_level_pill_visible(frame)
+                or self._map_text(frame, "region_title", TITLE)
+                or self._map_text(frame, "world_title", WORLD_BUTTON)
+            )
+        )
+
+    def _world_level_from_ocr(self, boxes, *, area_id: int | None = None) -> int | None:
+        if not boxes:
+            return None
+        all_matchers = {
+            level: self.lang.map_ui.matchers_for_all_locales(f"world_level_{level}") for level in WORLD_LEVEL_RANGE
+        }
+        hits: set[int] = set()
+        for box in boxes:
+            text = box.name or ""
+            for level, matchers in all_matchers.items():
+                if any((m in text if isinstance(m, str) else m.search(text)) for m in matchers):
+                    hits.add(level)
+        if len(hits) == 1:
+            return next(iter(hits))
+
+        string_names = {level: [m for m in matchers if isinstance(m, str)] for level, matchers in all_matchers.items()}
+        all_strings = [name for names in string_names.values() for name in names]
+        for level, names in string_names.items():
+            others = [name for name in all_strings if name not in names]
+            if _named_box(boxes, names, others):
+                return level
+
+        for box in boxes:
+            if (level := parse_world_level_range(box.name or "", area_id=area_id)) is not None:
+                return level
+        for box in boxes:
+            if (level := parse_roman_level(box.name or "")) is not None:
+                return level
+        return None
+
+    def read_world_level(self, frame, *, area_id: int | None = None) -> int | None:
+        """Read the active world level (1..7) from the top-left pill of an open region map frame."""
+        if not world_level_pill_visible(frame):
+            return None
+        level = self._world_level_from_ocr(self.ocr(*PILL_TEXT_REGION, frame=frame), area_id=area_id)
+        if level is not None:
+            return level
+        roman_boxes = self.ocr(*PILL_ROMAN_REGION, frame=frame, frame_processor=isolate_roman_badge)
+        for box in roman_boxes:
+            if (level := parse_roman_level(box.name or "")) is not None:
+                return level
+        return None
+
+    def _read_selector_level(self, frame, state: SelectorState, *, area_id: int | None = None) -> int | None:
+        boxes = self.ocr(*state.title_region, frame=frame)
+        return self._world_level_from_ocr(boxes, area_id=area_id)
+
+    def _close_world_level_selector(self) -> None:
+        next_press = 0.0
+        gone_since: float | None = None
+        for frame in self.loop(time_out=5, raise_if_time_out=False):
+            if frame is None or self.is_loading_screen(frame):
+                continue
+            now = self.active_time()
+            if not world_level_selector_visible(frame):
+                if self._on_region_map(frame) or self._map_hud(frame):
+                    return
+                if gone_since is None:
+                    gone_since = now
+                elif now - gone_since >= 0.5:
+                    return
+                continue
+            gone_since = None
+            if now >= next_press:
+                self.send_key("esc", down_time=0.06, after_sleep=0)
+                next_press = self.active_time() + 0.45
+
+    def _region_area_id(self, frame) -> int | None:
+        """Identify the open region map from its top-center area title in ~15 ms."""
+        boxes = self.ocr(*REGION_NAME_TITLE, frame=frame)
+        if not boxes:
+            return None
+        areas = list(map_catalog().values())
+        names_by_id = {area.id: self._map_names("area", area) for area in areas}
+        all_names = [name for names in names_by_id.values() for name in names]
+        for area in areas:
+            names = names_by_id[area.id]
+            others = [name for name in all_names if name not in names]
+            if _named_box(boxes, names, others):
+                return area.id
+        return None
+
+    def _ensure_map_for_world_level(self, area_id: int | None) -> tuple[object | None, int | None, bool]:
+        """Ensure a region map is open; reuse the current map when already open."""
+        first_frame = None
+        for frame in self.loop(time_out=2.0, raise_if_time_out=False):
+            if frame is None or self.is_loading_screen(frame):
+                continue
+            first_frame = frame
+            break
+
+        if area_id is not None:
+            area = map_catalog()[area_id]
+            if not area.is_home and first_frame is not None and self._on_region_map(first_frame):
+                if self._region_area_id(first_frame) == area_id or locate_map_view(first_frame, area) is not None:
+                    return first_frame, area_id, False
+                self._region_view(area, switching=True)
+                return None, area_id, False
+            self.open_region_map(area_id)
+            return None, area_id, True
+
+        if first_frame is not None:
+            if world_level_selector_visible(first_frame):
+                self._close_world_level_selector()
+                return None, None, False
+            if self._on_region_map(first_frame):
+                return first_frame, None, False
+
+        self._open_player_map()
+        return None, None, True
+
+    def _read_map_world_level(
+        self,
+        *,
+        area_id: int | None = None,
+        first_frame=None,
+    ) -> tuple[int | None, object | None]:
+        """Wait briefly for the map pill to settle and read the active level, or None if the map has no pill."""
+        no_pill_since: float | None = None
+        no_pill_frames = 0
+        no_pill_wait = 0.15 if area_id is not None and area_id not in AREA_MIN_WORLD_LEVEL else 0.35
+        initial = () if first_frame is None else (first_frame,)
+        for frame in chain(initial, self.loop(time_out=3.5, raise_if_time_out=False)):
+            if frame is None or self.is_loading_screen(frame):
+                continue
+            if world_level_pill_visible(frame):
+                no_pill_since = None
+                no_pill_frames = 0
+                if (level := self.read_world_level(frame, area_id=area_id)) is not None:
+                    return level, frame
+                continue
+            if self._on_region_map(frame):
+                now = self.active_time()
+                if no_pill_since is None:
+                    no_pill_since = now
+                no_pill_frames += 1
+                if no_pill_frames >= 2 and now - no_pill_since >= no_pill_wait:
+                    return None, frame
+        raise MapUnavailableError("Could not read the current world level from the map")
+
+    def _switch_world_level_in_map(
+        self,
+        mode: Literal["target", "max", "min"],
+        *,
+        current: int,
+        target: int | None = None,
+        area_id: int | None = None,
+    ) -> int:
+        """Open the selector from the map pill and switch as quickly as frame feedback allows."""
+        submitted_level: int | None = None
+        submitted_at = 0.0
+        closing_without_change = False
+        last_centered: int | None = None
+        next_click = 0.0
+        settled_since: float | None = None
+        selector_first_seen: float | None = None
+        locked_confirm_frames = 0
+        known_locked_above: int | None = None
+
+        for frame in self.loop(time_out=16, raise_if_time_out=False):
+            if frame is None or self.is_loading_screen(frame):
+                continue
+            now = self.active_time()
+
+            if world_level_pill_visible(frame):
+                if submitted_level is not None:
+                    if self.read_world_level(frame, area_id=area_id) == submitted_level:
+                        return submitted_level
+                    if now - submitted_at >= 2.0:
+                        # Switch animation ended without updating the level; retry from the pill.
+                        submitted_level = None
+                        next_click = 0.0
+                    continue
+                if closing_without_change:
+                    pill_level = self.read_world_level(frame, area_id=area_id)
+                    return current if pill_level is None else pill_level
+                if mode == "target" and target is not None and self.read_world_level(frame, area_id=area_id) == target:
+                    return target
+                if now >= next_click:
+                    self.click_relative(*PILL_CLICK, after_sleep=0)
+                    next_click = self.active_time() + 0.25
+                continue
+
+            state = detect_selector_state(frame)
+            if state is None:
+                continue
+
+            if closing_without_change:
+                if now >= next_click:
+                    self.send_key("esc", down_time=0.06, after_sleep=0)
+                    next_click = self.active_time() + 0.45
+                continue
+
+            if submitted_level is not None:
+                if state.enable_button and now >= next_click:
+                    self.click_relative(*SELECTOR_ENABLE_CLICK, after_sleep=0)
+                    submitted_at = self.active_time()
+                    next_click = submitted_at + 0.65
+                continue
+
+            centered = self._read_selector_level(frame, state, area_id=area_id)
+            if centered is None:
+                continue
+
+            if selector_first_seen is None:
+                selector_first_seen = now
+
+            if centered != last_centered:
+                # Previous orb click already shifted the centered level; act on the new orb immediately.
+                last_centered = centered
+                next_click = 0.0
+                settled_since = now if state.settled else None
+                locked_confirm_frames = 0
+            elif state.settled:
+                if settled_since is None:
+                    settled_since = now
+            else:
+                settled_since = None
+
+            if now < next_click:
+                continue
+
+            # Orbs sit stationary at mid-screen on open (y >= 0.44) and at the upper band once risen (y <= 0.26).
+            # Skip clicking while they are flying upward between those bands so we do not shoot at a moving orb.
+            orb_click_ready = state.band_y <= 0.26 or state.band_y >= 0.44
+            waiting_initial_outer_orb = not state.settled and centered == current and now - selector_first_seen < 0.09
+
+            if mode == "target":
+                assert target is not None
+                delta = target - centered
+                if delta == 0:
+                    if state.enable_button:
+                        self.click_relative(*SELECTOR_ENABLE_CLICK, after_sleep=0)
+                        submitted_level = centered
+                        submitted_at = self.active_time()
+                        next_click = submitted_at + 0.65
+                    elif centered == current and settled_since is not None and now - settled_since >= 0.20:
+                        closing_without_change = True
+                        self.send_key("esc", down_time=0.06, after_sleep=0)
+                        next_click = self.active_time() + 0.45
+                    elif state.center_locked or (settled_since is not None and now - settled_since >= 0.85):
+                        locked_confirm_frames += 1
+                        if locked_confirm_frames >= 2:
+                            self._close_world_level_selector()
+                            raise WorldLevelUnavailableError(f"World level {target} is locked")
+                elif delta > 0:
+                    if not orb_click_ready:
+                        continue
+                    if delta >= 2 and 2 in state.orbs:
+                        orb = state.orbs[2]
+                        self.click_relative(orb.x, orb.y, after_sleep=0)
+                        next_click = self.active_time() + 0.20
+                    elif delta >= 2 and waiting_initial_outer_orb:
+                        continue
+                    elif 1 in state.orbs:
+                        orb = state.orbs[1]
+                        self.click_relative(orb.x, orb.y, after_sleep=0)
+                        next_click = self.active_time() + 0.20
+                    elif settled_since is not None and now - settled_since >= 0.30:
+                        self._close_world_level_selector()
+                        raise WorldLevelUnavailableError(f"World level {target} is unavailable on this map")
+                else:
+                    if not orb_click_ready:
+                        continue
+                    if delta <= -2 and -2 in state.orbs:
+                        orb = state.orbs[-2]
+                        self.click_relative(orb.x, orb.y, after_sleep=0)
+                        next_click = self.active_time() + 0.20
+                    elif delta <= -2 and waiting_initial_outer_orb:
+                        continue
+                    elif -1 in state.orbs:
+                        orb = state.orbs[-1]
+                        self.click_relative(orb.x, orb.y, after_sleep=0)
+                        next_click = self.active_time() + 0.20
+                    elif settled_since is not None and now - settled_since >= 0.30:
+                        self._close_world_level_selector()
+                        raise WorldLevelUnavailableError(
+                            f"World level {target} is unavailable on this map (minimum is {centered})"
+                        )
+            elif mode == "max":
+                center_is_locked = state.center_locked or (
+                    settled_since is not None
+                    and now - settled_since >= 0.85
+                    and not state.enable_button
+                    and centered != current
+                )
+                if center_is_locked:
+                    known_locked_above = centered if known_locked_above is None else min(known_locked_above, centered)
+                    if not orb_click_ready:
+                        continue
+                    if (left1 := state.orbs.get(-1)) is not None:
+                        self.click_relative(left1.x, left1.y, after_sleep=0)
+                    else:
+                        self.click_relative(*SELECTOR_LEFT_ARROW, after_sleep=0)
+                    next_click = self.active_time() + 0.20
+                    continue
+
+                right2 = state.orbs.get(2)
+                right1 = state.orbs.get(1)
+                if (
+                    right2 is not None
+                    and not right2.locked
+                    and (known_locked_above is None or centered + 2 < known_locked_above)
+                ):
+                    if orb_click_ready:
+                        self.click_relative(right2.x, right2.y, after_sleep=0)
+                        next_click = self.active_time() + 0.20
+                elif (
+                    waiting_initial_outer_orb
+                    and right2 is None
+                    and right1 is not None
+                    and not right1.locked
+                    and centered + 2 <= MAX_WORLD_LEVEL
+                ):
+                    continue
+                elif (
+                    right1 is not None
+                    and not right1.locked
+                    and (known_locked_above is None or centered + 1 < known_locked_above)
+                ):
+                    if orb_click_ready:
+                        self.click_relative(right1.x, right1.y, after_sleep=0)
+                        next_click = self.active_time() + 0.20
+                else:
+                    blocked_right = (
+                        (right1 is not None and right1.locked)
+                        or (known_locked_above is not None and centered + 1 >= known_locked_above)
+                        or (settled_since is not None and now - settled_since >= 0.20)
+                    )
+                    if not blocked_right:
+                        continue
+                    if centered == current:
+                        closing_without_change = True
+                        self.send_key("esc", down_time=0.06, after_sleep=0)
+                        next_click = self.active_time() + 0.45
+                    elif state.enable_button:
+                        self.click_relative(*SELECTOR_ENABLE_CLICK, after_sleep=0)
+                        submitted_level = centered
+                        submitted_at = self.active_time()
+                        next_click = submitted_at + 0.65
+            else:  # mode == "min"
+                left2 = state.orbs.get(-2)
+                left1 = state.orbs.get(-1)
+                if left2 is not None and not left2.locked:
+                    if orb_click_ready:
+                        self.click_relative(left2.x, left2.y, after_sleep=0)
+                        next_click = self.active_time() + 0.20
+                elif waiting_initial_outer_orb and left2 is None and centered >= MIN_WORLD_LEVEL + 2:
+                    continue
+                elif left1 is not None and not left1.locked:
+                    if orb_click_ready:
+                        self.click_relative(left1.x, left1.y, after_sleep=0)
+                        next_click = self.active_time() + 0.20
+                elif centered <= MIN_WORLD_LEVEL or (settled_since is not None and now - settled_since >= 0.15):
+                    if centered == current:
+                        closing_without_change = True
+                        self.send_key("esc", down_time=0.06, after_sleep=0)
+                        next_click = self.active_time() + 0.45
+                    elif state.enable_button:
+                        self.click_relative(*SELECTOR_ENABLE_CLICK, after_sleep=0)
+                        submitted_level = centered
+                        submitted_at = self.active_time()
+                        next_click = submitted_at + 0.65
+                    elif left1 is not None and orb_click_ready:
+                        self.click_relative(*SELECTOR_RIGHT_ARROW, after_sleep=0)
+                        next_click = self.active_time() + 0.20
+
+        with suppress(MapUnavailableError):
+            self._close_world_level_selector()
+        raise MapUnavailableError(f"Timed out adjusting world level (mode={mode}, target={target})")
+
+    def _apply_world_level_on_open_map(
+        self,
+        desired: int | Literal["min", "max"],
+        *,
+        area_id: int | None = None,
+        first_frame=None,
+    ) -> int | None:
+        current, frame = self._read_map_world_level(area_id=area_id, first_frame=first_frame)
+        if current is None:
+            if isinstance(desired, int):
+                raise WorldLevelUnavailableError("Current map does not support world levels")
+            return None
+        if desired == "min":
+            if current <= MIN_WORLD_LEVEL:
+                return current
+            resolved_area = area_id
+            if resolved_area is None and frame is not None:
+                resolved_area = self._region_area_id(frame)
+                if resolved_area is None:
+                    for candidate_id, min_level in AREA_MIN_WORLD_LEVEL.items():
+                        if current <= min_level and locate_map_view(frame, map_catalog()[candidate_id]) is not None:
+                            resolved_area = candidate_id
+                            break
+            known_min = AREA_MIN_WORLD_LEVEL.get(resolved_area) if resolved_area is not None else None
+            if known_min is not None and current <= known_min:
+                return current
+            return self._switch_world_level_in_map("min", current=current, area_id=resolved_area)
+        if desired == "max":
+            if current >= MAX_WORLD_LEVEL:
+                return current
+            return self._switch_world_level_in_map("max", current=current, area_id=area_id)
+        if current == desired:
+            return current
+        return self._switch_world_level_in_map("target", current=current, target=desired, area_id=area_id)
+
+    def get_world_level(
+        self,
+        area_id: int | None = None,
+        *,
+        frame=None,
+        close_map: bool | None = None,
+    ) -> int | None:
+        """Read the current world level (1..7) on the map screen, or None if the region has none."""
+        if frame is not None:
+            return self.read_world_level(frame, area_id=area_id)
+        opened_map = False
+        try:
+            first_frame, resolved_area, opened_map = self._ensure_map_for_world_level(area_id)
+            level, _ = self._read_map_world_level(area_id=resolved_area, first_frame=first_frame)
+        except MapArrivalTimeout:
+            raise
+        except MapUnavailableError:
+            if opened_map:
+                with suppress(MapUnavailableError):
+                    self._return_map_hud()
+            raise
+        else:
+            if opened_map if close_map is None else close_map:
+                self._return_map_hud()
+            return level
+
+    def set_world_level(
+        self,
+        level: int,
+        *,
+        area_id: int | None = None,
+        close_map: bool | None = None,
+    ) -> int:
+        """Adjust the current (or specified) region map to an exact world level (1..7)."""
+        if isinstance(level, bool) or not isinstance(level, int) or not MIN_WORLD_LEVEL <= level <= MAX_WORLD_LEVEL:
+            raise ValueError(f"World level must be an integer between {MIN_WORLD_LEVEL} and {MAX_WORLD_LEVEL}")
+        opened_map = False
+        try:
+            first_frame, resolved_area, opened_map = self._ensure_map_for_world_level(area_id)
+            result = self._apply_world_level_on_open_map(level, area_id=resolved_area, first_frame=first_frame)
+            assert result is not None
+        except MapArrivalTimeout:
+            raise
+        except MapUnavailableError:
+            if opened_map:
+                with suppress(MapUnavailableError):
+                    self._return_map_hud()
+            raise
+        else:
+            if opened_map if close_map is None else close_map:
+                self._return_map_hud()
+            return result
+
+    def set_max_world_level(
+        self,
+        *,
+        area_id: int | None = None,
+        close_map: bool | None = None,
+    ) -> int | None:
+        """Adjust the current (or specified) region map to its highest unlocked world level."""
+        opened_map = False
+        try:
+            first_frame, resolved_area, opened_map = self._ensure_map_for_world_level(area_id)
+            result = self._apply_world_level_on_open_map("max", area_id=resolved_area, first_frame=first_frame)
+        except MapArrivalTimeout:
+            raise
+        except MapUnavailableError:
+            if opened_map:
+                with suppress(MapUnavailableError):
+                    self._return_map_hud()
+            raise
+        else:
+            if opened_map if close_map is None else close_map:
+                self._return_map_hud()
+            return result
+
+    def set_min_world_level(
+        self,
+        *,
+        area_id: int | None = None,
+        close_map: bool | None = None,
+    ) -> int | None:
+        """Adjust the current (or specified) region map to its lowest available world level."""
+        opened_map = False
+        try:
+            first_frame, resolved_area, opened_map = self._ensure_map_for_world_level(area_id)
+            result = self._apply_world_level_on_open_map("min", area_id=resolved_area, first_frame=first_frame)
+        except MapArrivalTimeout:
+            raise
+        except MapUnavailableError:
+            if opened_map:
+                with suppress(MapUnavailableError):
+                    self._return_map_hud()
+            raise
+        else:
+            if opened_map if close_map is None else close_map:
+                self._return_map_hud()
+            return result
+
+    def teleport_to(
+        self,
+        area_id: int,
+        waypoint: int | str,
+        *,
+        world_level: int | Literal["min", "max"] | None = None,
+    ) -> PlayerPosition:
         """Travel by point ID or exact catalogue name. Return a measured arrival on the game HUD."""
         area = map_catalog()[area_id]
         point = area.waypoint(waypoint)
         if point.spawn_xz is None:
             raise MapUnavailableError(f"No arrival coordinates available for waypoint {point.id}")
+        desired_level, best_effort = vars(self).get("_teleport_world_level", (None, False))
+        if world_level is not None:
+            desired_level, best_effort = world_level, False
         try:
             self.open_region_map(area.id)
+            if desired_level is not None and not area.is_home and point.category != "home_roadsign":
+                try:
+                    self._apply_world_level_on_open_map(desired_level, area_id=area.id)
+                except MapArrivalTimeout:
+                    raise
+                except MapUnavailableError as exc:
+                    if not best_effort:
+                        raise
+                    self.logger.warning(f"Skipping automatic world level adjustment for map {area.id}: {exc}")
+                    # The selector may still be open. Reconfirm the destination before selecting a waypoint.
+                    self.open_region_map(area.id)
             if point.category == "home_roadsign":
                 if already_there := self._use_home_roadsign(area, point):
                     return already_there

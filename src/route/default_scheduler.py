@@ -9,6 +9,7 @@ from src.interaction.key import InputReleaseError
 from src.interaction.mouse import InputFocusError
 from src.route.base_scheduler import BaseScheduler, _route_subroutes, report_blocked_subroute
 from src.route.navigation import RouteFocusError, RoutePathBlocked
+from src.route.settings import try_max_world_level_for_shiny
 from src.route.shiny_alert import ShinyAlert
 
 
@@ -89,6 +90,7 @@ class DefaultScheduler(BaseScheduler):
                     from src.super_queue.shiny_agent.encounter import EncounterSkipped
 
                     try:
+                        try_max_world_level_for_shiny(self.task)
                         handled = self._handle_shiny(alert)
                     except EncounterSkipped:
                         return

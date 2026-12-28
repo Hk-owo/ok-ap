@@ -462,6 +462,27 @@ class MapUiModule(_LangModuleBaseT):
     square: re.Pattern[str]
     """前往中央广场"""
 
+    world_level_1: str
+    """初之星溯"""
+
+    world_level_2: str
+    """启之星泉"""
+
+    world_level_3: str
+    """跃之星涌"""
+
+    world_level_4: str
+    """莹之星洄"""
+
+    world_level_5: str
+    """灵之星流"""
+
+    world_level_6: str
+    """幽之星洋"""
+
+    world_level_7: str
+    """恒之星渊"""
+
 
 class NavigationModule(_LangModuleBaseT):
     """navigation — OCR 语言节点（值取自 zh_CN）"""

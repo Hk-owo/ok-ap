@@ -110,5 +110,54 @@
         "en_US": {"pattern": "(?:Go to|Visit) (?:the )?Central (?:Square|Plaza)"},
         "ja_JP": {"pattern": "中央広場へ|中央広場に"},
         "ko_KR": {"pattern": "중앙 광장으로"}
+    },
+    "world_level_1": {
+        "zh_CN": {"string": "初之星溯"},
+        "zh_TW": {"string": "初之星溯"},
+        "en_US": {"pattern": "(?i)Primal\\s*Startrace"},
+        "ja_JP": {"string": "原点の星溯"},
+        "ko_KR": {"pattern": "(?!)"}
+    },
+    "world_level_2": {
+        "zh_CN": {"string": "启之星泉"},
+        "zh_TW": {"string": "啟之星泉"},
+        "en_US": {"pattern": "(?i)Awakening\\s*Starspring"},
+        "ja_JP": {"string": "智慧の星泉"},
+        "ko_KR": {"pattern": "(?!)"}
+    },
+    "world_level_3": {
+        "zh_CN": {"string": "跃之星涌"},
+        "zh_TW": {"string": "躍之星湧"},
+        "en_US": {"pattern": "(?i)Leaping\\s*Starsurge"},
+        "ja_JP": {"string": "躍動の星湧"},
+        "ko_KR": {"pattern": "(?!)"}
+    },
+    "world_level_4": {
+        "zh_CN": {"string": "莹之星洄"},
+        "zh_TW": {"string": "瑩之星洄"},
+        "en_US": {"pattern": "(?i)Gleaming\\s*Starflow"},
+        "ja_JP": {"string": "瑩明の星洄"},
+        "ko_KR": {"pattern": "(?!)"}
+    },
+    "world_level_5": {
+        "zh_CN": {"string": "灵之星流"},
+        "zh_TW": {"string": "靈之星流"},
+        "en_US": {"pattern": "(?i)Spirit\\s*Starstream"},
+        "ja_JP": {"string": "霊妙の星流"},
+        "ko_KR": {"pattern": "(?!)"}
+    },
+    "world_level_6": {
+        "zh_CN": {"string": "幽之星洋"},
+        "zh_TW": {"string": "幽之星洋"},
+        "en_US": {"pattern": "(?i)Umbral\\s*Starocean"},
+        "ja_JP": {"string": "幽玄の星洋"},
+        "ko_KR": {"pattern": "(?!)"}
+    },
+    "world_level_7": {
+        "zh_CN": {"string": "恒之星渊"},
+        "zh_TW": {"string": "恆之星淵"},
+        "en_US": {"pattern": "(?i)Eternal\\s*Starabyss"},
+        "ja_JP": {"string": "恒久の星淵"},
+        "ko_KR": {"pattern": "(?!)"}
     }
 }

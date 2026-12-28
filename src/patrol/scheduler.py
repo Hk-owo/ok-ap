@@ -31,6 +31,7 @@ from src.route.navigation import (
     RouteNavigationError,
     RoutePathBlocked,
 )
+from src.route.settings import subroute_teleport_world_level, try_max_world_level_for_shiny
 from src.route.store import RoutePose
 
 
@@ -260,6 +261,7 @@ class PatrolScheduler:
                     # Recover altitude and localization from the known origin. Keep
                     # discoveries, but after failure just report for this subroute.
                     try:
+                        try_max_world_level_for_shiny(self.task)
                         self._agent_enabled = catch_shiny(self.task, *handoff.args)
                     except EncounterSkipped:
                         return
@@ -334,7 +336,8 @@ class PatrolScheduler:
 
     def _teleport_once(self, sub):
         try:
-            arrival = self.task.teleport_to(sub.area_id, sub.waypoint_id)
+            with subroute_teleport_world_level(self.task):
+                arrival = self.task.teleport_to(sub.area_id, sub.waypoint_id)
         except (MapLocalizationError, MapArrivalTimeout) as exc:
             # A slow HUD or stacked icons can hide a successful teleport.
             # Keep the spawn check independent of the patrol point radius.

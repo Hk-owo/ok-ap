@@ -29,6 +29,7 @@ Python 模块文件统一用 `snake_case.py`，`tests/` 中的测试文件用 `t
 | `src/core/gathering.py` | 自动收集和路线收集共用的 F 提示定位、选中行图标与名称检查 |
 | `src/core/user_data.py` | 角色模板、战斗方案、路线及其调度配置、路线方案、子路线开关、账号覆盖、按键映射和日常汇总的持久化路径 |
 | `src/core/subroute_settings.py` | 在 `user_data/configs/subroute_settings.json` 中独立持久化路线与巡游的子路线启用状态，不修改路线或巡游目录文件；子路线变更或工坊更新后自动丢弃旧配置 |
+| `src/core/route_settings.py` | 在应用设置页注册「路线设置」全局选项（含默认开启的「自动调整世界等级」），无路线调度器循环依赖 |
 | `src/core/local_meta.py` | 路线与战斗方案共用的静态名称读取、临时 Python 包加载和清理 |
 | `src/core/trigger_suspension.py` | 按执行器管理触发任务的临时停用与恢复计数，配合 `src/patches/trigger_suspension_patch.py` 在一键日常和超级队列期间关闭触发开关及后台监听且不改写磁盘配置 |
 | `src/account/` | `store.py` 管理账号注册表与配置覆盖，`context.py` 生成账号快照，`override_mixin.py` 将快照绑定到当前执行的任务，`login.py` 负责游戏登录页的账号切换和核对 |
@@ -36,6 +37,7 @@ Python 模块文件统一用 `snake_case.py`，`tests/` 中的测试文件用 `t
 | `src/combat/` | `meta.py` 提供默认战斗方案，`registry.py` 管理本地方案、优先级列表与元数据校验。`Combat` 按优先级依次匹配实机队伍，管理战斗生命周期和切人。`CombatState` 保存全队状态，`BaseScheduler` 定义调度接口，`DefaultScheduler` 决定默认行动和轮换，`TeamManager` 与 `CharFactory` 识别和实例化队员 |
 | `src/image/team_portraits.py` | 客户区队伍槽位、出战标记和角色头像提取与匹配 |
 | `src/image/map_location.py`、`src/data/game_map.py` | 地形配准与箭头测向、地图目录、传送点及原图像素与世界 X/Z 的双向换算 |
+| `src/image/world_level.py` | 区域地图左上角世界等级胶囊、星脉难度切换页及锁定状态（环匹配与锁孔连通域）的单帧识别 |
 | `src/data/map_images.py` | 下载社区彩色地图、检查地形对齐并缓存，供巡游编辑器、报告和工坊封面使用 |
 | `src/image/combat_hud.py`、`src/image/element_marks.py` | 战斗与技能 HUD、首领架势状态、全队元素印记计数 |
 | `src/data/char_templates.py` | 内置角色头像加载、本机头像与绑定索引 |
@@ -232,9 +234,20 @@ view = self.open_region_map(101000)  # 保持弗利斯城邦的区域地图打�
 选定点位后运行，任务日志会显示实际到达的地图、X/Z 和朝向。
 
 可以分别捕获 `MapLockedError`（游戏明确提示区域未解锁）、`WaypointLockedError`（目标已核实，详情提示未解锁或只提供追踪）、
-`MapLocalizationError`（可见地形或箭头不足）。三者均继承 `MapUnavailableError`。
+`MapLocalizationError`（可见地形或箭头不足）、
+`WorldLevelUnavailableError`（请求的世界等级未解锁或当前区域不支持）。
+四者均继承 `MapUnavailableError`。
 入口缺失、按钮被遮挡、无法靠近路牌或落点核对失败时也会抛出
 `MapUnavailableError`。
+
+`MapMixin` 提供世界等级接口 `read_world_level(frame)`、`get_world_level()`、
+`set_world_level(level)`、`set_max_world_level()`、`set_min_world_level()`，
+以及 `teleport_to(..., world_level=...)` 和 `teleport_world_level(...)`。
+切换页按两格步长直接点击可见光球跳转（无需等待开屏上移动画），并通过光球环匹与锁孔拓扑区分未解锁档位。
+应用设置中的「路线设置 → 自动调整世界等级」默认开启。
+每次路线或巡游的子路线开始传送时，调度器会尝试将目标区域调至最低可用等级
+（如新芽山谷 1 级、弗利斯城邦 2 级，无世界等级区域跳过）。
+发现闪光奇波后，调度器在刷闪暂停或交接前尝试调至最高可用等级。调级失败时记录警告，继续原流程。
 
 ### 从更新 CDN 提取地图、角色头像和家园资产
 
