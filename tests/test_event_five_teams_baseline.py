@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from typing import cast
 from unittest.mock import MagicMock, patch
 
-from src.char.base_char import BaseChar
+from src.char.base_char import BaseChar, SkillCastResult
 from src.combat.combat import Combat
 from src.combat.combat_state import BossState, CombatState, SlotState
 from src.combat.event_scheduler.actions import act_char, act_normal
@@ -94,11 +94,28 @@ class FiveTeamsBaselineTest(unittest.TestCase):
             with self.subTest(core=core):
                 c, scheduler, axis = self.setup_team(core, ally, "LanXiangzi")
                 char = c.chars[2]
+                c.state.current_index = 2
                 behavior = scheduler.behavior_for(char)
                 with patch.object(behavior, "skill_ready", side_effect=lambda key: key != "e"):
                     steps = axis.plan_for(char)
-                self.assertEqual([step.key for step in steps[:-1]], ["q", "r"])
+                self.assertEqual(
+                    [step.name for step in steps[:-1]],
+                    [
+                        f"{'ruby_LanXiangzi' if core == 'Ruby' else 'morwyn_alt_LanXiangzi'}_q",
+                        f"{'ruby_LanXiangzi' if core == 'Ruby' else 'morwyn_alt_LanXiangzi'}_r",
+                    ],
+                )
                 timers = c.state.timers
+                # 规划阶段不为就绪技能提前登记冷却，只为未就绪技能登记短期复检。
+                self.assertEqual([timers.remaining(("char", 2, f"{namespace}_{k}_cd")) for k in "qer"], [0, 8, 0])
+                self.assertTrue(axis._support_available(char, namespace))
+                # 执行时 Q 已转入冷却则只写 8s 复检；R 成功施放则写入完整冷却。
+                with (
+                    patch.object(behavior, "skill_ready", side_effect=lambda key: key == "r"),
+                    patch.object(behavior.char, "cast_skill_once", return_value=SkillCastResult.CONFIRMED),
+                ):
+                    for step in steps[:-1]:
+                        behavior.execute_step(step)
                 self.assertEqual([timers.remaining(("char", 2, f"{namespace}_{k}_cd")) for k in "qer"], [8, 8, 20])
                 self.assertFalse(axis._support_available(char, namespace))
                 c.slot_state(char).burst_ready = True
@@ -115,12 +132,22 @@ class FiveTeamsBaselineTest(unittest.TestCase):
             [(step.key, bool(step.condition)) for step in skills], [("q", False), ("e", False), ("r", True)]
         )
         self.assertEqual(steps[-1].name, "finish_peipei_bp_pengpeng")
+        # 未确认铺场技能时仍发射交接事件，但不授予增益。
+        with patch.object(behavior, "apply_effect") as apply:
+            steps[-1].fn(combat, behavior)
+        empty_effect = apply.call_args.args[0]
+        self.assertEqual(empty_effect.events, (("peipei.pengpeng_done", 12.0), ("role.amplify_ready", 10.0)))
+        self.assertIsNone(empty_effect.buff_timer)
+        # 确认铺场技能后按剩余时长授予增益，同时保持交接事件各自 TTL。
+        with patch.object(behavior.char, "cast_skill_once", return_value=SkillCastResult.CONFIRMED):
+            behavior.cast_skill_once("e")
+        combat.state.clock.now += 2.0
         with patch.object(behavior, "apply_effect") as apply:
             steps[-1].fn(combat, behavior)
         apply.assert_called_once()
         effect = apply.call_args.args[0]
         self.assertEqual(effect.events, (("peipei.pengpeng_done", 12.0), ("role.amplify_ready", 10.0)))
-        self.assertEqual(effect.buff_timer, ("amplify_buff", 12.0))
+        self.assertEqual(effect.buff_timer, ("amplify_buff", 10.0))
 
     def test_exclusivity_priority(self) -> None:
         cases = [
@@ -420,6 +447,161 @@ class FiveTeamsBaselineTest(unittest.TestCase):
                 self.s.step()
             self.assertEqual(self.s.next_action_name(), "stop")
             self.assertGreaterEqual(mock_atk.call_count, 2)
+
+    # ---- PR 审查回归 ----
+
+    def test_break_r_active_invalidates_on_cancel_or_switch(self) -> None:
+        for team, flag_name, ally_idx in (
+            (("MinamotoChiyo", "Cathbelle", "Luruka"), "_luruka_break_r_active", 2),
+            (("Peipei", "Luruka", "Abby"), "_abby_break_r_active", 2),
+        ):
+            with self.subTest(team=team):
+                c, s, axis = self.setup_team(*team)
+                ally_beh = s.behavior_for(c.chars[ally_idx])
+                c.state.current_index = ally_idx
+                c.state.boss = BossState(present=True, broken=True)
+                with patch.object(ally_beh, "skill_ready", return_value=True):
+                    c.emit("boss.broken")
+                    s.process_events()
+                self.assertTrue(getattr(axis, flag_name))
+                # 队列中仍存在清理步骤时，阻止提前切走。
+                with patch.object(ally_beh, "skill_ready", return_value=False):
+                    c.emit("boss.broken")
+                    s.process_events()
+                    self.assertFalse(s.apply_pending_switch(c.chars[ally_idx]))
+                # 取消队列后标记自动失效，下次破防可以正常抢占回主 C。
+                s.clear_actions()
+                with patch.object(ally_beh, "skill_ready", return_value=False):
+                    c.emit("boss.broken")
+                    s.process_events()
+                    self.assertTrue(s.apply_pending_switch(c.chars[ally_idx]))
+                    self.assertEqual(c.state.current_index, 0)
+                self.assertFalse(getattr(axis, flag_name))
+
+    def test_tushan_starborn_uses_starborn_ops(self) -> None:
+        c, s, axis = self.setup_team("TushanXiaoyu", "Maple", "Starborn")
+        c.state.current_index = 2
+        starborn = s.behavior_for(c.chars[2])
+        steps = axis.plan_for(c.chars[2])
+        assert steps
+        self.assertEqual(
+            [step.name for step in steps],
+            ["starborn_q", "starborn_e", "starborn_r", "starborn_normal", "starborn_outro", "finish_tushan_starborn"],
+        )
+        with (
+            patch.object(starborn, "skill_ready", return_value=True),
+            patch.object(starborn.char, "cast_skill_once", return_value=SkillCastResult.CONFIRMED),
+            patch.object(starborn.char, "cast_skill", return_value=True),
+            patch.object(starborn, "normal_attack", return_value=True),
+        ):
+            for step in steps:
+                starborn.execute_step(step)
+        self.assertTrue(c.state.timers.is_active(("char", 2, "starborn_e_cd")))
+        self.assertTrue(c.state.timers.is_active(("char", 2, "starborn_r_used")))
+        self.assertTrue(c.state.timers.is_active(("team", "starborn_outro")))
+
+    def test_abby_and_cathbelle_refresh_e_resets_stale_flag(self) -> None:
+        for char_name, heavy_name in (
+            ("Abby", "abby_refresh_e_gather_heavy"),
+            ("Cathbelle", "cathbelle_refresh_e_heavy_heavy"),
+        ):
+            with self.subTest(char_name=char_name):
+                c, s, _ = self.setup_team("MinamotoChiyo", char_name, "Luruka")
+                beh = s.behavior_for(c.chars[1])
+                steps = beh.plan_actions()
+                assert steps
+                prefix = "abby_refresh_e_gather" if char_name == "Abby" else "cathbelle_refresh_e_heavy"
+                idx = next(i for i, st in enumerate(steps) if st.name == f"{prefix}_reset")
+                beh._e_casted_for_heavy = True
+                with (
+                    patch.object(beh, "skill_ready", return_value=False),
+                    patch.object(beh, "hold_attack", return_value=True) as hold,
+                ):
+                    for st in steps[idx : idx + 3]:
+                        if st.condition is None or st.condition(c, beh):
+                            beh.execute_step(st)
+                self.assertFalse(beh._e_casted_for_heavy)
+                self.assertEqual(steps[idx + 2].name, heavy_name)
+                hold.assert_not_called()
+
+    def test_luruka_and_maple_record_r_unavailable_backoff(self) -> None:
+        c, s, _ = self.setup_team("MinamotoChiyo", "Luruka", "Maple")
+        luruka = s.behavior_for(c.chars[1])
+        maple = s.behavior_for(c.chars[2])
+        with (
+            patch.object(luruka, "skill_ready", return_value=False),
+            patch.object(luruka, "_should_skip_heavy", return_value=True),
+        ):
+            for st in luruka.plan_actions() or ():
+                if st.name == "luruka_r":
+                    self.assertIsNone(st.condition)
+                    luruka.execute_step(st)
+        self.assertTrue(c.state.timers.is_active(("char", 1, "luruka_r_used")))
+        for st in luruka.support_steps("test"):
+            if st.name == "test_r":
+                self.assertIsNone(st.condition)
+
+        with patch.object(maple, "skill_ready", return_value=False):
+            for st in maple.setup_steps():
+                if st.name == "maple_r":
+                    self.assertIsNone(st.condition)
+                    maple.execute_step(st)
+        self.assertTrue(c.state.timers.is_active(("char", 2, "maple_r_used")))
+
+    def test_morwyn_e_followup_decoupled_from_skill_ready(self) -> None:
+        c, s, _ = self.setup_team("Morwyn", "Mitty", "Starborn")
+        morwyn = s.behavior_for(c.chars[0])
+        steps = morwyn.e_followup_steps("grp", count=2, condition=lambda _c, b: b.skill_ready("e"))
+        with (
+            patch.object(morwyn, "skill_ready", side_effect=[True, False, False]),
+            patch.object(morwyn.char, "cast_skill_once", return_value=SkillCastResult.CONFIRMED),
+            patch.object(morwyn, "normal_attack", return_value=True) as atk,
+        ):
+            for st in steps:
+                morwyn.execute_step(st)
+        self.assertEqual(atk.call_count, 2)
+        # 下一组 E 跳过时必须清除上一组标记，不执行后续普攻。
+        atk.reset_mock()
+        with patch.object(morwyn, "skill_ready", return_value=False):
+            for st in steps:
+                morwyn.execute_step(st)
+        atk.assert_not_called()
+
+    def test_peipei_and_shalle_require_confirmed_skill_for_windows(self) -> None:
+        c, s, _ = self.setup_team("Peipei", "Luruka", "Abby")
+        peipei = s.behavior_for(c.chars[0])
+        with (
+            patch.object(peipei, "skill_ready", return_value=True),
+            patch.object(peipei.char, "cast_skill_once", return_value=SkillCastResult.SENT),
+        ):
+            peipei._cast_and_mark_window("e")
+            self.assertFalse(peipei._has_enhanced_window())
+            peipei._cast_and_mark_window("r")
+            self.assertFalse(peipei._has_enhanced_window())
+        with (
+            patch.object(peipei, "skill_ready", return_value=True),
+            patch.object(peipei.char, "cast_skill_once", return_value=SkillCastResult.CONFIRMED),
+        ):
+            peipei._cast_and_mark_window("e")
+            self.assertTrue(peipei._has_enhanced_window())
+
+        c2, s2, _ = self.setup_team("Shalle", "Luruka", "Abby")
+        shalle = s2.behavior_for(c2.chars[0])
+        with (
+            patch.object(shalle, "skill_ready", return_value=True),
+            patch.object(shalle.char, "cast_skill_once", return_value=SkillCastResult.SENT),
+        ):
+            shalle.op_cast_e()
+            shalle.op_cast_r()
+            self.assertFalse(shalle.has_courage())
+            self.assertFalse(shalle.has_spear_window())
+        with (
+            patch.object(shalle, "skill_ready", return_value=True),
+            patch.object(shalle.char, "cast_skill_once", return_value=SkillCastResult.CONFIRMED),
+        ):
+            shalle.op_cast_e()
+            self.assertTrue(shalle.has_courage())
+            self.assertTrue(shalle.has_spear_window())
 
 
 if __name__ == "__main__":

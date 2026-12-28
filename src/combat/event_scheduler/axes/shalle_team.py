@@ -131,6 +131,7 @@ class ShalleTeamAxis(TeamAxis):
                 wait_switch_target="Abby",
                 buff_name="endow_buff",
                 buff_duration=12.0,
+                setup_skills=("e",),
             )
         )
         return tuple(steps)
@@ -266,6 +267,7 @@ class ShalleTeamAxis(TeamAxis):
                 RoleEndow,
                 "shalle.anais_done",
                 lambda b: self._skills("shalle_aa_anais", "qer"),
+                setup_skills=("e", "r"),
             ),
             TaskMethod(
                 "shalle.aa_abby",

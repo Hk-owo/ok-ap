@@ -38,6 +38,7 @@ class PeipeiTeamAxis(TeamAxis):
         super().__init__(combat, behaviors)
         self._mode, self._roles = self._resolve_mode()
         self._abby_break_r_active = False
+        self._abby_break_r_epoch: int | None = None
 
     @classmethod
     def matches(cls, combat: Combat, behaviors: dict[int, BaseBehavior]) -> bool:
@@ -197,6 +198,7 @@ class PeipeiTeamAxis(TeamAxis):
                         self._skill("q", "peipei_la_luruka_q", require_ready=True),
                         *LurukaBehavior.support_steps("peipei_la_luruka"),
                     ),
+                    setup_skills=("e",),
                 ),
                 TaskMethod(
                     "peipei.la_abby",
@@ -248,6 +250,7 @@ class PeipeiTeamAxis(TeamAxis):
                     RoleEndow,
                     "peipei.anais_done",
                     lambda b: self._skills("peipei_ba_anais", "qer", ready="r"),
+                    setup_skills=("e", "r"),
                 ),
                 TaskMethod("peipei.ba_breaker", self.BREAKERS, lambda c, b: self._plan_breaker(c)),
             )
@@ -264,6 +267,7 @@ class PeipeiTeamAxis(TeamAxis):
                     *self._skills("peipei_bp_pengpeng", "er", ready="r"),
                 ),
                 buff_duration=12.0,
+                setup_skills=("e", "r"),
             ),
             TaskMethod("peipei.bp_breaker", self.BREAKERS, lambda c, b: self._plan_breaker(c)),
         )
@@ -324,10 +328,31 @@ class PeipeiTeamAxis(TeamAxis):
         assert self._core is not None
         on_field: list[AxisRule] = list(self._on_field_break_rules())
         if b_name == "Abby":
+            clear_step_name = f"clear_peipei_{tag}_abby_break_r"
 
             def _finish_abby_break_r(c, b):
                 self._abby_break_r_active = False
+                self._abby_break_r_epoch = None
                 return None
+
+            def _start_abby_break_r(c, e):
+                self._abby_break_r_active = True
+                self._abby_break_r_epoch = cast("EventScheduler", c.scheduler).epoch
+
+            def _abby_break_r_running(c) -> bool:
+                if not self._abby_break_r_active:
+                    return False
+                scheduler = cast("EventScheduler", c.scheduler)
+                if (
+                    not breaker.is_current_char
+                    or not c.state.boss.broken
+                    or self._abby_break_r_epoch != scheduler.epoch
+                    or not scheduler.has_queued_action(clear_step_name)
+                ):
+                    self._abby_break_r_active = False
+                    self._abby_break_r_epoch = None
+                    return False
+                return True
 
             def _abby_ready_for_break_r(c) -> bool:
                 return c.state.boss.broken and breaker.is_current_char and breaker.skill_ready("r")
@@ -337,7 +362,7 @@ class PeipeiTeamAxis(TeamAxis):
                     event="boss.broken",
                     name=f"peipei.{tag}_abby_r_on_break",
                     condition=lambda c, e: _abby_ready_for_break_r(c),
-                    action=lambda c, e: setattr(self, "_abby_break_r_active", True),
+                    action=_start_abby_break_r,
                     consume_events=("boss.broken", brk_ev, "role.break_done"),
                     switch=False,
                     stay=True,
@@ -349,7 +374,7 @@ class PeipeiTeamAxis(TeamAxis):
                             on_fail="skip",
                             name=f"peipei_{tag}_abby_break_r",
                         ),
-                        act_custom(_finish_abby_break_r, on_fail="skip", name=f"clear_peipei_{tag}_abby_break_r"),
+                        act_custom(_finish_abby_break_r, on_fail="skip", name=clear_step_name),
                         self._finish_step(
                             f"finish_peipei_{tag}_abby_break_r", ((brk_ev, 10.0), ("role.break_done", 10.0))
                         ),
@@ -375,7 +400,7 @@ class PeipeiTeamAxis(TeamAxis):
                     condition=lambda c, e: (
                         self._core is not None
                         and not self._core.is_current_char
-                        and not self._abby_break_r_active
+                        and not _abby_break_r_running(c)
                         and not _abby_ready_for_break_r(c)
                     ),
                     priority=45,

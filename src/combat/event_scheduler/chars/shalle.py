@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
+from src.char.base_char import SkillCastResult
 from src.combat.combat_events import InterruptKind
 
 from ..actions import ActionStep, PerformResult, act_char, act_custom, act_skill_once
@@ -93,7 +94,7 @@ class ShalleBehavior(RoleBurst):
         if not self.skill_ready("e"):
             return PerformResult.COMPLETE
         result = self.cast_skill_once("e", settle=self.POST_SKILL_DELAY)
-        if result.sent:
+        if result is SkillCastResult.CONFIRMED:
             self._grant_courage()
             self._grant_spear_window()
             self._can_chain_5a = False
@@ -104,7 +105,7 @@ class ShalleBehavior(RoleBurst):
         if not self.skill_ready("r"):
             return PerformResult.COMPLETE
         result = self.cast_skill_once("r", settle=self.POST_SKILL_DELAY)
-        if result.sent:
+        if result is SkillCastResult.CONFIRMED:
             self._grant_courage()
             self._grant_spear_window()
             self._can_chain_5a = False

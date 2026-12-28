@@ -142,7 +142,6 @@ class LurukaBehavior(RoleEndow):
             act_char(
                 "luruka_r",
                 uninterruptible=True,
-                condition=lambda c, b: b.skill_ready("r"),
                 on_fail="skip",
                 name=f"{prefix}_r",
             ),
@@ -199,11 +198,10 @@ class LurukaBehavior(RoleEndow):
             ),
             self.spirit_step("luruka_e", interrupt_block=InterruptKind.PREEMPT),
             self._endow_heavy_step(),
-            act_skill_once(
-                "r",
+            act_char(
+                "luruka_r",
                 uninterruptible=True,
                 interrupt_block=InterruptKind.PREEMPT,
-                condition=lambda c, b: b.skill_ready("r"),
                 on_fail="skip",
                 name="luruka_r",
             ),

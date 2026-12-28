@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
+from src.char.base_char import SkillCastResult
 from src.combat.combat_events import InterruptKind
 
 from ..actions import ActionStep, PerformResult, act_char, act_custom, act_normal, act_skill_once
@@ -50,11 +51,12 @@ class PeipeiBehavior(RoleBurst):
         return self._cast_and_mark_window("r")
 
     def _cast_and_mark_window(self, key: str) -> PerformResult:
-        if self.cast_skill_once(key).sent:
+        if self.cast_skill_once(key) is SkillCastResult.CONFIRMED:
             self._mark_enhanced_window()
             if self._can_continue():
                 self.emit("peipei.enhanced_ready", _ttl=self.ENHANCED_WINDOW_DURATION)
-        return PerformResult.COMPLETE
+            return PerformResult.COMPLETE
+        return PerformResult.COMPLETE if self._can_continue() else PerformResult.RETRY
 
     def _finish_rotation(self, combat: Combat, behavior: PeipeiBehavior) -> PerformResult:
         if not self._can_continue():

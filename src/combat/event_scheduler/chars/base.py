@@ -339,7 +339,10 @@ class BaseBehavior:
         return max(0.0, duration - (self.clock.now - last))
 
     def cast_skill(self, key: str) -> bool:
-        return self.char.cast_skill(key)
+        ok = self.char.cast_skill(key)
+        if ok:
+            self._confirmed_skills[key] = self.clock.now
+        return ok
 
     def normal_attack(self, count: int = 1, *, interval: float | None = None, down_time: float | None = None) -> bool:
         return self.char.normal_attack(count, interval=interval, down_time=down_time)

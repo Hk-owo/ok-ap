@@ -50,6 +50,7 @@ class MinamotoChiyoTeamAxis(TeamAxis):
         self._mode = self._resolve_mode()
         self._phase = "cathbelle_open" if self._mode in _CATH_TEAMS else "chiyo_burst"
         self._luruka_break_r_active = False
+        self._luruka_break_r_epoch: int | None = None
 
     @classmethod
     def matches(cls, combat: Combat, behaviors: dict[int, BaseBehavior]) -> bool:
@@ -571,13 +572,33 @@ class MinamotoChiyoTeamAxis(TeamAxis):
 
             def _clear_luruka_break_r(c: Combat, b: BaseBehavior) -> None:
                 self._luruka_break_r_active = False
+                self._luruka_break_r_epoch = None
+
+            def _start_luruka_break_r(c: Combat, e: CombatEvent) -> None:
+                self._luruka_break_r_active = True
+                self._luruka_break_r_epoch = cast("EventScheduler", c.scheduler).epoch
+
+            def _luruka_break_r_running(c: Combat) -> bool:
+                if not self._luruka_break_r_active:
+                    return False
+                scheduler = cast("EventScheduler", c.scheduler)
+                if (
+                    not luruka_beh.is_current_char
+                    or not c.state.boss.broken
+                    or self._luruka_break_r_epoch != scheduler.epoch
+                    or not scheduler.has_queued_action("clear_chiyo_ck_break_r")
+                ):
+                    self._luruka_break_r_active = False
+                    self._luruka_break_r_epoch = None
+                    return False
+                return True
 
             on_field_rules.append(
                 AxisRule(
                     name="chiyo.ck_luruka_r_on_break",
                     event="boss.broken",
                     condition=lambda c, e: _luruka_ready_for_break_r(c),
-                    action=lambda c, e: setattr(self, "_luruka_break_r_active", True),
+                    action=_start_luruka_break_r,
                     consume_events=consume,
                     switch=False,
                     stay=True,
@@ -599,9 +620,7 @@ class MinamotoChiyoTeamAxis(TeamAxis):
                     consume=consume,
                     require_tags=(TAG_BOSS_BROKEN,),
                     condition=lambda c, e: (
-                        not core.is_current_char
-                        and not self._luruka_break_r_active
-                        and not _luruka_ready_for_break_r(c)
+                        not core.is_current_char and not _luruka_break_r_running(c) and not _luruka_ready_for_break_r(c)
                     ),
                     post_action=lambda _t: setattr(self, "_phase", "chiyo_burst"),
                     priority=45,

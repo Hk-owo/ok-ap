@@ -36,6 +36,7 @@ class MorwynBehavior(RoleAssault):
         super().__init__(char)
         self._saw_marks_this_turn: bool = False
         self._e_casted_for_followup: bool = False
+        self._e_casted_this_turn: bool = False
         self._r_casted: bool = False
         self._e_recharges: list[float] = []
         self._last_entry_switch_time: float = -1.0
@@ -114,6 +115,7 @@ class MorwynBehavior(RoleAssault):
         self._entry_chase_available = False
         self._record_e_spent()
         self._e_casted_for_followup = True
+        self._e_casted_this_turn = True
         return PerformResult.COMPLETE
 
     def _should_cast_dynamic_r(self) -> bool:
@@ -157,18 +159,23 @@ class MorwynBehavior(RoleAssault):
         def _cond(combat, behavior) -> bool:
             return condition is None or bool(condition(combat, behavior))
 
+        def _reset_e_followup(_combat, behavior) -> PerformResult:
+            behavior._e_casted_for_followup = False
+            return PerformResult.COMPLETE
+
         normal_steps = tuple(
             act_normal(
                 1,
                 uninterruptible=True,
                 interrupt_block=InterruptKind.PREEMPT,
-                condition=lambda c, b: _cond(c, b) and b._e_casted_for_followup,
+                condition=lambda c, b: b._e_casted_for_followup,
                 on_fail=on_fail,
                 name=f"{name_prefix}_a{idx}",
             )
             for idx in range(1, count + 1)
         )
         return (
+            act_custom(_reset_e_followup, on_fail="skip", name=f"{name_prefix}_reset"),
             act_char(
                 "morwyn_e_cast",
                 require_marks=require_marks,
@@ -190,6 +197,7 @@ class MorwynBehavior(RoleAssault):
     def plan_actions(self) -> Sequence[ActionStep]:
         self._saw_marks_this_turn = self._has_usable_marks(default_when_untracked=False)
         self._e_casted_for_followup = False
+        self._e_casted_this_turn = False
         if self.skill_ready("r"):
             return (
                 act_skill_once(
@@ -357,13 +365,13 @@ def quickswap_burst_steps(
         act_char(
             "morwyn_entry_chase",
             count=3,
-            condition=lambda c, b: not b._r_casted and not b._e_casted_for_followup and b.has_entry_chase(),
+            condition=lambda c, b: not b._r_casted and not b._e_casted_this_turn and b.has_entry_chase(),
             on_fail="skip",
             name="morwyn_qs_fallback_entry_3a",
         ),
         act_normal(
             5,
-            condition=lambda c, b: not b._r_casted and not b._e_casted_for_followup,
+            condition=lambda c, b: not b._r_casted and not b._e_casted_this_turn,
             on_fail="skip",
             name="morwyn_qs_fallback_5a",
         ),

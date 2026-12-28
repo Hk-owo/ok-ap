@@ -73,6 +73,9 @@ class ActionQueue:
     def peek_next(self) -> ActionStep | None:
         return self._steps[0].step if self._steps else None
 
+    def has_action(self, name: str) -> bool:
+        return any(entry.step.name == name for entry in self._steps)
+
     def pop_ready(self, is_ready: Callable[[ActionStep], bool]) -> ActionStep | None:
         while self._steps:
             entry = self._steps[0]

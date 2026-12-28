@@ -126,6 +126,8 @@ class AbbyBehavior(HeavyBreakBehavior):
         wait = self.HEAVY_SETTLE_TIME if settle is None else settle
         if not self.hold_attack(hold_time, settle=wait):
             return PerformResult.RETRY
+        if require_e_casted:
+            self._e_casted_for_heavy = False
         self._complete_heavy("gather_heavy")
         return PerformResult.COMPLETE
 
@@ -188,7 +190,12 @@ class AbbyBehavior(HeavyBreakBehavior):
         *,
         condition,
     ) -> tuple[ActionStep, ...]:
+        def _reset_e_casted(_combat, behavior) -> PerformResult:
+            behavior._e_casted_for_heavy = False
+            return PerformResult.COMPLETE
+
         return (
+            act_custom(_reset_e_casted, on_fail="skip", name=f"{name_prefix}_reset"),
             act_char(
                 "cast_e_for_heavy",
                 uninterruptible=True,

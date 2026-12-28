@@ -107,6 +107,9 @@ class EventScheduler(BaseScheduler):
         nxt = self._action_queue.peek_next()
         return nxt is not None and nxt.has_tag(prefix)
 
+    def has_queued_action(self, name: str) -> bool:
+        return self._action_queue.has_action(name)
+
     def terminate(
         self,
         reason: str = "",

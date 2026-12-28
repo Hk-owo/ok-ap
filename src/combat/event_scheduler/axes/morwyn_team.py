@@ -97,12 +97,14 @@ class MorwynTeamAxis(TeamAxis):
                 (("morwyn.wind_ready", 12.0), ("role.amplify_ready", 10.0)),
                 buff_name="amplify_buff",
                 buff_duration=10.0,
+                setup_skills=("e", "r"),
             ),
         )
 
     def _plan_morwyn_qs_turn(self, behavior: BaseBehavior) -> tuple[ActionStep, ...]:
         if isinstance(behavior, MorwynBehavior):
             behavior._e_casted_for_followup = False
+            behavior._e_casted_this_turn = False
             behavior._r_casted = False
         r_ready = behavior.skill_ready("r")
         e_ready = behavior.skill_ready("e")
@@ -165,6 +167,7 @@ class MorwynTeamAxis(TeamAxis):
                             ),
                             buff_name="amplify_buff",
                             buff_duration=10.0,
+                            setup_skills=("e", "r"),
                         ),
                     ),
                 ),
@@ -208,6 +211,7 @@ class MorwynTeamAxis(TeamAxis):
                         ),
                         act_char("starborn_mark_outro", on_fail="skip", name="morwyn_qs_starborn_outro"),
                     ),
+                    setup_skills=("e", "r"),
                 ),
             )
         if self._mode == "mitty_wind_alt":
@@ -218,6 +222,7 @@ class MorwynTeamAxis(TeamAxis):
                     RoleAmplify,
                     "morwyn.mitty_ready",
                     lambda b: cast(MittyBehavior, b).setup_steps("morwyn_alt_mitty", include_e=True),
+                    setup_skills=("e", "r"),
                 ),
                 TaskMethod(
                     "morwyn.alt_wind",
@@ -232,6 +237,7 @@ class MorwynTeamAxis(TeamAxis):
                 RoleAmplify,
                 "morwyn.mitty_ready",
                 lambda b: cast(MittyBehavior, b).setup_steps("morwyn_duo_mitty", include_e=True),
+                setup_skills=("e", "r"),
             ),
         )
 

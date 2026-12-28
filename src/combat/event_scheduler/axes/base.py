@@ -292,15 +292,32 @@ class TeamAxis(ABC):
         )
 
     def _support_skills(self, behavior: BaseBehavior, namespace: str, prefix: str) -> list[ActionStep]:
-        """规划时估算冷却，执行时再检查技能是否就绪。"""
+        """执行后按实际结果登记冷却；未就绪时记录短期复检期限。"""
         state = self.combat.state
-        steps = []
+        steps: list[ActionStep] = []
         for key, cooldown in _SUPPORT_COOLDOWNS.items():
             cd_key = ("char", behavior.index, f"{namespace}_{key}_cd")
             if behavior.skill_ready(key):
-                steps.append(self._skill(key, f"{prefix}_{key}", require_ready=True))
-                if state.policy.track_timers:
-                    state.timers.set(cd_key, cooldown)
+
+                def _cast(_combat: Combat, beh: BaseBehavior, _k=key, _cd=cooldown, _cd_key=cd_key) -> PerformResult:
+                    if not beh.skill_ready(_k):
+                        if beh.state.policy.track_timers and not beh.timers.is_active(_cd_key):
+                            beh.timers.set(_cd_key, 8.0)
+                        return PerformResult.COMPLETE
+                    result = beh.cast_skill_once(_k, settle=0.35)
+                    if result.sent and beh.state.policy.track_timers:
+                        beh.timers.set(_cd_key, _cd)
+                    return PerformResult.COMPLETE if (result.sent or beh._can_continue()) else PerformResult.RETRY
+
+                steps.append(
+                    act_custom(
+                        _cast,
+                        uninterruptible=True,
+                        interrupt_block=InterruptKind.PREEMPT,
+                        on_fail="skip",
+                        name=f"{prefix}_{key}",
+                    )
+                )
             elif state.policy.track_timers and not state.timers.is_active(cd_key):
                 state.timers.set(cd_key, 8.0)
         return steps
@@ -389,6 +406,7 @@ class TeamAxis(ABC):
         *,
         event_ttl: float = 12.0,
         buff_duration: float | None = None,
+        setup_skills: tuple[str, ...] = (),
         priority: int = 0,
     ) -> TaskMethod:
         """命中候选后再构建动作。队伍交接、职业事件和增益各自计时。"""
@@ -401,6 +419,7 @@ class TeamAxis(ABC):
                     ((event, event_ttl), (role.DONE_EVENT, role.BUFF_DURATION)),
                     buff_name=role.BUFF_NAME,
                     buff_duration=role.BUFF_DURATION if buff_duration is None else buff_duration,
+                    setup_skills=setup_skills,
                 ),
             )
 

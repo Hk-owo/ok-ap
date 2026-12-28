@@ -128,6 +128,7 @@ class CathbelleBehavior(HeavyBreakBehavior):
         heavy_kind: int | None = None,
         duration: float | None = None,
         settle: float | None = None,
+        consume_e_casted: bool = False,
     ) -> PerformResult:
         """单步长按接二型或三型重击（heavy_kind=None 时一命自动选三型）。"""
         kind = (3 if self._is_c1() else 2) if heavy_kind is None else heavy_kind
@@ -138,11 +139,18 @@ class CathbelleBehavior(HeavyBreakBehavior):
         wait = self.HEAVY_SETTLE_TIME if settle is None else settle
         if not self.hold_attack(hold_time, settle=wait):
             return PerformResult.RETRY
+        if consume_e_casted:
+            self._e_casted_for_heavy = False
         self._complete_heavy(kind)
         return PerformResult.COMPLETE
 
     def _e_heavy_steps(self, name_prefix: str, *, condition) -> tuple[ActionStep, ...]:
+        def _reset_e_casted(_combat, behavior) -> PerformResult:
+            behavior._e_casted_for_heavy = False
+            return PerformResult.COMPLETE
+
         return (
+            act_custom(_reset_e_casted, on_fail="skip", name=f"{name_prefix}_reset"),
             act_char(
                 "cast_e_for_heavy",
                 uninterruptible=True,
@@ -153,6 +161,7 @@ class CathbelleBehavior(HeavyBreakBehavior):
             act_char(
                 "heavy_hold",
                 heavy_kind=None,
+                consume_e_casted=True,
                 uninterruptible=True,
                 condition=lambda c, b: b._e_casted_for_heavy,
                 on_fail="retry",

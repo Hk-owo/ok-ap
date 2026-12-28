@@ -19,6 +19,7 @@ class MapleBehavior(RoleAmplify):
     E2_WINDOW_DURATION: float = 10.0
     TEAM_BUFF_DURATION: float = 24.0
     BUFF_DURATION: float = 10.0
+    R_MISS_BACKOFF: float = 8.0
 
     def is_e_on_cd(self) -> bool:
         if self.is_current_char:
@@ -45,6 +46,8 @@ class MapleBehavior(RoleAmplify):
 
     def op_maple_r(self) -> PerformResult:
         if not self.skill_ready("r"):
+            if not self._timers.active(("char", self.index, "maple_r_used")):
+                self._timers.set(("char", self.index, "maple_r_used"), self.R_MISS_BACKOFF)
             return PerformResult.COMPLETE
         if self.cast_skill("r"):
             self._timers.set(("char", self.index, "maple_cat"), self.CAT_DURATION)
@@ -84,7 +87,6 @@ class MapleBehavior(RoleAmplify):
                 "maple_r",
                 uninterruptible=True,
                 interrupt_block=InterruptKind.PREEMPT,
-                condition=lambda c, b: b.skill_ready("r"),
                 on_fail="skip",
                 name="maple_r",
             ),

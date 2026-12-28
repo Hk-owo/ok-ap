@@ -143,6 +143,7 @@ class RubyTeamAxis(TeamAxis):
                 (("ruby.support_done", buff_dur), (role_event, buff_dur)),
                 buff_name=buff_name,
                 buff_duration=buff_dur,
+                setup_skills=("e", "r"),
             ),
         )
 
@@ -159,6 +160,7 @@ class RubyTeamAxis(TeamAxis):
                     self._skill("q", "ruby_luruka_q", require_ready=True),
                     *LurukaBehavior.support_steps("ruby_luruka"),
                 ),
+                setup_skills=("e",),
                 priority=10,
             ),
             TaskMethod("ruby.faridah", "Faridah", lambda c, b: self._plan_faridah(b), priority=10),
@@ -184,6 +186,7 @@ class RubyTeamAxis(TeamAxis):
                         (("ruby.supplier_done", 10.0), ("ruby.support_done", 10.0), ("role.amplify_ready", 10.0)),
                         buff_name="amplify_buff",
                         buff_duration=10.0,
+                        setup_skills=("e", "r"),
                     ),
                 ),
                 priority=10,

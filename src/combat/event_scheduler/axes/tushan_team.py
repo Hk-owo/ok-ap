@@ -5,7 +5,9 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, cast
 
-from ..actions import act_normal
+from src.combat.combat_events import InterruptKind
+
+from ..actions import act_char, act_normal
 from ..chars.maple import MapleBehavior
 from ..chars.metsa import MetsaBehavior
 from ..chars.roles import RoleAmplify, RoleEndow
@@ -106,6 +108,7 @@ class TushanXiaoyuTeamAxis(TeamAxis):
                 RoleAmplify,
                 "tushan.maple_ready",
                 lambda b: cast(MapleBehavior, b).setup_steps(),
+                setup_skills=("e", "r"),
             ),
             self._support_method(
                 "tushan.metsa",
@@ -113,6 +116,7 @@ class TushanXiaoyuTeamAxis(TeamAxis):
                 RoleEndow,
                 "tushan.metsa_ready",
                 lambda b: cast(MetsaBehavior, b).setup_steps(),
+                setup_skills=("e", "r"),
             ),
             self._support_method(
                 "tushan.starborn",
@@ -120,10 +124,28 @@ class TushanXiaoyuTeamAxis(TeamAxis):
                 RoleAmplify,
                 "tushan.starborn_ready",
                 lambda b: (
-                    *self._skills("starborn", "qer", ready="er", hold_cast=True),
+                    self._skill("q", "starborn_q", hold_cast=True),
+                    act_char(
+                        "starborn_e",
+                        uninterruptible=True,
+                        interrupt_block=InterruptKind.PREEMPT,
+                        condition=lambda c2, b2: b2.skill_ready("e"),
+                        on_fail="skip",
+                        name="starborn_e",
+                    ),
+                    act_char(
+                        "starborn_r",
+                        uninterruptible=True,
+                        interrupt_block=InterruptKind.PREEMPT,
+                        condition=lambda c2, b2: b2.skill_ready("r"),
+                        on_fail="skip",
+                        name="starborn_r",
+                    ),
                     act_normal(2, on_fail="skip", name="starborn_normal"),
+                    act_char("starborn_mark_outro", on_fail="skip", name="starborn_outro"),
                 ),
                 event_ttl=10.0,
+                setup_skills=("e", "r"),
             ),
             self._support_method(
                 "tushan.lily",
@@ -135,6 +157,7 @@ class TushanXiaoyuTeamAxis(TeamAxis):
                     act_normal(2, on_fail="skip", name="lily_normal"),
                     self._hold(0.6, "lily_heavy", settle=0.2),
                 ),
+                setup_skills=("e", "r"),
             ),
         )
 
