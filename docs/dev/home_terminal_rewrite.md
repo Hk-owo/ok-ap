@@ -353,9 +353,8 @@ Consume = Callable[[BaseGameTask, Inputs, Confirm], None]
 最后最小化总生产次数。允许用可制作的物品交单；总预算耗尽仍未判定时
 抛出 `OrderSelectionTimeout` 以保护旧订单，家园每日捕获后保留旧订单并继续独立制作与出售步骤。
 
-运行 `uv run --locked python -m unittest tests.test_home_planner_scale` 可复测。
-计时包含配平、排程和读取总完工时间，初解测试单独跳过精修。测试在内存中构造账本，
-计时结束后独立回放库存和机器占用。
+运行 `uv run --locked python -m unittest tests.test_home_planner_replay` 可验证规划结果。
+测试在内存中构造账本，独立回放库存和机器占用，并核对精修前后的计划完工时间。
 
 ### run_once() 执行一次调度
 

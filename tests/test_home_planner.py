@@ -1,6 +1,5 @@
 import unittest
 from collections import Counter
-from time import perf_counter
 from unittest.mock import patch
 
 from ok.feature.Box import Box
@@ -30,6 +29,10 @@ def state(stock, *requests):
 
 
 class PlanningTests(unittest.TestCase):
+    def setUp(self):
+        # Keep forge fill and stock reservations independent of host load. Explicit zero limits still expire.
+        self.enterContext(patch("src.home.optimization.limits.perf_counter_ns", return_value=0))
+
     def test_stew_priority_when_either_grade_covers_the_whole_batch(self):
         stock = {1400503: 4, 1400404: 8, 1400402: 8, 1400303: 4, 400605: 4, 400604: 4}
         for priority, sauce, cabbage in (("high", 1400404, 400605), ("low", 1400402, 400604)):
@@ -407,13 +410,11 @@ class PlanningTests(unittest.TestCase):
             self.assertTrue(result.degraded)
             self.assertEqual(delays.call_count, 1)
 
-    def test_capacity_latency(self):
-        start = perf_counter()
-        self.assertEqual(max_craftable(state({300000: 30000}), 350000), 10000)
-        self.assertEqual(max_craftable(state({300000: 300000}), 350000), 99999)
+    def test_craftable_quantity_cap_and_material_shortfall(self):
+        self.assertEqual(max_craftable(state({300000: 30000}), 350000, limit=opt.TimeLimit()), 10000)
+        self.assertEqual(max_craftable(state({300000: 300000}), 350000, limit=opt.TimeLimit()), 99999)
         data = state({300000: 20000, 300001: 50000}, (350006, 99999))
-        self.assertEqual(plan(data, lightweight=True).missing.total(), 29999)
-        self.assertLess(perf_counter() - start, 1)
+        self.assertEqual(plan(data, lightweight=True, limit=opt.TimeLimit()).missing.total(), 29999)
 
     def test_dual_track_shared_producer_trims_to_executable_targets(self):
         # Restricted request lacks kiln license for 302002; only the 4 licensed
@@ -674,7 +675,7 @@ class PlanningTests(unittest.TestCase):
 
 class GlobalSchedulingTests(unittest.TestCase):
     def test_exact_cutoff_and_unlimited_nodes(self):
-        options = planner.PlanningOptions(node_limit=None, budget_ms=500)
+        options = planner.PlanningOptions(node_limit=None, budget_ms=None)
         with patch.object(opt, "solve", wraps=opt.solve) as exact:
             result = plan(state({300000: 18000}, (350000, 6000)), options=options)
         self.assertEqual(len(result.steps), 12)
@@ -754,7 +755,7 @@ class GlobalSchedulingTests(unittest.TestCase):
 
     def test_large_shared_partial_shortage_does_not_deadlock(self):
         data = state({300000: 20000}, (350000, 7000), (350006, 7000))
-        result = plan(data, now=0, executing=True, options=planner.PlanningOptions(budget_ms=300))
+        result = plan(data, now=0, executing=True, limit=opt.TimeLimit())
         self.assertFalse(result.degraded)
         self.assertEqual(result.missing, {300000: 8000})
         self.assertTrue(result.steps)

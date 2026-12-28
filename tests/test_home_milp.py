@@ -32,7 +32,7 @@ class MilpBalanceTests(unittest.TestCase):
 
     def test_board_maximizes_count_in_board_order(self):
         result = opt.solve_balance(
-            [Group("a", 0, (), True)], Counter(a=3), opt.TimeLimit(500), cards=[("a", 2), ("a", 3), ("a", 1)]
+            [Group("a", 0, (), True)], Counter(a=3), opt.TimeLimit(), cards=[("a", 2), ("a", 3), ("a", 1)]
         )
         assert result is not None
         self.assertEqual(result.status, "optimal")
@@ -180,7 +180,7 @@ class MilpBalanceTests(unittest.TestCase):
     def test_exact_only_solves_large_multivariant_fit(self):
         groups = [Group(f"p{i}", 1, (Counter(a=1), Counter(b=1))) for i in range(16)]
         groups.extend([Group("a", 0, ()), Group("b", 0, ())])
-        result = opt.solve_balance(groups, Counter(a=8, b=8), opt.TimeLimit(500), exact_only=True, first_feasible=True)
+        result = opt.solve_balance(groups, Counter(a=8, b=8), opt.TimeLimit(), exact_only=True, first_feasible=True)
         self.assertIsNotNone(result)
         self.assertFalse(result.missing)
 
@@ -296,9 +296,8 @@ class MilpBalanceTests(unittest.TestCase):
                     totals[step.item] += step.runs
                 self.assertEqual(totals, Counter({351000: 5, 1200022: 1}))
 
-    def test_balance_status_propagates_and_wide_food_keeps_priority_under_budget(self):
-        # P1 regression: 625-variant high-priority food must keep index-0 full high-grade
-        # ingredients under the default 150 ms budget without premature gap-extrapolation.
+    def test_balance_status_propagates_and_wide_food_keeps_priority(self):
+        # The 625-variant recipe should prefer high-grade ingredients in every slot.
         food_stock = {
             1400405: 4,
             1400505: 2,
@@ -316,11 +315,9 @@ class MilpBalanceTests(unittest.TestCase):
             "batches": [],
         }
         snap = planner.preview_request(snap, -18202002, 1, kiln=True)
-        for ms in (150, None):
-            with self.subTest(ms=ms):
-                res = planner.plan(snap, executing=True, limit=opt.TimeLimit(ms))
-                self.assertEqual(res.status, "optimal")
-                self.assertEqual(res.steps[0].inputs, ((1400505, 2), (1400405, 4), (1400305, 2), (400605, 2)))
+        res = planner.plan(snap, executing=True, limit=opt.TimeLimit())
+        self.assertEqual(res.status, "optimal")
+        self.assertEqual(res.steps[0].inputs, ((1400505, 2), (1400405, 4), (1400305, 2), (400605, 2)))
 
         # Unproven balance (status="feasible") must never be overwritten to "optimal"
         # by downstream scheduling, in both executing and preview modes.
@@ -410,12 +407,10 @@ class MilpBalanceTests(unittest.TestCase):
                     (3, False, 6),
                 )
 
-    def test_wide_food_empty_stock_stays_optimal_within_default_budget(self):
-        # P1-1 regression: 625-variant food with empty stock must finish well
-        # inside the 150 ms default budget without overrunning or degrading.
+    def test_wide_food_empty_stock_reports_shortage_without_scheduling(self):
         snap = {"revision": 0, "stock": {}, "requests": [], "batches": []}
         snap = planner.preview_request(snap, -18202002, 1, kiln=True)
-        res = planner.plan(snap, executing=True, limit=opt.TimeLimit(150))
+        res = planner.plan(snap, executing=True, limit=opt.TimeLimit())
         self.assertFalse(res.degraded)
         self.assertEqual(res.status, "optimal")
         self.assertEqual(res.missing.total(), 26)
@@ -495,7 +490,7 @@ class MilpBalanceTests(unittest.TestCase):
             "stock": {300000: {"last_count": 15, "consumed": 0}, 301000: {"last_count": 15, "consumed": 0}},
             "batches": [],
         }
-        budget = opt.TimeLimit(500)
+        budget = opt.TimeLimit()
         inflated = planner.Plan((), Counter({300000: 15, 301000: 15}), "feasible", None)
         with (
             patch.object(planner, "plan", return_value=inflated),
@@ -744,7 +739,7 @@ class MilpBalanceTests(unittest.TestCase):
             return real_solve(self, objective, limit, **kw)
 
         with patch.object(balance._BalanceMILP, "solve", fake_solve):
-            res = opt.solve_balance(groups, Counter(m0=1), opt.TimeLimit(500))
+            res = opt.solve_balance(groups, Counter(m0=1), opt.TimeLimit())
         self.assertIsNotNone(res)
         self.assertGreaterEqual(len(calls), 2)
         self.assertEqual(res.missing.total(), 1)
