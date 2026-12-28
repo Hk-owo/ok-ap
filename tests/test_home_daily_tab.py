@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QApplication
 from src.account import store
 from src.account.context import AccountScope
 from src.config import config
-from src.data.home_orders import SALE_PRICES, output_ids
+from src.data.home_orders import SALE_PRICES, TERMINAL_RECIPES
 from src.data.home_seeds import SHOP_SEEDS
 from src.gui.home_daily_tab import HomeDailyTab
 from src.tasks.daily.home_config import HOME_DEFAULTS, HomeSettings
@@ -128,9 +128,6 @@ class HomeDailyGuiTests(unittest.TestCase):
         tab.tabs.item("制作").click()
         self.assertFalse(tab.sale_choice.isVisible())
         self.assertEqual(tab.rows.count(), 2)
-        self.assertTrue(
-            all(k in SALE_PRICES for i in range(tab.choice.count()) for k in output_ids(tab.choice.itemData(i)))
-        )
         self.assertTrue(tab.choice.select_key(350000))
         tab.add_button.click()
         self.assertEqual(tab.rows.count(), 3)
@@ -145,6 +142,26 @@ class HomeDailyGuiTests(unittest.TestCase):
         self.assertEqual(HomeSettings.read(self.task.config).crafts[1], (350000, 12))
         tab._move(1, 0)
         self.assertEqual(self.task.config["制作清单"], HOME_DEFAULTS["制作清单"])
+
+    def test_all_terminal_recipes_are_selectable_without_changing_sale_choices(self):
+        tab = self.tab
+        tab.tabs.item("制作").click()
+        tab.switches["制作"].click()
+        configured = {row["item"] for row in HOME_DEFAULTS["制作清单"]}
+        self.assertEqual(
+            {tab.choice.itemData(i) for i in range(tab.choice.count())}, TERMINAL_RECIPES.keys() - configured
+        )
+        memories = (1810001, 1810002, 1810003)
+        for item in memories:
+            self.assertTrue(tab.choice.select_key(item))
+            tab.add_button.click()
+        self.assertEqual(HomeSettings.read(self.task.config).crafts[-3:], tuple((item, 0) for item in memories))
+        tab.tabs.item("出售").click()
+        self.assertEqual(self.task.config["出售清单"], HOME_DEFAULTS["出售清单"])
+        listed = {row["item"] for row in HOME_DEFAULTS["出售清单"]}
+        self.assertEqual(
+            {tab.sale_choice.itemData(i) for i in range(tab.sale_choice.count())}, SALE_PRICES.keys() - listed
+        )
 
     def test_account_changes_do_not_override_global_or_other_account(self):
         tab = self.tab

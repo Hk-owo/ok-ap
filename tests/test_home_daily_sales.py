@@ -174,6 +174,20 @@ class DailySalesTests(unittest.TestCase):
         self.assertNotIn("sale", self.terminal.read()["requests"][0])
         self.assertEqual(settings.sale_items, (WOOD,))
 
+    def test_unsellable_memory_respects_reserve_and_never_creates_a_sale(self):
+        memory = 1810001
+        counts = {BOARD: 3, 353000: 3, 1820001: 3, memory: 0}
+        self.scan(counts)
+        settings = HomeSettings.read(
+            {"制作": True, "出售": True, "制作清单": [{"item": memory, "reserve": 1}], "出售清单": [{"item": BOARD}]}
+        )
+        self.task._crafts(settings, self.terminal, set(counts), 1)
+        (request,) = self.terminal.read()["requests"]
+        self.assertEqual((request["item"], request["quantity"]), (memory, 2))
+        self.assertNotIn("sale", request)
+        with self.assertRaises(ValueError):
+            HomeSettings.read({"出售": True, "出售清单": [{"item": memory}]})
+
     def test_crafting_only_never_marks_requests_for_sale(self):
         self.scan({WOOD: 30, BOARD: 0})
         settings = HomeSettings.read({"制作": True, "制作清单": [{"item": BOARD, "reserve": 0}]})

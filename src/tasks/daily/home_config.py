@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from src.data.home_orders import FOOD_PRIORITIES, SALE_PRICES, SELLABLE_RECIPES, TERMINAL_RECIPES, output_ids
+from src.data.home_orders import FOOD_PRIORITIES, SALE_PRICES, TERMINAL_RECIPES, output_ids
 from src.data.home_recipe_ids import RECIPE_IDS
 from src.data.home_seeds import DEFAULT_CROP_RATIOS, SHOP_SEEDS, SeedKind
 from src.home.market import MINUTES_PER_DAY
@@ -76,7 +76,7 @@ class HomeSettings:
         if values["制作"]:
             for row in values["制作清单"]:
                 item = row["item"]
-                if type(item) is not int or item not in SELLABLE_RECIPES or item in crafts:
+                if type(item) is not int or item not in TERMINAL_RECIPES or item in crafts:
                     raise ValueError(f"Invalid daily craft: {item!r}")
                 crafts[item] = _quantity(row["reserve"])
         sales = {}

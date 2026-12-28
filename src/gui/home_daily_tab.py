@@ -17,7 +17,7 @@ from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QSizePolicy, QVBoxLayout
 
 from src.account.context import AccountScope
 from src.account.store import load_overrides, remove_account_task_overrides, set_account_task_overrides
-from src.data.home_orders import FOOD_PRIORITIES, SALE_PRICES, SELLABLE_RECIPES
+from src.data.home_orders import FOOD_PRIORITIES, SALE_PRICES, TERMINAL_RECIPES
 from src.data.home_seeds import DEFAULT_CROP_RATIOS, SEED_PRODUCTS, SHOP_SEEDS
 from src.data.lang import get_lang_accessor
 from src.gui.home_item_grid import (
@@ -61,7 +61,7 @@ class HomeDailyTab(CustomTab):
         self._grids = []
         self._pages = {}
         self.switches = {}
-        self.names = backpack_item_names(self, SALE_PRICES)
+        self.names = backpack_item_names(self)
         for key, label in priority_names(self).items():
             self.names[key] = label + ("  ★↓" if FOOD_PRIORITIES[key] == "high" else "  ★↑")
 
@@ -321,7 +321,7 @@ class HomeDailyTab(CustomTab):
                 row.addWidget(button)
             container.addWidget(card)
         used = {row["item"] for row in rows}
-        candidates = SELLABLE_RECIPES if crafting else SALE_PRICES
+        candidates = TERMINAL_RECIPES if crafting else SALE_PRICES
         available = (item for item in candidates if item not in used)
         choice.set_choices(build_recipe_choices(self.names, available), with_icons=True)
         choice.setCurrentIndex(-1)
