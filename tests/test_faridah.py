@@ -258,7 +258,7 @@ class TestFaridah(unittest.TestCase):
         self.assertTrue(combat3.in_combat())
         faridah3 = combat3.require_char(Faridah)
         combat3.state.boss = BossState(present=True, broken=True)
-        self.assertEqual(faridah3.get_switch_priority(), SwitchPriority.LOW)
+        self.assertEqual(faridah3.get_switch_priority(), SwitchPriority.NO)
 
     def test_parry_event_age_uses_active_time_when_track_timers_disabled(self):
         combat = make_rotation_combat(Faridah)

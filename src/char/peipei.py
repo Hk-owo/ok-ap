@@ -9,6 +9,10 @@ class Peipei(BaseChar):
     HEAVY_SETTLE = 0.25
     AA_HEAVY_CYCLES = 2
 
+    def should_stay_on_field(self) -> bool:
+        """破防窗口内持续留在场上倾泻强化重击。"""
+        return self.state.boss.broken
+
     def get_switch_priority(self, current_char: BaseChar | None = None) -> int:
         """破防窗口或队友铺垫结束后切入佩佩爆发。"""
         if self.state.boss.broken:
@@ -26,11 +30,18 @@ class Peipei(BaseChar):
         e_cast = self.cast_skill("e")
         if not e_cast and self.skill_ready("r"):
             self.cast_skill("r")
-        for _ in range(self.AA_HEAVY_CYCLES):
-            if not self.normal_attack(2):
-                return
-            for _ in range(2):
+        meta = getattr(self.combat, "meta", None) or {}
+        combo_mode = meta.get("peipei_combo_mode", "continuous_heavy")
+        if self.state.boss.broken or combo_mode == "continuous_heavy":
+            for _ in range(self.AA_HEAVY_CYCLES * 2):
                 if not self._perform_heavy():
                     return
+        else:
+            for _ in range(self.AA_HEAVY_CYCLES):
+                if not self.normal_attack(2):
+                    return
+                for _ in range(2):
+                    if not self._perform_heavy():
+                        return
         if self.skill_ready("r"):
             self.cast_skill("r")

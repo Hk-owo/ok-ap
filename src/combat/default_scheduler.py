@@ -16,6 +16,8 @@ class DefaultScheduler(BaseScheduler):
     """逐帧执行角色动作与轮换，优先响应首领破盾提示。"""
 
     policy = CombatPolicy(auto_break_shield=True)
+    # 每剩 1 秒切人冷却扣除的优先级分数（处于 [40, 100] 平坦最优区间，既避免白等冷却又保留高优破防抢占）。
+    SWITCH_COOLDOWN_PENALTY = 60.0
 
     def __init__(self, combat: Combat) -> None:
         super().__init__(combat)
@@ -54,7 +56,8 @@ class DefaultScheduler(BaseScheduler):
             return
         target = self.choose_switch_target(current)
         if target is None:
-            combat.sleep(0.1)
+            if not current.should_stay_on_field():
+                combat.sleep(0.1)
         else:
             combat.switch_to(target)
 
@@ -72,6 +75,9 @@ class DefaultScheduler(BaseScheduler):
             return None
         return self._pick_switch_target(current, skip_deferred=False)
 
+    def _cooldown_remaining(self, char: BaseChar) -> float:
+        return self.combat.switch_cooldown_remaining(char)
+
     def _pick_switch_target(self, current: BaseChar, *, skip_deferred: bool) -> BaseChar | None:
         candidates = []
         for char in self.combat.chars:
@@ -79,6 +85,9 @@ class DefaultScheduler(BaseScheduler):
                 continue
             priority = char.get_switch_priority(current_char=current)
             if priority > SwitchPriority.NO:
-                rank = (-priority, self.combat.on_switch_cooldown(char), char.last_switch_in_time, char.index)
+                on_cd = self.combat.on_switch_cooldown(char)
+                remaining = self._cooldown_remaining(char) if on_cd else 0.0
+                score = priority - self.SWITCH_COOLDOWN_PENALTY * remaining
+                rank = (-score, on_cd, char.last_switch_in_time, char.index)
                 candidates.append((rank, char))
         return min(candidates, key=lambda candidate: candidate[0])[1] if candidates else None
