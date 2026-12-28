@@ -1847,6 +1847,10 @@ star_link_icon 存在? ──否──> 返回（不在星结界面，不干预�
 
 框架的普通任务列表（`TasksPage`）用 `getattr(task, 'visible', True)` 过滤。
 计划任务页（`ScheduleTaskTab`）独立按 `support_schedule_task` 筛选，当前支持「一键日常」和「超级队列」。
+`src/patches/schedule_policy_patch.py` 将新建和编辑计划共用的 Windows 任务 XML 中的
+`MultipleInstancesPolicy` 设为 `StopExisting`。升级框架时复核 COM 和 schtasks 两个注册入口是否仍共用
+`WindowsScheduleManager._generate_task_xml`。
+
 纯调试任务保留默认的 `support_schedule_task=False`，在 `__init__` 里写：
 
 ```python
