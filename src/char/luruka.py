@@ -11,8 +11,8 @@ class Luruka(BaseChar):
     HEAVY_SETTLE = 0.25
 
     MAX_WISDOM_CASTS = 2
-    WISDOM_CAST_SETTLE = 0.45
-    PRE_HEAVY_ATTACKS = 1
+    WISDOM_CAST_SETTLE = 0.35
+    PRE_HEAVY_ATTACKS = 0
     DEF_SHRED_TIMER_KEY = ("team", "luruka_def_shred")
     DEF_SHRED_DURATION = 24.0
 
@@ -83,10 +83,10 @@ class Luruka(BaseChar):
 
     def do_perform(self) -> None:
         meta = getattr(self.combat, "meta", None) or {}
-        heavy_mode = meta.get("luruka_heavy_mode")
+        heavy_mode = meta.get("luruka_heavy_mode", "half")
         if heavy_mode is not None and heavy_mode not in ("half", "full"):
             raise ValueError(f"Invalid luruka_heavy_mode: {heavy_mode!r}; expected 'half', 'full', or None")
-        skip_if_active = bool(meta.get("luruka_skip_active_shred", False))
+        skip_if_active = bool(meta.get("luruka_skip_active_shred", "luruka_heavy_mode" not in meta))
 
         with self.combat.uninterruptible():
             self.cast_skill_once("q")

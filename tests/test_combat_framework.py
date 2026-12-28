@@ -1989,6 +1989,83 @@ class TestCombatScheduling(unittest.TestCase):
         self.assertEqual(task.sleep_check_interval, -1)
         self.assertFalse(combat.state.active)
 
+    def test_remember_skill_cooldown_preserves_longer_cd_and_retries_on_switch(self):
+        import numpy as np
+
+        combat = make_combat()
+        self.assertTrue(combat.in_combat())
+        current, target, _ = combat.chars
+        frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        crop = np.zeros((24, 24, 3), dtype=np.uint8)
+        ocr = Mock()
+        ocr.ocr.side_effect = [
+            [[("?", 0.40)]],  # 第 1 帧低置信度
+            [[("18", 0.95)]],  # 第 2 帧读到真实 CD
+        ]
+        combat.task.executor.ocr_lib = lambda: ocr
+        combat.state.timers.set(("skill_cd", current.index, "e"), 12.0)
+
+        with (
+            patch("src.combat.combat.skill_e_cooldown_crop", return_value=crop),
+            patch("src.combat.combat.skill_ready", return_value=False),
+        ):
+            self.assertFalse(combat.remember_skill_cooldown(current, frame=frame))
+            # 失败 OCR 不得把 12s 既有冷却覆盖为 2s
+            self.assertGreater(combat.state.timers.remaining(("skill_cd", current.index, "e")), 10.0)
+            self.assertTrue(combat.remember_skill_cooldown(current, frame=frame))
+            self.assertAlmostEqual(combat.state.timers.remaining(("skill_cd", current.index, "e")), 18.0, places=3)
+
+        # switch_to 在前一次返回 False 后会于后续重试帧继续补读，拿到 True 后不再重复读取
+        combat.task.send_key = Mock(
+            side_effect=lambda key, **kw: (
+                setattr(combat.task, "hud", (True, target.index, 3)) if combat.task.send_key.call_count >= 2 else None
+            )
+        )
+        with patch.object(combat, "remember_skill_cooldown", side_effect=[False, True]) as remember:
+            combat.switch_to(target)
+        self.assertEqual(remember.call_count, 2)
+
+    def test_cast_skill_once_records_e_cooldown_only_when_confirmed(self):
+        combat = make_combat()
+        self.assertTrue(combat.in_combat())
+        char = combat.get_current_char()
+        with (
+            patch("src.char.base_char.skill_ready", return_value=True),
+            patch.object(combat, "remember_skill_cooldown", return_value=True) as remember,
+        ):
+            self.assertIs(char.cast_skill_once("e"), SkillCastResult.SENT)
+            remember.assert_not_called()
+
+        combat.task.sent_keys.clear()
+        with (
+            patch("src.char.base_char.skill_ready", side_effect=lambda f, key: key not in combat.task.sent_keys),
+            patch.object(combat, "remember_skill_cooldown", side_effect=[False, True]) as remember,
+        ):
+            self.assertIs(char.cast_skill_once("e"), SkillCastResult.CONFIRMED)
+            self.assertEqual(remember.call_count, 2)
+
+    def test_switch_cooldown_remaining_matches_on_switch_cooldown_when_frozen(self):
+        combat = make_combat()
+        self.assertTrue(combat.in_combat())
+        first, second, _ = combat.chars
+        combat.switch_cd = 1.0
+        slot = combat.slot_state(first)
+        slot.last_switch_time = combat.task.now
+        # 回退路径（无 timer stamp）：模拟战斗时钟冻结 2.0s，active_time 前进但有效耗时仍为 0.2s
+        slot._switch_cd_stamp = None
+        combat.add_freeze_duration(combat.task.now + 0.01, duration=2.0, freeze_time=0.0)
+        combat.task.now += 2.2
+        self.assertTrue(combat.on_switch_cooldown(first))
+        self.assertAlmostEqual(combat.switch_cooldown_remaining(first), 0.8, places=3)
+        # 计时器路径：直接读取 timers.remaining(("switch_cd", char.index))
+        slot._switch_cd_stamp = slot.last_switch_time
+        combat.state.timers.set(("switch_cd", first.index), 0.6)
+        self.assertTrue(combat.on_switch_cooldown(first))
+        self.assertAlmostEqual(combat.switch_cooldown_remaining(first), 0.6, places=3)
+        # second 未切出，剩余冷却应为 0
+        self.assertFalse(combat.on_switch_cooldown(second))
+        self.assertEqual(combat.switch_cooldown_remaining(second), 0.0)
+
 
 if __name__ == "__main__":
     unittest.main()

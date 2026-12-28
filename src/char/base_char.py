@@ -160,6 +160,7 @@ class BaseChar:
             raise ValueError("Expected r/e/q and a finite nonnegative settle time")
         until = None
         result = SkillCastResult.NOT_SENT
+        e_cd_recorded = False
         for frame in self.action_frames(settle + 2.0):
             ready = self.skill_ready(key, frame=frame)
             if until is None:
@@ -172,6 +173,8 @@ class BaseChar:
                 continue
             if not ready:
                 result = SkillCastResult.CONFIRMED
+                if key == "e" and not e_cd_recorded:
+                    e_cd_recorded = bool(self.combat.remember_skill_cooldown(self, frame=frame))
             if self.task.active_time() >= until:
                 break
         return result
@@ -273,6 +276,8 @@ class BaseChar:
         return False
 
     def get_switch_priority(self, current_char: BaseChar | None = None) -> int:
+        if self.combat.skill_cooldown_blocks_turn(self):
+            return SwitchPriority.NO
         return SwitchPriority.NORMAL
 
     def should_stay_on_field(self) -> bool:

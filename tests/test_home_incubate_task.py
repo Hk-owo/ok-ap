@@ -64,9 +64,14 @@ class HomeIncubateTests(unittest.TestCase):
         task.scroll_relative = self.scroll = Mock()
         self.inc = HatchIncubator(task)
 
+    def replay_raid_notice(self, time_out):
+        for frame in self.task.loop(time_out, raise_if_time_out=False):
+            yield frame, frame is not None and self.inc._notice_visible(frame)
+
     def replay(self, *frames):
         stream = iter(frames)
         self.task.loop = Mock(side_effect=lambda *args, **kwargs: stream)
+        self.task.loop_with_raid_notice = self.replay_raid_notice
 
     def replay_tracked(self, *frames):
         position = [-1]
@@ -82,6 +87,7 @@ class HomeIncubateTests(unittest.TestCase):
             return True
 
         self.task.loop = Mock(side_effect=stream)
+        self.task.loop_with_raid_notice = self.replay_raid_notice
         self.click.side_effect = click
         return clicked
 
@@ -565,14 +571,12 @@ class HomeIncubateTests(unittest.TestCase):
 
         now = [0.0]
 
-        def fake_loop(time_out, raise_if_time_out=False):
-            start = now[0]
-            while now[0] - start < time_out:
-                now[0] += 1.0
-                yield notice if now[0] <= 25.0 else self.ready
+        def next_frame():
+            now[0] += 1
+            return notice if now[0] <= 25 else self.ready
 
         self.task.active_time = lambda: now[0]
-        self.task.loop = Mock(side_effect=fake_loop)
+        self.task.next_frame = next_frame
         frame, free = self.inc._queue()
         self.assertIs(frame, self.ready)
         self.assertEqual(free, 4)
@@ -581,13 +585,12 @@ class HomeIncubateTests(unittest.TestCase):
         # 持续遮挡达到上限后仍会正常超时退出。
         now[0] = 0.0
 
-        def persistent_loop(time_out, raise_if_time_out=False):
-            start = now[0]
-            while now[0] - start < time_out:
-                now[0] += 1.0
-                yield notice
+        self.task.next_frame = lambda: notice
 
-        self.task.loop = Mock(side_effect=persistent_loop)
+        def sleep(seconds):
+            now[0] += seconds
+
+        self.task.sleep = Mock(side_effect=sleep)
         with self.assertRaises(WaitFailedException):
             self.inc._queue()
-        self.assertGreaterEqual(now[0], self.inc.nav.NOTICE_GRACE_SECONDS)
+        self.assertAlmostEqual(now[0], 100, delta=0.21)

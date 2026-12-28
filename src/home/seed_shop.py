@@ -15,7 +15,6 @@ from src.home.inventory import HomeInventory
 from src.home.reading import recognize
 from src.home.travel import switch_home
 from src.image import seed_shop as shop
-from src.image.raid_notice import raid_notice_visible
 from src.image.stability import hamming_distance, perceptual_hash
 from src.interaction.key import hold_key
 
@@ -46,8 +45,6 @@ def _can_pay(price: str, balance: str) -> bool:
 
 
 class SeedShop:
-    NOTICE_GRACE_SECONDS = 90
-
     def __init__(self, task: BaseGameTask):
         self.task = task
 
@@ -161,28 +158,12 @@ class SeedShop:
         }
 
     def _batch_frames(self, time_out):
-        """通知会遮住第二排的图标和限购条。只在小铺内为遮挡留出额外时间。"""
-        deadline = self.task.active_time() + time_out
-        waiting = False
-        for frame in self.task.loop(time_out=time_out + self.NOTICE_GRACE_SECONDS, raise_if_time_out=False):
-            now = self.task.active_time()
-            if now >= deadline:
-                return
-            if frame is None or self.task.is_loading_screen(frame):
-                yield None, now, False
-                continue
-            blocked = raid_notice_visible(frame) and self._shop_visible(frame)
-            if blocked:
-                if not waiting:
-                    self.task.logger.info("自动买种子：危机讨伐通知遮住商品，等待通知消失后重新核对")
-                deadline = now + time_out
-            waiting = blocked
-            # 保留原帧，付款后即使通知还在也要优先识别到账弹窗。
-            yield frame, now, blocked
-            if blocked:
-                self.task.sleep(0.2)
-        if waiting:
-            self.task.logger.warning("自动买种子：危机讨伐通知持续遮挡商品，等待超时")
+        """跳过加载画面，保留通知遮挡的原帧供结算核验到账。"""
+        for frame, blocked in self.task.loop_with_raid_notice(time_out):
+            if frame is not None and self.task.is_loading_screen(frame):
+                frame = None
+            yield frame, self.task.active_time(), blocked
+        self.task.logger.warning("自动买种子：批量购买等待超时")
 
     def _prepare_batch(self):
         previous = None
@@ -300,7 +281,7 @@ class SeedShop:
                 return
             if receipt_only:
                 continue
-            if frame is None or blocked:
+            if frame is None or (blocked and self._shop_visible(frame)):
                 # 通知可能掩盖已扣款后的商品变化。提交过就只核验到账，不再补点。
                 receipt_only = submitted
                 continue

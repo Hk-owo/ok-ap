@@ -1009,18 +1009,35 @@ def _resize(problem, index, old, new):
     return replace(problem, tasks=tuple(tasks), reservoirs=reservoirs)
 
 
+def _stop_refining(limit) -> bool:
+    """Abort on genuine external cancel; return True to stop optional post-processing on TIME."""
+    if limit is None:
+        return False
+    state = limit.current_state()
+    if state is opt.LimitState.EXTERNAL:
+        root = limit
+        while root._parent is not None:
+            root = root._parent
+        if root.current_state() is opt.LimitState.EXTERNAL:
+            raise _BudgetExpired
+        return True
+    return state is opt.LimitState.TIME
+
+
 def _close_gaps(problem, intervals, limit):
     # Keep machine order. The earliest feasible start is a release, an
     # arrival or a producer completion. Check all consumers after each move.
     free = Counter()
     events = {t for r in problem.reservoirs for t in r.arrivals}
     for i, job in sorted(intervals.items(), key=lambda pair: pair[1].start):
-        _check_limit(limit)
+        if _stop_refining(limit):
+            return
         ready = free[job.machine]
         for start in sorted({ready} | {t for t in events if ready < t < job.start}):
             if start >= job.start:
                 break
-            _check_limit(limit)
+            if _stop_refining(limit):
+                return
             earlier = replace(job, start=start, end=start + job.end - job.start)
             if opt.delays(problem, intervals | {i: earlier}) is None:
                 intervals[i] = earlier
@@ -1328,14 +1345,144 @@ def _schedule(snapshot, graph, balance, chosen, observations, now, limit, exclud
     return plan_res, final_status
 
 
+def _compact_intervals(problem, intervals, jobs, machines, limit):
+    """Single-machine lossless clustering and merging without delaying any reservoir event."""
+    if problem.resources or len(intervals) < 2:
+        return jobs
+    referenced = {p for task in problem.tasks for p in task.predecessors}
+    constrained = {i for i, task in enumerate(problem.tasks) if task.predecessors} | referenced
+    reservoirs = list(problem.reservoirs)
+    reservoirs_by_task: dict[int, set[int]] = defaultdict(set)
+    for r_idx, r in enumerate(reservoirs):
+        for mapping in (r.starts, r.ends):
+            for i, delta in mapping.items():
+                if delta and i in intervals:
+                    reservoirs_by_task[i].add(r_idx)
+
+    def compactable(task_id: int) -> bool:
+        if task_id in constrained or task_id not in jobs:
+            return False
+        part = jobs[task_id]
+        building, _ = machines[intervals[task_id].machine]
+        return isinstance(part.recipe, HomeRecipe) and building is not None and building != HomeBuilding.FORGE
+
+    def group_key(task_id: int):
+        part = jobs[task_id]
+        return part.item, part.key, part.inputs
+
+    def check_reservoirs(r_indices, trial_intervals) -> bool:
+        if not r_indices:
+            return True
+        sub = opt.Problem((), reservoirs=tuple(reservoirs[r] for r in r_indices))
+        return opt.delays(sub, trial_intervals) is None
+
+    def merge_reservoir(r, keep: int, drop: int):
+        starts = dict(r.starts)
+        if drop in starts:
+            delta = starts.pop(drop)
+            starts[keep] = starts.get(keep, 0) + delta
+        ends = dict(r.ends)
+        if drop in ends:
+            delta = ends.pop(drop)
+            ends[keep] = ends.get(keep, 0) + delta
+        return replace(r, starts=starts, ends=ends)
+
+    by_machine: dict[str, list[int]] = defaultdict(list)
+    for i, interval in sorted(intervals.items(), key=lambda pair: pair[1].start):
+        by_machine[interval.machine].append(i)
+
+    jobs = dict(jobs)
+    for machine, line in by_machine.items():
+        if len(line) < 2:
+            continue
+        # Pass 1: pull matching contiguous blocks right behind their prior sibling
+        # when shifting the intervening block(s) forward keeps every reservoir feasible.
+        last_seen: dict[tuple, int] = {}
+        for idx in range(len(line)):
+            if _stop_refining(limit):
+                return jobs
+            curr = line[idx]
+            if not compactable(curr):
+                continue
+            key = group_key(curr)
+            prev_idx = last_seen.get(key)
+            if prev_idx is not None and prev_idx < idx - 1:
+                target = prev_idx + 1
+                segment = line[target : idx + 1]
+                if all(compactable(t) for t in segment) and all(
+                    intervals[segment[k]].end == intervals[segment[k + 1]].start for k in range(len(segment) - 1)
+                ):
+                    reordered = [curr, *line[target:idx]]
+                    cursor = intervals[line[target]].start
+                    trial = dict(intervals)
+                    affected: set[int] = set()
+                    for t in reordered:
+                        dur = intervals[t].end - intervals[t].start
+                        trial[t] = opt.Interval(machine, cursor, cursor + dur)
+                        cursor += dur
+                        affected.update(reservoirs_by_task.get(t, ()))
+                    if check_reservoirs(affected, trial):
+                        for t in reordered:
+                            intervals[t] = trial[t]
+                        line[target : idx + 1] = reordered
+                        for k in range(target, idx + 1):
+                            last_seen[group_key(line[k])] = k
+                        continue
+            last_seen[key] = idx
+
+        # Pass 2: merge adjacent identical batches up to batch_limit when pulling
+        # consumption earlier and delaying output still satisfies all reservoirs.
+        pos = 1
+        while pos < len(line):
+            if _stop_refining(limit):
+                return jobs
+            prev, curr = line[pos - 1], line[pos]
+            if (
+                compactable(prev)
+                and compactable(curr)
+                and intervals[prev].end == intervals[curr].start
+                and group_key(prev) == group_key(curr)
+            ):
+                p_job, c_job = jobs[prev], jobs[curr]
+                total = p_job.runs + c_job.runs
+                cap = p_job.recipe.batch_limit
+                duration = intervals[curr].end - intervals[prev].start
+                if (cap is None or total <= cap) and duration == max(1, p_job.recipe.seconds) * total:
+                    merged_ids = tuple(
+                        sorted(reservoirs_by_task.get(prev, set()) | reservoirs_by_task.get(curr, set()))
+                    )
+                    merged_r = tuple(merge_reservoir(reservoirs[r], prev, curr) for r in merged_ids)
+                    trial = dict(intervals)
+                    trial[prev] = opt.Interval(machine, intervals[prev].start, intervals[curr].end)
+                    del trial[curr]
+                    if opt.delays(opt.Problem((), reservoirs=merged_r), trial) is None:
+                        for r_idx, updated in zip(merged_ids, merged_r, strict=True):
+                            reservoirs[r_idx] = updated
+                        reservoirs_by_task[prev] = set(merged_ids)
+                        reservoirs_by_task.pop(curr, None)
+                        intervals[prev] = trial[prev]
+                        del intervals[curr]
+                        jobs[prev] = replace(
+                            p_job,
+                            runs=total,
+                            first_request=min(p_job.first_request, c_job.first_request),
+                        )
+                        del jobs[curr]
+                        del line[pos]
+                        continue
+            pos += 1
+    return jobs
+
+
 def _finalize(problem, result, jobs, machines, balance, now, limit, *, fixed_mix=False):
     intervals = {i: job for i, job in enumerate(result.intervals) if job is not None}
     if not fixed_mix:
-        _trim_producers(problem, intervals, jobs, limit)
+        problem = _trim_producers(problem, intervals, jobs, limit)
+    jobs = _compact_intervals(problem, intervals, jobs, machines, limit)
     scheduled = []
     for i, part in jobs.items():
         if not fixed_mix:
-            _check_limit(limit)
+            _stop_refining(limit)
         interval = intervals.get(i)
         if not interval:
             continue
@@ -1350,7 +1497,8 @@ def _trim_producers(problem, intervals, jobs, limit):
     # Exact search may choose redundant producers on parallel machines.
     changed = False
     for i in sorted(intervals, key=lambda j: intervals[j].end, reverse=True):
-        _check_limit(limit)
+        if _stop_refining(limit):
+            return problem
         if problem.tasks[i].reward:
             continue
         job = intervals.pop(i)
@@ -1366,7 +1514,8 @@ def _trim_producers(problem, intervals, jobs, limit):
         low, high = 1, part.runs
         base = problem
         while low < high:
-            _check_limit(limit)
+            if _stop_refining(limit):
+                return problem
             n = (low + high) // 2
             trial = _resize(base, i, part.runs, n)
             shorter = replace(job, end=job.start + (job.end - job.start) // part.runs * n)
@@ -1380,3 +1529,4 @@ def _trim_producers(problem, intervals, jobs, limit):
                 low = n + 1
     if changed:
         _close_gaps(problem, intervals, limit)
+    return problem

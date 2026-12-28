@@ -8,6 +8,7 @@ from ok.device.interaction import BaseInteraction
 from ok.feature.Box import Box
 
 from src.audio.settings import SOUND_DETECTION_OPTION
+from src.core.route_settings import ROUTE_SETTINGS_OPTION
 from src.image.frame_processes import uid_rect
 from src.interaction.child_session import (
     BASE_WINDOWS_LAUNCH_ARGUMENTS,
@@ -156,7 +157,7 @@ config: AppConfig = {
     # The CLI supplies its own gui mapping and also reads this shared window size.
     "window_size": {"width": 1200, "height": 800, "min_width": 600, "min_height": 450},
     "config_folder": "configs",  # 最好不要修改
-    "global_configs": [SOUND_DETECTION_OPTION],
+    "global_configs": [SOUND_DETECTION_OPTION, ROUTE_SETTINGS_OPTION],
     "blur_area": blur_area,  # 实时 OLED 遮挡；在基础选项中独立开关。
     "screenshot_processor": make_bottom_left_black,  # 在截图的时候对frame进行修改, 可选
     "gui_icon": "icons/icon.png",  # 窗口图标, 最好不需要修改文件名

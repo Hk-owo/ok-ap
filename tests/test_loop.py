@@ -1,5 +1,6 @@
 import unittest
 from typing import TYPE_CHECKING, assert_type
+from unittest.mock import patch
 
 import numpy as np
 from ok import WaitFailedException
@@ -34,8 +35,8 @@ class DummyLoopTask(BaseGameTask):
     def active_time(self):
         return self.now
 
-    def advance(self, seconds: float):
-        self.now += seconds
+    def advance(self, timeout: float):
+        self.now += timeout
 
 
 class TestLoop(unittest.TestCase):
@@ -44,6 +45,32 @@ class TestLoop(unittest.TestCase):
     def setUp(self):
         self.task = DummyLoopTask()
         self.task.frames = ["frame_0", "frame_1", "frame_2"]
+
+    def test_interrupt_returns_blocked_frame_and_restarts_timeout(self):
+        self.task.sleep = self.task.advance
+        self.task.frames = [None, "notice", "ready", "done"]
+        yielded = []
+        with patch(
+            "src.core.base_game_task.raid_notice_visible", side_effect=lambda frame: frame == "notice"
+        ) as notice:
+            for frame, blocked in self.task.loop_with_raid_notice(1):
+                yielded.append((frame, blocked))
+                if not blocked:
+                    self.task.advance(0.75)
+        self.assertEqual(notice.call_count, 3)
+        self.assertEqual(yielded, [(None, False), ("notice", True), ("ready", False), ("done", False)])
+        self.assertAlmostEqual(self.task.now, 2.45)
+
+    def test_notice_restarts_timeout_without_an_extra_round(self):
+        self.task.sleep = self.task.advance
+        self.task.frames = ["notice", "waiting", "late"]
+        with patch("src.core.base_game_task.raid_notice_visible", side_effect=lambda frame: frame == "notice"):
+            frames = self.task.loop_with_raid_notice(10)
+            self.assertEqual(next(frames), ("notice", True))
+            self.assertEqual(next(frames), ("waiting", False))
+            self.task.advance(14)
+            self.assertIsNone(next(frames, None))
+            self.assertEqual(self.task.frame_index, 2)
 
     def test_loop_yields_frames(self):
         yielded = []

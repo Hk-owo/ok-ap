@@ -334,6 +334,7 @@ def ocr_examples(game: GameText, stages, maps):
                 key: [word("ui_interactiveManager_07").format(maps[f"waypoint_{i}"])]
                 for i, key in enumerate(signs, 70103)
             },
+            **{f"world_level_{level}": [text("world_difficulty", level, "modifierName")] for level in range(1, 8)},
         },
         "navigation": {"panel_exit": [word("ui_shortcut_text_back"), word("ui_shortcut_text_close")]},
         "resource_gathering": {

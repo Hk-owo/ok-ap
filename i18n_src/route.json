@@ -131,6 +131,18 @@
     "ja_JP": "輝くキボを発見！操作を停止しました。捕獲してください。",
     "ko_KR": "이색 키보를 발견했습니다! 조작을 중지했으니 포획하세요."
   },
+  "发现闪光奇波，但未能自动调整至最高世界等级：{error}": {
+    "zh_TW": "發現閃光奇波，但未能自動調整至最高世界等級：{error}",
+    "en_US": "Shiny Kibo spotted, but could not automatically raise the world level to maximum: {error}",
+    "ja_JP": "輝くキボを発見しましたが、世界ランクを最高レベルへ自動調整できませんでした：{error}",
+    "ko_KR": "이색 키보를 발견했지만 세계 등급을 최고 등급으로 자동 조정하지 못했습니다: {error}"
+  },
+  "发现闪光奇波，已将世界等级调整至最高可用等级（{level} 级）。": {
+    "zh_TW": "發現閃光奇波，已將世界等級調整至最高可用等級（{level} 級）。",
+    "en_US": "Shiny Kibo spotted; raised world level to the highest available tier (level {level}).",
+    "ja_JP": "輝くキボを発見したため、世界ランクを利用可能な最高レベル（レベル {level}）に調整しました。",
+    "ko_KR": "이색 키보를 발견하여 세계 등급을 사용 가능한 최고 등급({level}등급)으로 조정했습니다."
+  },
   "可选，留空使用传送点名称": {
     "zh_TW": "可選，留空使用傳送點名稱",
     "en_US": "Optional; leave blank to use waypoint name",
@@ -274,6 +286,12 @@
     "en_US": "Moved “{name}” to the Recycle Bin.",
     "ja_JP": "「{name}」をごみ箱に移動しました。",
     "ko_KR": "‘{name}’ 경로를 휴지통으로 이동했습니다."
+  },
+  "开启后，子路线开始传送时自动调至最低世界等级；发现闪光奇波时自动调至最高可用世界等级。": {
+    "zh_TW": "開啟後，子路線開始傳送時自動調至最低世界等級；發現閃光奇波時自動調至最高可用世界等級。",
+    "en_US": "When enabled, automatically lowers world level to the minimum on each sub-route teleport and raises it to the highest unlocked tier when a shiny Kibo is spotted.",
+    "ja_JP": "有効にすると、各サブルート開始時のテレポートで世界ランクを最低レベルに調整し、輝くキボ発見時に利用可能な最高レベルへ引き上げます。",
+    "ko_KR": "활성화하면 각 하위 경로 시작 워프 시 세계 등급을 최저 등급으로 낮추고, 이색 키보 발견 시 해금된 최고 등급으로 올립니다."
   },
   "录制、回放和运行会执行路线目录中的 meta.py，请仅使用可信路线。": {
     "zh_TW": "錄製、回放和執行時會執行路線資料夾中的 meta.py，請只使用可信的路線。",
@@ -473,6 +491,12 @@
     "ja_JP": "採集に必要な F キー表示のテンプレートがありません。",
     "ko_KR": "채집에 필요한 F 키 안내 템플릿이 없습니다."
   },
+  "自动调整世界等级": {
+    "zh_TW": "自動調整世界等級",
+    "en_US": "Auto-adjust world level",
+    "ja_JP": "世界ランク自動調整",
+    "ko_KR": "세계 등급 자동 조정"
+  },
   "请为队列第 {number} 项选择路线。": {
     "zh_TW": "請為佇列第 {number} 項選擇路線。",
     "en_US": "Select a route for queue entry {number}.",
@@ -574,6 +598,12 @@
     "en_US": "Route type",
     "ja_JP": "ルートの種類",
     "ko_KR": "경로 유형"
+  },
+  "路线设置": {
+    "zh_TW": "路線設定",
+    "en_US": "Route Settings",
+    "ja_JP": "ルート設定",
+    "ko_KR": "경로 설정"
   },
   "运行路线": {
     "zh_TW": "執行路線",

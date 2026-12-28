@@ -8,6 +8,7 @@ import cv2
 import numpy as np
 
 from src.data.game_map import MapArea, map_catalog
+from src.image.team_portraits import valid_frame
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,6 +100,8 @@ def _fit_view(area, query, descriptors, size, downsample):
 
 def locate_map_view(frame, area: MapArea | None = None) -> MapView | None:
     """Estimate scale and translation from visible terrain, rejecting ambiguous or obscured views."""
+    if not valid_frame(frame):
+        return None
     width = frame.shape[1]
     factor = min(1.0, 960 / width)
     grey = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)

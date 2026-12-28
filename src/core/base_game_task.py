@@ -29,6 +29,7 @@ from src.data.page import (
 from src.image.button_detector import ButtonThresholds
 from src.image.frame_processes import make_hsv_isolator
 from src.image.hsv_config import HSVRange
+from src.image.raid_notice import raid_notice_visible
 from src.image.stability import hamming_distance, perceptual_hash
 from src.image.team_portraits import valid_frame
 from src.interaction.child_session import is_child_session_window
@@ -729,6 +730,28 @@ class BaseGameTask(AccountOverrideMixin, RuntimeMixin, UIMixin, MapMixin, Framew
             self.scroll(scroll_x, scroll_y, count, after_sleep=delay)
         if raise_if_not_found:
             raise CannotFindException("Cannot find with scroll.")
+
+    def loop_with_raid_notice(self, time_out: float) -> Generator[tuple[np.ndarray | None, bool], None, None]:
+        """遇到危机讨伐通知时等待 0.2 秒后重新计时。
+
+        Args:
+            time_out: 单次等待秒数，累计最多延长 90 秒。
+
+        Yields:
+            (frame, blocked)。通知遮挡或取帧跨过期限时，当前帧仅供核验，禁止点击。
+        """
+        deadline = self.active_time() + time_out
+        for frame in self.loop(time_out + 90, raise_if_time_out=False):
+            if self.active_time() >= deadline:
+                yield frame, True
+                return
+            blocked = frame is not None and raid_notice_visible(frame)
+            yield frame, blocked
+            if blocked:
+                self.sleep(0.2)
+                deadline = self.active_time() + time_out
+            elif self.active_time() >= deadline:
+                return
 
     @overload
     def loop(

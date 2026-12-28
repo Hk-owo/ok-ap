@@ -37,7 +37,7 @@ class Shalle(BaseChar):
             return
         self.cast_skill_once("q")
         e_cast = self.cast_skill_once("e", settle=self.POST_SKILL_DELAY).sent
-        if self._water_light_marks() < 2 and not self.normal_attack(self.FOLLOWUP_ATTACKS):
+        if (not e_cast or self._water_light_marks() < 2) and not self.normal_attack(self.FOLLOWUP_ATTACKS):
             return
         if not self._throw_spear():
             return

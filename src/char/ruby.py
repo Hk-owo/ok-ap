@@ -129,15 +129,18 @@ class Ruby(BaseChar):
                 continue
             if sampled and not self.wait_action():
                 return False
+            click_at = self.task.active_time()
             if self.task.click(down_time=self.ATTACK_DOWN_TIME) is False:
                 continue
-            next_click = self.task.active_time() + self.FIRE_CLICK_INTERVAL
+            next_click = click_at + self.FIRE_CLICK_INTERVAL
         return self.wait_action()
 
     def _burst_fire_time(self) -> float | None:
         marks = self.state.element_marks
         mark_count = int(bool(marks["fire"])) + int(bool(marks["lightning"]))
-        if (mark_count or self.state.boss.broken) and self.cast_skill_once("r", settle=0.45).sent:
+        if not mark_count and self.skill_ready("r") and self.hold_attack(self.HEAVY_DOWN_TIME, settle=0.25):
+            mark_count = int(bool(marks["fire"])) + int(bool(marks["lightning"]))
+        if mark_count and self.cast_skill_once("r", settle=0.45).sent:
             return self.BURST_FIRE_TIME_PER_MARK * mark_count
         return None
 
@@ -152,7 +155,7 @@ class Ruby(BaseChar):
         burst_fire_time = self._burst_fire_time()
         if broken_on_entry:
             self.cast_skill_once("q")
-        if burst_fire_time and (not self.wait_action(0.45) or not self._fire_rounds(burst_fire_time)):
+        if burst_fire_time and not self._fire_rounds(burst_fire_time):
             return
         if broken_on_entry or burst_fire_time is not None:
-            self._shoot_magazine(use_existing=True)
+            self._shoot_magazine(use_existing=True, allow_heavy=burst_fire_time is None)

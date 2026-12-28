@@ -183,3 +183,29 @@ class TestRuby(unittest.TestCase):
         ):
             self.assertFalse(ruby._fire_rounds(ruby.MAGAZINE_FIRE_TIME, stop_on_empty=True))
         combat.task.click.assert_not_called()
+
+    def test_fire_rounds_recomputes_next_click_after_ocr_wait_delay(self) -> None:
+        combat, ruby = _make_ruby_team("Ruby", "Mitty", "Luruka")
+        combat.switch_to(ruby)
+        clicks: list[float] = []
+        clock = [combat.task.active_time()]
+
+        def slow_wait(_duration: float = 0.0) -> bool:
+            clock[0] += 0.12
+            return True
+
+        def frames(_timeout: float):
+            for _ in range(10):
+                yield combat.task.frame
+                clock[0] += 0.06
+
+        combat.task.click = Mock(side_effect=lambda **_kw: clicks.append(clock[0]) or True)
+        with (
+            patch.object(combat.task, "active_time", side_effect=lambda: clock[0]),
+            patch.object(ruby, "action_frames", side_effect=frames),
+            patch.object(ruby, "_ammo_count", return_value=8),
+            patch.object(ruby, "wait_action", side_effect=slow_wait),
+        ):
+            self.assertTrue(ruby._fire_rounds(0.45, stop_on_empty=True))
+        self.assertGreaterEqual(len(clicks), 2)
+        self.assertGreaterEqual(clicks[1] - clicks[0], ruby.FIRE_CLICK_INTERVAL - 1e-6)

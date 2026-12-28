@@ -374,10 +374,11 @@ class SeedShopTests(unittest.TestCase):
         self.assertEqual(self.now, 21.5)
         self.click.assert_not_called()
 
-    def test_notice_never_toggles_batch_and_only_extends_timeout_in_shop(self):
+    def test_notice_extends_timeout_inside_and_outside_shop_without_clicks(self):
         off = paste(self.empty.copy(), "reordered", 90, 250)
-        for frame, limit in ((off, 15 + self.shop.NOTICE_GRACE_SECONDS), (np.zeros_like(off), 15)):
-            with self.subTest(limit=limit):
+        limit = 15 + 90
+        for in_shop, frame in ((True, off), (False, np.zeros_like(off))):
+            with self.subTest(in_shop=in_shop):
                 self.walk_frames(*([self.with_notice(frame)] * (2 * limit)))
                 with self.assertRaises(WaitFailedException):
                     self.shop._prepare_batch()
@@ -390,11 +391,13 @@ class SeedShopTests(unittest.TestCase):
         selected = self.batch.copy()
         selected[485:710, 90:265] = self.empty[485:710, 90:265]
         one = paste(selected.copy(), "quantity_one", 1640, 880)
+        loading = np.zeros_like(self.empty)
+        self.task.is_loading_screen = Mock(side_effect=lambda frame: frame is loading)
         self.walk_frames(
             self.with_notice(self.empty),
             *([self.empty] * 5),
             None,
-            "loading",
+            loading,
             np.zeros_like(self.empty),
             *([self.with_notice(one)] * 24),
             one,
@@ -505,6 +508,13 @@ class SeedShopTests(unittest.TestCase):
         self.shop._checkout(self.cart())
         self.assertEqual(clicks, [(18, (1661, 1006))])
         self.info.assert_called_once_with("已购买种子", "红茄种子, 派派种子")
+
+    def test_notice_outside_shop_cancels_checkout_before_submission(self):
+        outside = self.with_notice(np.zeros_like(self.batch))
+        self.walk_frames(self.batch, outside, self.batch, self.batch, self.receipt)
+        with self.assertRaisesRegex(WaitFailedException, "已取消付款"):
+            self.shop._checkout(self.cart())
+        self.click.assert_not_called()
 
     def test_cart_change_behind_notice_cancels_checkout(self):
         self.frames(self.with_notice(self.batch), self.empty, self.batch)

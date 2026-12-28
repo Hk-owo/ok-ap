@@ -42,8 +42,11 @@ session/new 和 session/set_config_option。
 探测不提交用户消息。每次调用使用临时工作目录，
 Windows 子进程挂起创建，加入关闭时清理整个进程树的 Job 后才执行。
 
-默认刷闪调度器捕获 `ShinyAlert`，巡游先记录当帧全部新发现。移动键释放后才进入
-[接管循环](../../src/super_queue/shiny_agent/encounter.py)。每次接管创建独立会话，注入[抓闪 Skill](../../src/super_queue/shiny_agent/skill.py)
+默认刷闪调度器捕获 `ShinyAlert`，巡游先记录当帧全部新发现。两者都在松开移动键后准备交接。
+开启「路线设置 → 自动调整世界等级」后，调度器在刷闪暂停或交接前尝试将当前区域调至最高可用世界等级。
+无等级的区域直接跳过，调级失败时记录警告并照常交接。重跑子路线时会在传送时调回最低可用等级。
+
+每次进入[接管循环](../../src/super_queue/shiny_agent/encounter.py)时创建独立会话，注入[抓闪 Skill](../../src/super_queue/shiny_agent/skill.py)
 和仅本次有效的 [stdio MCP](../../src/super_queue/shiny_agent/mcp_server.py)。
 协议 I/O 在工作线程中等待。MCP 通过临时目录原子交付请求，
 由当前队列线程串行处理，避免把工作提交给正忙的执行器。没有开放监听端口。
