@@ -16,9 +16,8 @@ if TYPE_CHECKING:
     import numpy as np
 
     from src.char.base_char import BaseChar
+    from src.char.behavior import BaseBehavior
     from src.combat.combat import Combat
-
-    from .chars.base import BaseBehavior
 
 
 class PerformResult(Enum):

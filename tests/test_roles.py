@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-from src.char.roles import PerformResult, RoleAmplify, RoleAssault, RoleBreak, RoleBurst, RoleEndow
+from src.char.roles import RoleAmplify, RoleAssault, RoleBreak, RoleBurst, RoleEndow
 from src.combat import CharFactory, DefaultScheduler
 from src.combat.team_manager import TeamSlot
 from tests.test_combat_framework import make_combat
@@ -30,7 +30,9 @@ class TestProfessionActions(unittest.TestCase):
                 combat, char = self.make_role(role)
                 with (
                     patch.object(char, "cast_skill", return_value=True),
-                    patch.object(char, "_combo_attacks", return_value=True),
+                    patch.object(char, "skill_ready", return_value=True),
+                    patch.object(char, "normal_attack", return_value=True),
+                    patch.object(char, "hold_attack", return_value=True),
                 ):
                     char.perform()
                 self.assertTrue(combat.state.timers.is_active(("team", buff)))
@@ -41,9 +43,9 @@ class TestProfessionActions(unittest.TestCase):
         combat, char = self.make_role(RoleBreak)
         with (
             patch.object(char, "cast_skill", return_value=False),
-            patch.object(char, "_combo_attacks", return_value=False),
+            patch.object(char, "skill_ready", return_value=False),
+            patch.object(char, "normal_attack", return_value=False),
         ):
             char.perform()
-            self.assertIs(char._role_result, PerformResult.RETRY)
         self.assertLess(char.last_perform_end, 0)
         self.assertFalse(combat.state.events.drain())

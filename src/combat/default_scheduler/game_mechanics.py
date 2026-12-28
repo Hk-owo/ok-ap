@@ -9,7 +9,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from .chars.cooldowns import ENTRY_SKILL_CDS, EXIT_SKILL_CDS
+from src.char.cooldowns import ENTRY_SKILL_CDS, EXIT_SKILL_CDS
 
 if TYPE_CHECKING:
     from src.char.base_char import BaseChar
@@ -35,11 +35,14 @@ class ScopedTimers:
         state = self.combat.state
         if state.policy.track_timers:
             return state.timers.is_active(key)
-        return state.clock.now < self._deadlines.get(key, -1.0)
+        return state.active and self.combat.task.active_time() < self._deadlines.get(key, -1.0)
 
     def set(self, key: tuple, duration: float, *, started_at: float | None = None) -> None:
         state = self.combat.state
         now = state.clock.now
+        if not state.policy.track_timers:
+            self._deadlines[key] = self.combat.task.active_time() + duration
+            return
         self._deadlines[key] = (now if started_at is None else started_at) + duration
         # 切人可能在下一帧才被观察到，已过期的星携技不重新计时。
         remaining = duration if started_at is None else self._deadlines[key] - now

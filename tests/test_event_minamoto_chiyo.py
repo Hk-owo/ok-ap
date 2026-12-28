@@ -6,14 +6,14 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from src.char.base_char import BaseChar, SkillCastResult
+from src.char.cathbelle import CathbelleBehavior
+from src.char.roster import resolve_behaviors
 from src.combat.combat import Combat
 from src.combat.combat_state import BossState, CombatState, SlotState
 from src.combat.default_scheduler import DefaultScheduler
 from src.combat.default_scheduler.actions import act_char, act_normal
 from src.combat.default_scheduler.axes.minamoto_chiyo_team import MinamotoChiyoTeamAxis
 from src.combat.default_scheduler.axes.registry import resolve_team_axes_with_report
-from src.combat.default_scheduler.chars.cathbelle import CathbelleBehavior
-from src.combat.default_scheduler.chars.roster import resolve_behaviors
 from src.combat.default_scheduler.tags import TAG_ACTION_OPEN_SPEND
 from src.combat.default_scheduler.vision.minamoto_chiyo_fire import CHIYO_FIRE_SNAPSHOT_KEY
 from src.combat.meta import META
@@ -25,7 +25,10 @@ class ChiyoTests(unittest.TestCase):
     def team(self, *names: str) -> None:
         task = MagicMock()
         c = Combat(task, meta=META)
-        c.chars = [BaseChar(c, i, n) for i, n in enumerate((CORE, *names))]
+        c.chars = [
+            (spec.cls if (spec := c.team_manager.factory.get_spec(n)) else BaseChar)(c, i, n)
+            for i, n in enumerate((CORE, *names))
+        ]
         c.state = CombatState(active=True, hud_visible=True, current_index=0, slots=tuple(SlotState() for _ in c.chars))
         self.c = c
         scheduler = c._create_scheduler()
@@ -455,9 +458,9 @@ class ChiyoTests(unittest.TestCase):
 
     def test_alternate_outputs(self) -> None:
         # 现有其他爆发均有互斥主轴，用职业基类模拟后续加入的普通爆发。
-        from src.combat.default_scheduler.chars.roles import RoleAssault, RoleBurst
+        from src.char.roles import RoleAssaultBehavior, RoleBurstBehavior
 
-        for role in (RoleAssault, RoleBurst):
+        for role in (RoleAssaultBehavior, RoleBurstBehavior):
             self.team("Lily", "Terara")
             self.axis.behaviors[2] = role(self.c.chars[2])
             self.s.reload_axis_rules()
@@ -527,11 +530,11 @@ class ChiyoTests(unittest.TestCase):
         self.assertEqual(step.settle, 0.3)
 
     def test_dual_burst_cooldown(self) -> None:
-        from src.combat.default_scheduler.chars.roles import RoleBurst
+        from src.char.roles import RoleBurstBehavior
 
         for blocked in (True, False):
             self.team("Lily", "Terara")
-            self.axis.behaviors[2] = RoleBurst(self.c.chars[2])
+            self.axis.behaviors[2] = RoleBurstBehavior(self.c.chars[2])
             self.s.reload_axis_rules()
             self.c.state.current_index = 1
             if blocked:

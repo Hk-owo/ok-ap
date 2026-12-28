@@ -10,9 +10,8 @@ from .base import TeamAxis
 from .teams import TEAM_AXIS_CLASSES
 
 if TYPE_CHECKING:
+    from src.char.behavior import BaseBehavior
     from src.combat.combat import Combat
-
-    from ..chars.base import BaseBehavior
 
 
 @dataclass(frozen=True)

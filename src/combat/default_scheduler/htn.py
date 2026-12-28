@@ -17,9 +17,9 @@ from .rules import AxisRule
 
 if TYPE_CHECKING:
     from src.char.base_char import BaseChar
+    from src.char.behavior import BaseBehavior
 
     from .axes.base import TeamAxis
-    from .chars.base import BaseBehavior
 
 
 @dataclass(frozen=True)

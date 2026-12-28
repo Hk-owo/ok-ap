@@ -8,6 +8,12 @@ from typing import cast
 from unittest.mock import MagicMock, patch
 
 from src.char.base_char import BaseChar, SkillCastResult
+from src.char.cathbelle import CathbelleBehavior
+from src.char.faridah import FaridahBehavior
+from src.char.luruka import LurukaBehavior
+from src.char.roles import RoleEndowBehavior
+from src.char.roster import resolve_behaviors
+from src.char.tushan_xiaoyu import TushanXiaoyuBehavior
 from src.combat.combat import Combat
 from src.combat.combat_state import BossState, CombatState, SlotState
 from src.combat.default_scheduler import DefaultScheduler
@@ -18,12 +24,6 @@ from src.combat.default_scheduler.axes.registry import resolve_team_axes_with_re
 from src.combat.default_scheduler.axes.ruby_team import RubyTeamAxis
 from src.combat.default_scheduler.axes.shalle_team import ShalleTeamAxis
 from src.combat.default_scheduler.axes.tushan_team import TushanXiaoyuTeamAxis
-from src.combat.default_scheduler.chars.cathbelle import CathbelleBehavior
-from src.combat.default_scheduler.chars.faridah import FaridahBehavior
-from src.combat.default_scheduler.chars.luruka import LurukaBehavior
-from src.combat.default_scheduler.chars.roles import RoleEndow
-from src.combat.default_scheduler.chars.roster import resolve_behaviors
-from src.combat.default_scheduler.chars.tushan_xiaoyu import TushanXiaoyuBehavior
 from src.combat.default_scheduler.rules import AxisRule
 from src.combat.default_scheduler.vision.ruby_ammo import RUBY_AMMO_SNAPSHOT_KEY
 from src.combat.default_scheduler.vision.xiaoyu_fan import XIAOYU_FAN_SNAPSHOT_KEY
@@ -35,7 +35,10 @@ class FiveTeamsBaselineTest(unittest.TestCase):
         task = MagicMock()
         task.click.return_value = True
         c = Combat(task, meta=META)
-        c.chars = [BaseChar(c, i, n) for i, n in enumerate(names)]
+        c.chars = [
+            (spec.cls if (spec := c.team_manager.factory.get_spec(n)) else BaseChar)(c, i, n)
+            for i, n in enumerate(names)
+        ]
         c.state = CombatState(
             active=True,
             hud_visible=True,
@@ -163,7 +166,7 @@ class FiveTeamsBaselineTest(unittest.TestCase):
         c, scheduler, _ = self.setup_team("TushanXiaoyu", "Anais", "Shalle")
         c.state.current_index = 1
         endow = scheduler.behavior_for(c.chars[1])
-        assert isinstance(endow, RoleEndow)
+        assert isinstance(endow, RoleEndowBehavior)
         timer = ("team", "endow_buff")
         now = 0.0
         c.state.clock.bind(lambda: now)
@@ -200,7 +203,7 @@ class FiveTeamsBaselineTest(unittest.TestCase):
 
     def test_role_skills_check_readiness_at_execution(self) -> None:
         behavior = MagicMock()
-        steps = (RoleEndow.plan_actions(behavior) or ())[:3]
+        steps = (RoleEndowBehavior.plan_actions(behavior) or ())[:3]
         behavior.skill_ready.assert_not_called()
         self.assertEqual([step.key for step in steps], list("req"))
         behavior.skill_ready.side_effect = lambda key: key == "e"

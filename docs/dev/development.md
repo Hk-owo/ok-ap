@@ -33,7 +33,7 @@ Python 模块文件统一用 `snake_case.py`，`tests/` 中的测试文件用 `t
 | `src/core/local_meta.py` | 路线与战斗方案共用的静态名称读取、临时 Python 包加载和清理 |
 | `src/core/trigger_suspension.py` | 按执行器管理触发任务的临时停用与恢复计数，配合 `src/patches/trigger_suspension_patch.py` 在一键日常和超级队列期间关闭触发开关及后台监听且不改写磁盘配置 |
 | `src/account/` | `store.py` 管理账号注册表与配置覆盖，`context.py` 生成账号快照，`override_mixin.py` 将快照绑定到当前执行的任务，`login.py` 负责游戏登录页的账号切换和核对 |
-| `src/char/` | 角色身份、专属动作 `BaseChar.do_perform()` 和切入条件 |
+| `src/char/` | 角色身份、职业、专属动作计划和工坊整段执行入口 |
 | `src/combat/` | `meta.py` 提供默认战斗方案，`registry.py` 管理本地方案、优先级列表与元数据校验。`Combat` 按优先级依次匹配实机队伍，管理战斗生命周期和切人。`CombatState` 保存全队状态，`BaseScheduler` 定义调度接口，`DefaultScheduler` 决定默认行动和轮换，`TeamManager` 与 `CharFactory` 识别和实例化队员 |
 | `src/image/team_portraits.py` | 客户区队伍槽位、出战标记和角色头像提取与匹配 |
 | `src/image/map_location.py`、`src/data/game_map.py` | 地形配准与箭头测向、地图目录、传送点及原图像素与世界 X/Z 的双向换算 |
@@ -1124,21 +1124,25 @@ ok-script 维护安装根目录的 `configs/`（任务参数和界面设置）�
 | `dodge()`、`jump()`、`block()` | 分别短按左 Shift、空格和鼠标右键。布尔值表示是否向当前出战者发出了输入，格挡是否命中取决于敌人的攻击时机。 |
 | `wait_action(duration=0)` | 等到指定的活跃时长过去，且 HUD 确认仍是当前角色时返回 `True`。适合技能后摇和连招衔接。 |
 
-默认调度器在 `default_scheduler/chars/roster.py` 中按角色名匹配行为，
-队伍轴定义在 `default_scheduler/axes/`。
+内置角色的身份和行为统一放在 `src/char/`。在同一个模块里定义角色类和专属行为类，
+用角色的 `behavior_cls` 指定行为。通用角色直接继承 `src/char/roles.py` 中的职业类。
+`CharFactory` 按稳定类名发现角色，每个角色实例在一场战斗内共用一个 `behavior`。
+默认调度器优先选用 `default_scheduler/axes/` 下的队伍轴，否则执行角色的 `plan_actions()`。
 没有专属行为的角色使用 `BaseBehavior`，依次尝试 R、E、Q，未就绪的技能直接跳过。
 官方微动作只使用角色的技能和输入接口，切人优先级由行为类提供。
 
 ### 工坊整段动作兼容
 
 每场战斗只运行所选方案创建的调度器。直接继承 `BaseScheduler` 的方案自行控制执行。
-工坊派生的 `DefaultScheduler`、覆写首发、轮换、主循环或单帧方法的派生类，
+工坊派生的 `DefaultScheduler`、覆写首发、轮换、破盾、主循环或单帧方法的派生类，
 以及在 `META["chars"]` 提供自定义角色子类的方案，默认使用整段动作。
 只在配队条件中列出内置角色类，不会触发角色适配。
 派生类可用 `use_character_actions = False` 选择官方微动作和队伍轴，
 或用 `use_character_actions = True` 明确选择整段动作。
 
 - 继承默认单帧方法时，`WorkshopBehavior` 把当前角色的 `perform()` 包装成一个队列动作。
+  内置角色的 `do_perform()` 按新帧执行同一套动作计划，临时追加的追击也在本次调用内执行。
+  工坊覆写的 `perform()` 或 `do_perform()` 仍按原入口调用。
   角色自行记录行动起止时间，调度器在动作完成且角色仍在场时才决定轮换。
   同槽换成新实例后，下一帧会重新绑定。整段动作被中断后无法从函数中间恢复。
 - 整段动作模式保留工坊的事件队列和帧回调，不注册官方队伍轴或主动处理交接请求。

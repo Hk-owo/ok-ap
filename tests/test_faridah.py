@@ -2,7 +2,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from src.char.base_char import SkillCastResult, SwitchPriority
-from src.char.faridah import Faridah
+from src.char.faridah import Faridah, FaridahBehavior
 from src.combat.combat_events import FlashDefensePreempted
 from src.combat.combat_policy import CombatPolicy
 from src.combat.default_scheduler import DefaultScheduler
@@ -13,7 +13,7 @@ from tests.test_combat_framework import make_combat, make_rotation_combat
 
 
 class TestFaridah(unittest.TestCase):
-    def test_switch_in_qte_rotation_with_existing_marks_casts_r_before_e_and_chains_pursuit(self):
+    def test_switch_in_qte_rotation_with_existing_marks_chains_pursuit(self):
         combat = make_combat()
         combat.task.hud = (True, 0, 3)
         slots = (
@@ -72,12 +72,9 @@ class TestFaridah(unittest.TestCase):
                 "normal:1:0.5",
                 "normal:1:0.5",
                 "q",
-                "r",
                 "e",
-                "normal:1:0.5",
-                "normal:1:0.5",
-                "normal:1:0.5",
-                "normal:4:None",
+                "r",
+                *(["normal:1:0.28"] * 4),
                 "normal:1:0.5",
                 "normal:1:0.5",
                 "normal:1:0.5",
@@ -87,7 +84,7 @@ class TestFaridah(unittest.TestCase):
                 "normal:1:0.5",
             ],
         )
-        self.assertEqual(faridah._wing_stacks, Faridah.WING_MAX_STACKS)
+        self.assertEqual(faridah.behavior._wing_stacks, FaridahBehavior.WING_MAX_STACKS)
         self.assertTrue(combat.state.timers.is_active(("team", "faridah_wing_buff")))
         self.assertTrue(combat.state.timers.is_active(("team", "faridah_brand")))
 
@@ -128,14 +125,14 @@ class TestFaridah(unittest.TestCase):
             [
                 "e",
                 "r",
-                "normal:4:None",
+                *(["normal:1:0.28"] * 4),
                 "normal:1:0.5",
                 "normal:1:0.5",
                 "normal:1:0.5",
             ],
         )
         self.assertEqual(combat.state.element_marks["wind"], 0)
-        self.assertEqual(faridah._wing_stacks, 3)
+        self.assertEqual(faridah.behavior._wing_stacks, 3)
 
     def test_wing_buff_fallback_expires_and_invalidates_across_combats(self):
         combat = make_rotation_combat(Faridah)
@@ -143,28 +140,28 @@ class TestFaridah(unittest.TestCase):
         combat.state.set_policy(CombatPolicy(track_timers=False))
         faridah = combat.require_char(Faridah)
 
-        faridah._record_pursuit(3)
-        self.assertTrue(faridah._has_wing_active())
-        self.assertEqual(faridah._wing_stacks, 3)
+        faridah.behavior._record_pursuit(3)
+        self.assertTrue(faridah.behavior._is_wing_active())
+        self.assertEqual(faridah.behavior._wing_stacks, 3)
 
         # clock.now 保持 0.0 时，task.active_time() 推进超过 WING_DURATION 应正常过期
-        combat.task.now += Faridah.WING_DURATION + 0.1
+        combat.task.now += FaridahBehavior.WING_DURATION + 0.1
         self.assertEqual(combat.state.clock.now, 0.0)
-        self.assertFalse(faridah._has_wing_active())
+        self.assertFalse(faridah.behavior._is_wing_active())
 
-        faridah._record_pursuit(2)
-        self.assertTrue(faridah._has_wing_active())
-        self.assertEqual(faridah._wing_stacks, 2)
+        faridah.behavior._record_pursuit(2)
+        self.assertTrue(faridah.behavior._is_wing_active())
+        self.assertEqual(faridah.behavior._wing_stacks, 2)
 
         # 切换到新战斗后，即便间隔短于 WING_DURATION 且复用同一 Faridah 实例也应失效
         combat.combat_end()
-        self.assertFalse(faridah._has_wing_active())
+        self.assertFalse(faridah.behavior._is_wing_active())
 
         combat.task.now += 1.0
         self.assertTrue(combat.in_combat())
         combat.state.set_policy(CombatPolicy(track_timers=False))
         self.assertIs(combat.require_char(Faridah), faridah)
-        self.assertFalse(faridah._has_wing_active())
+        self.assertFalse(faridah.behavior._is_wing_active())
 
     def test_yellow_flash_parry_triggers_pursuit_chain_after_interruption(self):
         combat = make_rotation_combat(Faridah)
@@ -176,7 +173,7 @@ class TestFaridah(unittest.TestCase):
 
         def normal(count=1, interval=None, **kwargs):
             actions.append(f"normal:{count}:{interval}")
-            if count == 4:
+            if len(actions) == 1:
                 self.assertTrue(defense._execute_flash_defense("yellow", monitor=monitor))
                 combat.check_combat()
             return True
@@ -195,7 +192,7 @@ class TestFaridah(unittest.TestCase):
         self.assertEqual(
             actions,
             [
-                "normal:4:None",
+                "normal:1:0.28",
                 "normal:1:0.5",
                 "normal:1:0.5",
                 "normal:1:0.5",
@@ -260,12 +257,12 @@ class TestFaridah(unittest.TestCase):
             self.assertTrue(defense._execute_flash_defense("yellow", monitor=monitor))
             combat.task.now += 0.5
             self.assertEqual(combat.state.clock.now, 0.0)
-            self.assertTrue(faridah._consume_recent_parry_event())
+            self.assertTrue(faridah.behavior._consume_recent_parry_event())
 
             self.assertTrue(defense._execute_flash_defense("yellow", monitor=monitor))
             combat.task.now += 1.6
             self.assertEqual(combat.state.clock.now, 0.0)
-            self.assertFalse(faridah._consume_recent_parry_event())
+            self.assertFalse(faridah.behavior._consume_recent_parry_event())
 
 
 if __name__ == "__main__":

@@ -165,12 +165,12 @@ class TestMorwynTeam(unittest.TestCase):
         with patch("src.char.base_char.skill_ready", side_effect=ready):
             combat.chars[0].perform()
 
-        self.assertEqual(events[:3], ["r", "e", "q"])
+        self.assertEqual(events[:3], ["r", "q", "e"])
         down, up = events[3:]
         self.assertEqual((down[0], up[0]), ("left", "left"))
         self.assertAlmostEqual(up[1] - down[1], Metsa.HEAVY_DOWN_TIME, delta=0.051)
 
-    def test_mitty_casts_skills_hold_attack_then_burst(self):
+    def test_mitty_consumes_charges_before_and_after_burst(self):
         combat = make_rotation_combat(Mitty)
         self.assertTrue(combat.in_combat())
         task = combat.task
@@ -193,7 +193,8 @@ class TestMorwynTeam(unittest.TestCase):
             combat.chars[0].perform()
 
         self.assertEqual(events[:2], ["e", "q"])
-        down, up, burst = events[2:]
+        down, up, burst, second_down, second_up = events[2:]
+        self.assertAlmostEqual(second_up[1] - second_down[1], Mitty.HOLD_ATTACK_TIME, delta=0.051)
         self.assertEqual((down[0], up[0], burst), ("left", "left", "r"))
         self.assertAlmostEqual(up[1] - down[1], Mitty.HOLD_ATTACK_TIME, delta=0.051)
 

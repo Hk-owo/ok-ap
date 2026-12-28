@@ -5,9 +5,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from src.char.base_char import BaseChar, SwitchPriority
-
-from ..actions import ActionStep, act_rotation
-from .base import BaseBehavior
+from src.char.behavior import BaseBehavior
+from src.combat.default_scheduler.actions import ActionStep, act_rotation
 
 if TYPE_CHECKING:
     from src.combat.combat import Combat

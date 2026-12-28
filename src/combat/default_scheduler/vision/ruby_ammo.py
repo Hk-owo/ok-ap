@@ -41,6 +41,14 @@ def update_ruby_ammo_vision(scheduler: DefaultScheduler, frame: np.ndarray | Non
             marks[RUBY_AMMO_SNAPSHOT_KEY] = frame_mark
         return existing.value
 
+    reading = sample_ammo(combat, frame)
+    scheduler.update_snapshot(RUBY_AMMO_SNAPSHOT_KEY, reading, epoch=epoch)
+    if marks is not None:
+        marks[RUBY_AMMO_SNAPSHOT_KEY] = frame_mark
+    return reading
+
+
+def sample_ammo(combat, frame):
     def recognize(image):
         try:
             ocr = combat.task.executor.ocr_lib()
@@ -53,8 +61,4 @@ def update_ruby_ammo_vision(scheduler: DefaultScheduler, frame: np.ndarray | Non
             pass
         return "", 0.0
 
-    reading = read_ruby_ammo(frame, recognize)
-    scheduler.update_snapshot(RUBY_AMMO_SNAPSHOT_KEY, reading, epoch=epoch)
-    if marks is not None:
-        marks[RUBY_AMMO_SNAPSHOT_KEY] = frame_mark
-    return reading
+    return read_ruby_ammo(frame, recognize)

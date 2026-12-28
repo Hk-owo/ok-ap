@@ -5,22 +5,21 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, cast
 
+from src.char.mitty import MittyBehavior
+from src.char.morwyn import MorwynBehavior, quickswap_burst_steps, quickswap_sustain_steps, quickswap_warmup_steps
+from src.char.roles import RoleAmplifyBehavior
+from src.char.starborn import StarbornBehavior
 from src.combat.combat_events import InterruptKind
 
 from ..actions import ActionStep, act_char
-from ..chars.mitty import MittyBehavior
-from ..chars.morwyn import MorwynBehavior, quickswap_burst_steps, quickswap_sustain_steps, quickswap_warmup_steps
-from ..chars.roles import RoleAmplify
-from ..chars.starborn import StarbornBehavior
 from ..htn import TaskMethod, TransitionSpec
 from ..rules import AxisRule
 from .base import TeamAxis
 
 if TYPE_CHECKING:
     from src.char.base_char import BaseChar
+    from src.char.behavior import BaseBehavior
     from src.combat.combat import Combat
-
-    from ..chars.base import BaseBehavior
 
 
 class MorwynTeamAxis(TeamAxis):
@@ -189,7 +188,7 @@ class MorwynTeamAxis(TeamAxis):
                 self._support_method(
                     "morwyn.qs_starborn",
                     "Starborn",
-                    RoleAmplify,
+                    RoleAmplifyBehavior,
                     "morwyn.wind_ready",
                     lambda b: (
                         self._skill("q", "morwyn_qs_starborn_q", require_ready=True),
@@ -219,7 +218,7 @@ class MorwynTeamAxis(TeamAxis):
                 self._support_method(
                     "morwyn.alt_mitty",
                     "Mitty",
-                    RoleAmplify,
+                    RoleAmplifyBehavior,
                     "morwyn.mitty_ready",
                     lambda b: cast(MittyBehavior, b).setup_steps("morwyn_alt_mitty", include_e=True),
                     setup_skills=("e", "r"),
@@ -234,7 +233,7 @@ class MorwynTeamAxis(TeamAxis):
             self._support_method(
                 "morwyn.duo_mitty",
                 "Mitty",
-                RoleAmplify,
+                RoleAmplifyBehavior,
                 "morwyn.mitty_ready",
                 lambda b: cast(MittyBehavior, b).setup_steps("morwyn_duo_mitty", include_e=True),
                 setup_skills=("e", "r"),

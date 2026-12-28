@@ -5,14 +5,14 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, cast
 
+from src.char.cathbelle import CathbelleBehavior
+from src.char.faridah import FaridahBehavior
+from src.char.luruka import LurukaBehavior
+from src.char.minamoto_chiyo import MinamotoChiyoBehavior
+from src.char.roles import RoleBreakBehavior
 from src.combat.combat_events import InterruptKind
 
 from ..actions import ActionStep, act_char, act_custom, act_normal, act_sleep
-from ..chars.cathbelle import CathbelleBehavior
-from ..chars.faridah import FaridahBehavior
-from ..chars.luruka import LurukaBehavior
-from ..chars.minamoto_chiyo import MinamotoChiyoBehavior
-from ..chars.roles import RoleBreak
 from ..htn import TaskMethod, TransitionSpec
 from ..rules import AxisRule
 from ..tags import TAG_ACTION_NO_BREAK_INSERT, TAG_ACTION_OPEN_SPEND, TAG_ACTION_REFILL_E, TAG_BOSS_BROKEN
@@ -20,10 +20,10 @@ from .base import TeamAxis
 
 if TYPE_CHECKING:
     from src.char.base_char import BaseChar
+    from src.char.behavior import BaseBehavior
     from src.combat.combat import Combat
     from src.combat.combat_events import CombatEvent
 
-    from ..chars.base import BaseBehavior
     from ..scheduler import DefaultScheduler
 
 
@@ -68,7 +68,7 @@ class MinamotoChiyoTeamAxis(TeamAxis):
     def _allies_sorted(self) -> list[BaseBehavior]:
         allies = super()._allies_sorted()
         # 星临者的短增益紧接主输出，破坏位先行。
-        if len(allies) == 2 and allies[0].char_name == "Starborn" and isinstance(allies[1], RoleBreak):
+        if len(allies) == 2 and allies[0].char_name == "Starborn" and isinstance(allies[1], RoleBreakBehavior):
             allies.reverse()
         return allies
 
@@ -254,7 +254,8 @@ class MinamotoChiyoTeamAxis(TeamAxis):
                     "MinamotoChiyo",
                     lambda c, b: self._chiyo.burst_rotation(reserve_r=True),
                     condition=lambda c, b: (
-                        self._chiyo.last_perform < 0 and any(isinstance(a, RoleBreak) for a in self._allies_sorted())
+                        self._chiyo.last_perform < 0
+                        and any(isinstance(a, RoleBreakBehavior) for a in self._allies_sorted())
                     ),
                     priority=10,
                 ),

@@ -1,69 +1,75 @@
+"""法兰塔专属行为：按 0.5s 节奏追击三连，依风/雷印记动态协调 E 与 R 超限，并响应 QTE 与弹反起手。"""
+
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from collections.abc import Sequence
+from typing import TYPE_CHECKING, cast
 
-from src.char.base_char import BaseChar, SwitchPriority
+from src.char.base_char import BaseChar
+from src.char.roles import RoleBreak
+from src.combat.default_scheduler.actions import (
+    ActionStep,
+    PerformResult,
+    act_char,
+    act_custom,
+    act_normal,
+    act_skill_once,
+    act_sleep,
+)
+from src.combat.default_scheduler.rules import AxisRule
+from src.combat.default_scheduler.tags import TAG_ACTION_PARRY_COUNTER
+
+from ._break import MarkedBreakBehavior
 
 if TYPE_CHECKING:
     from src.combat.combat import Combat
+    from src.combat.combat_events import CombatEvent
     from src.combat.combat_state import SlotState
+    from src.combat.default_scheduler.scheduler import DefaultScheduler
 
 
-class Faridah(BaseChar):
-    display_name = "法兰塔"
-    preempt_on_parry = True
-    defer_opening = True
+class FaridahBehavior(MarkedBreakBehavior):
+    MARK_ELEMENTS = ("wind", "lightning")
+    ROTATION_DONE_EVENT = "faridah.rotation_done"
 
-    PURSUIT_RHYTHM_INTERVAL = 0.5
-    PURSUIT_CHAIN_COUNT = 3
-    QTE_FOLLOWUP_CHAINS = 2
-    QTE_SETTLE_TIME = 0.25
-    PARRY_SETTLE_TIME = 0.12
-    Q_SETTLE_TIME = 0.35
-    QTE_ENTRY_WINDOW = 2.0
+    PURSUIT_RHYTHM_INTERVAL: float = 0.5
+    PURSUIT_CHAIN_COUNT: int = 3
+    QTE_FOLLOWUP_CHAINS: int = 2
+    QTE_SETTLE_TIME: float = 0.25
+    PARRY_SETTLE_TIME: float = 0.12
+    Q_SETTLE_TIME: float = 0.35
+    QTE_ENTRY_WINDOW: float = 2.0
 
-    BURST_MARK_COST = 2
-    WING_MAX_STACKS = 6
-    WING_DURATION = 24.0
-    BRAND_DURATION = 12.0
-    MAX_FIELD_DURATION = 10.0
+    BURST_MARK_COST: int = 2
+    WING_MAX_STACKS: int = 6
+    WING_DURATION: float = 24.0
+    WING_TIMER_KEY: tuple[str, str] = ("team", "faridah_wing_buff")
+    BRAND_DURATION: float = 12.0
+    BRAND_TIMER_KEY: tuple[str, str] = ("team", "faridah_brand")
 
-    def __init__(
-        self,
-        combat: Combat,
-        index: int,
-        char_name: str | None = None,
-        confidence: float = 1.0,
-    ) -> None:
-        super().__init__(combat, index, char_name=char_name, confidence=confidence)
+    MARKS_WITHOUT_TRACKING = BURST_MARK_COST
+    BUFF_DURATION: float = 24.0
+
+    def __init__(self, char: BaseChar) -> None:
+        super().__init__(char)
         self._last_qte_switch_time: float = -1.0
         self._wing_stacks: int = 0
         self._wing_fallback_started_at: float = -1.0
         self._wing_fallback_combat_started_at: float = -1.0
         self._wing_fallback_slot: SlotState | None = None
+        self._qte_followup_active: bool = False
+        self._e_followup_active: bool = False
+        self._did_skill_this_turn: bool = False
 
     def _pursuit_interval(self) -> float:
-        raw = (getattr(self.combat, "meta", None) or {}).get(
-            "faridah_pursuit_interval",
-            self.PURSUIT_RHYTHM_INTERVAL,
-        )
+        raw = self.combat.meta.get("faridah_pursuit_interval", self.PURSUIT_RHYTHM_INTERVAL)
+        if not isinstance(raw, (str, int, float)):
+            raise TypeError("Expected a numeric combat setting")
         return max(0.0, float(raw))
 
-    def _usable_marks(self) -> int:
-        if not self.state.policy.collect_element_marks:
-            return self.BURST_MARK_COST
-        marks = self.state.element_marks
-        return int(marks.get("wind", 0)) + int(marks.get("lightning", 0))
-
-    def _wing_timer_key(self) -> tuple[str, str]:
-        return ("team", "faridah_wing_buff")
-
-    def _brand_timer_key(self) -> tuple[str, str]:
-        return ("team", "faridah_brand")
-
-    def _has_wing_active(self) -> bool:
+    def _is_wing_active(self) -> bool:
         if self.state.policy.track_timers:
-            return self.state.timers.is_active(self._wing_timer_key())
+            return self.timers.is_active(self.WING_TIMER_KEY)
         if (
             self._wing_fallback_started_at < 0
             or not self.state.active
@@ -72,45 +78,24 @@ class Faridah(BaseChar):
             or self._wing_fallback_slot is not self.state.slots[self.index]
         ):
             return False
-        return self.time_elapsed_accounting_for_freeze(self._wing_fallback_started_at) < self.WING_DURATION
+        return self.combat.time_elapsed_accounting_for_freeze(self._wing_fallback_started_at) < self.WING_DURATION
 
     def _record_pursuit(self, count: int = 1) -> None:
         if count <= 0:
             return
-        if not self._has_wing_active():
+        if not self._is_wing_active():
             self._wing_stacks = 0
         self._wing_stacks = min(self.WING_MAX_STACKS, self._wing_stacks + count)
         if self.state.policy.track_timers:
-            self.state.timers.set(self._wing_timer_key(), self.WING_DURATION)
+            self.timers.set(self.WING_TIMER_KEY, self.WING_DURATION)
             return
         self._wing_fallback_started_at = self.task.active_time()
         self._wing_fallback_combat_started_at = self.state.started_at
-        self._wing_fallback_slot = self.combat.slot_state(self)
+        self._wing_fallback_slot = self.combat.slot_state(self.char)
 
     def _mark_brand(self) -> None:
         if self.state.policy.track_timers:
-            self.state.timers.set(self._brand_timer_key(), self.BRAND_DURATION)
-
-    def _turn_elapsed(self) -> float:
-        start = self.last_switch_in_time if self.last_switch_in_time >= 0 else self.last_perform
-        if start < 0:
-            return 0.0
-        return self.time_elapsed_accounting_for_freeze(start)
-
-    def _has_other_carry(self) -> bool:
-        return any(
-            ally is not self
-            and ally.name != self.name
-            and ally.defer_opening
-            and not hasattr(ally, "_should_yield_break")
-            for ally in self.combat.chars
-        )
-
-    def _should_yield_break(self) -> bool:
-        return self.state.boss.broken and self._has_other_carry()
-
-    def _can_continue(self) -> bool:
-        return self.state.active and self.is_current_char and not self.combat.should_yield_perform(self)
+            self.timers.set(self.BRAND_TIMER_KEY, self.BRAND_DURATION)
 
     def _should_qte_pursuit(self) -> bool:
         switch_in = self.last_switch_in_time
@@ -118,131 +103,296 @@ class Faridah(BaseChar):
             switch_in > self.state.started_at + 0.05
             and switch_in > self.last_perform_end
             and switch_in != self._last_qte_switch_time
-            and self._turn_elapsed() <= self.QTE_ENTRY_WINDOW
+            and self.turn_elapsed() <= self.QTE_ENTRY_WINDOW
         )
 
-    def _consume_recent_parry_event(self) -> bool:
-        events = self.state.events.drain()
-        if not events:
+    def _wind_marks(self) -> int:
+        if not self.state.policy.collect_element_marks:
+            return self.BURST_MARK_COST
+        return int(self.state.element_marks.get("wind", 0))
+
+    def _lightning_marks(self) -> int:
+        if not self.state.policy.collect_element_marks:
+            return 0
+        return int(self.state.element_marks.get("lightning", 0))
+
+    def _preserve_lightning_for_ruby(self) -> bool:
+        """队友声明雷印记预留（如红宝石）且雷印记紧缺（≤2）无风印记时，优先留雷。"""
+        if not self.state.policy.collect_element_marks:
             return False
-        now = self.state.clock.now if self.state.policy.track_timers else self.task.active_time()
-        parried = False
-        for event in events:
-            if (
-                event.name == "combat.flash_yellow"
-                and (event.source_index is None or event.source_index == self.index)
-                and 0.0 <= now - event.timestamp <= 1.5
-            ):
-                parried = True
-            elif event.name != "combat.flash_yellow":
-                self.state.events.emit(event)
-        return parried
+        mech = self.mechanics
+        has_reserve = (
+            mech is not None and mech.mark_reserves.reserved_minimum("lightning", exclude_owner=self.index) > 0
+        )
+        if not has_reserve and self.combat.has_char("Ruby") is None:
+            return False
+        return self._wind_marks() == 0 and 0 < self._lightning_marks() <= 2
+
+    def _should_cast_r_before_e(self) -> bool:
+        if not self.skill_ready("r"):
+            return False
+        # 风印记已够 2 枚时先 R 消耗风印记，再 E 补 2 枚风给追击，全程不抢雷印记。
+        if self._wind_marks() >= self.BURST_MARK_COST:
+            return True
+        # 风印记不足且 E 可用时，先 E 产 2 枚风印记再 R（避免 R 抢消耗雷印记）。
+        if self.skill_ready("e") and self._lightning_marks() > 0:
+            return False
+        return self._usable_marks() >= self.BURST_MARK_COST and not self._preserve_lightning_for_ruby()
+
+    def _can_spend_pursuit_mark(self, hit_index: int) -> bool:
+        # 第 1 段追击不消耗印记，第 2、3 段会消耗风/雷印记。
+        if hit_index <= 1:
+            return True
+        return not self._preserve_lightning_for_ruby()
 
     def _should_reserve_marks_for_burst(self, *, pre_e_marks: int | None = None) -> bool:
         if not self.skill_ready("r"):
             return False
+        if self.combat.has_char("Ruby") is not None and self.state.policy.collect_element_marks:
+            # 刚用 E 补出风印记时，若 R 就绪则留风印记给 R，防止追击先吃光风印记导致 R 吃雷。
+            return self._wind_marks() <= self.BURST_MARK_COST
         if pre_e_marks is not None:
             return pre_e_marks < self.BURST_MARK_COST
         return not self.skill_ready("e") and self.BURST_MARK_COST <= self._usable_marks() < self.BURST_MARK_COST * 2
 
-    def _perform_pursuit_chain(self, chains: int = PURSUIT_CHAIN_COUNT) -> bool:
-        if chains <= 0:
-            return True
-        rhythm = self._pursuit_interval()
-        for _ in range(chains):
-            if not self._can_continue():
-                return False
-            if not self.normal_attack(1, interval=rhythm):
-                return False
-            self._record_pursuit(1)
-        return True
-
-    def _perform_e_pursuit(self, *, preserve_marks_for_burst: bool = True) -> bool:
-        if not self.skill_ready("e"):
-            return self._can_continue()
-        pre_e_marks = self._usable_marks()
-        with self.combat.uninterruptible():
-            if not self.cast_skill("e"):
-                return self._can_continue()
-        self._mark_brand()
-        if preserve_marks_for_burst and self._should_reserve_marks_for_burst(pre_e_marks=pre_e_marks):
-            return self._can_continue()
-        return self._perform_pursuit_chain(self.PURSUIT_CHAIN_COUNT)
-
-    def _perform_burst(self) -> bool:
-        if not self.skill_ready("r"):
-            return self._can_continue()
-        with self.combat.uninterruptible():
-            self.cast_skill("r")
-        return self._can_continue()
-
-    def _perform_normal_pursuit(self, *, hits: int = 4, chains: int = PURSUIT_CHAIN_COUNT) -> bool:
-        if hits > 0 and not self.normal_attack(hits):
-            return False
+    def op_pursuit_hit(self, *, interval: float | None = None) -> PerformResult:
+        """执行单次追击并累加「星赐 · 扬翼」层数。"""
         if not self._can_continue():
+            return PerformResult.RETRY
+        rhythm = self._pursuit_interval() if interval is None else max(0.0, interval)
+        if not self.normal_attack(1, interval=rhythm):
+            return PerformResult.RETRY
+        self._record_pursuit(1)
+        return PerformResult.COMPLETE
+
+    def _emit_pursuit_done(self, combat=None, behavior=None) -> PerformResult:
+        if self._can_continue():
+            self.emit(
+                "faridah.pursuit_done",
+                _ttl=self.WING_DURATION,
+                stacks=self._wing_stacks,
+            )
+        return PerformResult.COMPLETE
+
+    def op_qte_entry(self) -> PerformResult:
+        """入场星携技「追猎之翼」触发第 1 次追击，并判定是否继续续接追击。"""
+        self._qte_followup_active = False
+        if not self._should_qte_pursuit():
+            return PerformResult.COMPLETE
+        self._last_qte_switch_time = self.last_switch_in_time
+        self._record_pursuit(1)
+        if self._should_reserve_marks_for_burst() or self._preserve_lightning_for_ruby():
+            if self._can_continue():
+                self.emit("faridah.qte_done", _ttl=self.WING_DURATION)
+            return PerformResult.COMPLETE
+        self._qte_followup_active = True
+        return PerformResult.COMPLETE
+
+    def op_skill_e_brand(self, *, preserve_marks_for_burst: bool = True) -> PerformResult:
+        """施放 E「斩彻裂空」产风印记并挂「烙印」，同时判定是否留印记给 R。"""
+        self._e_followup_active = False
+        if not self.skill_ready("e"):
+            return PerformResult.COMPLETE
+        pre_e_marks = self._usable_marks()
+        with self.uninterruptible():
+            if not self.cast_skill("e"):
+                return PerformResult.COMPLETE if self._can_continue() else PerformResult.RETRY
+        self._mark_brand()
+        self._did_skill_this_turn = True
+        if self._can_continue():
+            self.emit("faridah.brand_applied", _ttl=self.BRAND_DURATION)
+        if preserve_marks_for_burst and self._should_reserve_marks_for_burst(pre_e_marks=pre_e_marks):
+            return PerformResult.COMPLETE
+        self._e_followup_active = True
+        return PerformResult.COMPLETE
+
+    def op_cast_burst(self) -> PerformResult:
+        """施放 R「风暴再临」，风/雷印记足够时触发超限。"""
+        if not self.skill_ready("r"):
+            return PerformResult.COMPLETE
+        overlimit = self._usable_marks() >= self.BURST_MARK_COST
+        if not self.cast_skill("r"):
+            return PerformResult.COMPLETE if self._can_continue() else PerformResult.RETRY
+        self._did_skill_this_turn = True
+        if self._can_continue():
+            self.emit("faridah.burst_done", _ttl=self.BRAND_DURATION, overlimit=overlimit)
+        return PerformResult.COMPLETE
+
+    def _should_parry_pursuit(self, combat: Combat, event: CombatEvent) -> bool:
+        if not self._can_follow_parry(combat, event):
             return False
-        return self._perform_pursuit_chain(chains)
+        return not cast("DefaultScheduler", combat.scheduler).next_action_has_tag(TAG_ACTION_PARRY_COUNTER)
 
-    def get_switch_priority(self, current_char: BaseChar | None = None) -> int:
-        """先手队友完成铺场后切入打追击破韧；Boss 破防后若无其他爆发/猛攻位则继续输出。"""
-        has_openers = any(ally is not self and not ally.defer_opening for ally in self.combat.chars)
-        openers_acted = self.combat.allies_acted_since(
-            self,
-            self.last_perform_end,
-            predicate=lambda ally: not ally.defer_opening,
+    def _pursuit_chain_steps(
+        self,
+        name_prefix: str,
+        *,
+        chains: int,
+        condition=None,
+        on_fail: str = "retry",
+        tags: tuple[str, ...] = (),
+    ) -> tuple[ActionStep, ...]:
+        def _cond(combat, behavior) -> bool:
+            return condition is None or bool(condition(combat, behavior))
+
+        hits = tuple(
+            act_char(
+                "pursuit_hit",
+                condition=lambda c, b, _i=idx: _cond(c, b) and b._can_spend_pursuit_mark(_i),
+                on_fail=on_fail,
+                name=f"{name_prefix}_hit{idx}",
+                tags=tags,
+            )
+            for idx in range(1, chains + 1)
         )
-        if self.state.boss.broken:
-            has_other_carry = self._has_other_carry()
-            if not has_other_carry and (not has_openers or openers_acted):
-                return SwitchPriority.HIGH + 15
-            return SwitchPriority.NO if has_other_carry else SwitchPriority.LOW
-        if has_openers and not openers_acted:
-            return SwitchPriority.LOW
-        if self.combat.allies_acted_since(self, self.last_perform_end) or has_openers:
-            return SwitchPriority.HIGH + 10
-        return SwitchPriority.NORMAL
+        return (
+            *hits,
+            act_custom(
+                self._emit_pursuit_done,
+                condition=_cond,
+                on_fail="skip",
+                name=f"{name_prefix}_done",
+                tags=tags,
+            ),
+        )
 
-    def do_perform(self) -> None:
-        parried = self._consume_recent_parry_event()
-        if parried:
-            if self.PARRY_SETTLE_TIME > 0 and not self.wait_action(self.PARRY_SETTLE_TIME):
-                return
-            if not self._perform_pursuit_chain(self.PURSUIT_CHAIN_COUNT):
-                return
+    def get_axis_rules(self) -> Sequence[AxisRule]:
+        return (
+            AxisRule(
+                name="faridah.parry_pursuit",
+                event="combat.flash_yellow",
+                switch=False,
+                condition=self._should_parry_pursuit,
+                steps=(
+                    act_sleep(
+                        self.PARRY_SETTLE_TIME,
+                        condition=lambda c, b: b.PARRY_SETTLE_TIME > 0,
+                        name="faridah_parry_pursuit_settle",
+                        tags=(TAG_ACTION_PARRY_COUNTER,),
+                    ),
+                    *self._pursuit_chain_steps(
+                        "faridah_parry_pursuit",
+                        chains=self.PURSUIT_CHAIN_COUNT,
+                        on_fail="skip",
+                        tags=(TAG_ACTION_PARRY_COUNTER,),
+                    ),
+                ),
+                step_mode="prepend",
+                priority=35,
+            ),
+        )
 
-        if self._should_qte_pursuit():
-            self._last_qte_switch_time = self.last_switch_in_time
-            self._record_pursuit(1)
-            if not self._should_reserve_marks_for_burst():
-                if self.QTE_SETTLE_TIME > 0 and not self.wait_action(self.QTE_SETTLE_TIME):
-                    return
-                if not self._perform_pursuit_chain(self.QTE_FOLLOWUP_CHAINS):
-                    return
+    def _qte_pursuit_steps(self) -> tuple[ActionStep, ...]:
+        return (
+            act_char(
+                "qte_entry",
+                condition=lambda c, b: b._should_qte_pursuit(),
+                on_fail="retry",
+                name="faridah_qte_entry",
+            ),
+            act_sleep(
+                self.QTE_SETTLE_TIME,
+                condition=lambda c, b: b._qte_followup_active and b.QTE_SETTLE_TIME > 0,
+                name="faridah_qte_settle",
+            ),
+            *self._pursuit_chain_steps(
+                "faridah_qte_pursuit",
+                chains=self.QTE_FOLLOWUP_CHAINS,
+                condition=lambda c, b: b._qte_followup_active,
+            ),
+        )
 
-        if self.skill_ready("q"):
-            with self.combat.uninterruptible():
-                self.cast_skill_once("q", settle=self.Q_SETTLE_TIME)
-            if not self._can_continue():
-                return
+    def _e_pursuit_steps(self, name_prefix: str, *, condition) -> tuple[ActionStep, ...]:
+        # 每组只跟随本组 E；队伍轴仍可读取本轮是否已执行追击。
+        followup = False
 
-        if self.skill_ready("r") and self._usable_marks() >= self.BURST_MARK_COST and not self._perform_burst():
-            return
+        def cast_e(_combat, behavior) -> PerformResult:
+            nonlocal followup
+            result = behavior.op_skill_e_brand()
+            followup = behavior._e_followup_active
+            return result
 
-        if not self._perform_e_pursuit(preserve_marks_for_burst=True):
-            return
+        return (
+            act_custom(
+                cast_e,
+                condition=condition,
+                on_fail="skip",
+                name=f"{name_prefix}_e",
+            ),
+            *self._pursuit_chain_steps(
+                name_prefix,
+                chains=self.PURSUIT_CHAIN_COUNT,
+                condition=lambda c, b: followup,
+                on_fail="skip",
+            ),
+        )
 
-        if self.skill_ready("r") and not self._perform_burst():
-            return
+    def _normal_pursuit_steps(self, *, quick_swap: bool = False) -> tuple[ActionStep, ...]:
+        def should_follow(c, b):
+            return not b.turn_timed_out() and not (quick_swap and (b._did_skill_this_turn or c.state.boss.broken))
 
-        if self._should_yield_break():
-            return
+        normal_steps = tuple(
+            act_normal(
+                1,
+                interval=self.char.ATTACK_INTERVAL,
+                condition=should_follow,
+                on_fail="retry",
+                name=f"faridah_normal_a{idx}",
+            )
+            for idx in range(1, 5)
+        )
+        return (
+            *normal_steps,
+            *self._pursuit_chain_steps(
+                "faridah_normal_pursuit",
+                chains=self.PURSUIT_CHAIN_COUNT,
+                condition=should_follow,
+            ),
+        )
 
-        if (
-            not parried
-            and self._turn_elapsed() < self.MAX_FIELD_DURATION
-            and not self._perform_normal_pursuit(hits=4, chains=self.PURSUIT_CHAIN_COUNT)
-        ):
-            return
+    def plan_actions(self, *, quick_swap: bool = False) -> Sequence[ActionStep]:
+        self._did_skill_this_turn = False
+        self._qte_followup_active = False
+        self._e_followup_active = False
+        return (
+            *(() if quick_swap else self._qte_pursuit_steps()),
+            act_skill_once(
+                "q",
+                settle=self.Q_SETTLE_TIME,
+                uninterruptible=True,
+                condition=lambda c, b: b.skill_ready("q"),
+                on_fail="skip",
+                name="faridah_q",
+            ),
+            act_char(
+                "cast_burst",
+                uninterruptible=True,
+                condition=lambda c, b: b._should_cast_r_before_e(),
+                on_fail="skip",
+                name="faridah_pre_r",
+            ),
+            *self._e_pursuit_steps(
+                "faridah_e_pursuit",
+                condition=lambda c, b: b.skill_ready("e"),
+            ),
+            act_char(
+                "cast_burst",
+                uninterruptible=True,
+                condition=lambda c, b: b.skill_ready("r"),
+                on_fail="skip",
+                name="faridah_post_r",
+            ),
+            *self._normal_pursuit_steps(quick_swap=quick_swap),
+            *self._e_pursuit_steps(
+                "faridah_refresh_e_pursuit",
+                condition=lambda c, b: not quick_swap and b.skill_ready("e") and not b.turn_timed_out(),
+            ),
+            act_custom(self._finish_rotation, on_fail="skip", name="finish_faridah_rotation"),
+        )
 
-        if not self._should_yield_break() and self.skill_ready("e") and self._turn_elapsed() < self.MAX_FIELD_DURATION:
-            self._perform_e_pursuit(preserve_marks_for_burst=False)
+
+class Faridah(RoleBreak):
+    behavior_cls = FaridahBehavior
+    display_name = "法兰塔"
+    preempt_on_parry = True
+    defer_opening = True

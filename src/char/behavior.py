@@ -2,17 +2,17 @@
 
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager, nullcontext
 from math import isfinite
 from typing import TYPE_CHECKING, Any, cast
 
 from src.char.base_char import BaseChar, SkillCastResult, SwitchPriority
-
-from ..actions import ActionStep, PerformResult, act_skill
-from ..effects import EffectPolicy, GameplayEffect
-from ..game_mechanics import ScopedTimers
-from ..rules import AxisRule
+from src.combat.default_scheduler.actions import ActionStep, PerformResult, act_skill
+from src.combat.default_scheduler.effects import EffectPolicy, GameplayEffect
+from src.combat.default_scheduler.game_mechanics import ScopedTimers
+from src.combat.default_scheduler.rules import AxisRule
 
 if TYPE_CHECKING:
     import numpy as np
@@ -20,9 +20,8 @@ if TYPE_CHECKING:
     from src.combat.combat import Combat
     from src.combat.combat_events import CombatEvent, InterruptKind
     from src.combat.combat_state import CombatState
+    from src.combat.default_scheduler.scheduler import DefaultScheduler
     from src.core.base_game_task import BaseGameTask
-
-    from ..scheduler import DefaultScheduler
 
 
 class BaseBehavior:
@@ -37,6 +36,7 @@ class BaseBehavior:
     MARK_RESERVATIONS: tuple[tuple[str, int], ...] = ()
 
     def __init__(self, char: BaseChar) -> None:
+        self._rotation: deque[ActionStep] | None = None
         self.char = char
         self.combat = char.combat
         self._timers = ScopedTimers(self.combat)
@@ -154,6 +154,37 @@ class BaseBehavior:
         """无专属打法的角色也通过动作队列逐拍执行。"""
         return tuple(act_skill(key, on_fail="skip") for key in ("r", "e", "q"))
 
+    def prepend_actions(self, steps: Sequence[ActionStep]) -> None:
+        """整段调用在本轮内消化动态追击，普通调度仍交由动作队列处理。"""
+        if self._rotation is not None:
+            self._rotation.extendleft(reversed(steps))
+        else:
+            scheduler = cast("DefaultScheduler", self.combat.scheduler)
+            scheduler.enqueue_actions(steps, mode="prepend", owner_index=self.index)
+
+    def rotation_steps(self) -> Sequence[ActionStep]:
+        return self.plan_actions() or ()
+
+    def perform_rotation(self) -> bool:
+        pending = deque(self.rotation_steps())
+        self._rotation = pending
+        try:
+            if not pending:
+                return self._can_continue()
+            for frame in self.char.action_frames(max(self.MAX_FIELD_DURATION, 30.0)):
+                if not self._can_continue():
+                    return False
+                step = pending.popleft()
+                with self.use_step_frame(frame):
+                    result = self.execute_step(step, still_current=self._can_continue)
+                if result is PerformResult.RETRY and step.on_fail != "skip":
+                    return False
+                if not pending:
+                    return self._can_continue()
+            return False
+        finally:
+            self._rotation = None
+
     def get_char_ops(self) -> Mapping[str, Callable[..., Any]]:
         """返回角色专属操作映射，供 act_char(op, **params) 调用。"""
         return {}
@@ -226,10 +257,7 @@ class BaseBehavior:
         return SwitchPriority.NORMAL
 
     def _allies_behaviors(self) -> list[BaseBehavior]:
-        scheduler = cast("DefaultScheduler | None", self.combat.scheduler)
-        if scheduler is not None and hasattr(scheduler, "behavior_for"):
-            return [scheduler.behavior_for(ally) for ally in self.combat.chars if ally is not self.char]
-        return [BaseBehavior(ally) for ally in self.combat.chars if ally is not self.char]
+        return [ally.behavior for ally in self.combat.chars if ally is not self.char]
 
     def _allies_acted_since(
         self,
@@ -253,6 +281,8 @@ class BaseBehavior:
         )
 
     def turn_elapsed(self) -> float:
+        if self._rotation is not None and self.last_perform_end >= self.last_switch_in_time and self.last_perform >= 0:
+            return self.combat.time_elapsed_accounting_for_freeze(self.last_perform)
         scheduler = cast("DefaultScheduler | None", self.combat.scheduler)
         if scheduler is not None and hasattr(scheduler, "turn_elapsed"):
             return scheduler.turn_elapsed(self.char)

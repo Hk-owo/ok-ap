@@ -767,7 +767,7 @@ class TestCombatRotations(unittest.TestCase):
 
         with (
             patch("src.char.base_char.skill_ready", return_value=False),
-            patch("src.char.tushan_xiaoyu.read_xiaoyu_fan", side_effect=fan),
+            patch("src.image.xiaoyu_fan.read_xiaoyu_fan", side_effect=fan),
         ):
             combat.chars[0].perform()
         self.assertEqual(task.sent_keys, [])
@@ -795,7 +795,7 @@ class TestCombatRotations(unittest.TestCase):
 
         with (
             patch.object(TushanXiaoyu, "cast_rotation", return_value=True),
-            patch("src.char.tushan_xiaoyu.read_xiaoyu_fan", side_effect=after_burst),
+            patch("src.image.xiaoyu_fan.read_xiaoyu_fan", side_effect=after_burst),
         ):
             combat.chars[0].perform()
         self.assertLess(attacks[0], 1)
@@ -817,7 +817,7 @@ class TestCombatRotations(unittest.TestCase):
 
         with (
             patch("src.char.base_char.skill_ready", side_effect=ready),
-            patch("src.char.tushan_xiaoyu.read_xiaoyu_fan", side_effect=obscured),
+            patch("src.image.xiaoyu_fan.read_xiaoyu_fan", side_effect=obscured),
         ):
             combat.chars[0].perform()
         self.assertEqual(task.sent_keys, ["r"])
@@ -840,7 +840,7 @@ class TestCombatRotations(unittest.TestCase):
                 task.click = Mock(side_effect=interrupt)
                 with (
                     patch("src.char.base_char.skill_ready", return_value=False),
-                    patch("src.char.tushan_xiaoyu.read_xiaoyu_fan", return_value=None),
+                    patch("src.image.xiaoyu_fan.read_xiaoyu_fan", return_value=None),
                 ):
                     if end_battle:
                         with self.assertRaises(NotInCombatException):
@@ -1355,6 +1355,39 @@ class TestMetadataDictionary(unittest.TestCase):
 
 
 class TestWorkshopActions(unittest.TestCase):
+    def test_builtin_and_workshop_share_plan_and_keep_followups_local(self):
+        from src.combat.default_scheduler.actions import act_custom, act_normal
+
+        combat = make_rotation_combat(Starborn)
+        self.assertTrue(combat.in_combat())
+        char = combat.chars[0]
+        behavior = char.behavior
+        self.assertIs(DefaultScheduler(combat).behavior_for(char), behavior)
+        scheduler = CharacterPlan(combat)
+        combat._scheduler = scheduler
+
+        def extend(_combat, b):
+            b.prepend_actions((act_normal(2),))
+
+        with (
+            patch.object(behavior, "plan_actions", return_value=(act_custom(extend), act_normal(3))) as plan,
+            patch.object(char, "normal_attack", return_value=True) as attack,
+            patch.object(scheduler, "choose_switch_target", return_value=None),
+        ):
+            scheduler.step()
+        plan.assert_called_once()
+        self.assertEqual([c.args[0] for c in attack.call_args_list], [2, 3])
+        self.assertFalse(scheduler.next_action_name())
+        self.assertGreaterEqual(char.last_perform_end, 0)
+
+    def test_all_builtin_characters_bind_behavior_in_their_own_module_or_role(self):
+        for spec in CharFactory().characters:
+            with self.subTest(name=spec.canonical_name):
+                behavior = spec.cls.behavior_cls
+                self.assertIsNotNone(behavior)
+                assert behavior is not None
+                self.assertIn(behavior.__module__, (spec.cls.__module__, "src.char.roles"))
+
     def test_break_only_override_uses_character_actions_with_explicit_meta(self):
         class BreakPlan(DefaultScheduler):
             def try_break_shield(self):

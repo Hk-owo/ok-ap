@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from enum import Enum, IntEnum
+from functools import cached_property
 from math import isfinite
 from time import perf_counter
 from typing import TYPE_CHECKING
@@ -13,6 +14,7 @@ from src.interaction.key import release_held_input
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from src.char.behavior import BaseBehavior
     from src.combat.combat import Combat
     from src.combat.combat_state import CombatState
     from src.core.base_game_task import BaseGameTask
@@ -44,6 +46,7 @@ class SkillCastResult(Enum):
 class BaseChar:
     """角色的身份和专属动作。战斗信息从所属 Combat 的共享状态读取。"""
 
+    behavior_cls: type[BaseBehavior] | None = None
     display_name = "默认"
     preempt_on_parry = False
     defer_opening = False
@@ -106,17 +109,30 @@ class BaseChar:
             return self.char_name == other.char_name and self.name == other.name and self.index == other.index
         return False
 
+    def reset_behavior(self) -> None:
+        """头像匹配可能复用角色实例，战斗状态只属于本场。"""
+        self.__dict__.pop("behavior", None)
+
+    @cached_property
+    def behavior(self) -> BaseBehavior:
+        from src.char.behavior import BaseBehavior
+
+        return (self.behavior_cls or BaseBehavior)(self)
+
     def perform(self) -> None:
         """记录行动起点，仍在场且完整执行专属动作时再记录终点。"""
         self.combat.record_perform(self)
-        self.do_perform()
-        if self.state.active and self.is_current_char:
+        completed = self.do_perform()
+        if completed is not False and self.state.active and self.is_current_char:
             self.combat.slot_state(self).last_perform_end = self.task.active_time()
         self.logger.debug(f"perform finished char={self.name} index={self.index}")
 
-    def do_perform(self) -> None:
-        """用完本轮可用的技能后交回调度器。"""
-        self.cast_rotation()
+    def do_perform(self) -> bool | None:
+        """工坊整段调用复用角色动作。自定义角色可继续覆写此方法。"""
+        if self.behavior_cls is None:
+            self.cast_rotation()
+            return None
+        return self.behavior.perform_rotation()
 
     def action_frames(self, time_out: float):
         """只在本角色的 HUD 可见时交付新帧。手动换人或脱战即可中断动作。"""

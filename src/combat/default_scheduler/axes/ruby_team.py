@@ -5,19 +5,19 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
+from src.char.faridah import FaridahBehavior
+from src.char.luruka import LurukaBehavior
+from src.char.roles import RoleEndowBehavior
+
 from ..actions import act_char, act_normal
-from ..chars.faridah import FaridahBehavior
-from ..chars.luruka import LurukaBehavior
-from ..chars.roles import RoleEndow
 from ..htn import TaskMethod, TransitionSpec
 from ..rules import AxisRule
 from .base import TeamAxis
 
 if TYPE_CHECKING:
     from src.char.base_char import BaseChar
+    from src.char.behavior import BaseBehavior
     from src.combat.combat import Combat
-
-    from ..chars.base import BaseBehavior
 
 
 class RubyTeamAxis(TeamAxis):
@@ -132,7 +132,7 @@ class RubyTeamAxis(TeamAxis):
         return True
 
     def _plan_generic_support(self, current: BaseChar, behavior: BaseBehavior):
-        is_endow = isinstance(behavior, RoleEndow)
+        is_endow = isinstance(behavior, RoleEndowBehavior)
         buff_name = "endow_buff" if is_endow else "amplify_buff"
         buff_dur = 12.0 if is_endow else 10.0
         role_event = "role.endow_ready" if is_endow else "role.amplify_ready"
@@ -154,7 +154,7 @@ class RubyTeamAxis(TeamAxis):
             self._support_method(
                 "ruby.luruka",
                 "Luruka",
-                RoleEndow,
+                RoleEndowBehavior,
                 "ruby.support_done",
                 lambda b: (
                     self._skill("q", "ruby_luruka_q", require_ready=True),

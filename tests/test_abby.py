@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import Mock, patch
 
-from src.char.abby import Abby
+from src.char.abby import Abby, AbbyBehavior
 from src.char.base_char import SkillCastResult, SwitchPriority
 from src.combat.combat_events import CombatEvent, FlashDefensePreempted
 from src.combat.combat_policy import CombatPolicy
@@ -76,7 +76,7 @@ class TestAbby(unittest.TestCase):
                 "e",
                 "hold:0.85",
                 "r",
-                "normal:3",
+                *(["normal:1"] * 3),
                 "hold:1.35",
                 "e",
                 "hold:0.85",
@@ -84,7 +84,7 @@ class TestAbby(unittest.TestCase):
         )
         self.assertTrue(combat.state.timers.is_active(("team", "abby_dragon_breath")))
 
-    def test_switch_in_qte_with_water_marks_casts_r_before_e_gather(self):
+    def test_switch_in_qte_with_water_marks_casts_r_after_e_gather(self):
         combat = make_combat()
         combat.task.hud = (True, 0, 3)
         slots = (
@@ -132,10 +132,10 @@ class TestAbby(unittest.TestCase):
             [
                 "hold:0.85",
                 "q",
-                "r",
                 "e",
                 "hold:0.85",
-                "normal:3",
+                "r",
+                *(["normal:1"] * 3),
                 "hold:1.35",
             ],
         )
@@ -161,7 +161,7 @@ class TestAbby(unittest.TestCase):
         ):
             abby.perform()
 
-        self.assertEqual(actions, ["normal:2", "hold:0.85", "normal:3", "hold:1.35"])
+        self.assertEqual(actions, [*(["normal:1"] * 2), "hold:0.85", *(["normal:1"] * 3), "hold:1.35"])
 
     def test_meta_overrides_combo_hits_and_hold_durations_and_rejects_invalid_hits(self):
         combat = make_rotation_combat(Abby)
@@ -190,11 +190,11 @@ class TestAbby(unittest.TestCase):
         ):
             abby.perform()
 
-        self.assertEqual(actions, ["normal:2", "hold:0.75", "normal:4", "hold:1.5"])
+        self.assertEqual(actions, [*(["normal:1"] * 2), "hold:0.75", *(["normal:1"] * 4), "hold:1.5"])
 
         combat.meta["abby_combo_hits"] = 5
         with self.assertRaises(ValueError):
-            abby._combo_hits()
+            abby.behavior._combo_hits()
 
     def test_yellow_flash_parry_triggers_special_heavy3_and_preserves_other_events(self):
         combat = make_rotation_combat(Abby)
@@ -206,7 +206,7 @@ class TestAbby(unittest.TestCase):
 
         def normal(count=1, **kwargs):
             actions.append(f"normal:{count}")
-            if count == 3:
+            if len(actions) == 4:
                 self.assertTrue(defense._execute_flash_defense("yellow", monitor=monitor))
                 combat.state.events.emit(CombatEvent(name="custom.keep", timestamp=combat.state.clock.now))
                 combat.check_combat()
@@ -227,9 +227,9 @@ class TestAbby(unittest.TestCase):
                 abby.perform()
             abby.perform()
 
-        self.assertEqual(actions, ["normal:2", "hold:0.85", "normal:3", "hold:0.85"])
+        self.assertEqual(actions, [*(["normal:1"] * 2), "hold:0.85", "normal:1", "hold:0.85"])
         kept = combat.state.events.drain()
-        self.assertEqual([ev.name for ev in kept], ["custom.keep"])
+        self.assertEqual([ev.name for ev in kept], ["abby.gather_heavy_done", "custom.keep", "abby.parry_heavy3_done"])
 
     def test_fallback_dragon_breath_expires_and_invalidates_across_combats(self):
         combat = make_rotation_combat(Abby)
@@ -237,23 +237,23 @@ class TestAbby(unittest.TestCase):
         combat.state.set_policy(CombatPolicy(track_timers=False))
         abby = combat.require_char(Abby)
 
-        abby._mark_dragon_breath()
-        self.assertTrue(abby._has_dragon_breath_active())
+        abby.behavior._mark_dragon_breath()
+        self.assertTrue(abby.behavior._has_dragon_breath_active())
 
-        combat.task.now += Abby.DRAGON_BREATH_DURATION + 0.1
+        combat.task.now += AbbyBehavior.DRAGON_BREATH_DURATION + 0.1
         self.assertEqual(combat.state.clock.now, 0.0)
-        self.assertFalse(abby._has_dragon_breath_active())
+        self.assertFalse(abby.behavior._has_dragon_breath_active())
 
-        abby._mark_dragon_breath()
-        self.assertTrue(abby._has_dragon_breath_active())
+        abby.behavior._mark_dragon_breath()
+        self.assertTrue(abby.behavior._has_dragon_breath_active())
         combat.combat_end()
-        self.assertFalse(abby._has_dragon_breath_active())
+        self.assertFalse(abby.behavior._has_dragon_breath_active())
 
         combat.task.now += 1.0
         self.assertTrue(combat.in_combat())
         combat.state.set_policy(CombatPolicy(track_timers=False))
         self.assertIs(combat.require_char(Abby), abby)
-        self.assertFalse(abby._has_dragon_breath_active())
+        self.assertFalse(abby.behavior._has_dragon_breath_active())
 
     def test_abby_team_opener_and_broken_priority(self):
         combat = make_combat()
@@ -314,8 +314,6 @@ class TestAbby(unittest.TestCase):
         combat.state.boss = BossState(present=True, broken=True)
         self.assertGreater(abby.get_switch_priority(), SwitchPriority.NO)
         self.assertGreater(cath.get_switch_priority(), SwitchPriority.NO)
-        self.assertFalse(abby._should_yield_break())
-        self.assertFalse(cath._should_yield_break())
 
     def test_solo_abby_continues_combos_across_subsequent_performs_after_max_field_duration(self):
         combat = make_rotation_combat(Abby)
@@ -329,7 +327,7 @@ class TestAbby(unittest.TestCase):
         ):
             abby.perform()
 
-        combat.task.now += Abby.MAX_FIELD_DURATION + 2.0
+        combat.task.now += AbbyBehavior.MAX_FIELD_DURATION + 2.0
         actions = []
         with (
             patch.object(abby, "skill_ready", return_value=False),
@@ -346,7 +344,7 @@ class TestAbby(unittest.TestCase):
         ):
             abby.perform()
 
-        self.assertEqual(actions, ["normal:3", "hold:1.35"])
+        self.assertEqual(actions, [*(["normal:1"] * 3), "hold:1.35"])
 
         # 若正常切入首轮内已超时，仍应跳过后续普攻连段
         combat2 = make_combat()
@@ -363,7 +361,7 @@ class TestAbby(unittest.TestCase):
         combat2.task.now += 0.2
         combat2.task.hud = (True, 2, 3)
         combat2.update_state()
-        combat2.task.now += Abby.MAX_FIELD_DURATION + 0.5
+        combat2.task.now += AbbyBehavior.MAX_FIELD_DURATION + 0.5
 
         actions2 = []
         with (

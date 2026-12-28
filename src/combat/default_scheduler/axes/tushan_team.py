@@ -5,13 +5,13 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, cast
 
+from src.char.maple import MapleBehavior
+from src.char.metsa import MetsaBehavior
+from src.char.roles import RoleAmplifyBehavior, RoleEndowBehavior
+from src.char.starborn import StarbornBehavior
 from src.combat.combat_events import InterruptKind
 
 from ..actions import act_char, act_normal
-from ..chars.maple import MapleBehavior
-from ..chars.metsa import MetsaBehavior
-from ..chars.roles import RoleAmplify, RoleEndow
-from ..chars.starborn import StarbornBehavior
 from ..htn import TaskMethod, TransitionSpec
 from ..rules import AxisRule
 from ..tags import TAG_BOSS_BROKEN
@@ -19,9 +19,8 @@ from .base import TeamAxis
 
 if TYPE_CHECKING:
     from src.char.base_char import BaseChar
+    from src.char.behavior import BaseBehavior
     from src.combat.combat import Combat
-
-    from ..chars.base import BaseBehavior
 
 _EXCLUSIVE_MODES: dict[str, tuple[str, str, str, str, str]] = {
     "maple_metsa": ("mm", "Maple", "tushan.maple_ready", "Metsa", "tushan.metsa_ready"),
@@ -105,7 +104,7 @@ class TushanXiaoyuTeamAxis(TeamAxis):
             self._support_method(
                 "tushan.maple",
                 "Maple",
-                RoleAmplify,
+                RoleAmplifyBehavior,
                 "tushan.maple_ready",
                 lambda b: cast(MapleBehavior, b).setup_steps(),
                 setup_skills=("e", "r"),
@@ -113,7 +112,7 @@ class TushanXiaoyuTeamAxis(TeamAxis):
             self._support_method(
                 "tushan.metsa",
                 "Metsa",
-                RoleEndow,
+                RoleEndowBehavior,
                 "tushan.metsa_ready",
                 lambda b: cast(MetsaBehavior, b).setup_steps(),
                 setup_skills=("e", "r"),
@@ -121,7 +120,7 @@ class TushanXiaoyuTeamAxis(TeamAxis):
             self._support_method(
                 "tushan.starborn",
                 "Starborn",
-                RoleAmplify,
+                RoleAmplifyBehavior,
                 "tushan.starborn_ready",
                 lambda b: (
                     self._skill("q", "starborn_q", hold_cast=True),
@@ -150,7 +149,7 @@ class TushanXiaoyuTeamAxis(TeamAxis):
             self._support_method(
                 "tushan.lily",
                 "Lily",
-                RoleAmplify,
+                RoleAmplifyBehavior,
                 "tushan.lily_ready",
                 lambda b: (
                     *self._skills("lily", "req", hold_cast=True),

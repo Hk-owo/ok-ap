@@ -10,6 +10,9 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, cast
 
 from src.char.base_char import BaseChar, SwitchPriority
+from src.char.behavior import BaseBehavior
+from src.char.roles import RoleDPSBehavior
+from src.char.roster import resolve_behaviors
 from src.combat.base_scheduler import BaseScheduler
 from src.combat.combat_events import CombatEvent, PreemptBlockedError
 from src.combat.combat_policy import CombatPolicy
@@ -17,10 +20,6 @@ from src.combat.combat_policy import CombatPolicy
 from .action_queue import ActionQueue
 from .actions import AbilityOutcome, AbilityRunner, ActionStep, PerformResult
 from .axes.registry import AxisCoordinator
-from .chars.base import BaseBehavior
-from .chars.roles import RoleDPS
-from .chars.roster import resolve_behaviors
-from .chars.workshop import WorkshopBehavior, has_custom_chars, pick_teammate
 from .effects import EffectManager
 from .event_board import EventBoard
 from .game_mechanics import GameMechanics
@@ -28,6 +27,7 @@ from .handoff import HandoffController, PendingHandoff
 from .rules import AxisRule, dispatch_events, merge_rules
 from .tags import TAG_BOSS_BROKEN, TAG_BOSS_CAN_BREAK, TAG_BOSS_FURY, TagContainer
 from .vision import AsyncSnapshot, update_vision
+from .workshop import WorkshopBehavior, has_custom_chars, pick_teammate
 
 if TYPE_CHECKING:
     import numpy as np
@@ -256,10 +256,12 @@ class DefaultScheduler(BaseScheduler):
             if current is None:
                 return False
             current_beh = self.behavior_for(current)
-            if isinstance(current_beh, RoleDPS) or current_beh.break_grace_ready():
+            if isinstance(current_beh, RoleDPSBehavior) or current_beh.break_grace_ready():
                 return False
             return any(
-                ally is not current and isinstance(b := self.behavior_for(ally), RoleDPS) and b.can_execute_role_turn()
+                ally is not current
+                and isinstance(b := self.behavior_for(ally), RoleDPSBehavior)
+                and b.can_execute_role_turn()
                 for ally in combat.chars
             )
 
@@ -273,7 +275,9 @@ class DefaultScheduler(BaseScheduler):
                 require_tags=(TAG_BOSS_BROKEN,),
                 condition=should_preempt,
                 revalidate=lambda c, t: (
-                    c.state.boss.broken and isinstance(b := self.behavior_for(t), RoleDPS) and b.can_execute_role_turn()
+                    c.state.boss.broken
+                    and isinstance(b := self.behavior_for(t), RoleDPSBehavior)
+                    and b.can_execute_role_turn()
                 ),
             ),
         )

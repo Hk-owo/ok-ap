@@ -5,29 +5,45 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, ClassVar, TypedDict, cast
 
 from src.char.base_char import SwitchPriority
+from src.combat.default_scheduler.actions import ActionStep, PerformResult, act_char, act_normal, act_sleep
+from src.combat.default_scheduler.rules import AxisRule
+from src.combat.default_scheduler.tags import TAG_ACTION_PARRY_COUNTER
 
-from ..actions import ActionStep, PerformResult, act_char, act_normal, act_sleep
-from ..rules import AxisRule
-from ..tags import TAG_ACTION_PARRY_COUNTER
-from .roles import RoleAmplify, RoleBreak, RoleDPS, RoleEndow
+from .roles import RoleAmplifyBehavior, RoleBreakBehavior, RoleDPSBehavior, RoleEndowBehavior
 
 if TYPE_CHECKING:
     from src.char.base_char import BaseChar
     from src.combat.combat import Combat
     from src.combat.combat_events import CombatEvent
-
-    from ..scheduler import DefaultScheduler
+    from src.combat.default_scheduler.scheduler import DefaultScheduler
 
 
 class _HeavyParams(TypedDict, total=False):
     heavy_kind: int
 
 
-class MarkedBreakBehavior(RoleBreak):
+class MarkedBreakBehavior(RoleBreakBehavior):
     MAX_FIELD_DURATION = 10.0
     MARK_ELEMENTS: tuple[str, ...]
     MARKS_WITHOUT_TRACKING: int
     ROTATION_DONE_EVENT: str
+
+    def _consume_recent_parry_event(self) -> bool:
+        now = self.clock.now if self.state.policy.track_timers else self.task.active_time()
+        parried = False
+        for event in self.state.events.drain():
+            if event.name != "combat.flash_yellow" or event.source_index not in (None, self.index):
+                self.state.events.emit(event)
+            elif 0 <= now - event.timestamp <= 1.5:
+                parried = True
+        return parried
+
+    def rotation_steps(self):
+        if self._consume_recent_parry_event():
+            for rule in self.get_axis_rules():
+                if rule.event == "combat.flash_yellow" and not rule.switch:
+                    return rule.steps
+        return super().rotation_steps()
 
     def _usable_marks(self) -> int:
         if not self.state.policy.collect_element_marks:
@@ -44,12 +60,14 @@ class MarkedBreakBehavior(RoleBreak):
         if self._usable_marks() > 0 or self.last_perform_end < 0 or not super().should_defer_skill_turn():
             return False
         # Keep acting when no support can take over, even if skills are on cooldown.
-        return self._has_ally(lambda ally: isinstance(ally, (RoleEndow, RoleAmplify)) and ally.can_execute_role_turn())
+        return self._has_ally(
+            lambda ally: isinstance(ally, (RoleEndowBehavior, RoleAmplifyBehavior)) and ally.can_execute_role_turn()
+        )
 
     def get_switch_priority(self, current_char: BaseChar | None = None) -> int:
         if (
             self.state.boss.broken
-            and not self._has_ally(lambda ally: isinstance(ally, RoleDPS))
+            and not self._has_ally(lambda ally: isinstance(ally, RoleDPSBehavior))
             and self._allies_acted_since(self.last_perform_end, predicate=lambda ally: not ally.defer_opening)
         ):
             return SwitchPriority.HIGH + 15
@@ -64,7 +82,7 @@ class MarkedBreakBehavior(RoleBreak):
         ):
             return False
         # Boss 已破防且队内有输出位时，不再追加破盾位弹反重击抢占爆发窗口。
-        return not (combat.state.boss.broken and self._has_ally(lambda ally: isinstance(ally, RoleDPS)))
+        return not (combat.state.boss.broken and self._has_ally(lambda ally: isinstance(ally, RoleDPSBehavior)))
 
 
 class HeavyBreakBehavior(MarkedBreakBehavior):

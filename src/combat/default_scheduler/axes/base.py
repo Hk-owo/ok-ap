@@ -7,10 +7,16 @@ from collections.abc import Callable, Sequence
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
+from src.char.roles import (
+    RoleAmplifyBehavior,
+    RoleAssaultBehavior,
+    RoleBreakBehavior,
+    RoleBurstBehavior,
+    RoleEndowBehavior,
+)
 from src.combat.combat_events import InterruptKind
 
 from ..actions import ActionStep, PerformResult, act_custom, act_hold, act_skill, act_skill_once
-from ..chars.roles import RoleAmplify, RoleAssault, RoleBreak, RoleBurst, RoleEndow
 from ..effects import EffectPolicy, GameplayEffect
 from ..htn import HTNPlanner, TaskMethod, TransitionSpec, compile_transitions
 from ..rules import AxisRule
@@ -18,10 +24,9 @@ from ..tags import TAG_BOSS_BROKEN
 
 if TYPE_CHECKING:
     from src.char.base_char import BaseChar
+    from src.char.behavior import BaseBehavior
     from src.combat.combat import Combat
     from src.combat.combat_events import CombatEvent
-
-    from ..chars.base import BaseBehavior
 
 _SUPPORT_COOLDOWNS = {"q": 8.0, "e": 16.0, "r": 20.0}
 
@@ -153,7 +158,7 @@ class TeamAxis(ABC):
         def arrived(char: BaseChar) -> None:
             if phase:
                 self._phase = phase
-            if record_dps_end and isinstance(source, (RoleBurst, RoleAssault)):
+            if record_dps_end and isinstance(source, (RoleBurstBehavior, RoleAssaultBehavior)):
                 self.combat.slot_state(source.char).last_perform_end = self.combat.task.active_time()
             if post_action is not None:
                 post_action(char)
@@ -400,7 +405,7 @@ class TeamAxis(ABC):
         self,
         name: str,
         actor: str,
-        role: type[RoleAmplify] | type[RoleEndow],
+        role: type[RoleAmplifyBehavior] | type[RoleEndowBehavior],
         event: str,
         steps: Callable[[BaseBehavior], Sequence[ActionStep]],
         *,
@@ -437,16 +442,16 @@ class TeamAxis(ABC):
     ) -> Sequence[ActionStep] | None:
         if behavior.char_name in preserve_chars:
             return behavior.plan_actions()
-        if isinstance(behavior, RoleEndow):
-            return RoleEndow.plan_actions(behavior)
-        if isinstance(behavior, RoleAmplify):
-            return RoleAmplify.plan_actions(behavior)
-        if isinstance(behavior, RoleBreak):
-            return RoleBreak.plan_actions(behavior)
-        if isinstance(behavior, RoleBurst):
-            return RoleBurst.plan_actions(behavior)
-        if isinstance(behavior, RoleAssault):
-            return RoleAssault.plan_actions(behavior)
+        if isinstance(behavior, RoleEndowBehavior):
+            return RoleEndowBehavior.plan_actions(behavior)
+        if isinstance(behavior, RoleAmplifyBehavior):
+            return RoleAmplifyBehavior.plan_actions(behavior)
+        if isinstance(behavior, RoleBreakBehavior):
+            return RoleBreakBehavior.plan_actions(behavior)
+        if isinstance(behavior, RoleBurstBehavior):
+            return RoleBurstBehavior.plan_actions(behavior)
+        if isinstance(behavior, RoleAssaultBehavior):
+            return RoleAssaultBehavior.plan_actions(behavior)
         return None
 
     def _build_break_rules(
@@ -465,11 +470,11 @@ class TeamAxis(ABC):
         if not allies:
             return tuple(rules)
 
-        other_burst = next((a for a in allies if isinstance(a, RoleBurst)), None)
+        other_burst = next((a for a in allies if isinstance(a, RoleBurstBehavior)), None)
         dual = (
             allow_dual_burst
             and other_burst is not None
-            and any(isinstance(a, (RoleEndow, RoleAmplify)) for a in allies)
+            and any(isinstance(a, (RoleEndowBehavior, RoleAmplifyBehavior)) for a in allies)
         )
         post = (lambda _t: setattr(self, "_phase", phase)) if phase else None
 
@@ -531,12 +536,12 @@ class TeamAxis(ABC):
                     core_event,
                     core_name,
                     f_name,
-                    unbroken=isinstance(first, RoleBreak),
+                    unbroken=isinstance(first, RoleBreakBehavior),
                     extra_consume=core_extra,
                 ),
             )
             rules.extend(self._compile_transitions(specs))
-            if stay_on_solo_break and isinstance(first, RoleBreak):
+            if stay_on_solo_break and isinstance(first, RoleBreakBehavior):
                 rules.append(
                     AxisRule(
                         name=f"{prefix}.gen_stay_broken",
@@ -552,8 +557,10 @@ class TeamAxis(ABC):
 
         second = allies[1]
         s_name = second.char_name
-        if isinstance(first, (RoleEndow, RoleAmplify)) and isinstance(second, (RoleBurst, RoleAssault)):
-            if dual_dps_mode == "relay" and isinstance(second, RoleBurst):
+        if isinstance(first, (RoleEndowBehavior, RoleAmplifyBehavior)) and isinstance(
+            second, (RoleBurstBehavior, RoleAssaultBehavior)
+        ):
+            if dual_dps_mode == "relay" and isinstance(second, RoleBurstBehavior):
                 specs = (
                     TransitionSpec(f"{prefix}.gen_sup_to_core", first.DONE_EVENT, f_name, core_name),
                     TransitionSpec(

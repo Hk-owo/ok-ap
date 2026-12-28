@@ -5,11 +5,12 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, cast
 
+from src.char.cathbelle import CathbelleBehavior
+from src.char.luruka import LurukaBehavior
+from src.char.peipei import PeipeiBehavior
+from src.char.roles import RoleAmplifyBehavior, RoleEndowBehavior
+
 from ..actions import ActionStep, act_char, act_custom, act_normal, act_sleep
-from ..chars.cathbelle import CathbelleBehavior
-from ..chars.luruka import LurukaBehavior
-from ..chars.peipei import PeipeiBehavior
-from ..chars.roles import RoleAmplify, RoleEndow
 from ..htn import TaskMethod, TransitionSpec
 from ..rules import AxisRule
 from ..tags import TAG_ACTION_SETUP_REPLACEABLE, TAG_BOSS_BROKEN
@@ -17,10 +18,10 @@ from .base import TeamAxis
 
 if TYPE_CHECKING:
     from src.char.base_char import BaseChar
+    from src.char.behavior import BaseBehavior
     from src.combat.combat import Combat
     from src.combat.combat_events import CombatEvent
 
-    from ..chars.base import BaseBehavior
     from ..scheduler import DefaultScheduler
 
 
@@ -190,7 +191,7 @@ class PeipeiTeamAxis(TeamAxis):
                 self._support_method(
                     "peipei.la_luruka",
                     "Luruka",
-                    RoleEndow,
+                    RoleEndowBehavior,
                     "peipei.luruka_done",
                     lambda b: (
                         self._skill("q", "peipei_la_luruka_q", require_ready=True),
@@ -244,7 +245,7 @@ class PeipeiTeamAxis(TeamAxis):
                 self._support_method(
                     "peipei.ba_anais",
                     "Anais",
-                    RoleEndow,
+                    RoleEndowBehavior,
                     "peipei.anais_done",
                     lambda b: self._skills("peipei_ba_anais", "qer", ready="r"),
                     setup_skills=("e", "r"),
@@ -255,7 +256,7 @@ class PeipeiTeamAxis(TeamAxis):
             self._support_method(
                 "peipei.bp_pengpeng",
                 "Pengpeng",
-                RoleAmplify,
+                RoleAmplifyBehavior,
                 "peipei.pengpeng_done",
                 lambda b: (
                     self._skill("q", "peipei_bp_pengpeng_q"),

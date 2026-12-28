@@ -10,9 +10,8 @@ from typing import TYPE_CHECKING
 from .tags import TagContainer, tag_matches
 
 if TYPE_CHECKING:
+    from src.char.behavior import BaseBehavior
     from src.combat.combat import Combat
-
-    from .chars.base import BaseBehavior
 
 
 class EffectPolicy(StrEnum):

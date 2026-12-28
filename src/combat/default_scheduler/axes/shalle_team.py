@@ -5,10 +5,11 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, cast
 
+from src.char.luruka import LurukaBehavior
+from src.char.roles import RoleEndowBehavior
+from src.char.shalle import ShalleBehavior, break_extend_steps, refill_steps, team_burst_steps
+
 from ..actions import ActionStep, act_char, act_normal
-from ..chars.luruka import LurukaBehavior
-from ..chars.roles import RoleEndow
-from ..chars.shalle import ShalleBehavior, break_extend_steps, refill_steps, team_burst_steps
 from ..htn import TaskMethod, TransitionSpec
 from ..rules import AxisRule
 from ..tags import TAG_ACTION_WARMUP_REPLACEABLE
@@ -16,9 +17,9 @@ from .base import TeamAxis
 
 if TYPE_CHECKING:
     from src.char.base_char import BaseChar
+    from src.char.behavior import BaseBehavior
     from src.combat.combat import Combat
 
-    from ..chars.base import BaseBehavior
     from ..scheduler import DefaultScheduler
 
 
@@ -259,7 +260,7 @@ class ShalleTeamAxis(TeamAxis):
             self._support_method(
                 "shalle.aa_anais",
                 "Anais",
-                RoleEndow,
+                RoleEndowBehavior,
                 "shalle.anais_done",
                 lambda b: self._skills("shalle_aa_anais", "qer"),
                 setup_skills=("e", "r"),

@@ -2,7 +2,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from src.char.base_char import SkillCastResult, SwitchPriority
-from src.char.cathbelle import Cathbelle
+from src.char.cathbelle import Cathbelle, CathbelleBehavior
 from src.combat.combat_events import FlashDefensePreempted
 from src.combat.combat_policy import CombatPolicy
 from src.combat.default_scheduler import DefaultScheduler
@@ -78,7 +78,7 @@ class TestCathbelle(unittest.TestCase):
                 "hold:0.85",
                 "r",
                 "hold:0.9",
-                "normal:4",
+                *(["normal:1"] * 4),
                 "hold:0.9",
                 "e",
                 "hold:0.85",
@@ -102,7 +102,7 @@ class TestCathbelle(unittest.TestCase):
         ):
             cath.perform()
 
-        self.assertEqual(actions, ["normal:2", "hold:0.85", "normal:4", "hold:0.9"])
+        self.assertEqual(actions, [*(["normal:1"] * 2), "hold:0.85", *(["normal:1"] * 4), "hold:0.9"])
 
     def test_c1_e_chains_into_heavy3_and_skips_extra_n2_heavy2_when_no_qte(self):
         combat = make_combat()
@@ -124,7 +124,7 @@ class TestCathbelle(unittest.TestCase):
         ):
             cath.perform()
 
-        self.assertEqual(actions, ["e", "hold:0.9", "normal:4", "hold:0.9"])
+        self.assertEqual(actions, ["e", "hold:0.9", *(["normal:1"] * 4), "hold:0.9"])
 
     def test_fallback_poise_expires_and_invalidates_across_combats_when_track_timers_disabled(self):
         combat = make_rotation_combat(Cathbelle)
@@ -132,25 +132,25 @@ class TestCathbelle(unittest.TestCase):
         combat.state.set_policy(CombatPolicy(track_timers=False))
         cath = combat.require_char(Cathbelle)
 
-        cath._mark_poise()
-        self.assertTrue(cath._has_poise_active())
+        cath.behavior._mark_poise()
+        self.assertTrue(cath.behavior._has_poise_active())
 
         # clock.now 保持 0.0 时，task.active_time() 推进超过 POISE_DURATION 应正常过期
-        combat.task.now += Cathbelle.POISE_DURATION + 0.1
+        combat.task.now += CathbelleBehavior.POISE_DURATION + 0.1
         self.assertEqual(combat.state.clock.now, 0.0)
-        self.assertFalse(cath._has_poise_active())
+        self.assertFalse(cath.behavior._has_poise_active())
 
         # 切换到新战斗后，即便间隔短于 POISE_DURATION 且复用同一 Cathbelle 实例也应失效
-        cath._mark_poise()
-        self.assertTrue(cath._has_poise_active())
+        cath.behavior._mark_poise()
+        self.assertTrue(cath.behavior._has_poise_active())
         combat.combat_end()
-        self.assertFalse(cath._has_poise_active())
+        self.assertFalse(cath.behavior._has_poise_active())
 
         combat.task.now += 1.0
         self.assertTrue(combat.in_combat())
         combat.state.set_policy(CombatPolicy(track_timers=False))
         self.assertIs(combat.require_char(Cathbelle), cath)
-        self.assertFalse(cath._has_poise_active())
+        self.assertFalse(cath.behavior._has_poise_active())
 
     def test_yellow_flash_parry_triggers_heavy3_after_interruption(self):
         combat = make_rotation_combat(Cathbelle)
@@ -162,7 +162,7 @@ class TestCathbelle(unittest.TestCase):
 
         def normal(count=1, **kwargs):
             actions.append(f"normal:{count}")
-            if count == 4:
+            if len(actions) == 4:
                 self.assertTrue(defense._execute_flash_defense("yellow", monitor=monitor))
                 combat.check_combat()
             return True
@@ -180,7 +180,7 @@ class TestCathbelle(unittest.TestCase):
                 cath.perform()
             cath.perform()
 
-        self.assertEqual(actions, ["normal:2", "hold:0.85", "normal:4", "hold:0.9"])
+        self.assertEqual(actions, [*(["normal:1"] * 2), "hold:0.85", "normal:1", "hold:0.9"])
 
     def test_cathbelle_team_opener_and_broken_priority(self):
         combat = make_combat()
