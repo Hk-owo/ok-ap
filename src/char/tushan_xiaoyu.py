@@ -59,6 +59,28 @@ class TushanXiaoyuBehavior(RoleAssaultBehavior):
         # 非破防起手保留偷重击以触发「玉未央」攻击力被动叠层。
         return not self.state.boss.broken
 
+    def _charge_steps(self) -> tuple[ActionStep, ...]:
+        return (
+            act_skill(
+                "e",
+                uninterruptible=True,
+                interrupt_block=InterruptKind.PREEMPT,
+                condition=lambda c, b: b.skill_ready("e"),
+                on_fail="skip",
+                name="xiaoyu_charge_e",
+            ),
+            act_hold(
+                0.65,
+                settle=0.15,
+                uninterruptible=True,
+                interrupt_block=InterruptKind.PREEMPT,
+                condition=lambda c, b: not b._has_recent_burst() and b.state.element_marks.get("wind", 0) > 0,
+                on_fail="skip",
+                name="xiaoyu_e_special_heavy",
+            ),
+            act_char("xiaoyu_charge_tick", on_fail="retry", name="xiaoyu_charge_tick"),
+        )
+
     def plan_actions(self) -> Sequence[ActionStep]:
         self._burst_until = -inf
         self._bonded_angle = 60.0
@@ -115,24 +137,7 @@ class TushanXiaoyuBehavior(RoleAssaultBehavior):
                 on_fail="skip",
                 name="xiaoyu_qibo",
             ),
-            act_skill(
-                "e",
-                uninterruptible=True,
-                interrupt_block=InterruptKind.PREEMPT,
-                condition=lambda c, b: b.skill_ready("e"),
-                on_fail="skip",
-                name="xiaoyu_charge_e",
-            ),
-            act_hold(
-                0.65,
-                settle=0.15,
-                uninterruptible=True,
-                interrupt_block=InterruptKind.PREEMPT,
-                condition=lambda c, b: not b._has_recent_burst() and b.state.element_marks.get("wind", 0) > 0,
-                on_fail="skip",
-                name="xiaoyu_e_special_heavy",
-            ),
-            act_char("xiaoyu_charge_tick", on_fail="retry", name="xiaoyu_charge_tick"),
+            *self._charge_steps(),
             act_skill(
                 "e",
                 uninterruptible=True,
@@ -148,6 +153,10 @@ class TushanXiaoyuBehavior(RoleAssaultBehavior):
     def op_xiaoyu_burst(self) -> PerformResult:
         if self.cast_skill("r"):
             self._burst_until = self.clock.now + 6.0
+            return PerformResult.COMPLETE
+        if not self._can_continue():
+            return PerformResult.RETRY
+        self.prepend_actions(self._charge_steps())
         return PerformResult.COMPLETE
 
     def op_xiaoyu_charge_tick(
@@ -265,7 +274,8 @@ class TushanXiaoyuBehavior(RoleAssaultBehavior):
 
         if not bonded and now >= expected_end and (empty_frames >= 2 or now >= obscured_until):
             # 结缘将尽时补一次普攻，确保末尾派生攻击完整打完。
-            self.normal_attack(interval=0)
+            if not self.normal_attack(interval=0):
+                return PerformResult.RETRY
             return PerformResult.COMPLETE
 
         do_attack = now >= next_attack

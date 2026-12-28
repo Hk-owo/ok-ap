@@ -130,7 +130,25 @@ class LurukaBehavior(RoleEndowBehavior):
         )
 
     def _endow_heavy_step(self) -> ActionStep:
-        return self.half_heavy_step("luruka_half_heavy")
+        meta = getattr(self.combat, "meta", None) or {}
+        heavy_mode = meta.get("luruka_heavy_mode", "half")
+        if heavy_mode is not None and heavy_mode not in ("half", "full"):
+            raise ValueError(f"Invalid luruka_heavy_mode: {heavy_mode!r}; expected 'half', 'full', or None")
+        if heavy_mode is None:
+            return act_custom(
+                lambda c, b: PerformResult.COMPLETE,
+                condition=lambda c, b: False,
+                on_fail="skip",
+                name="luruka_heavy_disabled",
+            )
+        skip_if_active = bool(meta.get("luruka_skip_active_shred", "luruka_heavy_mode" not in meta))
+        return act_char(
+            f"{heavy_mode}_heavy",
+            uninterruptible=True,
+            condition=(lambda c, b: not b._should_skip_heavy()) if skip_if_active else None,
+            on_fail="skip",
+            name=f"luruka_{heavy_mode}_heavy",
+        )
 
     @classmethod
     def support_steps(cls, prefix: str) -> tuple[ActionStep, ...]:

@@ -2,8 +2,18 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from src.char.base_char import BaseChar
-from src.combat.default_scheduler.actions import PerformResult
+from src.combat.default_scheduler.actions import (
+    ActionStep,
+    PerformResult,
+    act_char,
+    act_custom,
+    act_hold,
+    act_normal,
+    act_skill,
+)
 
 from .roles import RoleAmplifyBehavior
 
@@ -65,6 +75,35 @@ class StarbornBehavior(RoleAmplifyBehavior):
             self._timers.set(self._r_used_key(), self.R_MISS_BACKOFF)
         self.mark_outro_buff()
         return PerformResult.COMPLETE
+
+    def plan_actions(self) -> Sequence[ActionStep]:
+        return (
+            act_char(
+                "starborn_e",
+                uninterruptible=True,
+                condition=lambda c, b: b.skill_ready("e"),
+                on_fail="skip",
+                name="starborn_e",
+            ),
+            act_skill(
+                "q",
+                uninterruptible=True,
+                condition=lambda c, b: b.skill_ready("q"),
+                on_fail="skip",
+                name="starborn_q",
+            ),
+            act_custom(self._mark_buff, on_fail="skip", name="mark_amplify_buff"),
+            act_normal(4),
+            act_hold(0.85, settle=0.25, uninterruptible=True),
+            act_char(
+                "starborn_r",
+                uninterruptible=True,
+                on_fail="skip",
+                name="starborn_r",
+            ),
+            act_char("starborn_mark_outro", on_fail="skip", name="starborn_outro"),
+            act_custom(self._emit_done, on_fail="skip", name="emit_amplify_ready"),
+        )
 
 
 __all__ = ["StarbornBehavior"]

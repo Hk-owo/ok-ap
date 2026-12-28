@@ -2143,6 +2143,307 @@ class TestCombatScheduling(unittest.TestCase):
         self.assertFalse(combat.on_switch_cooldown(second))
         self.assertEqual(combat.switch_cooldown_remaining(second), 0.0)
 
+    def test_luruka_endow_heavy_step_respects_mode_and_skip_active_shred(self):
+        combat = make_combat(meta=META | {"luruka_heavy_mode": None})
+        combat.team_manager.observe = Mock(
+            return_value=(
+                TeamSlot(char_name="Luruka", similarity=1.0),
+                TeamSlot(char_name="BaseChar", similarity=0.0),
+                TeamSlot(char_name="BaseChar", similarity=0.0),
+            )
+        )
+        self.assertTrue(combat.in_combat())
+        luruka = combat.chars[0]
+        step_none = luruka.behavior._endow_heavy_step()
+        self.assertIsNotNone(step_none.condition)
+        self.assertFalse(step_none.condition(combat, luruka.behavior))
+
+        combat.meta = {"luruka_heavy_mode": "full"}
+        step_full = luruka.behavior._endow_heavy_step()
+        self.assertEqual(step_full.op, "full_heavy")
+        self.assertIsNone(step_full.condition)
+
+        combat.meta = {"luruka_heavy_mode": "full", "luruka_skip_active_shred": True}
+        step_full_skip = luruka.behavior._endow_heavy_step()
+        self.assertEqual(step_full_skip.op, "full_heavy")
+        with patch.object(luruka.behavior, "_should_skip_heavy", return_value=True):
+            self.assertFalse(step_full_skip.condition(combat, luruka.behavior))
+
+        combat.meta = {"luruka_heavy_mode": "invalid"}
+        with self.assertRaises(ValueError):
+            luruka.behavior._endow_heavy_step()
+
+    def test_metsa_cast_burst_only_marks_timer_when_r_actually_cast(self):
+        from src.char.metsa import Metsa
+        from src.combat.default_scheduler.actions import PerformResult
+
+        combat = make_combat()
+        combat.team_manager.observe = Mock(
+            return_value=(
+                TeamSlot(char_name="Metsa", similarity=1.0),
+                TeamSlot(char_name="BaseChar", similarity=0.0),
+                TeamSlot(char_name="BaseChar", similarity=0.0),
+            )
+        )
+        self.assertTrue(combat.in_combat())
+        metsa = combat.chars[0]
+
+        # skill_ready("r") 在 op_metsa_r 内部翻为 False：op_metsa_r 正常跳过，但 cast_burst 不得误判为施放成功
+        with patch.object(metsa, "skill_ready", side_effect=[True, False]), patch.object(metsa, "cast_skill") as cast:
+            self.assertFalse(metsa.cast_burst())
+        cast.assert_not_called()
+        self.assertFalse(combat.state.timers.is_active(Metsa.BURST_TIMER_KEY))
+        self.assertEqual(combat.state.events.drain(), [])
+
+        # 直接调用 op_metsa_r 未就绪时仍返回 COMPLETE（正常跳过）
+        with patch.object(metsa, "skill_ready", return_value=False):
+            self.assertIs(metsa.behavior.op_metsa_r(), PerformResult.COMPLETE)
+
+        # 确认施放 R 后记录 metsa_burst 计时器并发送事件
+        with (
+            patch.object(metsa, "skill_ready", return_value=True),
+            patch.object(metsa, "cast_skill", return_value=True),
+        ):
+            self.assertTrue(metsa.cast_burst())
+        self.assertTrue(combat.state.timers.is_active(Metsa.BURST_TIMER_KEY))
+        self.assertIn("metsa.burst_ready", [e.name for e in combat.state.events.drain()])
+
+    def test_starborn_default_plan_syncs_e_and_r_cooldowns(self):
+        combat = make_combat()
+        combat.team_manager.observe = Mock(
+            return_value=(
+                TeamSlot(char_name="Starborn", similarity=1.0),
+                TeamSlot(char_name="BaseChar", similarity=0.0),
+                TeamSlot(char_name="BaseChar", similarity=0.0),
+            )
+        )
+        self.assertTrue(combat.in_combat())
+        starborn = combat.chars[0]
+        beh = starborn.behavior
+        steps = beh.plan_actions()
+        self.assertIn("starborn_e", [s.op for s in steps])
+        self.assertIn("starborn_r", [s.op for s in steps])
+
+        with (
+            patch.object(starborn, "skill_ready", side_effect=lambda k, **_: k in ("e", "r")),
+            patch.object(starborn, "cast_skill_once", return_value=SkillCastResult.CONFIRMED),
+            patch.object(starborn, "normal_attack", return_value=True),
+            patch.object(starborn, "hold_attack", return_value=True),
+        ):
+            self.assertTrue(beh.perform_rotation())
+
+        self.assertTrue(combat.state.timers.is_active(("char", starborn.index, "starborn_e_cd")))
+        self.assertTrue(combat.state.timers.is_active(("char", starborn.index, "starborn_r_used")))
+        self.assertTrue(combat.state.timers.is_active(("team", "starborn_outro")))
+
+    def test_tushan_xiaoyu_burst_fail_falls_back_to_charge_and_bond_tail_checks_attack(self):
+        from types import SimpleNamespace
+
+        from src.char.tushan_xiaoyu import TushanXiaoyuBehavior
+        from src.combat.default_scheduler.actions import PerformResult
+        from src.combat.default_scheduler.vision import AsyncSnapshot
+
+        combat = make_combat()
+        combat.team_manager.observe = Mock(
+            return_value=(
+                TeamSlot(char_name="TushanXiaoyu", similarity=1.0),
+                TeamSlot(char_name="BaseChar", similarity=0.0),
+                TeamSlot(char_name="BaseChar", similarity=0.0),
+            )
+        )
+        self.assertTrue(combat.in_combat())
+        xiaoyu = combat.chars[0]
+        scheduler = DefaultScheduler(combat)
+        combat._scheduler = scheduler
+        beh = scheduler.behavior_for(xiaoyu)
+        assert isinstance(beh, TushanXiaoyuBehavior)
+
+        # R 施放失败时自动前插充能步骤
+        with patch.object(xiaoyu, "cast_skill", return_value=False):
+            self.assertIs(beh.op_xiaoyu_burst(), PerformResult.COMPLETE)
+        self.assertEqual(scheduler.next_action_name(), "xiaoyu_charge_e")
+        self.assertTrue(scheduler.has_queued_action("xiaoyu_charge_tick"))
+        self.assertFalse(beh._has_recent_burst())
+
+        # 结缘末尾补普攻失败时返回 RETRY，成功时返回 COMPLETE
+        empty_snap = AsyncSnapshot(SimpleNamespace(lit=False, bonded=False, angle=60.0), 0, combat.state.clock.now)
+        with (
+            patch.object(beh, "_read_fan_snapshot", return_value=empty_snap),
+            patch.object(xiaoyu, "normal_attack", return_value=False),
+        ):
+            res = beh.op_xiaoyu_bond_tick(
+                obscured_until=combat.state.clock.now,
+                expected_end=combat.state.clock.now,
+                empty_frames=2,
+            )
+            self.assertIs(res, PerformResult.RETRY)
+        with (
+            patch.object(beh, "_read_fan_snapshot", return_value=empty_snap),
+            patch.object(xiaoyu, "normal_attack", return_value=True),
+        ):
+            res = beh.op_xiaoyu_bond_tick(
+                obscured_until=combat.state.clock.now,
+                expected_end=combat.state.clock.now,
+                empty_frames=2,
+            )
+            self.assertIs(res, PerformResult.COMPLETE)
+
+    def test_scheduler_marks_perform_end_on_handoff_but_not_mid_turn_preempt(self):
+        from src.combat.default_scheduler.actions import PerformResult, act_custom
+        from src.combat.default_scheduler.rules import AxisRule
+
+        combat = make_combat()
+        combat.team_manager.observe = Mock(
+            return_value=(
+                TeamSlot(char_name="Luruka", similarity=1.0),
+                TeamSlot(char_name="TushanXiaoyu", similarity=1.0),
+                TeamSlot(char_name="BaseChar", similarity=0.0),
+            )
+        )
+        self.assertTrue(combat.in_combat())
+        luruka, xiaoyu, _ = combat.chars
+        scheduler = DefaultScheduler(combat)
+        combat._scheduler = scheduler
+        combat.state.set_policy(scheduler.policy)
+        scheduler._opening = False
+        scheduler._rules_loaded = True
+        scheduler._axis_rules = [
+            AxisRule(
+                name="test.endow_to_dps",
+                event="role.endow_ready",
+                source_index=luruka.index,
+                target=xiaoyu,
+                priority=40,
+            ),
+            AxisRule(
+                name="test.broken_to_dps",
+                event="boss.broken",
+                target=xiaoyu,
+                priority=45,
+            ),
+        ]
+
+        def fake_switch(target, post_action=None, abort_on_unexpected_switch=False):
+            combat.task.hud = (True, target.index, 3)
+            combat.update_state()
+            if post_action is not None:
+                post_action(target)
+            return target
+
+        # 完整回合通过事件交接切走时，必须更新 last_perform_end
+        with patch.object(combat, "switch_to", side_effect=fake_switch):
+            scheduler._start_plan(
+                luruka,
+                (act_custom(lambda c, b: (b.emit("role.endow_ready"), PerformResult.COMPLETE)[1], name="done"),),
+            )
+            scheduler.step()
+        self.assertIs(combat.get_current_char(), xiaoyu)
+        self.assertGreaterEqual(luruka.last_perform_end, 0.0)
+
+        # 中途破防抢占时队列仍有后续步骤，不得记作完整回合
+        combat.task.hud = (True, luruka.index, 3)
+        combat.update_state()
+        combat.task.now += 2.0
+        combat.update_state()
+        scheduler._sync_turn_owner(luruka)
+        combat.slot_state(luruka).last_perform_end = -1.0
+        with patch.object(combat, "switch_to", side_effect=fake_switch):
+            scheduler._start_plan(
+                luruka,
+                (
+                    act_custom(lambda c, b: (c.emit("boss.broken"), PerformResult.COMPLETE)[1], name="mid"),
+                    act_custom(lambda c, b: PerformResult.COMPLETE, name="remaining"),
+                ),
+            )
+            scheduler.step()
+        self.assertIs(combat.get_current_char(), xiaoyu)
+        self.assertEqual(luruka.last_perform_end, -1.0)
+
+    def test_scheduler_defers_events_during_switch_and_preserves_boss_broken_handoff(self):
+        from src.combat.combat_policy import CombatPolicy
+        from src.combat.default_scheduler.rules import AxisRule
+        from src.combat.default_scheduler.tags import TAG_BOSS_BROKEN
+
+        combat = make_combat()
+        combat.team_manager.observe = Mock(
+            return_value=(
+                TeamSlot(char_name="Luruka", similarity=1.0),
+                TeamSlot(char_name="Starborn", similarity=1.0),
+                TeamSlot(char_name="TushanXiaoyu", similarity=1.0),
+            )
+        )
+        self.assertTrue(combat.in_combat())
+        luruka, starborn, xiaoyu = combat.chars
+        scheduler = DefaultScheduler(combat)
+        combat._scheduler = scheduler
+        combat.state.set_policy(CombatPolicy(collect_boss=False))
+        scheduler._opening = False
+        scheduler._rules_loaded = True
+        scheduler._axis_rules = [
+            AxisRule(
+                name="test.broken_to_dps",
+                event="boss.broken",
+                target=xiaoyu,
+                require_tags=(TAG_BOSS_BROKEN,),
+                priority=45,
+            ),
+            AxisRule(
+                name="test.stale_luruka",
+                event="luruka.stale",
+                source_index=luruka.index,
+                target=luruka,
+                priority=50,
+            ),
+        ]
+
+        def switch_with_mid_break(target, post_action=None, abort_on_unexpected_switch=False):
+            # 切人期间产生旧角色事件与 boss.broken，并触发帧回调
+            combat.emit("luruka.stale", source=luruka)
+            combat.state.boss = BossState(present=True, broken=True)
+            combat.emit("boss.broken")
+            scheduler._on_frame()
+            combat.task.hud = (True, target.index, 3)
+            combat.update_state()
+            if post_action is not None:
+                post_action(target)
+            return target
+
+        with patch.object(combat, "switch_to", side_effect=switch_with_mid_break):
+            scheduler.handoffs.execute_switch(starborn, on_switched=scheduler._on_switched)
+        self.assertIs(combat.get_current_char(), starborn)
+
+        # 切人确认后再次处理事件：旧角色事件已失效，boss.broken 仍触发交接切到主 C
+        with patch.object(
+            combat,
+            "switch_to",
+            side_effect=lambda target, **_: (
+                setattr(combat.task, "hud", (True, target.index, 3)),
+                combat.update_state(),
+                target,
+            )[2],
+        ):
+            scheduler.process_events()
+            self.assertTrue(scheduler.apply_pending_switch(starborn))
+        self.assertIs(combat.get_current_char(), xiaoyu)
+
+    def test_policy_only_default_scheduler_subclass_consistent_with_and_without_plan_key(self):
+        from src.combat.combat_policy import CombatPolicy
+
+        class PolicyOnlyPlan(DefaultScheduler):
+            policy = CombatPolicy(auto_break_shield=False)
+
+        combat_explicit = make_combat(meta=META | {"scheduler": PolicyOnlyPlan})
+        self.assertTrue(combat_explicit.in_combat())
+        self.assertEqual(combat_explicit.plan_key, "")
+        sched_explicit = combat_explicit._create_scheduler()
+        self.assertTrue(sched_explicit._character_actions)
+
+        combat_plan = make_combat(meta=META | {"scheduler": PolicyOnlyPlan})
+        self.assertTrue(combat_plan.in_combat())
+        combat_plan.plan_key = "workshop_policy_only"
+        sched_plan = combat_plan._create_scheduler()
+        self.assertTrue(sched_plan._character_actions)
+
 
 if __name__ == "__main__":
     unittest.main()

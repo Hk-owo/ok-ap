@@ -41,23 +41,14 @@ class DefaultScheduler(BaseScheduler):
     """根据战斗事件、队伍轴和角色状态安排下一步动作。"""
 
     policy = CombatPolicy(auto_break_shield=True)
-    # 旧方案覆写调度钩子或提供自定义角色时自动适配。新派生方案可显式选择微动作。
+    # 派生方案或自定义角色默认保留整段动作；需要官方微动作的派生方案显式设为 False。
     use_character_actions: bool | None = None
 
     def __init__(self, combat: Combat) -> None:
         super().__init__(combat)
         mode = self.use_character_actions
         if mode is None:
-            cls = type(self)
-            mode = (
-                (bool(combat.plan_key) and cls is not DefaultScheduler)
-                or cls.step is not DefaultScheduler.step
-                or cls.choose_opener is not DefaultScheduler.choose_opener
-                or cls.choose_switch_target is not DefaultScheduler.choose_switch_target
-                or cls.run is not DefaultScheduler.run
-                or cls.try_break_shield is not DefaultScheduler.try_break_shield
-                or has_custom_chars(combat)
-            )
+            mode = type(self) is not DefaultScheduler or has_custom_chars(combat)
         self._character_actions = mode
         self._opening = True
         self._rules_loaded = False
@@ -150,8 +141,10 @@ class DefaultScheduler(BaseScheduler):
             old_char = self.combat.chars[self._turn_owner_index]
         if old_char is new_char:
             old_char = None
-        if old_char is not None and not self._character_actions:
-            self.behavior_for(old_char).on_switch_out()
+        if old_char is not None:
+            self.combat.state.events.drop_source(old_char.index)
+            if not self._character_actions:
+                self.behavior_for(old_char).on_switch_out()
         self.mechanics.switch_skills.record_switch(old_char, new_char)
 
     def _sync_turn_owner(self, current: BaseChar) -> None:
@@ -334,6 +327,8 @@ class DefaultScheduler(BaseScheduler):
             return False
         self._ensure_rules_loaded()
         self._sync_state()
+        if self.handoffs.switch_in_progress:
+            return False
         consumed = dispatch_events(
             self.combat,
             self.board,
@@ -344,7 +339,7 @@ class DefaultScheduler(BaseScheduler):
             tracer=self._trace_sink,
         )
         current = self.combat.get_current_char()
-        if self.combat.state.active and current is not None and not self.handoffs.switch_in_progress:
+        if self.combat.state.active and current is not None:
             self.handoffs.request_best(current, self._resolve_switch_target)
         return consumed
 
@@ -572,6 +567,8 @@ class DefaultScheduler(BaseScheduler):
         if not self._is_current(current):
             self.terminate("post_step_switched", clear_queue=(step.kind != "switch"))
             return False
+        if not queue and ex.result is PerformResult.COMPLETE and step.kind not in ("switch", "rotation"):
+            self._mark_perform_end(current)
         self.process_events()
         if not self._is_current(current):
             self.terminate("post_step_switched", clear_queue=True)
@@ -584,11 +581,7 @@ class DefaultScheduler(BaseScheduler):
                 if queue:
                     self._retry_after_events_revision = queue.revision
                 return False
-        if queue:
-            return False
-        if ex.result is PerformResult.COMPLETE and step.kind not in ("switch", "rotation"):
-            self._mark_perform_end(current)
-        return True
+        return not queue
 
     def _finish_turn(self, current: BaseChar) -> None:
         stay = self._stay_index == current.index

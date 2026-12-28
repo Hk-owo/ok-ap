@@ -381,6 +381,33 @@ class TestAbby(unittest.TestCase):
 
         self.assertEqual(actions2, [])
 
+    def test_abby_started_combo_finishes_even_if_turn_times_out_mid_combo(self):
+        combat = make_rotation_combat(Abby)
+        self.assertTrue(combat.in_combat())
+        abby = combat.require_char(Abby)
+        combat.task.now += AbbyBehavior.MAX_FIELD_DURATION - 2.0
+
+        actions = []
+
+        def normal_and_timeout(count=1, **_):
+            actions.append(f"normal:{count}")
+            combat.task.now += 3.0
+            return True
+
+        with (
+            patch.object(abby, "skill_ready", return_value=False),
+            patch.object(abby.behavior, "_has_dragon_breath_active", return_value=True),
+            patch.object(abby, "normal_attack", side_effect=normal_and_timeout),
+            patch.object(
+                abby,
+                "hold_attack",
+                side_effect=lambda dur, settle=0.0: actions.append(f"hold:{dur}") or True,
+            ),
+        ):
+            abby.perform()
+
+        self.assertEqual(actions, [*(["normal:1"] * 3), "hold:1.35"])
+
     def test_default_scheduler_prioritizes_abby_when_boss_broken_without_other_carry(self):
         combat = make_combat()
         combat.task.hud = (True, 2, 3)

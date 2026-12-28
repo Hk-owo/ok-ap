@@ -55,7 +55,6 @@ class TransitionSpec:
     post_action: Callable[[BaseChar], object] | None = None
     consume: tuple[str, ...] | None = None
     extra_consume: tuple[str, ...] = ()
-    record_dps_end: bool = False
     # 双档爆发交接字段（setup_events 非空时编译为完整/残缺双规则）
     setup_events: tuple[str, ...] = ()
     within: float = 12.0
@@ -144,7 +143,6 @@ def compile_transitions(
                     post_action=spec.post_action,
                     consume=consume,
                     extra_consume=spec.extra_consume,
-                    record_dps_end=spec.record_dps_end,
                 )
             )
     return tuple(rules)

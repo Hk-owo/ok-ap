@@ -18,6 +18,10 @@ class MetsaBehavior(RoleEndowBehavior):
     SHRED_DURATION: float = 24.0
     WIND_BUFF_DURATION: float = 24.0
 
+    def __init__(self, char: BaseChar) -> None:
+        super().__init__(char)
+        self._last_r_casted: bool = False
+
     def is_e_on_cd(self) -> bool:
         if self.is_current_char:
             return not self.skill_ready("e")
@@ -38,10 +42,12 @@ class MetsaBehavior(RoleEndowBehavior):
         )
 
     def op_metsa_r(self) -> PerformResult:
+        self._last_r_casted = False
         if not self.skill_ready("r"):
             return PerformResult.COMPLETE
         if not self.cast_skill("r"):
             return PerformResult.RETRY
+        self._last_r_casted = True
         self._timers.set(("team", "metsa_wind_buff"), self.WIND_BUFF_DURATION)
         return PerformResult.COMPLETE if self._can_continue() else PerformResult.RETRY
 
@@ -133,9 +139,11 @@ class Metsa(BaseChar):
         """大招就绪时释放：全队回血、产 3 蓝球 + 3 绿球，并附加 24s 木/风属性增伤。"""
         if not self.skill_ready("r"):
             return True
+        behavior = self.behavior
         with self.combat.uninterruptible(InterruptKind.SWITCH):
-            if self.behavior.execute_char_op("metsa_r", {}) is PerformResult.RETRY:
-                return False
+            result = behavior.execute_char_op("metsa_r", {})
+        if result is PerformResult.RETRY or not getattr(behavior, "_last_r_casted", False):
+            return False
         self._set_timer(self.BURST_TIMER_KEY, self.BURST_DURATION)
         if self._can_continue():
             self.combat.emit("metsa.burst_ready", source=self)

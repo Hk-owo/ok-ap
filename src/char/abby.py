@@ -220,8 +220,13 @@ class AbbyBehavior(HeavyBreakBehavior):
         heavy_kind: str,
         condition=None,
     ) -> tuple[ActionStep, ...]:
+        run_combo: bool | None = None
+
         def _cond(combat, behavior) -> bool:
-            return condition is None or bool(condition(combat, behavior))
+            nonlocal run_combo
+            if run_combo is None:
+                run_combo = condition is None or bool(condition(combat, behavior))
+            return run_combo
 
         normal_steps = self._normal_combo_steps(name_prefix, hits, _cond)
         heavy_op = "gather_heavy_hold" if heavy_kind == "gather" else "charge3_heavy_hold"

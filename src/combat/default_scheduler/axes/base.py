@@ -148,7 +148,6 @@ class TeamAxis(ABC):
         post_action: Callable[[BaseChar], object] | None = None,
         consume: tuple[str, ...] | None = None,
         extra_consume: tuple[str, ...] = (),
-        record_dps_end: bool = False,
     ) -> AxisRule:
         """统一构造带站场校验、GAS 标签门控、阶段推进与事件清理的切人交接规则。"""
 
@@ -158,8 +157,7 @@ class TeamAxis(ABC):
         def arrived(char: BaseChar) -> None:
             if phase:
                 self._phase = phase
-            if record_dps_end and isinstance(source, (RoleBurstBehavior, RoleAssaultBehavior)):
-                self.combat.slot_state(source.char).last_perform_end = self.combat.task.active_time()
+            self.combat.slot_state(source.char).last_perform_end = self.combat.task.active_time()
             if post_action is not None:
                 post_action(char)
 
@@ -174,7 +172,7 @@ class TeamAxis(ABC):
             source_index=source.index,
             consume=consume,
             condition=valid,
-            post_action=arrived if (phase or record_dps_end or post_action is not None) else None,
+            post_action=arrived,
             priority=priority,
             block_tags=(TAG_BOSS_BROKEN,) if unbroken else (),
         )
@@ -609,7 +607,6 @@ class TeamAxis(ABC):
                     core_name,
                     f_name,
                     extra_consume=core_extra,
-                    record_dps_end=True,
                 ),
                 TransitionSpec(
                     f"{prefix}.gen_core_to_other_fallback",
@@ -618,16 +615,14 @@ class TeamAxis(ABC):
                     s_name,
                     priority=35,
                     extra_consume=core_extra,
-                    record_dps_end=True,
                 ),
-                TransitionSpec(f"{prefix}.gen_other_to_sup", second.DONE_EVENT, s_name, f_name, record_dps_end=True),
+                TransitionSpec(f"{prefix}.gen_other_to_sup", second.DONE_EVENT, s_name, f_name),
                 TransitionSpec(
                     f"{prefix}.gen_other_to_core_fallback",
                     second.DONE_EVENT,
                     s_name,
                     core_name,
                     priority=35,
-                    record_dps_end=True,
                 ),
             )
             return (*rules, *self._compile_transitions(specs))
