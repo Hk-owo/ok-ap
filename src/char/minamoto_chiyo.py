@@ -377,3 +377,13 @@ class MinamotoChiyo(RoleBurst):
     behavior_cls = MinamotoChiyoBehavior
     display_name = "源千代"
     defer_opening = True
+    MAX_FIRE = MinamotoChiyoBehavior.MAX_FIRE
+    FIRE_READ_GRACE = MinamotoChiyoBehavior.FIRE_READ_GRACE
+
+    def _read_fire(self, frame) -> int | None:
+        """保留给旧工坊角色子类直接读取当前帧业火层数。"""
+        if not self.state.hud_visible:
+            return None
+        from src.image.minamoto_chiyo_fire import read_minamoto_chiyo_fire
+
+        return read_minamoto_chiyo_fire(frame)

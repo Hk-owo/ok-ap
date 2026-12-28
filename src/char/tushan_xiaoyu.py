@@ -313,3 +313,4 @@ class TushanXiaoyu(RoleAssault):
     behavior_cls = TushanXiaoyuBehavior
     display_name = "涂山小玉"
     defer_opening = True
+    BOND_DURATION = TushanXiaoyuBehavior.BOND_DURATION

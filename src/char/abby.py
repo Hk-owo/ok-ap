@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from typing import cast
 
 from src.char.base_char import BaseChar
 from src.char.roles import RoleBreak
@@ -301,6 +302,40 @@ class Abby(RoleBreak):
     display_name = "阿比"
     preempt_on_parry = True
     defer_opening = True
+    QTE_ENTRY_WINDOW = AbbyBehavior.QTE_ENTRY_WINDOW
+    SPECIAL_HEAVY3_HOLD_TIME = AbbyBehavior.SPECIAL_HEAVY3_HOLD_TIME
+    HEAVY_SETTLE_TIME = AbbyBehavior.HEAVY_SETTLE_TIME
+
+    @property
+    def _pursuit_stacks(self) -> int:
+        return cast(AbbyBehavior, self.behavior)._pursuit_stacks
+
+    @_pursuit_stacks.setter
+    def _pursuit_stacks(self, value: int) -> None:
+        cast(AbbyBehavior, self.behavior)._pursuit_stacks = value
+
+    def _hold_duration(self, meta_key: str, default: float) -> float:
+        """保留给旧工坊角色子类读取长按时长配置。"""
+        return cast(AbbyBehavior, self.behavior)._hold_duration(meta_key, default)
+
+    def _mark_dragon_breath(self) -> None:
+        """保留给旧工坊角色子类刷新灵龙之息计时。"""
+        cast(AbbyBehavior, self.behavior)._mark_dragon_breath()
+
+    def _switch_in_elapsed(self) -> float:
+        """保留给旧工坊角色子类计算切入后经过的战斗时间。"""
+        if self.last_switch_in_time < 0:
+            return 0.0
+        return self.time_elapsed_accounting_for_freeze(self.last_switch_in_time)
+
+    def _perform_e_gather_heavy(self) -> bool:
+        """保留给旧工坊角色子类复用 E 接聚怪重击流程。"""
+        if not self.skill_ready("e"):
+            return self.behavior._can_continue()
+        with self.combat.uninterruptible():
+            if not self.cast_skill("e"):
+                return self.behavior._can_continue()
+        return self.behavior.execute_char_op("gather_heavy_hold", {}) is PerformResult.COMPLETE
 
     def should_stay_on_field(self) -> bool:
         """Boss 破防且无其他主输出、先手队友均已完成铺场时，行动后继续留场输出。"""

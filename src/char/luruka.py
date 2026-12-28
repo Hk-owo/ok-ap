@@ -239,6 +239,10 @@ class Luruka(BaseChar):
     DEF_SHRED_TIMER_KEY = ("team", "luruka_def_shred")
     DEF_SHRED_DURATION = 24.0
 
+    def _can_continue(self) -> bool:
+        """保留给旧工坊角色子类判定本轮是否仍可继续行动。"""
+        return self.behavior._can_continue()
+
     def _mark_def_shred(self) -> None:
         if self.state.policy.track_timers:
             self.state.timers.set(self.DEF_SHRED_TIMER_KEY, self.DEF_SHRED_DURATION)
