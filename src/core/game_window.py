@@ -78,11 +78,13 @@ def capture_window(device, method):
         raise ManualCaptureError("无法将游戏窗口置于前台，已取消截图。")
     if not hwnd or not still_connected():
         raise ManualCaptureError("请先连接云游戏窗口。" if cloud else "未能获取游戏画面，请重试。")
+    # 取帧期间若同一窗口被其他取帧请求还原，仅核对句柄无法排除旧帧。
+    restored = getattr(window, "_capture_restore", None)
     yield method
     current = capture_target_hwnd(window, method, refresh_child=True)
     if child and not current:
         raise ManualCaptureError("截图时游戏窗口已失去焦点，请重试。")
-    if not still_connected() or current != hwnd:
+    if not still_connected() or current != hwnd or restored is not getattr(window, "_capture_restore", None):
         raise ManualCaptureError("截图时云游戏连接已断开。" if cloud else "未能获取游戏画面，请重试。")
 
 

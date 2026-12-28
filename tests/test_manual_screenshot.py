@@ -116,7 +116,7 @@ class TestManualScreenshot(unittest.TestCase):
         self.method.get_frame.assert_not_called()
 
     def test_rejects_frame_if_target_changes_or_is_minimized(self):
-        for field in ("capture_method", "hwnd_window", "method_window", "hwnd", "minimized"):
+        for field in ("capture_method", "hwnd_window", "method_window", "hwnd", "minimized", "restored"):
             with self.subTest(field=field):
 
                 def change(**kwargs):
@@ -126,6 +126,8 @@ class TestManualScreenshot(unittest.TestCase):
                         self.method.hwnd_window = Mock()
                     elif field == "minimized":
                         self.minimized = True
+                    elif field == "restored":
+                        self.window._capture_restore = (73, object())
                     else:
                         setattr(self.device, field, Mock())
                     return self.pixels

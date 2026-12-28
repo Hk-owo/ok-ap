@@ -4,6 +4,7 @@ import ctypes
 import time
 from collections.abc import Callable
 from contextlib import ExitStack, suppress
+from contextvars import ContextVar
 from ctypes import wintypes
 from functools import wraps
 from typing import Protocol, cast
@@ -14,7 +15,7 @@ import win32con
 import win32gui
 from ok import Logger
 from ok.capture.windows.python_wgc import PythonWGCSession
-from ok.device.capture_methods import bitblt, bitblt_utils, update
+from ok.device.capture_methods import bitblt, bitblt_utils, hwnd_window, update
 from ok.device.capture_methods.windows_graphics import WindowsGraphicsCaptureMethod
 from ok.task.exceptions import CaptureBusyException
 from ok.util import window
@@ -50,6 +51,10 @@ class _WgcSession(Protocol):
 
 class _BitBltMethod(Protocol):
     do_get_frame: Callable[..., np.ndarray | None]
+
+
+class _WindowMonitor(Protocol):
+    do_update_window_size: Callable[..., None]
 
 
 def _restore_window(hwnd: int) -> bool:
@@ -97,6 +102,58 @@ def local_capture_hwnd(window, *, prepare=False) -> int:
         return hwnd
     except (OSError, pywintypes.error):
         return 0
+
+
+def _install_window_monitor():
+    # 3.0.36 在 do_update_window_size 内重新查找窗口，读取位置后直接决定是否暂停。
+    # 只拦截本次检查的读数，不影响其他线程或 try_resize_to 的尺寸读取。
+    updating: ContextVar[tuple[hwnd_window.HwndWindow, int] | None] = ContextVar("updating_window", default=None)
+    update_size = hwnd_window.HwndWindow.do_update_window_size
+
+    @wraps(update_size)
+    def do_update_window_size(self):
+        token = updating.set((self, self.hwnd))
+        try:
+            return update_size(self)
+        finally:
+            updating.reset(token)
+
+    @wraps(hwnd_window.get_window_bounds)
+    def get_window_bounds(hwnd):
+        bounds = window.get_window_bounds(hwnd)
+        current = updating.get()
+        if current is None:
+            return bounds
+        target, previous_hwnd = current
+        method = getattr(target.device_manager, "capture_method", None)
+        if (
+            hwnd != previous_hwnd
+            or target.hwnd != hwnd
+            or not isinstance(method, (WindowsGraphicsCaptureMethod, bitblt.BitBltCaptureMethod))
+            or method.hwnd_window is not target
+        ):
+            return bounds
+        x, y, _, _, width, height, _ = bounds
+        # 最小化时坐标可能仍在屏幕内，框架的 check_pos 也接受宽高为零的客户区。
+        if width > 0 and height > 0 and hwnd_window.check_pos(x, y, width, height, target.monitors_bounds):
+            return bounds
+        if win32gui.IsIconic(hwnd):
+            # 只保留原窗口的几何信息，焦点、静音和退出检测仍由框架更新。
+            # 返回裁剪前的客户区，避免框架再次按宽高比裁剪。
+            return (
+                target.x,
+                target.y,
+                target.window_width,
+                target.window_height,
+                target.client_width,
+                target.client_height,
+                target.scaling,
+            )
+        # 取帧线程可能在读取位置后已经还原。重新读取以区分过期坐标和真正越界。
+        return window.get_window_bounds(hwnd)
+
+    cast(_WindowMonitor, hwnd_window.HwndWindow).do_update_window_size = do_update_window_size
+    hwnd_window.get_window_bounds = get_window_bounds
 
 
 def _bordered_wgc_available() -> bool:
@@ -217,6 +274,7 @@ def _install_capture_preparation():
         frame = read_bitmap(self)
         return frame if local_capture_hwnd(self.hwnd_window) == hwnd else None
 
+    _install_window_monitor()
     cast(_WgcSession, PythonWGCSession).close = _close_python_wgc
     cast(_WgcMethod, WindowsGraphicsCaptureMethod)._start_or_stop = start_or_stop
     cast(_BitBltMethod, bitblt.BitBltCaptureMethod).do_get_frame = do_get_frame

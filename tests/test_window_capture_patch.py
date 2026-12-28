@@ -8,12 +8,125 @@ import numpy as np
 import ok
 import win32con
 from ok.capture.windows.python_wgc import PythonHDRSession, PythonWGCSession
-from ok.device.capture_methods import bitblt, bitblt_utils, update
+from ok.device.capture_methods import bitblt, bitblt_utils, hwnd_window, update
 from ok.device.capture_methods.windows_graphics import WindowsGraphicsCaptureMethod
 from ok.feature.Box import Box
 from ok.util import window
 
 from src.patches import window_capture_patch as capture
+
+
+class TestWindowMonitor(unittest.TestCase):
+    normal = (320, 191, 1936, 1119, 1920, 1080, 1.0)
+    minimized = (-32000, -32000, 160, 28, 0, 0, 1.0)
+    offscreen = (3000, 191, 1936, 1119, 1920, 1080, 1.0)
+
+    def setUp(self):
+        capture.install_window_capture_patch()
+        self.device = Mock(capture_method=None, executor=Mock(paused=False))
+        self.device.get_preferred_device.return_value = None
+        self.events = self.enterContext(patch.object(hwnd_window, "communicate"))
+        self.enterContext(patch.object(hwnd_window, "logger"))
+        self.enterContext(patch.object(hwnd_window.HwndWindow, "update_window_size"))
+        self.enterContext(patch.object(hwnd_window.HwndWindow, "handle_mute"))
+        self.enterContext(patch.object(hwnd_window, "get_monitors_bounds", return_value=[(0, 0, 2560, 1440)]))
+        self.enterContext(patch.object(hwnd_window, "is_foreground_window", return_value=False))
+        self.enterContext(patch.object(hwnd_window, "find_hwnd", return_value=("game", 73, "", 0, 0, 1920, 1080, [])))
+        self.bounds = self.enterContext(patch.object(window, "get_window_bounds", return_value=self.normal))
+        self.gui = self.enterContext(patch.object(hwnd_window, "win32gui"))
+        self.enterContext(patch.object(capture, "win32gui", self.gui))
+        self.gui.IsWindow.return_value = True
+        self.gui.IsIconic.side_effect = lambda _: self.bounds.return_value[4:6] == (0, 0)
+        self.gui.ShowWindow.side_effect = lambda *_: setattr(self.bounds, "return_value", self.normal)
+        self.target = hwnd_window.HwndWindow(Event(), "game", global_config=Mock(), device_manager=self.device)
+        self.target.thread.join()
+        self.device.capture_method = bitblt.BitBltCaptureMethod(self.target)
+        self.assertTrue(self.target.pos_valid)
+        self.bounds.return_value = self.minimized
+
+    def test_monitor_keeps_minimized_window_geometry_without_restoring_or_pausing(self):
+        for bounds in (self.minimized, (0, 1412, 160, 28, 0, 0, 1.0)):
+            with self.subTest(bounds=bounds):
+                self.bounds.return_value = bounds
+                for _ in range(3):
+                    self.target.do_update_window_size()
+                self.assertTrue(self.target.pos_valid)
+                self.assertEqual((self.target.x, self.target.y), (320, 191))
+                self.assertEqual((self.target.client_width, self.target.client_height), (1920, 1080))
+                self.gui.ShowWindow.assert_not_called()
+                self.gui.SetForegroundWindow.assert_not_called()
+                self.device.executor.pause.assert_not_called()
+                self.events.notification.emit.assert_not_called()
+
+    def test_bitblt_restores_only_when_requested_after_waiting(self):
+        self.target.do_update_window_size()
+        self.gui.ShowWindow.assert_not_called()
+        pixels = np.zeros((32, 32, 3), np.uint8)
+        with patch.object(bitblt, "capture_by_bitblt", return_value=pixels):
+            self.assertIs(self.device.capture_method.do_get_frame(), pixels)
+        self.gui.ShowWindow.assert_called_once_with(73, win32con.SW_SHOWNOACTIVATE)
+        self.device.executor.pause.assert_not_called()
+
+    def test_monitor_rechecks_stale_bounds_after_concurrent_restore(self):
+        self.bounds.side_effect = [self.minimized, self.normal]
+        self.gui.IsIconic.side_effect = None
+        self.gui.IsIconic.return_value = False
+        self.target.do_update_window_size()
+        self.gui.ShowWindow.assert_not_called()
+        self.device.executor.pause.assert_not_called()
+        self.assertTrue(self.target.pos_valid)
+
+    def test_restored_window_still_outside_screen_pauses(self):
+        self.target.do_update_window_size()
+        self.device.executor.pause.assert_not_called()
+        self.bounds.return_value = self.offscreen
+        self.target.do_update_window_size()
+        self.gui.ShowWindow.assert_not_called()
+        self.device.executor.pause.assert_called_once_with()
+        self.events.notification.emit.assert_called_once()
+        self.assertFalse(self.target.pos_valid)
+
+    def test_wgc_stays_connected_while_minimized_and_rebuilds_on_frame_request(self):
+        self.bounds.return_value = self.normal
+        first, second = Mock(closed=False, stale=False), Mock(closed=False, stale=False)
+        second.wait.return_value = np.zeros((1080, 1920, 3), np.uint8)
+        with (
+            patch("ok.device.capture_methods.windows_graphics.win32gui", self.gui),
+            patch.object(WindowsGraphicsCaptureMethod, "_open_session", side_effect=[first, second]),
+        ):
+            method = WindowsGraphicsCaptureMethod(self.target)
+            self.device.capture_method = method
+            self.bounds.return_value = self.minimized
+            self.target.do_update_window_size()
+            self.device.executor.pause.assert_not_called()
+            first.close.assert_not_called()
+            self.assertTrue(method.connected())
+            self.gui.ShowWindow.assert_not_called()
+            self.assertIsNotNone(method.get_frame())
+            self.gui.ShowWindow.assert_called_once_with(73, win32con.SW_SHOWNOACTIVATE)
+            first.close.assert_called_once_with()
+            self.assertIs(method.session, second)
+            method.close()
+
+    def test_failed_capture_restore_does_not_trigger_monitor_pause_or_background_retries(self):
+        self.gui.ShowWindow.side_effect = OSError("restore failed")
+        self.assertIsNone(self.device.capture_method.do_get_frame())
+        self.target.do_update_window_size()
+        self.gui.ShowWindow.assert_called_once_with(73, win32con.SW_SHOWNOACTIVATE)
+        self.device.executor.pause.assert_not_called()
+        self.events.notification.emit.assert_not_called()
+
+    def test_monitor_does_not_restore_paused_or_unrelated_windows(self):
+        self.device.executor.paused = True
+        self.target.do_update_window_size()
+        self.device.executor.paused = False
+        self.target.pos_valid = True
+        self.device.capture_method = Mock()
+        self.target.do_update_window_size()
+        self.target.pos_valid = True
+        self.device.capture_method = bitblt.BitBltCaptureMethod(Mock())
+        self.target.do_update_window_size()
+        self.gui.ShowWindow.assert_not_called()
 
 
 class TestWindowCapturePatch(unittest.TestCase):
