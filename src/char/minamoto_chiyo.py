@@ -68,7 +68,7 @@ class MinamotoChiyoBehavior(RoleBurstBehavior):
         if scheduler is None or not hasattr(scheduler, "get_snapshot"):
             return None
         snapshot = scheduler.get_snapshot(CHIYO_FIRE_SNAPSHOT_KEY, require_current_epoch=True)
-        if snapshot is None or not 0 <= self.clock.now - snapshot.timestamp <= 0.3:
+        if snapshot is None or not 0 <= self._now() - snapshot.timestamp <= 0.3:
             return None
         return snapshot.value
 
