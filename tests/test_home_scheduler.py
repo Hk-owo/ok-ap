@@ -381,7 +381,7 @@ class SchedulingTests(unittest.TestCase):
         stock.update({303007: 642, 350006: 214, 1400501: 1284, 1400401: 2568, 1400301: 1284, 400601: 1284})
         stock.update({1400601: 3472, 1400101: 5208, 1400201: 3472, 308000: 868})
         self.load(stock)
-        settings = HomeSettings.read({"家园订单": True, "制作与出售": True})
+        settings = HomeSettings.read({"家园订单": True, "制作": True, "出售": True})
         HomeDailyTask._crafts(self.task, settings, self.t, self.scanned, 1)
         self.assertEqual([r["quantity"] for r in self.t.read()["requests"]], [1, 642, 868])
         self.t.confirm_start(

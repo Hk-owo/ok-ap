@@ -151,7 +151,7 @@ class TestScheduleTaskVisibility(unittest.TestCase):
                 production = build_task(HomeProductionTask, debug=debug)
                 self.assertFalse(queue.visible)
                 self.assertTrue(queue.support_schedule_task)
-                self.assertFalse(production.visible)
+                self.assertTrue(production.visible)
                 self.assertFalse(production.support_schedule_task)
 
 

@@ -30,6 +30,7 @@ from src.super_queue.model import PRODUCTION, Plan
 from src.super_queue.scheduler import Defer, Done, Scheduler, State
 from src.super_queue.store import TimingStore, load_selected_plan
 from src.tasks.account_session import check_terminal_account
+from src.tasks.daily.home_config import HomeSettings
 from src.tasks.home_production import ProductionJob, has_production_work
 from src.tasks.queue_members import InvalidMember, MemberSession, ReviewRequired, registered
 from src.tasks.queue_recovery import MemberRecovery
@@ -57,6 +58,7 @@ class SuperQueueTask(BaseRouteTask):
         self._preparing_member = False
         self._queue = None
         self._home_terminal: HomeTerminal | None = None
+        self.sale_plan: dict[int, str] | None = None
         self.sale_window: SaleWindow | None = None
         self.close_game_after: float | None = None
         self._timing: TimingStore | None = None
@@ -235,6 +237,7 @@ class SuperQueueTask(BaseRouteTask):
         self.skip_id = ""
         self.wait_message = ""
         self._home_terminal = HomeTerminal(plan.account)
+        self.sale_plan = None
         self.sale_window = None
         self.close_game_after = None
         self._publish()
@@ -261,6 +264,7 @@ class SuperQueueTask(BaseRouteTask):
                 finally:
                     self._queue = None
                     self._home_terminal = None
+                    self.sale_plan = None
                     self.sale_window = None
                     self.close_game_after = None
                     self._timing = None
@@ -448,7 +452,13 @@ class SuperQueueTask(BaseRouteTask):
         return entered
 
     def _advance_production(self, ctx):
-        job = ProductionJob(self.home_terminal, sale_window=self.sale_window)
+        if self.sale_plan is None:
+            # 队列可能先接手上次遗留的制作，尚未运行本轮日常。
+            from src.tasks.onetime.home_daily_task import HomeDailyTask
+
+            home = next((t for t in self.executor.onetime_tasks if isinstance(t, HomeDailyTask)), None)
+            self.sale_plan = HomeSettings.read(self.account_scope.config_for(home) if home else {}).sale_plan
+        job = ProductionJob(self.home_terminal, sale_window=self.sale_window, sale_plan=self.sale_plan)
         wake_at = 0
         for _ in self.loop(time_out=math.inf, yield_frame=False):
             self.executor.check_enabled()

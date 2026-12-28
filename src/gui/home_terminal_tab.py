@@ -645,9 +645,7 @@ class HomeTerminalTab(CustomTab):
                 force = True
             elif task.running and not task.paused:
                 self.message.setText(
-                    self.tr("正在执行生产计划…")
-                    if self._production_started or getattr(task, "crafting", False)
-                    else self.tr("正在收集并扫描背包…")
+                    self.tr("正在执行生产计划…") if self._production_started else self.tr("正在收集并扫描背包…")
                 )
             elif status := task_status(task, self.executor):
                 self.message.setText(status[0])
@@ -665,9 +663,8 @@ class HomeTerminalTab(CustomTab):
             self.continue_button.setEnabled(False)
             return
         owned = self._owned
-        self.continue_button.setEnabled(
-            bool(state["requests"] or state["batches"] or state.get("sales")) and not active
-        )
+        # 即使没有制作请求，也可能有到点的定时出售。
+        self.continue_button.setEnabled(not active)
         self.refresh.setEnabled(not owned)
         self.account.setEnabled(not self._busy)
         self.continue_button.setText(self.tr("队列运行中") if owned and not self._busy else self.tr("制作"))
@@ -1264,22 +1261,6 @@ class HomeTerminalTab(CustomTab):
             self._dialog = None
             dialog.deleteLater()
 
-    def _ready(self):
-        executor = self.executor
-        if executor is None or getattr(executor.device_manager, "capture_method", None) is None:
-            self.message.setText(self.tr("请先连接游戏窗口。"))
-            return False
-        if (
-            self._busy
-            or executor.current_task
-            or executor.current_job
-            or executor.exclusive_owner
-            or any(self._active(t) for t in executor.onetime_tasks)
-        ):
-            self.message.setText(self.tr("请先停止正在运行的任务。"))
-            return False
-        return True
-
     def _launch(self, refresh):
         if self.executor is None:
             self.message.setText(self.tr("请先连接游戏窗口。"))
@@ -1298,7 +1279,8 @@ class HomeTerminalTab(CustomTab):
                 ):
                     self.message.setText(self.tr("请先停止正在运行的任务。"))
                     return
-            elif not self._ready():
+            elif self.executor.exclusive_owner or self._task_active():
+                self.message.setText(self.tr("请先停止正在运行的任务。"))
                 return
             self._track_update(task)
             if not self._active(task):

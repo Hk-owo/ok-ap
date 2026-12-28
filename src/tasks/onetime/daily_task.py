@@ -14,7 +14,7 @@ from src.tasks.onetime.claim_daily_task import ClaimDailyTask
 from src.tasks.onetime.commission_daily_task import CommissionDailyTask
 from src.tasks.onetime.home_daily_task import HomeDailyTask
 from src.tasks.onetime.home_incubate_task import HomeIncubateTask
-from src.tasks.onetime.home_inventory_task import HomeInventoryTask
+from src.tasks.onetime.home_inventory_task import HomeInventoryTask, HomeProductionTask
 
 
 class DailyTask(AccountMixin, BaseGameTask):
@@ -42,7 +42,7 @@ class DailyTask(AccountMixin, BaseGameTask):
         super().__init__(*args, **kwargs)
         self.name = "一键日常"
         self.icon = Icons.Task
-        self.description = self.tr("每个账号执行一轮，等待家园制作时继续后续任务，收尾后自动结束。")
+        self.description = self.tr("每个账号执行一轮，最后按需等待制作和出售完成。")
         self.support_schedule_task = True
         self.daily_runner = None  # DailyTaskRunner 实例
 
@@ -50,12 +50,13 @@ class DailyTask(AccountMixin, BaseGameTask):
         self._init_account_config()
         # 初始化本任务的默认配置
         self._init_default_config()
-        # 家园任务只执行准备阶段，制作交给当前队列。
+        # 家园每日和库存更新只下单，最后由等待制作出售统一接手。
         self.home_daily = DailyFeature(self, HomeDailyTask, switch_key="家园每日", run_method="prepare")
         self.incubate = DailyFeature(self, HomeIncubateTask, switch_key="孵化奇波")
         self.commission_daily = DailyFeature(self, CommissionDailyTask, switch_key="委托每日")
         self.claim_daily = DailyFeature(self, ClaimDailyTask, switch_key="每日收菜")
         self.home_inventory = DailyFeature(self, HomeInventoryTask, switch_key="更新背包库存", run_method="prepare")
+        self.home_production = DailyFeature(self, HomeProductionTask, switch_key="等待制作出售", run_method="prepare")
 
     def load_config(self):
         migrate_home_daily()
@@ -70,6 +71,7 @@ class DailyTask(AccountMixin, BaseGameTask):
                 "委托每日": False,
                 "每日收菜": False,
                 "更新背包库存": False,
+                "等待制作出售": True,
                 "生成汇总文件": True,
                 "自动打开汇总文件": False,
             }
@@ -81,6 +83,7 @@ class DailyTask(AccountMixin, BaseGameTask):
                 "委托每日": "执行委托每日：消耗体力刷选定的每日委托（需先解锁自动战斗）",
                 "每日收菜": "执行每日收菜：邮件、惊喜盒子、日常/周常活跃、大月卡",
                 "更新背包库存": self.tr("一键收集家园并扫描背包，按补货规则下单。"),
+                "等待制作出售": self.tr("处理当前账号的终端待办，等待制作完成并按家园每日设置出售。"),
                 "生成汇总文件": self.tr("任务结束后将执行情况写入 {folder}").format(
                     folder=REPORTS_DIR.as_posix() + "/"
                 ),
@@ -109,7 +112,15 @@ class DailyTask(AccountMixin, BaseGameTask):
 
     def _run_home_step(self, feature):
         assert self.daily_runner is not None
-        return feature.run(issued=self.daily_runner.home_issued)
+        runner = self.daily_runner
+        options = {"terminal": runner.round_terminal} if runner.round_terminal else {}
+        if feature is self.home_production:
+            if runner.round_terminal and vars(self).get("queue_production") is False:
+                return True
+            return feature.run(scanned=runner.home_scanned, **options)
+        if feature is self.home_inventory:
+            return feature.run(issued=runner.home_issued, scanned=runner.home_scanned, **options)
+        return feature.run(issued=runner.home_issued, **options)
 
     def build_task_plan(self):
         """声明日常任务执行清单。
@@ -125,6 +136,7 @@ class DailyTask(AccountMixin, BaseGameTask):
             # 把委托战斗产生的活跃度、任务进度一并领走
             self.claim_daily.plan_item(),
             (self.home_inventory.switch_key, lambda: self._run_home_step(self.home_inventory)),
+            (self.home_production.switch_key, lambda: self._run_home_step(self.home_production)),
         ]
 
     # ── 主执行入口 ────────────────────────────────────────

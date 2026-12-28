@@ -11,7 +11,7 @@
 | [home_item_grid.py](../../src/gui/home_item_grid.py) | 基于 `QListView` + `QAbstractListModel` 的虚拟化网格与可搜索长下拉控件，内置按文件路径去重的异步 HiDPI 图标缓存（`IconStore`）、主题/字体绘制缓存与单字级拼音检索。`ItemGrid` 按常规物品 ID 显示可用库存和可制作标记；`EquipmentGrid` 展示 132 件可锻造装备与上次盘点数；`SearchableChoiceBox` / `ChoiceListModel` 供规则弹窗和超级队列下单选择器复用 |
 | [home_terminal_tab.py](../../src/gui/home_terminal_tab.py) | 切换账号，读取和预览计划，按 ID 添加或取消请求，编辑补货规则，启动或停止任务 |
 | [home_inventory_task.py](../../src/tasks/onetime/home_inventory_task.py) | 管理补货配置，更新背包，驱动手动制作及单个任务的等待循环 |
-| [home_daily_task.py](../../src/tasks/onetime/home_daily_task.py) | 收菜、买种子、调整小屋、看板选单、制作与出售的顺序编排 |
+| [home_daily_task.py](../../src/tasks/onetime/home_daily_task.py) | 收菜、买种子、调整小屋、看板选单、按制作清单下单 |
 | [home_tabs.py](../../src/data/home_tabs.py) | 背包页签与实际物品 ID 的映射，看板的物品和数量 |
 | [terminal.py](../../src/home/terminal.py) | `HomeTerminal` 管理请求、库存和批次，按修订号提交实际开工、消耗和入包结果。`allocate_batches` 按创建顺序分配确定产量 |
 | [planner.py](../../src/home/planner.py) | 展开配方、选择订单、计算预览和可制作上限，向 [optimization/](../../src/home/optimization/) 提交库存和机器约束 |
@@ -52,6 +52,8 @@ all_increased = sales.market().increased
 包括不同品质和背包里没有的成品。标签 999 不参与涨价。
 `user_data/home/market.json` 按区服和账号保存当天的事件 ID。
 行情和定时出售记录按北京时间 00:00 切日。两服使用同一时刻，独立于日常重置。
+`timed_sales` 按区服和账号记录当天已触发的定时出售或已成交的完工出售。
+`SaleWindow.next_at` 发现该记录时跳过当天的定时唤醒。未成交的完工检查不占用定时机会，后续完工出售不受此记录限制。
 可对照[国服行情同步记录](https://promilia.wiki/)和[日服市场行情观测](https://azurpromilia.wikiru.jp/?農園/市場相場)。
 
 | 客户端 | 行情更新 | 默认开始尝试出售 | 日常重置 |
@@ -169,14 +171,17 @@ all_increased = sales.market().increased
 回访交单仍要求库存条带有斜杠，且商品和数量与计划完全一致。
 制作清单逐项读取最新账本，用 `max_craftable` 扣除预留份数，
 按 `home.daily/{item}` 去重。
-`HomeDailyTask.prepare` 完成下单，返回带终端、已扫描物品和本轮出售窗口的 [ProductionJob](../../src/tasks/home_production.py)。
-独立运行最后统一调用 `run_production`。一键日常使用[单轮队列](super_queue.md#一键日常的单轮队列)启动制作，
-收到等待时间便执行后续任务。已有超级队列调用时，直接把请求和出售窗口交给外层队列。
+`HomeDailyTask.prepare` 和 `HomeInventoryTask.prepare` 在登记请求后返回。
+制作清单记录配方和预留份数，出售清单按星级记录独立的背包物品 ID。
+「等待制作出售」按当前账号读取终端、家园每日的出售设置和自身的关闭游戏设置，
+生成 [ProductionJob](../../src/tasks/home_production.py)。
+独立运行和终端按钮共用 `run_production`。一键日常默认在[单轮队列](super_queue.md#一键日常的单轮队列)最后执行此项。
+作为单账号超级队列成员时，由外层队列接手请求和出售窗口。
 
 终端在实收结清请求时创建出售待办。若额外产出使请求提前达标，本轮仍按该请求最后一批已核实的预览时间回访。
 到期收取并盘点所有对应品质后再处理该待办，其他商品和定时出售照常执行。此回访时间只在本轮有效。
 普通完工检查先用当日行情缓存排除未涨价的浮动价物品，只为剩余候选补扫库存。
-`process_sales` 合并完工和到点的物品，过滤在办用料和空库存。缓存能排除全部候选时不打开出售页。
+`process_sales` 合并完工和到点的物品，按本次出售清单筛选具体星级和出售顺序，过滤在办用料和空库存。缓存能排除全部候选时不打开出售页。
 筛选优先信任当期行情，未命中缓存才主动读手记。首次进入时若出现昨日出货结算，
 核对收入图例、按钮位置和文字后关闭，再识别手记或出售页。
 出售按出货箱上限分批调用 `sell_max`。

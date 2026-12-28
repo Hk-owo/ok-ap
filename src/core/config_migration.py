@@ -42,11 +42,44 @@ def legacy_sale_minutes(config, key):
     return ((4 - clock.hour) * 60 - clock.minute) % 1440 or 1440
 
 
-def migrate_home_options(options):
+HOME_WAIT_KEYS = ("等待回访时关闭游戏", "关闭游戏等待分钟数")
+
+
+def _move_home_wait_settings(tasks):
+    home = tasks.get("HomeDailyTask", {})
+    for key in HOME_WAIT_KEYS:
+        if key in home:
+            tasks.setdefault("HomeProductionTask", {}).setdefault(key, home.pop(key))
+
+
+def _split_home_settings(options, *, partial=False):
+    if "制作与出售" in options:
+        options.setdefault("制作", options["制作与出售"])
+        options.setdefault("出售", options["制作与出售"])
+    # 新队列只覆盖制作清单时，出售清单继续使用账号配置。
+    if partial and "制作与出售" not in options and not any(k in options for k in HOME_WAIT_KEYS):
+        return
+    if "制作清单" in options and "出售清单" not in options:
+        from src.data.home_orders import SELLABLE_RECIPES, output_ids
+
+        # 旧的优先级配方出售所有星级。只在第一次升级时展开，空清单也是明确配置。
+        rows = options["制作清单"]
+        items = dict.fromkeys(
+            k
+            for row in (rows if isinstance(rows, list) else ())
+            if isinstance(row, dict) and type(row.get("item")) is int and row["item"] in SELLABLE_RECIPES
+            for k in output_ids(row["item"])
+        )
+        options["出售清单"] = [{"item": k} for k in items]
+
+
+def migrate_home_options(options, *, partial=False):
     """账号和队列的部分覆盖按需转换，不用全局配置填充未覆盖字段。"""
-    if "出售时间" not in options:
-        return options
     result = options.copy()
+    _split_home_settings(result, partial=partial)
+    result.pop("制作与出售", None)
+    if "出售时间" not in result:
+        return result
     old = result.pop("出售时间")
     result.setdefault("提前出售分钟数", old)
     return apply_value_migrations(result, {"提前出售分钟数": legacy_sale_minutes})[0]
@@ -63,6 +96,7 @@ def migrate_home_daily() -> None:
         incubation = tasks.get("HomeIncubateTask", {})
         seeds = tasks.get("SeedShopTask", {})
         orders = tasks.get("HomeOrderTask", {})
+        _split_home_settings(home)
         if "家园每日" in daily:
             daily.setdefault("孵化奇波", daily["家园每日"])
         if "一键家园订单" in daily:
@@ -90,6 +124,7 @@ def migrate_home_daily() -> None:
     def upgrade_accounts(data):
         for tasks in data["accounts"].values():
             if "HomeDailyTask" in tasks:
+                _move_home_wait_settings(tasks)
                 tasks["HomeDailyTask"] = migrate_home_options(tasks["HomeDailyTask"])
             if (
                 any(name in tasks for name in ("SeedShopTask", "HomeOrderTask"))
@@ -103,7 +138,7 @@ def migrate_home_daily() -> None:
         return data
 
     root = Path(get_relative_path(Config.config_folder))
-    names = ("HomeIncubateTask", "HomeDailyTask", "DailyTask", "SeedShopTask", "HomeOrderTask")
+    names = ("HomeProductionTask", "HomeIncubateTask", "HomeDailyTask", "DailyTask", "SeedShopTask", "HomeOrderTask")
     original = {}
     for name in names:
         path = root / f"{name}.json"
@@ -113,8 +148,10 @@ def migrate_home_daily() -> None:
                 return
             original[name] = values
     tasks = {name: values.copy() for name, values in original.items()}
+    _move_home_wait_settings(tasks)
     merge(tasks)
-    for name in names[:3]:
+    # 先写入等待任务，再清理旧文件，迁移中断后重试不会丢失原值。
+    for name in names[:4]:
         if name in tasks and tasks[name] != original.get(name):
             with TemporaryDirectory(dir=root) as folder:
                 staged = Path(folder, f"{name}.json")

@@ -1,4 +1,4 @@
-"""编辑家园每日四步配置。全局值写回框架任务，账号值保存在账号覆盖中。"""
+"""编辑家园每日配置。全局值写回框架任务，账号值保存在账号覆盖中。"""
 
 from copy import deepcopy
 from functools import partial
@@ -17,7 +17,7 @@ from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QSizePolicy, QVBoxLayout
 
 from src.account.context import AccountScope
 from src.account.store import load_overrides, remove_account_task_overrides, set_account_task_overrides
-from src.data.home_orders import BACKPACK_ITEMS, FOOD_PRIORITIES, SELLABLE_RECIPES
+from src.data.home_orders import FOOD_PRIORITIES, SALE_PRICES, SELLABLE_RECIPES
 from src.data.home_seeds import DEFAULT_CROP_RATIOS, SEED_PRODUCTS, SHOP_SEEDS
 from src.data.lang import get_lang_accessor
 from src.gui.home_item_grid import (
@@ -61,7 +61,7 @@ class HomeDailyTab(CustomTab):
         self._grids = []
         self._pages = {}
         self.switches = {}
-        self.names = backpack_item_names(self, (k for k in SELLABLE_RECIPES if k in BACKPACK_ITEMS))
+        self.names = backpack_item_names(self, SALE_PRICES)
         for key, label in priority_names(self).items():
             self.names[key] = label + ("  ★↓" if FOOD_PRIORITIES[key] == "high" else "  ★↑")
 
@@ -79,7 +79,13 @@ class HomeDailyTab(CustomTab):
             header.addWidget(widget)
         self.addLayout(header)
         self.add_widget(
-            Label(self.tr("每次开始先收菜，随后依次执行已启用的步骤。更改自动保存。"), "secondary", word_wrap=True)
+            Label(
+                self.tr(
+                    "家园每日先收菜，再按设置买种子、调整小屋和下单。运行「等待制作出售」处理终端待办。更改自动保存。"
+                ),
+                "secondary",
+                word_wrap=True,
+            )
         )
         self.tabs = TabStrip("underline")
         self.add_widget(self.tabs)
@@ -87,6 +93,7 @@ class HomeDailyTab(CustomTab):
         self._farm()
         self._orders()
         self._crafts()
+        self._sales()
         self.tabs.current_changed.connect(self._show_page)
         self._show_page(self.tabs.current_key())
         self.timer = QTimer(self, interval=500)
@@ -218,28 +225,39 @@ class HomeDailyTab(CustomTab):
 
     def _crafts(self):
         layout = self._page(
-            "制作与出售",
-            self.tr("制作与出售"),
-            self.tr(
-                "依次按 MAX 减去预留份数下单。完工后整堆出售，按星级排序的配方包含所有星级。临近周上限时自动减量，卖满后本周停止出售。"
-            ),
+            "制作",
+            self.tr("制作"),
+            self.tr("依次按 MAX 减去预留份数下单。运行「等待制作出售」或点击终端的「制作」开始生产。"),
         )
+        self.choice, self.add_button, self.rows = self._item_list(layout, "制作清单", self.tr("制作清单"))
+
+    def _item_list(self, layout, key, title):
         toolbar = QHBoxLayout()
-        toolbar.addWidget(Label(self.tr("制作清单"), "strong"))
-        self.choice = SearchableChoiceBox(
+        toolbar.addWidget(Label(title, "strong"))
+        choice = SearchableChoiceBox(
             chinese=get_lang_accessor(self).locale.startswith("zh"),
             placeholder=self.tr("搜索物品"),
             empty_text=self.tr("没有匹配的物品"),
         )
-        self.choice.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-        toolbar.addWidget(self.choice, 1)
-        self.add_button = Button(self.tr("添加物品"), icon="plus")
-        self.add_button.clicked.connect(self._add)
-        self.choice.selection_changed.connect(lambda: self.add_button.setEnabled(self.choice.currentData() is not None))
-        toolbar.addWidget(self.add_button)
+        choice.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        toolbar.addWidget(choice, 1)
+        add = Button(self.tr("添加物品"), icon="plus")
+        add.clicked.connect(lambda: self._add(key, choice.currentData()))
+        choice.selection_changed.connect(lambda: add.setEnabled(choice.currentData() is not None))
+        toolbar.addWidget(add)
         layout.addLayout(toolbar)
-        self.rows = QVBoxLayout()
-        layout.addLayout(self.rows)
+        rows = QVBoxLayout()
+        layout.addLayout(rows)
+        return choice, add, rows
+
+    def _sales(self):
+        layout = self._page(
+            "出售",
+            self.tr("出售"),
+            self.tr(
+                "完工时只卖清单中选定星级的整堆物品。定时出售还会检查其他清单库存。临近周上限时自动减量，卖满后本周停止出售。"
+            ),
+        )
         group = SettingGroup()
         self._switch(group, "仅涨价时出售", self.tr("仅涨价时出售"), self.tr("价格固定的物品随时出售。"))
         self.sale_minutes = NumberBox(HOME_DEFAULTS["提前出售分钟数"], 1, MINUTES_PER_DAY)
@@ -249,7 +267,7 @@ class HomeDailyTab(CustomTab):
             group,
             "定时收菜出售",
             self.tr("定时收菜出售"),
-            self.tr("行情刷新前，即使制作未完成，也会在运行中额外收菜并尝试出售一次。"),
+            self.tr("行情刷新前收菜并尝试出售一次。当天完工后已卖出过物品，就跳过本次定时收菜和出售。"),
         )
         self.switches["定时收菜出售"].toggled.connect(self.sale_minutes.setEnabled)
         group.add_row(
@@ -260,46 +278,36 @@ class HomeDailyTab(CustomTab):
                 control_width=144,
             )
         )
-        self._switch(
-            group,
-            "等待回访时关闭游戏",
-            self.tr("等待回访时关闭游戏"),
-            self.tr("距离下次回访超过设定时间时关闭游戏，到点后重新拉起游戏继续执行。"),
-        )
-        self.close_game_minutes = NumberBox(HOME_DEFAULTS["关闭游戏等待分钟数"], 1, MINUTES_PER_DAY)
-        self.close_game_minutes.spin_box.setAccessibleName(self.tr("关闭游戏等待分钟数"))
-        self.close_game_minutes.valueChanged.connect(partial(self._save, "关闭游戏等待分钟数"))
-        self.close_game_minutes_row = group.add_row(
-            SettingRow(
-                self.tr("关闭游戏等待分钟数"),
-                self.tr("下次回访剩余时间超过该分钟数时关闭游戏，支持普通窗口、子会话和云游戏。"),
-                self.close_game_minutes,
-                control_width=144,
-                indent=True,
-            )
-        )
-        self.close_game_minutes_row.setVisible(False)
-        self.switches["等待回访时关闭游戏"].toggled.connect(self.close_game_minutes_row.setVisible)
         layout.addWidget(group)
 
-    def _render_items(self):
-        while child := self.rows.takeAt(0):
+        self.sale_choice, self.sale_add_button, self.sale_rows = self._item_list(
+            layout, "出售清单", self.tr("出售清单")
+        )
+
+    def _render_items(self, key):
+        crafting = key == "制作清单"
+        if crafting:
+            choice, add, container = self.choice, self.add_button, self.rows
+        else:
+            choice, add, container = self.sale_choice, self.sale_add_button, self.sale_rows
+        while child := container.takeAt(0):
             widget = child.widget()
             assert widget is not None
             widget.hide()
             widget.deleteLater()
-        rows = self._config["制作清单"]
+        rows = self._config[key]
         for i, entry in enumerate(rows):
             item = entry["item"]
             card = Card(look="inset")
             row = QHBoxLayout(card)
             row.addWidget(_picture(item))
             row.addWidget(Label(format_graded_name(self.names[item], item_grade(item)), "strong", word_wrap=True), 1)
-            row.addWidget(Label(self.tr("预留份数"), "secondary"))
-            reserve = NumberBox(entry["reserve"], 0, MAX_QUANTITY)
-            reserve.setFixedWidth(144)
-            reserve.valueChanged.connect(partial(self._reserve, i))
-            row.addWidget(reserve)
+            if crafting:
+                row.addWidget(Label(self.tr("预留份数"), "secondary"))
+                reserve = NumberBox(entry["reserve"], 0, MAX_QUANTITY)
+                reserve.setFixedWidth(144)
+                reserve.valueChanged.connect(partial(self._reserve, i))
+                row.addWidget(reserve)
             for icon, title, offset, enabled in (
                 ("chevron-up", self.tr("上移"), -1, i > 0),
                 ("chevron-down", self.tr("下移"), 1, i + 1 < len(rows)),
@@ -309,33 +317,34 @@ class HomeDailyTab(CustomTab):
                 button.setToolTip(title)
                 button.setAccessibleName(title)
                 button.setEnabled(enabled)
-                button.clicked.connect(partial(self._move, i, offset))
+                button.clicked.connect(partial(self._move, i, offset, key))
                 row.addWidget(button)
-            self.rows.addWidget(card)
+            container.addWidget(card)
         used = {row["item"] for row in rows}
-        available = (key for key in SELLABLE_RECIPES if key not in used)
-        self.choice.set_choices(build_recipe_choices(self.names, available), with_icons=True)
-        self.choice.setCurrentIndex(-1)
-        self.add_button.setEnabled(False)
+        candidates = SELLABLE_RECIPES if crafting else SALE_PRICES
+        available = (item for item in candidates if item not in used)
+        choice.set_choices(build_recipe_choices(self.names, available), with_icons=True)
+        choice.setCurrentIndex(-1)
+        add.setEnabled(False)
 
     def _reserve(self, index, count):
         rows = list(self._config["制作清单"])
         rows[index] = {**rows[index], "reserve": count}
         self._save("制作清单", rows)
 
-    def _move(self, index, offset):
-        rows = list(self._config["制作清单"])
+    def _move(self, index, offset, key="制作清单"):
+        rows = list(self._config[key])
         entry = rows.pop(index)
         if offset:
             rows.insert(index + offset, entry)
-        self._save("制作清单", rows)
-        self._render_items()
+        self._save(key, rows)
+        self._render_items(key)
 
-    def _add(self):
-        key = self.choice.currentData()
-        if key is not None:
-            self._save("制作清单", [*self._config["制作清单"], {"item": key, "reserve": 0}])
-            self._render_items()
+    def _add(self, key, item):
+        if item is not None:
+            entry = {"item": item, "reserve": 0} if key == "制作清单" else {"item": item}
+            self._save(key, [*self._config[key], entry])
+            self._render_items(key)
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -371,9 +380,8 @@ class HomeDailyTab(CustomTab):
                 box.setValue(values["产物比例"].get(name, 0))
             self.sale_minutes.setValue(values["提前出售分钟数"])
             self.sale_minutes.setEnabled(values["定时收菜出售"])
-            self.close_game_minutes.setValue(values["关闭游戏等待分钟数"])
-            self.close_game_minutes_row.setVisible(values["等待回访时关闭游戏"])
-            self._render_items()
+            self._render_items("制作清单")
+            self._render_items("出售清单")
             self._sync_run()
         finally:
             self._loading = False

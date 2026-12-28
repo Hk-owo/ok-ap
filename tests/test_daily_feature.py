@@ -19,7 +19,7 @@ from src.tasks.onetime.commission_daily_task import CommissionDailyTask
 from src.tasks.onetime.daily_task import DailyTask
 from src.tasks.onetime.home_daily_task import HomeDailyTask
 from src.tasks.onetime.home_incubate_task import HomeIncubateTask
-from src.tasks.onetime.home_inventory_task import HomeInventoryTask
+from src.tasks.onetime.home_inventory_task import HomeInventoryTask, HomeProductionTask
 
 
 def _make_impl(config=None, provider=None):
@@ -171,9 +171,11 @@ class TestNewSubTaskParams(unittest.TestCase):
         home = HomeDailyTask(executor, app)
         incubation = HomeIncubateTask(executor, app)
         inventory = HomeInventoryTask(executor, app)
-        executor.onetime_tasks = [daily, home, incubation, inventory]
+        production = HomeProductionTask(executor, app)
+        executor.onetime_tasks = [daily, home, incubation, inventory, production]
         keys = [key for key, _ in daily.build_task_plan()]
-        self.assertEqual(keys, ["家园每日", "孵化奇波", "委托每日", "每日收菜", "更新背包库存"])
+        self.assertEqual(keys, ["家园每日", "孵化奇波", "委托每日", "每日收菜", "更新背包库存", "等待制作出售"])
+        self.assertTrue(daily.default_config["等待制作出售"])
         self.assertNotIn("一键家园订单", daily.default_config)
         self.assertFalse(daily.default_config["更新背包库存"])
         daily.config = {"家园每日": False, "每日收菜": True, "生成汇总文件": False}
@@ -190,13 +192,15 @@ class TestNewSubTaskParams(unittest.TestCase):
             issued.add(350000)
             seen.append(("home", home.config["家园订单"]))
 
-        def check_rule(*, issued):
+        def check_rule(*, issued, scanned):
             self.assertEqual(issued, {350000})
-            seen.append(("inventory", inventory.config["自动开始制作"]))
+            seen.append(("inventory", inventory.current_account_id))
+            scanned.add(350000)
 
         home.prepare = Mock(side_effect=issue_rule)
         incubation.run = lambda: seen.append(("incubate", incubation.config["自动孵蛋"]))
         inventory.prepare = Mock(side_effect=check_rule)
+        production.prepare = Mock(side_effect=lambda *, scanned: seen.append((production.current_account_id, scanned)))
         overrides = {
             "DailyTask": {"家园每日": True, "更新背包库存": True},
             "HomeDailyTask": {"家园订单": True},
@@ -204,7 +208,9 @@ class TestNewSubTaskParams(unittest.TestCase):
         }
         with daily.use_account(AccountScope("first", "user", overrides.get)):
             daily.run()
-        self.assertEqual(seen, [("home", True), ("incubate", True), "claim", ("inventory", True)])
+        self.assertEqual(
+            seen, [("home", True), ("incubate", True), "claim", ("inventory", "first"), ("first", {350000})]
+        )
         assert daily.daily_runner is not None
         self.assertEqual(
             daily.daily_runner.final_summary["per_round"][0]["success"], [k for k in keys if k != "委托每日"]

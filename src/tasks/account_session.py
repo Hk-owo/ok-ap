@@ -9,8 +9,9 @@ def check_terminal_account(task, terminal):
         raise RuntimeError(task.tr("请核对账号与家园终端的归属。"))
 
 
-def task_terminal(task):
-    ctx = vars(task).get("queue_context")
-    terminal = ctx.host.home_terminal if ctx else HomeTerminal(account_key(task.current_account_id))
+def task_terminal(task, terminal=None):
+    if terminal is None:
+        ctx = vars(task).get("queue_context")
+        terminal = ctx.host.home_terminal if ctx else HomeTerminal(account_key(task.current_account_id))
     check_terminal_account(task, terminal)
     return terminal

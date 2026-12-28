@@ -21,12 +21,12 @@
 |---|---|---|---|
 | 在终端添加道具或装备 | `HomeTerminalTab` | 无 | 拿到请求 ID |
 | 在终端点“更新背包库存” | `HomeInventoryTask` 根据规则下单 | 该任务收取、扫包 | 本次常规扫描和规则检查完成。即使有请求也不自动制作 |
-| 独立运行“更新背包库存” | 同上 | 该任务按“自动开始制作”决定是否继续 | 开启自动制作时还要等制作完成，缺料则报告未完成 |
-| 在终端点“制作” | 无 | `HomeProductionTask` | 全部制作完成。材料齐备时调度器也会执行配方的消耗函数 |
-| 家园每日 | 看板卡片组成 `VirtualRecipe`，清单按 MAX 减预留份数下单 | 独立时统一执行，队列中交给随队制作 | 确认交付后扣料，确认完工后检查出售 |
+| 独立运行“更新背包库存” | 同上 | 该任务收取、扫包 | 规则检查完成后返回 |
+| 在终端点“制作”或运行“等待制作出售” | 无 | `HomeProductionTask` | 全部制作完成。材料齐备时调度器也会执行配方的消耗函数 |
+| 家园每日 | 看板卡片组成 `VirtualRecipe`，清单按 MAX 减预留份数下单 | 由等待制作出售或随队制作接手 | 登记请求后返回 |
 | 超级队列的“终端下单” | `SuperQueueTask._execute()` | 无 | 请求已登记。相同成员已有请求时跳过 |
 | 超级队列的“随队制作” | 无 | `SuperQueueTask._produce()` | 完成当前调度，或把回访时间交给队列。需要交付时由看板确认 |
-| 一键日常 | 家园每日和库存更新共用本轮补货记录 | 单轮队列交替执行日常和到期制作 | 全部勾选项与在办制作收尾后归档本账号，外层队列启动时由外层接管制作 |
+| 一键日常 | 家园每日和库存更新共用本轮补货记录 | 默认在最后运行等待制作出售 | 全部勾选项与在办制作收尾后归档本账号，外层队列启动时由外层接管制作 |
 
 ## 旧方法对应的新调用
 
@@ -200,11 +200,12 @@ Qt 线程不读游戏画面。任务在 `run()` 开头取走并清空一次性�
 [HomeInventoryTask.run() 和 prepare()](../../src/tasks/onetime/home_inventory_task.py)
 按下面的顺序选终端。
 
-1. 由队列调度，包括队列里的日常子任务，使用 `ctx.host.home_terminal`。
+1. 由队列直接调度或作为单账号日常子任务，使用 `ctx.host.home_terminal`。
 2. 由终端页面直接启动且没有绑定其他任务的账号，取走 `requested_terminal`。已绑
    定的日常子任务不能拿走另一次页面启动的参数。
-3. 独立任务或普通日常子任务根据 `account_key(task.current_account_id)` 创建终
-   端。进入游戏前按[账号规则](#7-账号和日常任务)核实归属。
+3. 独立任务、普通日常或切号后的日常子任务根据
+   `account_key(task.current_account_id)` 创建终端。
+   进入游戏前按[账号规则](#7-账号和日常任务)核实归属。
 
 ```python
 def update_inventory(task, terminal, rules, issued, scanned):
@@ -236,10 +237,9 @@ def update_inventory(task, terminal, rules, issued, scanned):
 
 | 入口 | 完成规则检查之后 |
 |---|---|
-| 终端页面触发 | 使用本次临时配置关闭“自动开始制作”。刷新成功就返回页面 |
-| 独立运行 | 开启“自动开始制作”时复用本次 `scanned` 执行下节循环 |
-| 一键日常 | 开启时提交给本账号的单轮队列。已有制作等待回访时，用本次读数提前唤醒同一个制作成员 |
-| 超级队列直接调用或通过日常调用 | 临时关闭自动制作，返回队列，由 `PRODUCTION` 决定何时制作。未启用随队制作就保留请求 |
+| 终端页面触发或独立运行 | 完成盘点和下单后返回 |
+| 一键日常 | 最后的“等待制作出售”可复用本次读数 |
+| 超级队列直接调用或通过单账号日常调用 | 返回队列，由 `PRODUCTION` 决定何时制作。未启用随队制作就保留请求 |
 
 ### 哪些扫描可以复用
 
@@ -261,8 +261,8 @@ def update_inventory(task, terminal, rules, issued, scanned):
 ## 4. 手动制作怎样持续执行
 
 [HomeProductionTask.run()](../../src/tasks/onetime/home_inventory_task.py)
-只接受终端页面显式传来的实例，保留 `owns_game` 和与超级队列互斥的约束。手动制作、
-独立的库存更新和家园每日共用 [run_production](../../src/tasks/home_production.py)。
+接受终端页面传来的实例，独立启动时读取当前账号的终端。保留 `owns_game` 和与超级队列互斥的约束。
+两个入口都按当前账号加载出售窗口及回访设置，调用 [run_production](../../src/tasks/home_production.py)。
 该函数调用 `ProductionJob.advance` 推进一次制作，等待时按秒检查停止、请求撤销、批次到期和定时出售。
 可以通过 `request_id` 指定只等某个请求。
 
@@ -389,8 +389,8 @@ CONSUMERS["home.submit_orders"] = consume_home_orders
 
 | 场景 | 处理 |
 |---|---|
-| 独立运行家园每日 | 完成四步下单后统一执行终端待办，包括看板提交与完工出售 |
-| 一键日常 | 下单后立即排产，等待时做后续任务，在子任务边界回访 |
+| 独立运行家园每日 | 登记请求后返回 |
+| 一键日常 | 最后按开关运行等待制作出售 |
 | 超级队列开启随队制作 | 家园每日下单后返回，`_produce()` 调用 `run_once` 并在到点时唤醒收菜出售 |
 | 关闭随队制作 | 保留请求，等下一次制作时执行 |
 | 打开页面、预览、仅刷新库存 | 从不调用 `consume`。即使已全部备齐，也要等执行任务接手 |
@@ -493,8 +493,8 @@ def enqueue_member(terminal, plan, member):
 | [account_session.py](../../src/tasks/account_session.py#L7-L31) | 用 [account_key()](../../src/account/store.py#L497-L506) 统一解析账号名和 ID。`check_terminal_account(task, terminal)` 校验任务本次账号和 `terminal.account`。删除对账本归属、旧规则表的修改 |
 | [SuperQueueTab._rebind()](../../src/gui/super_queue_tab.py#L639-L670) | 改成选择方案账号。保存方案不改终端文件，也不把 A 账号的未完成请求迁到 B |
 | [每日切号](../../src/tasks/daily/account_mixin.py#L90-L107) | 先结束当前页面操作，清空本次扫描范围。登录成功并进入 `use_account` 后才取对应终端。回到原账号时从原账本继续 |
-| [DailyTask](../../src/tasks/onetime/daily_task.py) | 家园每日在前，更新背包库存排在最后。两个步骤在同一轮共用补货的 `issued`，由 [DailyQueue](../../src/tasks/daily/daily_queue.py) 管理回访 |
-| [MemberSession.bind_task()](../../src/tasks/queue_members.py) | 外层队列启动时注入 `queue_context` 和本次配置。库存更新关闭自动制作，家园每日下单后直接交给外层队列，不写回用户默认配置 |
+| [DailyTask](../../src/tasks/onetime/daily_task.py) | 家园每日在前，更新背包库存之后是等待制作出售。两个步骤在同一轮共用补货的 `issued`，由 [DailyQueue](../../src/tasks/daily/daily_queue.py) 管理回访 |
+| [MemberSession.bind_task()](../../src/tasks/queue_members.py) | 外层队列启动时注入 `queue_context` 和本次配置。单账号日常在最后交给外层队列，不写回用户默认配置 |
 | [HomeDailyTask](../../src/tasks/onetime/home_daily_task.py) | 先收菜，订单和清单共用盘点结果。按清单顺序逐次核对可用材料 |
 
 空账号键 `""` 只用于项目现有的“当前账号”模式。它不能代替任意已指定的账号。选择

@@ -19,8 +19,9 @@ from src.home.sales import HomeSales
 from src.home.scheduler import process_sales, run_once
 from src.home.terminal import HomeTerminal, VirtualRecipe, available_stock
 from src.tasks.daily.home_config import HOME_DEFAULTS, HomeSettings
-from src.tasks.home_production import run_production
+from src.tasks.home_production import ProductionJob, run_production
 from src.tasks.onetime.home_daily_task import HomeDailyTask
+from src.tasks.onetime.home_inventory_task import HomeProductionTask
 
 HIGH, LAYERS = (row["item"] for row in HOME_DEFAULTS["制作清单"])
 LOW = next(k for k, mode in FOOD_PRIORITIES.items() if mode == "low" and output_ids(k) == output_ids(HIGH))
@@ -36,6 +37,7 @@ class DailySalesTests(unittest.TestCase):
         self.enterContext(patch("src.tasks.onetime.home_inventory_task.HOME_RULES_FILE", root / "rules.json"))
         self.terminal = HomeTerminal("")
         self.task = HomeDailyTask(Mock(pause_start=None), Mock(tr=str))
+        self.task.executor.onetime_tasks = [self.task]
         self.task.tr = lambda message: message
         self.task.config = dict(self.task.default_config)
         self.task.loop = Mock(side_effect=lambda *a, **kw: iter(range(20)))
@@ -70,8 +72,10 @@ class DailySalesTests(unittest.TestCase):
         self.task.config.update(
             {
                 "家园订单": True,
-                "制作与出售": True,
+                "制作": True,
+                "出售": True,
                 "制作清单": [{"item": BOARD, "reserve": 5}],
+                "出售清单": [{"item": BOARD}],
                 "定时收菜出售": True,
                 "提前出售分钟数": 1440,
             }
@@ -80,7 +84,7 @@ class DailySalesTests(unittest.TestCase):
         with (
             patch("src.tasks.onetime.home_daily_task.claim_home") as initial,
             patch("src.tasks.onetime.home_daily_task.OrderBoard") as board,
-            patch("src.tasks.onetime.home_daily_task.run_production") as production,
+            patch("src.tasks.onetime.home_inventory_task.run_production") as production,
         ):
             board.return_value.scan.return_value.orders = [SimpleNamespace(item=WOOD, quantity=6)]
             self.assertTrue(self.task.run())
@@ -88,7 +92,7 @@ class DailySalesTests(unittest.TestCase):
         self.claim.assert_not_called()
         self.inventory.assert_called_once()
         self.assertEqual(host.sale_window.items, (BOARD,))
-        self.assertTrue(host.sale_window.attempted)
+        self.assertFalse(host.sale_window.attempted)
         requests = self.terminal.read()["requests"]
         self.assertEqual(requests[0]["recipe"]["ingredients"], ((WOOD, 6),))
         self.assertEqual((requests[1]["item"], requests[1]["quantity"]), (BOARD, 3))
@@ -98,23 +102,111 @@ class DailySalesTests(unittest.TestCase):
     def test_manual_run_sells_receipt_from_initial_collection_once(self):
         self.scan(dict.fromkeys(output_ids(HIGH), 0))
         self.start(HIGH, 3)
-        self.task.config.update({"制作与出售": True, "制作清单": [{"item": HIGH, "reserve": 0}]})
+        self.task.config.update(
+            {"制作": True, "出售": True, "仅涨价时出售": False, "制作清单": [{"item": HIGH, "reserve": 0}]}
+        )
         self.inventory.return_value = {**dict.fromkeys(BACKPACK_ITEMS, 0), 9001401: 1, 9001403: 2}
         with patch("src.tasks.onetime.home_daily_task.claim_home") as initial:
             self.assertTrue(self.task.run())
         initial.assert_called_once()
         self.claim.assert_not_called()
         self.inventory.assert_called_once()
+        self.sell.assert_not_called()
+        self.assertTrue(self.terminal.read()["sales"])
+        production = HomeProductionTask(self.task.executor, Mock(tr=str))
+        self.task.executor.onetime_tasks = [self.task, production]
+        production.ensure_main = Mock()
+        production.loop = self.task.loop
+        production.ui_ensure = self.ensure
+        self.assertTrue(production.run())
+        production.ensure_main.assert_called_once()
         self.sell.assert_called_once_with((9001401, 9001403), require_increase=frozenset())
         self.assertFalse(self.terminal.read()["sales"])
 
+    def test_only_selected_grades_from_previous_request_are_sold(self):
+        counts = dict.fromkeys(output_ids(HIGH), 0)
+        self.scan(counts)
+        self.start(HIGH, 3)
+        counts.update({9001401: 1, 9001402: 2})
+        self.scan(counts, 100)
+        self.task.config.update(
+            {
+                "出售": True,
+                "仅涨价时出售": False,
+                "定时收菜出售": False,
+                "出售清单": [{"item": 9001402}, {"item": WOOD}],
+                "制作清单": [],
+            }
+        )
+        production = HomeProductionTask(self.task.executor, Mock(tr=str))
+        self.task.executor.onetime_tasks.append(production)
+        production.ensure_main = Mock()
+        production.loop = self.task.loop
+        production.ui_ensure = self.ensure
+        self.inventory.return_value = {**counts, WOOD: 5}
+        self.assertTrue(production.run())
+        self.sell.assert_called_once_with((9001402,), require_increase=frozenset())
+        self.assertEqual(available_stock(self.terminal.read())[9001401], 1)
+        self.assertFalse(self.terminal.read()["sales"])
+
+    def test_empty_sale_list_excludes_old_pending_sales_and_disables_timer(self):
+        self.scan({BOARD: 0})
+        self.start(BOARD, 1)
+        self.scan({BOARD: 1}, 100)
+        self.task.config.update({"出售": True, "出售清单": [], "提前出售分钟数": 1440})
+        production = HomeProductionTask(self.task.executor, Mock(tr=str))
+        self.task.executor.onetime_tasks.append(production)
+        job = production.prepare()
+        assert job is not None
+        self.assertIsNone(job.sale_window)
+        self.assertEqual(job.advance(self.task), ("done", None))
+        self.assertFalse(self.terminal.read()["sales"])
+        self.assertEqual(available_stock(self.terminal.read())[BOARD], 1)
+        self.sell.assert_not_called()
+        self.claim.assert_not_called()
+
+    def test_unlisted_craft_is_not_marked_for_sale(self):
+        self.scan({WOOD: 30, BOARD: 0})
+        settings = HomeSettings.read(
+            {"制作": True, "出售": True, "制作清单": [{"item": BOARD, "reserve": 0}], "出售清单": [{"item": WOOD}]}
+        )
+        self.task._crafts(settings, self.terminal, {WOOD, BOARD}, 1)
+        self.assertNotIn("sale", self.terminal.read()["requests"][0])
+        self.assertEqual(settings.sale_items, (WOOD,))
+
+    def test_crafting_only_never_marks_requests_for_sale(self):
+        self.scan({WOOD: 30, BOARD: 0})
+        settings = HomeSettings.read({"制作": True, "制作清单": [{"item": BOARD, "reserve": 0}]})
+        self.task._crafts(settings, self.terminal, {WOOD, BOARD}, 1)
+        self.assertNotIn("sale", self.terminal.read()["requests"][0])
+        self.assertIsNone(settings.minutes_before_reset)
+
+    def test_sale_only_can_run_from_empty_terminal_when_due(self):
+        self.task.config.update(
+            {"出售": True, "仅涨价时出售": False, "出售清单": [{"item": WOOD}], "提前出售分钟数": 1440}
+        )
+        self.assertFalse(HomeSettings.read(self.task.config).crafts)
+        production = HomeProductionTask(self.task.executor, Mock(tr=str))
+        self.task.executor.onetime_tasks = [self.task, production]
+        production.ensure_main = Mock()
+        production.loop = self.task.loop
+        production.ui_ensure = self.ensure
+        self.inventory.return_value = {WOOD: 3}
+        self.assertTrue(production.run())
+        production.ensure_main.assert_called_once()
+        self.sell.assert_called_once()
+        self.assertEqual(self.sell.call_args.args[0], (WOOD,))
+        self.assertFalse(self.terminal.read()["requests"])
+
     def test_defaults_and_reject_invalid_configuration_before_input(self):
-        settings = HomeSettings.read({"制作与出售": True})
+        settings = HomeSettings.read({"制作": True, "出售": True})
         self.assertEqual(settings.crafts, ((HIGH, 0), (LAYERS, 0)))
         self.assertEqual(settings.policy, "increased")
         self.assertEqual([FOOD_PRIORITIES[k] for k, _ in settings.crafts], ["high", "high"])
         self.assertEqual([output_ids(k)[0] for k, _ in settings.crafts], [9001401, 9002601])
         for bad in (
+            {"出售清单": [{"item": HIGH}]},
+            {"出售清单": [{"item": BOARD}, {"item": BOARD}]},
             {"制作清单": [{"item": WOOD, "reserve": 0}]},
             {"制作清单": [{"item": BOARD, "reserve": -1}]},
             {"提前出售分钟数": 0},
@@ -123,7 +215,7 @@ class DailySalesTests(unittest.TestCase):
             {"提前出售分钟数": "03:30"},
             {"红茄种子": False},
         ):
-            self.task.config.update({"制作与出售": True, "定时收菜出售": True, **bad})
+            self.task.config.update({"制作": True, "出售": True, "定时收菜出售": True, **bad})
             with self.assertRaises(ValueError), patch("src.tasks.onetime.home_daily_task.claim_home") as claim:
                 self.task.run()
             claim.assert_not_called()
@@ -133,7 +225,12 @@ class DailySalesTests(unittest.TestCase):
         self.scan({WOOD: 30, BOARD: 0, CARVING: 0})
         self.terminal.add_request(VirtualRecipe(((WOOD, 6),), "home.submit_orders"), 1, owner="home.orders")
         settings = HomeSettings.read(
-            {"制作与出售": True, "制作清单": [{"item": BOARD, "reserve": 5}, {"item": CARVING, "reserve": 0}]}
+            {
+                "制作": True,
+                "出售": True,
+                "出售清单": [{"item": BOARD}, {"item": CARVING}],
+                "制作清单": [{"item": BOARD, "reserve": 5}, {"item": CARVING, "reserve": 0}],
+            }
         )
         for _ in range(2):
             self.task._crafts(settings, self.terminal, {WOOD, BOARD, CARVING}, 1)
@@ -143,7 +240,7 @@ class DailySalesTests(unittest.TestCase):
             [(BOARD, 3, "increased"), (CARVING, 1, "increased")],
         )
         self.terminal.cancel_request(orders[0]["id"])
-        reserved = HomeSettings.read({"制作与出售": True, "制作清单": [{"item": BOARD, "reserve": 8}]})
+        reserved = HomeSettings.read({"制作": True, "出售": True, "制作清单": [{"item": BOARD, "reserve": 8}]})
         self.task._crafts(reserved, self.terminal, {WOOD, BOARD, CARVING}, 1)
         self.assertEqual(len(self.terminal.read()["requests"]), 2)
         self.assertFalse(self.terminal.read().get("sales"))
@@ -316,6 +413,7 @@ class DailySalesTests(unittest.TestCase):
             process_sales(self.task, self.terminal, {BOARD})
         self.assertTrue(self.terminal.read()["sales"])
         self.assertEqual(available_stock(self.terminal.read())[BOARD], 5)
+        self.assertTrue(SaleWindow("cn:", (BOARD,), "always", 1440).claim(datetime.now(MARKET_ZONE).timestamp()))
 
     def test_weekly_fill_only_debits_sold_units_and_stops_following_batches(self):
         items = (BOARD, *[i for i in SELLABLE_RECIPES if i > 0 and i != BOARD][:16])
@@ -357,9 +455,9 @@ class DailySalesTests(unittest.TestCase):
         self.sell.assert_not_called()
 
     def test_default_window_follows_market_reset_in_both_local_time_zones(self):
-        settings = HomeSettings.read({"制作与出售": True})
+        settings = HomeSettings.read({"制作": True, "出售": True})
         self.assertEqual(settings.minutes_before_reset, 30)
-        assert settings.minutes_before_reset is not None
+        assert settings.minutes_before_reset is not None and settings.policy is not None
         for account, local in (
             ("cn:a", datetime(2026, 12, 31, 23, 30, tzinfo=MARKET_ZONE)),
             ("jp:a", datetime(2027, 1, 1, 0, 30, tzinfo=timezone(timedelta(hours=9)))),
@@ -370,7 +468,56 @@ class DailySalesTests(unittest.TestCase):
             self.assertEqual(window.next_at(start + 1799), start)
             self.assertEqual(window.next_at(start + 1800), start + 86400)
             self.assertEqual(window.next_at(start + 4 * 3600), start + 86400)
-        self.assertIsNone(HomeSettings.read({"制作与出售": True, "定时收菜出售": False}).minutes_before_reset)
+        self.assertIsNone(HomeSettings.read({"制作": True, "出售": True, "定时收菜出售": False}).minutes_before_reset)
+
+    def test_finished_sale_skips_timed_wake_and_survives_restart_for_this_account_only(self):
+        now = datetime(2026, 12, 23, 20, tzinfo=MARKET_ZONE)
+        due = now.replace(hour=23, minute=30)
+        eta = (now + timedelta(hours=6)).timestamp()
+        window = SaleWindow("cn:", (BOARD, WOOD), "always", 30)
+        job = ProductionJob(self.terminal, {BOARD}, sale_window=window)
+        self.scan({BOARD: 0})
+        with (
+            patch("src.home.market.datetime", wraps=datetime) as clock,
+            patch("src.tasks.home_production.time.time") as time,
+        ):
+            clock.now.return_value = now
+            time.return_value = now.timestamp()
+            self.assertEqual(job.deadline(eta), due.timestamp())
+            self.start(BOARD, 1)
+            self.scan({BOARD: 1}, 100)
+            self.assertEqual(job.advance(self.task), ("done", None))
+            self.sell.assert_called_once_with((BOARD,), require_increase=frozenset())
+            self.assertEqual(job.deadline(eta), eta)
+
+            clock.now.return_value = due
+            time.return_value = due.timestamp()
+            self.assertFalse(job.has_work())
+            restarted = SaleWindow("cn:", (BOARD, WOOD), "always", 30)
+            self.assertFalse(ProductionJob(self.terminal, sale_window=restarted).has_work())
+            self.assertFalse(restarted.claim(due.timestamp()))
+            self.assertTrue(SaleWindow("cn:other", (BOARD,), "always", 30).claim(due.timestamp()))
+            self.assertTrue(SaleWindow("jp:", (BOARD,), "always", 30).claim(due.timestamp()))
+
+            # 同账号后续批次仍处理完工出售，不为定时出售额外收菜。
+            self.start(BOARD, 2)
+            self.scan({BOARD: 2}, 200)
+            self.assertEqual(job.advance(self.task), ("done", None))
+            self.assertEqual(self.sell.call_count, 2)
+            self.claim.assert_not_called()
+
+            tomorrow = due + timedelta(days=1)
+            clock.now.return_value = tomorrow
+            self.assertTrue(window.claim(tomorrow.timestamp()))
+
+    def test_finished_sale_with_no_credit_keeps_timed_sale(self):
+        self.scan({BOARD: 0})
+        self.start(BOARD, 1)
+        self.scan({BOARD: 1}, 100)
+        with patch.object(HomeSales, "sell_max", return_value=0) as sell:
+            process_sales(self.task, self.terminal, {BOARD})
+            sell.assert_called_once()
+        self.assertTrue(SaleWindow("cn:", (BOARD,), "always", 1440).claim(datetime.now(MARKET_ZONE).timestamp()))
 
     def test_one_window_per_server_account_and_market_day(self):
         def window(account="cn:a", minutes=120):

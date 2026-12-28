@@ -130,7 +130,9 @@ def _has_active_onetime_task(executor) -> bool:
 def _prepare_host_start(task, exit_after):
     if task.enabled and task.paused:
         return None
-    if any(getattr(task, key, None) is not None for key in ("pending_plan", "requested_terminal", "single_route_key")):
+    if getattr(task, "standalone_start", False) is True or any(
+        getattr(task, key, None) is not None for key in ("pending_plan", "requested_terminal", "single_route_key")
+    ):
         # A manual run shares the host with schedules. Do not inherit -e from a stopped run.
         task.exit_after_task = exit_after
         return None

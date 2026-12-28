@@ -178,11 +178,7 @@ class TestTriggerSuspension(unittest.TestCase):
             daily.config.update(
                 {
                     "多账户模式": False,
-                    "家园每日": False,
-                    "孵化奇波": False,
-                    "委托每日": False,
-                    "每日收菜": False,
-                    "更新背包库存": False,
+                    **{key: False for key, _ in daily.build_task_plan()},
                     "生成汇总文件": False,
                 }
             )
@@ -305,11 +301,7 @@ class TestTriggerSuspension(unittest.TestCase):
         daily.config.update(
             {
                 "多账户模式": False,
-                "家园每日": False,
-                "孵化奇波": False,
-                "委托每日": False,
-                "每日收菜": False,
-                "更新背包库存": False,
+                **{key: False for key, _ in daily.build_task_plan()},
                 "生成汇总文件": False,
             }
         )

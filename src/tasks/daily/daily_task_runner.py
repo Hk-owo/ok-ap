@@ -8,6 +8,8 @@ from collections.abc import Callable, Iterable
 
 from ok.task.exceptions import FinishedException, TaskDisabledException
 
+from src.account.store import account_key
+from src.home.terminal import HomeTerminal
 from src.tasks.account_session import check_terminal_account
 from src.tasks.daily.daily_queue import DailyQueue
 from src.tasks.home_production import ProductionJob, has_production_work
@@ -34,7 +36,7 @@ def _new_task_status(task_items: Iterable[TaskItem | TaskItemWithSwitch]) -> dic
 
 
 class DailyTaskRunner:
-    """每个账号一轮。独立执行时调度制作，作为队列成员时只交接请求。"""
+    """每个账号一轮。单账号日常作为超级队列成员时将制作交给外层。"""
 
     def __init__(
         self,
@@ -166,6 +168,13 @@ class DailyTaskRunner:
         self.task_status = _new_task_status(self.task_items)
         self._queue = None
         self.home_issued: set[int] = set()
+        self.home_scanned: set[int] = set()
+        # 外层队列的切号成员保留会话检查，但不能使用方案账号的账本。
+        self.round_terminal = (
+            HomeTerminal(account_key(self.task.current_account_id))
+            if vars(self.task).get("queue_context") and self._is_multi_account()
+            else None
+        )
 
     def _sync_task_status_info(self):
         if not self.publish_info:
@@ -198,7 +207,7 @@ class DailyTaskRunner:
             yield idx, repeat_times
 
     def execute_task(self, key, func, predicate=None) -> ProductionJob | bool | None:
-        """只执行普通成员一次。下单后交回制作工作，直到实际结束再写入汇总。"""
+        """各成员只执行一次。等待制作出售在回访结束后写入汇总。"""
         if predicate is not None:
             enabled = bool(predicate())
         elif key in ALWAYS_RUN_KEYS:
@@ -220,8 +229,9 @@ class DailyTaskRunner:
 
         if isinstance(result, ProductionJob):
             check_terminal_account(self.task, result.terminal)
-            if ctx := vars(self.task).get("queue_context"):
-                if not self._is_multi_account() and has_production_work(result.terminal.read()):
+            ctx = vars(self.task).get("queue_context")
+            if ctx and not self._is_multi_account():
+                if has_production_work(result.terminal.read()):
                     ctx.queue.request_production(time.time())
             else:
                 self.current_task_key = None
@@ -245,17 +255,13 @@ class DailyTaskRunner:
 
     def _run_round(self):
         ctx = vars(self.task).get("queue_context")
-        if ctx is None:
+        if ctx is None or self._is_multi_account():
             self._queue = DailyQueue(self.task, self.task_items)
             self._queue.run(self.execute_task, self._finish_task)
             self._queue = None
             return True
 
-        # 外层队列拥有生产、让位和重入。多账号切换必须在同一成员内连续执行。
-        if self._is_multi_account():
-            for item in self.task_items:
-                self.execute_task(*item)
-            return True
+        # 单账号清单的制作、让位和重入由外层队列处理。
         if ctx.checkpoint.get("daily"):
             self.task_status = {k: list(v) for k, v in ctx.checkpoint["daily"].items()}
             self.home_issued.update(ctx.checkpoint.get("home_issued", ()))
@@ -340,7 +346,7 @@ class DailyTaskRunner:
         self.final_summary["status"] = "已中止" if stopped else "异常结束"
         reason = str(e) or type(e).__name__
         self.final_summary["exception"] = reason
-        # 等待或回访时中断，归到对应的下单成员。其他任务异常时保留尚未结清的制作。
+        # 等待或回访时中断，归到等待制作出售。其他任务异常时保留尚未结清的制作。
         pending = self._queue.pending if self._queue else []
         affected = [self.current_task_key] if self.current_task_key else []
         if stopped or not affected:

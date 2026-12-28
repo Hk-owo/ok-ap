@@ -351,7 +351,7 @@ Consume = Callable[[BaseGameTask, Inputs, Confirm], None]
 先验证已有请求的最小缺料基线，再在不增加既有缺料总数的前提下（允许保留已验证基线中的独立缺料），
 最大化整卡选中数 $K$，再按 16 卡分块字典序 MILP 严格锁定看板顺序最前的 $K$ 张组合，
 最后最小化总生产次数。允许用可制作的物品交单；总预算耗尽仍未判定时
-抛出 `OrderSelectionTimeout` 以保护旧订单，家园每日捕获后保留旧订单并继续独立制作与出售步骤。
+抛出 `OrderSelectionTimeout` 以保护旧订单，家园每日捕获后保留旧订单并继续按制作清单下单。
 
 运行 `uv run --locked python -m unittest tests.test_home_planner_replay` 可验证规划结果。
 测试在内存中构造账本，独立回放库存和机器占用，并核对精修前后的计划完工时间。

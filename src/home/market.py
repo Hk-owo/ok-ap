@@ -26,7 +26,7 @@ def market_day(now: datetime | None = None) -> str:
 
 @dataclass
 class SaleWindow:
-    """仅在家园每日或本次队列运行期间检查，每个行情周期最多一次。"""
+    """同一行情日已完成过完工出售或尝试过定时出售时，跳过当天定时回访。"""
 
     account: str
     items: tuple[int, ...]
@@ -37,23 +37,35 @@ class SaleWindow:
     def next_at(self, now: float) -> float:
         local = datetime.fromtimestamp(now, MARKET_ZONE)
         midnight = local.replace(hour=0, minute=0, second=0, microsecond=0)
-        reset = midnight + timedelta(days=2 if self.attempted == market_day(local) else 1)
+        day = market_day(local)
+        if self.attempted != day:
+            # 完工出售可能来自本轮制作，也可能来自重启前的另一轮任务。
+            data = _read(HOME_MARKET_FILE)
+            if data.get("day") == day and self.account in data.get("timed_sales", ()):
+                self.attempted = day
+        reset = midnight + timedelta(days=2 if self.attempted == day else 1)
         return (reset - timedelta(minutes=self.minutes_before_reset)).timestamp()
 
     def claim(self, now: float) -> bool:
         if self.next_at(now) > now:
             return False
         day = market_day(datetime.fromtimestamp(now, UTC))
-        with _edit(HOME_MARKET_FILE) as data:
-            if day != market_day():
-                return False
-            _reset_day(data, day)
-            accounts = data.setdefault("timed_sales", [])
-            fresh = self.account not in accounts
-            if fresh:
-                accounts.append(self.account)
+        fresh = claim_daily_sale(self.account, day)
         self.attempted = day
         return fresh
+
+
+def claim_daily_sale(account: str, day: str) -> bool:
+    """定时出售开始或完工出售成交时占用当天的定时机会，返回是否首次占用。"""
+    with _edit(HOME_MARKET_FILE) as data:
+        if day != market_day():
+            return False
+        _reset_day(data, day)
+        accounts = data.setdefault("timed_sales", [])
+        if account in accounts:
+            return False
+        accounts.append(account)
+        return True
 
 
 def _reset_day(data, day):

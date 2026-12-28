@@ -20,6 +20,78 @@ from src.tasks.trigger.auto_pickup_task import AutoPickupTask
 
 
 class TestConfigMigration(unittest.TestCase):
+    def test_split_crafting_and_sales_preserves_explicit_choices(self):
+        from src.tasks.onetime.home_daily_task import HomeDailyTask
+
+        with tempfile.TemporaryDirectory() as folder, patch.object(Config, "config_folder", folder):
+            path = Path(folder, "HomeDailyTask.json")
+            path.write_text(json.dumps({"制作与出售": True}), encoding="utf8")
+            migrate_config_file_keys("HomeDailyTask", HomeDailyTask.config_key_migrations)
+            self.assertTrue(json.loads(path.read_bytes())["制作"])
+            old = {"制作与出售": True, "出售": False}
+            accounts = {"accounts": {"a": {"HomeDailyTask": old}}}
+            with patch("src.account.store.update_overrides", side_effect=lambda update: update(accounts)):
+                migrate_home_daily()
+                migrate_home_daily()
+                task = HomeDailyTask(Mock(), Mock(tr=str))
+                task.load_config()
+                self.assertTrue(task.config["制作"])
+                self.assertTrue(task.config["出售"])
+                task.config["出售"] = False
+                task.load_config()
+                self.assertTrue(task.config["制作"])
+                self.assertFalse(task.config["出售"])
+            expected = {"制作": True, "出售": False}
+            self.assertEqual(accounts["accounts"]["a"]["HomeDailyTask"], expected)
+            self.assertEqual(HomeDailyTask.migrate_queue_options(old), expected)
+            self.assertEqual(HomeDailyTask.migrate_queue_options({"制作与出售": False}), {"制作": False, "出售": False})
+
+    def test_home_lists_and_wait_settings_migrate_once_for_global_and_accounts(self):
+        from src.data.home_orders import output_ids
+        from src.tasks.daily.home_config import HOME_DEFAULTS
+        from src.tasks.onetime.home_daily_task import HomeDailyTask
+
+        recipe = HOME_DEFAULTS["制作清单"][0]["item"]
+        old = {
+            "制作清单": [{"item": recipe, "reserve": 3}, {"item": 350000, "reserve": 0}],
+            "等待回访时关闭游戏": True,
+            "关闭游戏等待分钟数": 46,
+        }
+        craft_only = {"制作清单": old["制作清单"]}
+        self.assertEqual(HomeDailyTask.migrate_queue_options(craft_only), craft_only)
+        self.assertIn("出售清单", HomeDailyTask.migrate_queue_options(old))
+        accounts = {
+            "accounts": {
+                "a": {"HomeDailyTask": {**old, "出售清单": []}, "HomeProductionTask": {"关闭游戏等待分钟数": 7}},
+                "b": {"HomeDailyTask": old.copy()},
+            }
+        }
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(Config, "config_folder", folder),
+            patch("src.account.store.update_overrides", side_effect=lambda update: update(accounts)),
+        ):
+            path = Path(folder, "HomeDailyTask.json")
+            path.write_text(json.dumps(old), encoding="utf8")
+            migrate_config_file_keys("HomeDailyTask", HomeDailyTask.config_key_migrations)
+            migrate_home_daily()
+            expected = [{"item": k} for k in (*output_ids(recipe), 350000)]
+            home = json.loads(path.read_bytes())
+            self.assertEqual(home, {"制作清单": old["制作清单"], "出售清单": expected})
+            self.assertEqual(
+                json.loads(Path(folder, "HomeProductionTask.json").read_bytes()),
+                {"等待回访时关闭游戏": True, "关闭游戏等待分钟数": 46},
+            )
+            path.write_text(json.dumps({**home, "出售清单": []}), encoding="utf8")
+            migrate_home_daily()
+            self.assertEqual(json.loads(path.read_bytes())["出售清单"], [])
+            self.assertEqual(accounts["accounts"]["a"]["HomeDailyTask"]["出售清单"], [])
+            self.assertEqual(
+                accounts["accounts"]["a"]["HomeProductionTask"], {"等待回访时关闭游戏": True, "关闭游戏等待分钟数": 7}
+            )
+            self.assertEqual(accounts["accounts"]["b"]["HomeDailyTask"]["出售清单"], expected)
+            self.assertNotIn("等待回访时关闭游戏", accounts["accounts"]["b"]["HomeDailyTask"])
+
     def test_home_sale_time_migrates_relative_to_previous_reset(self):
         from src.tasks.onetime.home_daily_task import HomeDailyTask
 

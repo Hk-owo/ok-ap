@@ -323,6 +323,7 @@ class TestTaskLoginPatch(unittest.TestCase):
                 "账号列表": "13800001111\n13800002222",
                 "家园每日": False,
                 "孵化奇波": False,
+                "等待制作出售": False,
                 "委托每日": False,
                 "每日收菜": False,
                 "生成汇总文件": False,
@@ -492,7 +493,7 @@ class TestTaskLoginPatch(unittest.TestCase):
                     self.assertFalse(host.enabled)
             launch.assert_not_called()
 
-    def test_failed_scheduled_launch_clears_pending_plan_and_blocks_non_schedulable_host(self):
+    def test_failed_scheduled_launch_clears_pending_plan_and_production_can_start_directly(self):
         controller, host = self._scheduled_queue()
         production = self._build_task(HomeProductionTask, host.executor)
         host.executor.onetime_tasks = [host, production]
@@ -506,7 +507,17 @@ class TestTaskLoginPatch(unittest.TestCase):
             host._enabled = True
             self.assertFalse(controller.do_start(host))
             self.assertIsNone(host.pending_plan)
-            launch.assert_called_once()
+            self.assertEqual(launch.call_count, 2)
+
+    def test_production_can_start_without_terminal_and_still_excludes_queue(self):
+        controller, host = self._scheduled_queue()
+        production = self._build_task(HomeProductionTask, host.executor)
+        host.executor.onetime_tasks = [host, production]
+        self.assertTrue(controller.do_start(production))
+        self.assertTrue(production.enabled)
+        self.assertIsNone(production.requested_terminal)
+        host.pending_plan = Plan()
+        self.assertFalse(controller.do_start(host))
 
     def test_scheduled_queue_starts_from_gui_index_without_cli_arg_check(self):
         controller, host = self._scheduled_queue()
@@ -570,8 +581,8 @@ class TestTaskLoginPatch(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 app.run_task(9, exit_after=True)
 
-            # Non-schedulable host, legacy task name, and out-of-range index also exit non-zero.
-            for bad_target in (10, "RunRouteTask", 99):
+            # Legacy task name and out-of-range index also exit non-zero.
+            for bad_target in ("RunRouteTask", 99):
                 with self.subTest(bad_target=bad_target):
                     headless_quit.reset_mock()
                     args.clear()

@@ -4,17 +4,14 @@ import time
 from copy import deepcopy
 
 from src.core.base_game_task import BaseGameTask
-from src.core.config_migration import legacy_sale_minutes, migrate_home_daily, migrate_home_options
+from src.core.config_migration import HOME_WAIT_KEYS, legacy_sale_minutes, migrate_home_daily, migrate_home_options
 from src.data.home_orders import output_ids
 from src.home.farm_hut import FarmHut
 from src.home.harvest import claim_home
-from src.home.market import SaleWindow
 from src.home.orders.board import OrderBoard
-from src.home.sales import HomeSales
 from src.home.scheduler import (
     OrderSelectionTimeout,
     craftable_bound,
-    process_sales,
     refresh_inventory,
     select_orders,
 )
@@ -22,8 +19,8 @@ from src.home.seed_shop import SeedShop
 from src.icons import Icons
 from src.tasks.account_session import task_terminal
 from src.tasks.daily.home_config import HOME_DEFAULTS, HomeSettings
-from src.tasks.home_production import ProductionJob, run_production
-from src.tasks.onetime.home_inventory_task import update_inventory
+from src.tasks.home_production import ProductionJob
+from src.tasks.onetime.home_inventory_task import HomeProductionTask, update_inventory
 
 
 class HomeDailyTask(BaseGameTask):
@@ -31,7 +28,7 @@ class HomeDailyTask(BaseGameTask):
     custom_account_editor = True
     scroll_cursor_delay = 0.06
     once_sleep_time = 0.45
-    config_key_migrations = {"自动添加种子": "调整耕作小屋", "出售时间": "提前出售分钟数"}
+    config_key_migrations = {"自动添加种子": "调整耕作小屋", "出售时间": "提前出售分钟数", "制作与出售": "制作"}
     config_value_migrations = {"提前出售分钟数": legacy_sale_minutes}
     sub_task_config_name = "HomeDailyTask"
     sub_task_default_config = HOME_DEFAULTS
@@ -47,7 +44,8 @@ class HomeDailyTask(BaseGameTask):
     @staticmethod
     def migrate_queue_options(options):
         # 旧队列可带已删除的选种字段，忽略它们，按当前产物比例运行。
-        return migrate_home_options({k: v for k, v in options.items() if k not in ("固定全种", "填充空位")})
+        migrated = migrate_home_options(options, partial=True)
+        return {k: v for k, v in migrated.items() if k not in ("固定全种", "填充空位", *HOME_WAIT_KEYS)}
 
     def load_config(self):
         migrate_home_daily()
@@ -93,56 +91,40 @@ class HomeDailyTask(BaseGameTask):
                 self.log_info(f"家园每日: {item} 可制作量未完全判定，按已证下界 {bound.quantity} 处理")
             quantity = bound.quantity - reserve
             if quantity > 0:
-                terminal.add_request(item, quantity, owner=owner, sale=settings.policy, revision=snapshot["revision"])
+                sale = settings.policy if any(k in settings.sale_items for k in output_ids(item)) else None
+                terminal.add_request(item, quantity, owner=owner, sale=sale, revision=snapshot["revision"])
 
-    def prepare(self, *, issued=None) -> ProductionJob | None:
-        """只做本次清单的操作与下单。返回后可多次回访制作，不重复下单。"""
-        settings = HomeSettings.read(self.config)
-        ctx = vars(self).get("queue_context")
-        terminal = task_terminal(self) if settings.orders or settings.crafts else None
-        if ctx:
-            ctx.host.sale_window = None
-            ctx.host.close_game_after = None
+    def prepare(self, *, issued=None, settings=None, terminal=None):
+        """只登记请求。独立运行和一键日常都不在这里启动制作。"""
+        settings = settings or HomeSettings.read(self.config)
+        terminal = task_terminal(self, terminal) if settings.orders or settings.crafts else None
         collected_at = time.time()
         claim_home(self)
         if settings.limits:
             SeedShop(self).buy(settings.limits)
         if settings.ratios:
             FarmHut(self).adjust_daily(settings.ratios)
-        if terminal is None:
-            return None
-
-        scanned = set()
-        if settings.orders:
-            self._orders(settings, terminal, issued if issued is not None else set(), scanned, collected_at)
-        if settings.crafts:
-            self._crafts(settings, terminal, scanned, collected_at)
-
-        window = None
-        if settings.minutes_before_reset is not None and not (ctx and ctx.host.trial):
-            items = tuple(dict.fromkeys(k for item, _ in settings.crafts for k in output_ids(item)))
-            window = SaleWindow(HomeSales(self).account(), items, settings.policy, settings.minutes_before_reset)
-            process_sales(self, terminal, scanned, window=window, collected_at=collected_at)
-        close_after = (
-            settings.close_game_after_minutes * 60
-            if settings.close_game_after_minutes is not None and not (ctx and ctx.host.trial)
-            else None
-        )
-        if ctx:
-            ctx.host.sale_window = window
-            ctx.host.close_game_after = close_after
-        return ProductionJob(terminal, scanned, window, close_after)
+        if terminal is not None:
+            scanned = set()
+            if settings.orders:
+                self._orders(settings, terminal, issued if issued is not None else set(), scanned, collected_at)
+            if settings.crafts:
+                self._crafts(settings, terminal, scanned, collected_at)
+        return True
 
     def run(self):
-        job = self.prepare()
-        if job is None or vars(self).get("queue_context"):
-            return True
-        if job.close_game_after is not None:
-            return run_production(
-                self,
-                job.terminal,
-                job.scanned,
-                sale_window=job.sale_window,
-                close_game_after=job.close_game_after,
-            )
-        return run_production(self, job.terminal, job.scanned, sale_window=job.sale_window)
+        settings = HomeSettings.read(self.config)
+        ctx = vars(self).get("queue_context")
+        close_after = None
+        if ctx:
+            # 旧队列行的等待参数只覆盖本次运行，保留原方案。
+            production = next((t for t in self.executor.onetime_tasks if isinstance(t, HomeProductionTask)), None)
+            config = self.account_scope.config_for(production) if production else {}
+            options = getattr(getattr(ctx, "member", None), "options", {})
+            if isinstance(options, dict):
+                config.update({key: options[key] for key in HOME_WAIT_KEYS if key in options})
+            close_after = HomeProductionTask.close_game_after(config)
+        self.prepare(settings=settings)
+        if ctx:
+            ProductionJob.from_settings(self, task_terminal(self), settings, close_game_after=close_after)
+        return True

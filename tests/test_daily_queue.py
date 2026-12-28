@@ -1,4 +1,4 @@
-"""一轮日常通过真实的超级队列调度器让位。游戏操作与时间用可观察的替身。"""
+"""一轮日常先下单，最后由等待制作出售统一调度回访。"""
 
 import unittest
 from datetime import datetime
@@ -16,7 +16,7 @@ from src.home.terminal import HomeTerminal
 from src.tasks.home_production import ProductionJob
 from src.tasks.onetime.daily_task import DailyTask
 from src.tasks.onetime.home_daily_task import HomeDailyTask
-from src.tasks.onetime.home_inventory_task import HomeInventoryTask
+from src.tasks.onetime.home_inventory_task import HomeInventoryTask, HomeProductionTask
 
 
 class DailyQueueTests(unittest.TestCase):
@@ -35,7 +35,8 @@ class DailyQueueTests(unittest.TestCase):
         self.daily: Any = DailyTask(self.executor, self.app)
         self.home: Any = HomeDailyTask(self.executor, self.app)
         self.inventory = HomeInventoryTask(self.executor, self.app)
-        self.executor.onetime_tasks = [self.daily, self.home, self.inventory]
+        self.production = HomeProductionTask(self.executor, self.app)
+        self.executor.onetime_tasks = [self.daily, self.home, self.inventory, self.production]
         self.daily.config = {**self.daily.default_config, "生成汇总文件": False, "委托每日": True, "每日收菜": True}
         self.daily.ensure_main = Mock()
         self.daily.info_set = Mock()
@@ -51,7 +52,7 @@ class DailyQueueTests(unittest.TestCase):
         self.daily.claim_daily.run = lambda: self.events.append("claim")
         self.claim = self.enterContext(patch("src.tasks.onetime.home_daily_task.claim_home"))
         self.home._orders = Mock(side_effect=self.order)
-        self.manual = self.enterContext(patch("src.tasks.onetime.home_daily_task.run_production"))
+        self.manual = self.enterContext(patch("src.tasks.onetime.home_inventory_task.run_production"))
 
     def loop(self, **kwargs):
         self.assertFalse(kwargs["yield_frame"])
@@ -73,7 +74,7 @@ class DailyQueueTests(unittest.TestCase):
         assert self.daily.daily_runner is not None
         return self.daily.daily_runner.final_summary
 
-    def test_starts_first_even_short_wait_yields_and_finished_tasks_never_repeat(self):
+    def test_production_starts_last_and_finished_tasks_never_repeat(self):
         scans = []
 
         def work(task, terminal, *, scanned, **kwargs):
@@ -84,20 +85,22 @@ class DailyQueueTests(unittest.TestCase):
 
         self.advance.side_effect = work
         self.daily.run()
-        self.assertEqual(self.events, ["order", ("visit", 100), "hatch", "commission", "claim", ("visit", 102)])
-        self.assertEqual(scans, [{300000}, set()])
+        self.assertEqual(self.events, ["order", "hatch", "commission", "claim", ("visit", 100), ("visit", 102)])
+        self.assertEqual(scans, [set(), set()])
         self.assertEqual(self.daily.sleep.call_count, 2)
         self.assertEqual(
             [c.args for c in self.daily.info_set.call_args_list],
             [("预计回访", datetime.fromtimestamp(102).strftime("%m-%d %H:%M:%S")), ("预计回访", "—")],
         )
         self.assertEqual(self.summary["status"], "完成")
-        self.assertCountEqual(self.summary["per_round"][0]["success"], ["家园每日", "孵化奇波", "委托每日", "每日收菜"])
+        self.assertCountEqual(
+            self.summary["per_round"][0]["success"], ["家园每日", "孵化奇波", "委托每日", "每日收菜", "等待制作出售"]
+        )
         self.claim.assert_called_once()
         self.manual.assert_not_called()
         self.assertFalse((self.root / "timing.json").exists())
 
-    def test_long_wait_resumes_at_next_safe_boundary_and_no_second_round(self):
+    def test_long_intervening_step_does_not_start_production_early(self):
         def hatch():
             self.events.append("hatch")
             self.now += 3700
@@ -110,11 +113,11 @@ class DailyQueueTests(unittest.TestCase):
 
         self.advance.side_effect = work
         self.daily.run()
-        self.assertEqual(self.events, ["order", "visit", "hatch", "visit", "commission", "claim"])
+        self.assertEqual(self.events, ["order", "hatch", "commission", "claim", "visit"])
         self.daily.sleep.assert_not_called()
         self.assertEqual(self.home._orders.call_count, 1)
 
-    def test_inventory_adds_work_to_waiting_job_without_duplicate_orders(self):
+    def test_inventory_supplies_latest_scan_without_duplicate_orders(self):
         self.daily.config["更新背包库存"] = True
 
         def refresh(task, terminal, issued, scanned):
@@ -123,7 +126,7 @@ class DailyQueueTests(unittest.TestCase):
             scanned.add(351000)
             terminal.add_request(351000, 1)
 
-        self.advance.side_effect = [("waiting", 600), ("waiting", 102), ("done", None)]
+        self.advance.side_effect = [("waiting", 102), ("done", None)]
         with patch("src.tasks.onetime.home_inventory_task.update_inventory", side_effect=refresh) as update:
             self.daily.run()
         self.assertEqual(self.events, ["order", "hatch", "commission", "claim", "inventory"])
@@ -133,9 +136,8 @@ class DailyQueueTests(unittest.TestCase):
         self.assertEqual(self.advance.call_args_list[1].kwargs["scanned"], {351000})
         self.assertCountEqual(self.summary["per_round"][0]["success"], [k for k, _ in self.daily.build_task_plan()])
 
-    def test_no_production_if_harvest_only_and_inventory_autostart_disabled(self):
-        self.home.config["家园订单"] = False
-        self.inventory.config["自动开始制作"] = False
+    def test_disabled_final_step_never_starts_production(self):
+        self.daily.config["等待制作出售"] = False
         self.daily.config["更新背包库存"] = True
         self.terminal.add_request(350000, 1)
         with patch("src.tasks.onetime.home_inventory_task.update_inventory") as refresh:
@@ -145,17 +147,55 @@ class DailyQueueTests(unittest.TestCase):
         refresh.assert_called_once()
         self.daily.sleep.assert_not_called()
 
-    def test_blocked_work_fails_its_source_without_repeating_or_stopping_later_steps(self):
+    def test_final_step_alone_picks_up_existing_work_and_skips_empty_ledger(self):
+        self.daily.config.update(dict.fromkeys(("家园每日", "孵化奇波", "委托每日", "每日收菜"), False))
+        self.daily.run()
+        self.advance.assert_not_called()
+        self.terminal.add_request(350000, 1)
+        self.advance.return_value = ("done", None)
+        self.daily.run()
+        self.advance.assert_called_once()
+        self.assertEqual(self.summary["per_round"][0]["success"], ["等待制作出售"])
+
+    def test_final_step_alone_inherits_account_sale_and_revisit_settings(self):
+        self.daily.config.update(dict.fromkeys(("家园每日", "孵化奇波", "委托每日", "每日收菜"), False))
+        settings = {
+            "出售": True,
+            "提前出售分钟数": 15,
+            "出售清单": [{"item": 350000}],
+        }
+        wait_settings = {
+            "等待回访时关闭游戏": True,
+            "关闭游戏等待分钟数": 7,
+        }
+        HomeTerminal("a").add_request(350000, 1)
+        with (
+            self.daily.use_account(
+                AccountScope("a", lookup={"HomeDailyTask": settings, "HomeProductionTask": wait_settings}.get)
+            ),
+            patch.object(ProductionJob, "advance", autospec=True, return_value=("done", None)) as advance,
+        ):
+            self.daily.run()
+        job = advance.call_args.args[0]
+        self.assertEqual(job.terminal.account, "a")
+        self.assertEqual(job.sale_window.account, "cn:a")
+        self.assertEqual(job.sale_window.items, (350000,))
+        self.assertEqual(job.sale_window.minutes_before_reset, 15)
+        self.assertEqual(job.close_game_after, 420)
+        self.claim.assert_not_called()
+        self.assertFalse(self.home.config["出售"])
+
+    def test_blocked_work_only_fails_final_step(self):
         self.advance.return_value = ("blocked", ("materials", "missing"))
         self.daily.run()
         self.advance.assert_called_once()
         self.assertEqual(self.events, ["order", "hatch", "commission", "claim"])
-        self.assertEqual(self.summary["per_round"][0]["failed"], ["家园每日"])
-        self.assertEqual(self.summary["failure_details"][""]["家园每日"], "missing")
+        self.assertEqual(self.summary["per_round"][0]["failed"], ["等待制作出售"])
+        self.assertEqual(self.summary["failure_details"][""]["等待制作出售"], "missing")
         self.assertEqual(self.summary["status"], "部分失败")
         self.assertEqual(len(self.terminal.read()["requests"]), 1)
 
-    def test_uncertain_commit_stops_before_an_inventory_update_can_replay_it(self):
+    def test_uncertain_commit_stops_without_repeating_inventory(self):
         self.daily.config["更新背包库存"] = True
         self.advance.side_effect = CommitConflictError("inspect first")
         with (
@@ -163,27 +203,28 @@ class DailyQueueTests(unittest.TestCase):
             self.assertRaises(CommitConflictError),
         ):
             self.daily.run()
-        refresh.assert_not_called()
+        refresh.assert_called_once()
         self.advance.assert_called_once()
-        self.assertEqual(self.summary["per_round"][0]["failed"], ["家园每日"])
+        self.assertEqual(self.summary["per_round"][0]["failed"], ["等待制作出售"])
         self.assertEqual(len(self.terminal.read()["requests"]), 1)
 
-    def test_stop_during_wait_is_attributed_to_home_and_does_not_replay(self):
+    def test_stop_during_wait_is_attributed_to_final_step_and_does_not_replay(self):
         self.advance.return_value = ("waiting", 200)
         self.daily.sleep.side_effect = TaskDisabledException()
         with self.assertRaises(TaskDisabledException):
             self.daily.run()
         self.assertEqual(self.summary["status"], "已中止")
         report = self.summary["per_round"][0]
-        self.assertEqual(report["aborted"], ["家园每日"])
-        self.assertEqual(report["success"], ["孵化奇波", "委托每日", "每日收菜"])
+        self.assertEqual(report["aborted"], ["等待制作出售"])
+        self.assertEqual(report["success"], ["家园每日", "孵化奇波", "委托每日", "每日收菜"])
         self.assertFalse(report["failed"])
         self.advance.assert_called_once()
 
     def test_due_sale_wakes_during_production_but_not_after_all_work_finishes(self):
         window = Mock()
         window.next_at.return_value = 102
-        self.home.prepare = Mock(return_value=ProductionJob(self.terminal, sale_window=window))
+        self.home.prepare = Mock(return_value=True)
+        self.production.prepare = Mock(return_value=ProductionJob(self.terminal, sale_window=window))
         self.advance.side_effect = [("waiting", 900), ("done", None)]
 
         def sell(*args, **kwargs):
@@ -196,10 +237,11 @@ class DailyQueueTests(unittest.TestCase):
         self.assertEqual(self.events, ["hatch", "commission", "claim", ("sell", 102)])
         self.assertEqual(self.now, 102)
 
-    def test_sale_crossed_by_a_later_task_does_not_restart_finished_production(self):
+    def test_sale_crossed_by_earlier_task_runs_at_final_step(self):
         window = Mock()
         window.next_at.return_value = 105
-        self.home.prepare = Mock(return_value=ProductionJob(self.terminal, sale_window=window))
+        self.home.prepare = Mock(return_value=True)
+        self.production.prepare = Mock(return_value=ProductionJob(self.terminal, sale_window=window))
         self.advance.return_value = ("done", None)
 
         def hatch():
@@ -215,7 +257,7 @@ class DailyQueueTests(unittest.TestCase):
             self.daily.run()
         sale.assert_called_once()
         self.advance.assert_called_once()
-        self.assertEqual(self.events, ["hatch", "sell", "commission", "claim"])
+        self.assertEqual(self.events, ["hatch", "commission", "claim", "sell"])
         self.daily.sleep.assert_not_called()
 
     def test_each_login_finishes_before_next_account_and_gets_a_fresh_queue(self):
@@ -244,10 +286,10 @@ class DailyQueueTests(unittest.TestCase):
                 for event in (
                     ("login", account),
                     "order",
-                    ("visit", account),
                     "hatch",
                     "commission",
                     "claim",
+                    ("visit", account),
                     ("visit", account),
                 )
             ],

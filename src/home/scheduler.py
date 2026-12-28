@@ -162,7 +162,15 @@ class CommitConflictError(RevisionChanged):
     """The game may already have applied this input. Never replay it."""
 
 
-def process_sales(task, terminal, scanned, *, window: market.SaleWindow | None = None, collected_at=None):
+def process_sales(
+    task,
+    terminal,
+    scanned,
+    *,
+    window: market.SaleWindow | None = None,
+    collected_at=None,
+    sale_plan: dict[int, str] | None = None,
+):
     """合并本次到点和完工的目标，保留在办用料，按实际成交数量扣账。"""
     check_terminal_account(task, terminal)
     day = market.market_day()
@@ -197,11 +205,19 @@ def process_sales(task, terminal, scanned, *, window: market.SaleWindow | None =
         if pending:
             terminal.finish_sales(snapshot["revision"], completed={r["id"] for r in pending})
         return
+
+    def selected(row):
+        # 旧待办和优先级配方可能包含多个星级，只允许本次清单选中的实际物品。
+        keys = output_ids(row["item"])
+        if sale_plan is None:
+            return dict.fromkeys(keys, row["sale"])
+        return {key: sale_plan[key] for key in keys if key in sale_plan}
+
     policies = dict.fromkeys(window.items, window.policy) if timed and window else {}
     completed = set()
     for row in pending:
         completed.add(row["id"])
-        policies.update(dict.fromkeys(output_ids(row["item"]), row["sale"]))
+        policies.update(selected(row))
     # 到点仍固定收菜。普通完工若已有行情，先排除未涨价的物品，避免为它们再次收菜和扫包。
     wanted = policies.keys()
     if not timed and not scanned.issuperset(wanted):
@@ -210,10 +226,12 @@ def process_sales(task, terminal, scanned, *, window: market.SaleWindow | None =
         snapshot = refresh_inventory(task, terminal, wanted, scanned=scanned, collected_at=collected_at)
         # 收菜可能同时结清其他请求，只合并这次也核实了库存的产物。
         for row in ready_sales(snapshot):
-            keys = output_ids(row["item"])
+            keys = selected(row)
             if row["id"] not in completed and scanned.issuperset(keys):
                 completed.add(row["id"])
-                policies.update(dict.fromkeys(keys, row["sale"]))
+                policies.update(keys)
+    if sale_plan is not None:
+        policies = {key: policy for key, policy in sale_plan.items() if key in policies}
     stock = available_stock(snapshot)
     protected = required_items(snapshot, materials_only=True)
     policies = {k: mode for k, mode in policies.items() if k in scanned and stock[k] > 0 and k not in protected}
@@ -221,6 +239,7 @@ def process_sales(task, terminal, scanned, *, window: market.SaleWindow | None =
     if day != market.market_day():
         raise HomeReadError("Market refreshed during collection")
     if policies:
+        daily_sale_recorded = timed
         require_increase = sales.requires_increase(policies)
         for group in batched(sales.eligible(policies), 16):
             check_terminal_account(task, terminal)
@@ -233,6 +252,10 @@ def process_sales(task, terminal, scanned, *, window: market.SaleWindow | None =
                         revision = terminal.finish_sales(revision, sold=sales.last_sold)
                     except (RevisionChanged, ValueError) as exc:
                         raise CommitConflictError(task.tr("出售结果待核对")) from exc
+            if sales.last_sold and not daily_sale_recorded:
+                # 只有确认成交才取消当天的定时出售，后续完工待办仍照常处理。
+                market.claim_daily_sale(account, day)
+                daily_sale_recorded = True
             if market.weekly_full(account):
                 break
         sales.leave()
@@ -986,7 +1009,7 @@ class ProductionSession:
 _manual_memory = WeakKeyDictionary()
 
 
-def run_once(task, terminal, *, scanned=None, include_equipment=True, options=DEFAULT_OPTIONS):
+def run_once(task, terminal, *, scanned=None, include_equipment=True, options=DEFAULT_OPTIONS, sale_plan=None):
     """Advance production until the host must wait or resolve a blocker."""
     memory = _manual_memory.setdefault(terminal, _ProductionMemory(terminal.account))
     memory.locked.clear()
@@ -1001,5 +1024,5 @@ def run_once(task, terminal, *, scanned=None, include_equipment=True, options=DE
         options=options,
     ).run()
     if terminal.read().get("sales"):
-        process_sales(task, terminal, scanned)
+        process_sales(task, terminal, scanned, sale_plan=sale_plan)
     return result

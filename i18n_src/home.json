@@ -89,11 +89,11 @@
     "ja_JP": "共通設定に戻す",
     "ko_KR": "공통 설정 사용"
   },
-  "依次按 MAX 减去预留份数下单。完工后整堆出售，按星级排序的配方包含所有星级。临近周上限时自动减量，卖满后本周停止出售。": {
-    "zh_TW": "依序以 MAX 減去預留份數下單。完工後整疊出售，按星級排序的配方包含所有星級。接近每週上限時自動減量，達到上限後本週停止出售。",
-    "en_US": "Order MAX minus the reserve for each item in turn. Sell full stacks on completion, including all grades for priority recipes. Reduce quantities near the weekly cap and stop selling for the week once it’s reached.",
-    "ja_JP": "順番に最大数から確保分を引いて発注します。完成後に全数売却し、等級優先のレシピは全等級を対象とします。週間上限が近づくと売却数を調整し、上限に達すると翌週まで売却を停止します。",
-    "ko_KR": "순서대로 MAX에서 남길 수량을 빼고 주문합니다. 완성 시 묶음 전체를 판매하며 등급 우선 레시피는 모든 등급을 포함합니다. 주간 한도에 가까워지면 판매량을 줄이고 한도에 도달하면 다음 주까지 판매를 중단합니다."
+  "依次按 MAX 减去预留份数下单。运行「等待制作出售」或点击终端的「制作」开始生产。": {
+    "zh_TW": "依序以 MAX 減去預留份數下單。執行「等待製作出售」或點擊終端的「製作」開始生產。",
+    "en_US": "Order MAX minus the reserve for each item in turn. Run “Wait for crafting and sales” or click “Craft” in the terminal to start production.",
+    "ja_JP": "順番に最大数から確保分を引いて発注します。「製作・売却の完了待ち」を実行するか、端末の「製作」を押すと生産が始まります。",
+    "ko_KR": "순서대로 MAX에서 남길 수량을 빼고 주문합니다. “제작 및 판매 완료 대기”를 실행하거나 터미널에서 “제작”을 누르면 생산이 시작됩니다."
   },
   "允许转换低阶材料，可能消耗元素微粒或星质原液。": {
     "zh_TW": "允許轉換低階材料，可能消耗元素微粒或星質原液。",
@@ -191,6 +191,18 @@
     "ja_JP": "育成素材",
     "ko_KR": "육성 재료"
   },
+  "出售": {
+    "zh_TW": "出售",
+    "en_US": "Sell",
+    "ja_JP": "売却",
+    "ko_KR": "판매"
+  },
+  "出售清单": {
+    "zh_TW": "出售清單",
+    "en_US": "Sale list",
+    "ja_JP": "売却リスト",
+    "ko_KR": "판매 목록"
+  },
   "出售结果待核对": {
     "zh_TW": "出售結果待核對",
     "en_US": "Check the sale result",
@@ -202,12 +214,6 @@
     "en_US": "Craft",
     "ja_JP": "製作",
     "ko_KR": "제작"
-  },
-  "制作与出售": {
-    "zh_TW": "製作與出售",
-    "en_US": "Craft and sell",
-    "ja_JP": "製作と売却",
-    "ko_KR": "제작 및 판매"
   },
   "制作中": {
     "zh_TW": "製作中",
@@ -353,6 +359,12 @@
     "ja_JP": "0 の作物は植えません。すべて 0 の場合は小屋を変更しません。",
     "ko_KR": "0으로 설정한 작물은 심지 않습니다. 모두 0이면 오두막을 변경하지 않습니다."
   },
+  "处理当前账号的终端待办，等待制作完成并按家园每日设置出售。": {
+    "zh_TW": "處理目前帳號的終端待辦，等待製作完成並按家園每日設定出售。",
+    "en_US": "Process pending requests for the current account, wait for crafting to finish, and sell according to the daily home settings.",
+    "ja_JP": "現在のアカウントの端末にある依頼を処理し、製作完了後に農園デイリーの設定に従って売却します。",
+    "ko_KR": "현재 계정의 터미널 요청을 처리하고 제작이 끝나면 홈 일일 설정에 따라 판매합니다."
+  },
   "子会话代理未连接，保持游戏运行等待。": {
     "zh_TW": "子工作階段代理未連線，保持遊戲執行等待。",
     "en_US": "Child-session agent is not connected; keeping the game open while waiting.",
@@ -371,6 +383,12 @@
     "ja_JP": "特殊なマークの付いた卵も孵化させる",
     "ko_KR": "특수 표식이 있는 알도 부화"
   },
+  "完工时只卖清单中选定星级的整堆物品。定时出售还会检查其他清单库存。临近周上限时自动减量，卖满后本周停止出售。": {
+    "zh_TW": "完工時只賣清單中選定星級的整疊物品。定時出售還會檢查清單中的其他庫存。接近每週上限時自動減量，達到上限後本週停止出售。",
+    "en_US": "When crafting finishes, sell full stacks of the selected grades only. Scheduled sales also check other items on the list. Quantities decrease near the weekly cap and sales stop when it is reached.",
+    "ja_JP": "製作完了時はリストで選んだ等級の品だけを全数売却します。定時売却ではリスト内の他の在庫も確認します。週間上限が近づくと売却数を調整し、上限に達すると翌週まで売却を停止します。",
+    "ko_KR": "제작 완료 시 목록에서 선택한 등급의 물품만 묶음 전체를 판매합니다. 예약 판매 시 목록의 다른 재고도 확인합니다. 주간 한도에 가까워지면 판매량을 줄이고 한도에 도달하면 다음 주까지 판매를 중단합니다."
+  },
   "定时收菜出售": {
     "zh_TW": "定時收菜出售",
     "en_US": "Scheduled collection and sale",
@@ -382,6 +400,12 @@
     "en_US": "Home Daily",
     "ja_JP": "農園デイリー",
     "ko_KR": "홈 데일리"
+  },
+  "家园每日先收菜，再按设置买种子、调整小屋和下单。运行「等待制作出售」处理终端待办。更改自动保存。": {
+    "zh_TW": "家園每日先收菜，再依設定買種子、調整小屋和下單。執行「等待製作出售」處理終端待辦。變更會自動儲存。",
+    "en_US": "Home Daily collects first, then buys seeds, adjusts the farm hut and places orders as configured. Run “Wait for crafting and sales” to process terminal requests. Changes save automatically.",
+    "ja_JP": "農園デイリーでは一括回収後、設定に従って種の購入、小屋の調整、発注を行います。端末の依頼は「製作・売却の完了待ち」で処理します。変更は自動保存されます。",
+    "ko_KR": "홈 데일리는 먼저 수확한 뒤 설정에 따라 씨앗을 구매하고 오두막을 조정한 후 주문합니다. 터미널 요청은 “제작 및 판매 완료 대기”에서 처리합니다. 변경 사항은 자동으로 저장됩니다."
   },
   "家园终端": {
     "zh_TW": "家園終端",
@@ -665,12 +689,6 @@
     "ja_JP": "普通の注文で素材が足りない場合は、素材が揃うまで更新して納品します。更新回数を使い切ったら、素材が足りない注文はスキップします。",
     "ko_KR": "일반 주문의 재료가 부족하면 재료가 충분할 때까지 갱신한 후 납품합니다. 갱신 횟수를 모두 사용하면 재료가 부족한 주문은 건너뜁니다."
   },
-  "更新库存后执行终端待办。家园终端和超级队列调用时自动关闭。": {
-    "zh_TW": "更新庫存後執行終端待辦。從家園終端或超級隊列執行時自動關閉。",
-    "en_US": "Process pending crafting requests after updating inventory. This option is disabled when launched from the Home Terminal or Super Queue.",
-    "ja_JP": "在庫の更新後、端末の未完了の製作依頼を処理します。農園端末やスーパーキューから実行する場合は自動的にオフになります。",
-    "ko_KR": "재고 갱신 후 터미널에 남아 있는 제작 요청을 처리합니다. 홈 터미널이나 슈퍼 대기열에서 실행할 때는 자동으로 꺼집니다."
-  },
   "更新库存时，低于阈值就按设定数量下单。同一物品有待办时不重复下单。": {
     "zh_TW": "更新庫存時，低於閾值就按設定數量下單。同一物品有待辦時不重複下單。",
     "en_US": "An inventory update orders the set quantity if stock is below the threshold. Items with a pending request are skipped.",
@@ -833,12 +851,6 @@
     "ja_JP": "このアイテムには農園で使える製作レシピがありません。",
     "ko_KR": "홈에서 제작할 수 없는 아이템입니다."
   },
-  "每次开始先收菜，随后依次执行已启用的步骤。更改自动保存。": {
-    "zh_TW": "每次開始先收菜，隨後依序執行已啟用的步驟。變更會自動儲存。",
-    "en_US": "Collect first, then run enabled steps in order. Changes save automatically.",
-    "ja_JP": "最初に一括回収し、有効な手順を順番に実行します。変更は自動保存されます。",
-    "ko_KR": "먼저 수확한 뒤 켜진 단계를 순서대로 실행합니다. 변경 사항은 자동으로 저장됩니다."
-  },
   "每次按当前看板重选能完成的中高级订单，替换账本中的旧订单。材料备齐后由终端交单。": {
     "zh_TW": "每次依目前看板重新選擇能完成的中高級訂單，取代帳本中的舊訂單。材料備齊後由終端交單。",
     "en_US": "Each run replaces previous board orders in the ledger with feasible intermediate and advanced orders from the current board. The terminal delivers them when materials are ready.",
@@ -963,6 +975,12 @@
     "ja_JP": "発注を確定",
     "ko_KR": "주문 확정"
   },
+  "等待制作出售": {
+    "zh_TW": "等待製作出售",
+    "en_US": "Wait for crafting and sales",
+    "ja_JP": "製作・売却の完了待ち",
+    "ko_KR": "제작 및 판매 완료 대기"
+  },
   "等待回访时关闭游戏": {
     "zh_TW": "等待回訪時關閉遊戲",
     "en_US": "Close game while waiting for next check",
@@ -1045,12 +1063,6 @@
     "ja_JP": "卵の自動孵化",
     "ko_KR": "알 자동 부화"
   },
-  "自动开始制作": {
-    "zh_TW": "自動開始製作",
-    "en_US": "Start crafting automatically",
-    "ja_JP": "自動で製作を開始",
-    "ko_KR": "자동으로 제작 시작"
-  },
   "自动补货": {
     "zh_TW": "自動補貨",
     "en_US": "Auto-restock",
@@ -1075,11 +1087,11 @@
     "ja_JP": "青装備",
     "ko_KR": "파란색 장비"
   },
-  "行情刷新前，即使制作未完成，也会在运行中额外收菜并尝试出售一次。": {
-    "zh_TW": "行情更新前，即使製作尚未完成，執行時也會額外收菜並嘗試出售一次。",
-    "en_US": "While running, collect and try selling once more before prices reset, even if crafting is unfinished.",
-    "ja_JP": "実行中は相場更新前に、製作途中でも一度だけ追加回収して売却を試みます。",
-    "ko_KR": "실행 중에는 시세가 갱신되기 전에 제작이 끝나지 않아도 한 번 더 수확하고 판매를 시도합니다."
+  "行情刷新前收菜并尝试出售一次。当天完工后已卖出过物品，就跳过本次定时收菜和出售。": {
+    "zh_TW": "行情更新前收菜並嘗試出售一次。當天完工後已賣出過物品，就跳過本次定時收菜和出售。",
+    "en_US": "Collect and try to sell once before prices reset. Skip both scheduled actions if a sale after crafting has already succeeded this market day.",
+    "ja_JP": "相場更新前に一度回収して売却を試みます。前回の相場更新後に製作完了時の売却が成立していれば、定時の回収と売却をスキップします。",
+    "ko_KR": "시세 갱신 전에 한 번 수확하고 판매를 시도합니다. 지난 시세 갱신 이후 제작 완료 시 판매에 성공했다면 예약 수확과 판매를 건너뜁니다."
   },
   "行情按当地时间在国服 00:00、日服 01:00 刷新。": {
     "zh_TW": "行情按當地時間在陸服 00:00、日服 01:00 更新。",

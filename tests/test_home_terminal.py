@@ -158,7 +158,42 @@ class TerminalGuiTests(unittest.TestCase):
         self.assertTrue(self.tab.refresh.isVisible())
         self.assertFalse(self.tab.stop.isVisible())
 
-    def test_terminal_refresh_overrides_the_switch_for_one_launch_only(self):
+    def test_terminal_craft_button_starts_the_visible_production_task(self):
+        _, controller = self.inventory_task()
+        task = self.executor.onetime_tasks[1]
+        self.assertIn(task, visible_tasks(self.executor)[0])
+        self.assertEqual(task.name, "等待制作出售")
+        self.executor.device_manager.capture_method = None
+        self.tab._tick()
+        self.tab.continue_button.click()
+        self.assertTrue(controller.is_task_pending(task))
+        self.assertIs(task.requested_terminal, self.terminal)
+        self.tab.stop.click()
+        self.tab._tick()
+        self.assertFalse(controller.is_task_pending(task))
+        self.assertIsNone(task.requested_terminal)
+
+    def test_production_standalone_and_terminal_use_the_same_ledger(self):
+        self.inventory_task()
+        task = self.executor.onetime_tasks[1]
+        self.terminal.add_request(BOARD, 1)
+        task.ensure_main = Mock()
+        with patch("src.tasks.onetime.home_inventory_task.run_production", return_value=True) as run:
+            task.requested_terminal = self.terminal
+            self.assertTrue(task.run())
+            self.assertIs(run.call_args.args[1], self.terminal)
+            self.assertIsNone(task.requested_terminal)
+            self.assertTrue(task.run())
+            self.assertEqual(run.call_args.args[1].read(), self.terminal.read())
+            self.assertEqual(task.completed_runs, 2)
+            task.requested_terminal = HomeTerminal("other")
+            with self.assertRaises(RuntimeError):
+                task.run()
+            self.assertIsNone(task.requested_terminal)
+            self.assertEqual(run.call_count, 2)
+            self.assertEqual(task.ensure_main.call_count, 2)
+
+    def test_terminal_and_task_page_refresh_never_start_production(self):
         task, _ = self.inventory_task()
         task.config = {"自动开始制作": True}
         task.requested_terminal = self.terminal
@@ -171,13 +206,14 @@ class TerminalGuiTests(unittest.TestCase):
             self.assertIs(update.call_args.args[1], self.terminal)
             run.assert_not_called()
             task.run()
-            run.assert_called_once()
+            self.assertEqual(update.call_count, 2)
+            run.assert_not_called()
         self.assertTrue(task.config["自动开始制作"])
 
     def test_daily_does_not_consume_a_pending_terminal_refresh(self):
         task, _ = self.inventory_task()
         task.requested_terminal = self.terminal
-        with task.use_account(task.account_scope), patch.object(task, "_update", return_value=True):
+        with task.use_account(task.account_scope), patch.object(task, "prepare", return_value=True):
             task.run()
         self.assertIs(task.requested_terminal, self.terminal)
         self.assertEqual(task.completed_runs, 0)

@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from src.data.home_orders import FOOD_PRIORITIES, SELLABLE_RECIPES, TERMINAL_RECIPES
+from src.data.home_orders import FOOD_PRIORITIES, SALE_PRICES, SELLABLE_RECIPES, TERMINAL_RECIPES, output_ids
 from src.data.home_recipe_ids import RECIPE_IDS
 from src.data.home_seeds import DEFAULT_CROP_RATIOS, SHOP_SEEDS, SeedKind
 from src.home.market import MINUTES_PER_DAY
@@ -15,6 +15,8 @@ def _high_priority(name: str) -> int:
     )
 
 
+_DEFAULT_RECIPES = tuple(_high_priority(name) for name in ("warming_stew", "wheat_and_thigh_layers"))
+
 HOME_DEFAULTS: dict = {
     "自动买种子": False,
     **dict.fromkeys(SHOP_SEEDS, 1000),
@@ -24,13 +26,13 @@ HOME_DEFAULTS: dict = {
     "提交普通订单": False,
     "刷新材料不足订单": False,
     "使用元素石炉转换": False,
-    "制作与出售": False,
-    "制作清单": [{"item": _high_priority(name), "reserve": 0} for name in ("warming_stew", "wheat_and_thigh_layers")],
+    "制作": False,
+    "出售": False,
+    "制作清单": [{"item": item, "reserve": 0} for item in _DEFAULT_RECIPES],
+    "出售清单": [{"item": key} for item in _DEFAULT_RECIPES for key in output_ids(item)],
     "仅涨价时出售": True,
     "定时收菜出售": True,
     "提前出售分钟数": 30,
-    "等待回访时关闭游戏": False,
-    "关闭游戏等待分钟数": 30,
 }
 
 
@@ -49,9 +51,13 @@ class HomeSettings:
     refresh_ordinary: bool
     kiln: bool
     crafts: tuple[tuple[int, int], ...]
-    policy: str
+    policy: str | None
+    sale_items: tuple[int, ...]
     minutes_before_reset: int | None
-    close_game_after_minutes: int | None = None
+
+    @property
+    def sale_plan(self) -> dict[int, str]:
+        return dict.fromkeys(self.sale_items, self.policy) if self.policy else {}
 
     @classmethod
     def read(cls, config):
@@ -67,24 +73,24 @@ class HomeSettings:
                     ratios[SHOP_SEEDS[f"{name}种子"]] = ratio
         limits = {name: _quantity(values[name]) for name in SHOP_SEEDS} if values["自动买种子"] else {}
         crafts = {}
-        if values["制作与出售"]:
+        if values["制作"]:
             for row in values["制作清单"]:
                 item = row["item"]
                 if type(item) is not int or item not in SELLABLE_RECIPES or item in crafts:
                     raise ValueError(f"Invalid daily craft: {item!r}")
                 crafts[item] = _quantity(row["reserve"])
+        sales = {}
+        if values["出售"]:
+            for row in values["出售清单"]:
+                item = row["item"]
+                if type(item) is not int or item not in SALE_PRICES or item in sales:
+                    raise ValueError(f"Invalid daily sale: {item!r}")
+                sales[item] = None
         minutes = None
-        if crafts and values["定时收菜出售"]:
+        if sales and values["定时收菜出售"]:
             minutes = values["提前出售分钟数"]
             if not 1 <= minutes <= MINUTES_PER_DAY:
                 raise ValueError("Invalid daily sale lead time")
-        close_minutes = None
-        if values["等待回访时关闭游戏"]:
-            close_minutes = values["关闭游戏等待分钟数"]
-            if not 1 <= close_minutes <= MINUTES_PER_DAY:
-                raise ValueError("Invalid close game wait time")
-            if not (values["家园订单"] or crafts):
-                close_minutes = None
         return cls(
             limits,
             ratios,
@@ -93,7 +99,7 @@ class HomeSettings:
             values["提交普通订单"] and values["刷新材料不足订单"],
             values["使用元素石炉转换"],
             tuple(crafts.items()),
-            "increased" if values["仅涨价时出售"] else "always",
+            ("increased" if values["仅涨价时出售"] else "always") if sales else None,
+            tuple(sales),
             minutes,
-            close_minutes,
         )
