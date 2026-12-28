@@ -1,5 +1,6 @@
 import json
 import re
+import runpy
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -12,11 +13,27 @@ from ok.core.screenshot import Screenshot
 from ok.task.task import OCR
 from ok.task.TaskExecutor import TaskExecutor
 
-from src.patches import no_frame_task_patch, ocr_text_fix_patch, screenshot_sidecar_patch
+from src.patches import no_frame_task_patch, ocr_text_fix_patch, screenshot_sidecar_patch, startup_patches
 from src.patches.screenshot_sidecar import sidecar_path_of
 
 
 class TestStartupPatches(unittest.TestCase):
+    def test_config_installs_only_early_startup_patches(self):
+        with (
+            patch.object(
+                startup_patches, "install_early_startup_patches", wraps=startup_patches.install_early_startup_patches
+            ) as early,
+            patch("src.patches.language_patch.install_language_patch") as language,
+            patch("src.patches.window_capture_patch.install_window_capture_patch") as capture,
+            patch.object(startup_patches, "install_startup_patches") as late,
+        ):
+            runpy.run_path(str(Path(__file__).parents[1] / "src" / "config.py"))
+
+        early.assert_called_once_with()
+        language.assert_called_once_with()
+        capture.assert_called_once_with()
+        late.assert_not_called()
+
     def test_frameless_task_skips_capture_and_preserves_scene_until_next_task(self):
         with (
             patch.object(no_frame_task_patch, "_PATCH_INSTALLED", False),

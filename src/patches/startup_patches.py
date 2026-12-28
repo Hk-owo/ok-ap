@@ -3,7 +3,17 @@ from __future__ import annotations
 _PATCH_INSTALLED = False
 
 
+def install_early_startup_patches() -> None:
+    """加载配置时安装，须早于 OK 筛选捕获后端和 Qt 加载翻译。"""
+    from src.patches.language_patch import install_language_patch
+    from src.patches.window_capture_patch import install_window_capture_patch
+
+    install_language_patch()
+    install_window_capture_patch()
+
+
 def install_startup_patches():
+    """由框架的 my_app 钩子安装其余补丁。"""
     global _PATCH_INSTALLED
     if _PATCH_INSTALLED:
         return

@@ -16,11 +16,9 @@ from src.interaction.child_session import (
     device_uses_child_session,
 )
 from src.interaction.game_interaction import GameInteraction
-from src.patches.language_patch import install_language_patch
-from src.patches.window_capture_patch import install_window_capture_patch
+from src.patches.startup_patches import install_early_startup_patches
 
-install_language_patch()
-install_window_capture_patch()
+install_early_startup_patches()
 
 version = "dev"
 
