@@ -11,6 +11,8 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from ok import FinishedException, TaskDisabledException, og
+from ok.capture.windows.python_wgc import PythonWGCSession
+from ok.device.capture_methods.windows_graphics import WindowsGraphicsCaptureMethod
 
 from src.core import game_lifecycle, game_process
 from src.core.game_lifecycle import (
@@ -86,6 +88,44 @@ class GameStartupTests(unittest.TestCase):
         self.execute = self.enterContext(patch.object(game_lifecycle, "execute", return_value=True))
         self.processes = self.enterContext(patch.object(game_process.psutil, "process_iter", return_value=[]))
         self.lifecycle = lifecycle_for(self.dm)
+
+    def test_windows_wgc_close_wait_and_relaunch_at_revisit(self):
+        window = self.dm.hwnd_window = Mock(hwnd=73, exe_full_path=str(self.exe))
+        with patch.object(WindowsGraphicsCaptureMethod, "start_or_stop"):
+            capture = self.dm.capture_method = WindowsGraphicsCaptureMethod(window, backend="python")
+        session = capture.session = PythonWGCSession()
+        texture = session.cputex = Mock()
+        game = Mock(pid=123)
+        task = _make_task(self.dm)
+        now = 100.0
+        due = now + 45 * 60 + 20
+        clock = SimpleNamespace(time=lambda: now, monotonic=time.monotonic)
+        events = []
+        texture.Release.side_effect = lambda: events.append("release")
+        window.stop.side_effect = lambda: events.append("stop_window")
+        game.kill.side_effect = lambda: events.append("kill")
+        self.execute.side_effect = lambda *a, **kw: events.append(("launch", now)) or True
+        task.ensure_main.side_effect = lambda **kw: events.append("main")
+
+        def advance(seconds):
+            nonlocal now
+            self.assertTrue(self.lifecycle.offline)
+            self.assertIsNone(self.dm.capture_method)
+            self.execute.assert_not_called()
+            self.assertGreater(seconds, 0)
+            now += seconds
+
+        task.executor._wait_for_activity = advance
+        with (
+            patch.object(game_lifecycle, "_matching_local_processes", side_effect=[[game], [], []]),
+            patch.object(game_lifecycle, "_can_terminate_pid", return_value=True),
+            patch.object(game_lifecycle, "_resolve_start_controller", return_value=self.controller),
+            patch.object(game_lifecycle, "time", clock),
+        ):
+            self.assertTrue(wait_with_game_closed(task, due, on_closed=lambda at: events.append(("closed", at))))
+        self.assertEqual(events, ["release", "stop_window", "kill", ("closed", due), ("launch", due), "main"])
+        self.assertTrue(session.closed)
+        self.assertFalse(self.lifecycle.offline)
 
     def test_existing_client_without_window_in_this_session_only(self):
         self.processes.return_value = [

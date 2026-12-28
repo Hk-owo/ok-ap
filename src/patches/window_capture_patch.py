@@ -13,6 +13,7 @@ import pywintypes
 import win32con
 import win32gui
 from ok import Logger
+from ok.capture.windows.python_wgc import PythonWGCSession
 from ok.device.capture_methods import bitblt, bitblt_utils, update
 from ok.device.capture_methods.windows_graphics import WindowsGraphicsCaptureMethod
 from ok.task.exceptions import CaptureBusyException
@@ -41,6 +42,10 @@ class _CaptureModule(Protocol):
 
 class _WgcMethod(Protocol):
     _start_or_stop: Callable[..., bool]
+
+
+class _WgcSession(Protocol):
+    close: Callable[..., None]
 
 
 class _BitBltMethod(Protocol):
@@ -153,6 +158,33 @@ def reset_restored_wgc(hwnd):
                 method.start_or_stop()
 
 
+def _close_python_wgc(self):
+    """等在途帧完成映射和读取，随后允许迟到的 WinRT 回调在原生释放期间退出。"""
+    with self.lock:
+        # 3.0.36 的 _on_closed 也会设置 closed，但不会清理资源。以移交资源保证只释放一次。
+        self.closed = True
+        self.cancel()
+        pool, self.frame_pool = self.frame_pool, None
+        session, self.session = self.session, None
+        item, self.item = self.item, None
+        texture, self.cputex = self.cputex, None
+        context, self.immediatedc = self.immediatedc, None
+        device, self.dxdevice = self.dxdevice, None
+        rtdevice, self.rtdevice = self.rtdevice, None
+
+    # Close / Release 可能等待 frame_arrived_callback，而回调必须先拿到上面的锁。
+    # 逆序执行，先关闭帧池和捕获会话，再依次释放纹理、上下文和设备。
+    with ExitStack() as cleanup:
+        for resource in (device, rtdevice, context, texture):
+            if resource:
+                cleanup.callback(resource.Release)
+        if session is not None:
+            cleanup.callback(session.Close)
+        if pool is not None:
+            cleanup.callback(pool.Close)
+    del item  # 最后一个引用的析构也必须在锁外。
+
+
 def _install_capture_preparation():
     global _installed
     if _installed:
@@ -185,6 +217,7 @@ def _install_capture_preparation():
         frame = read_bitmap(self)
         return frame if local_capture_hwnd(self.hwnd_window) == hwnd else None
 
+    cast(_WgcSession, PythonWGCSession).close = _close_python_wgc
     cast(_WgcMethod, WindowsGraphicsCaptureMethod)._start_or_stop = start_or_stop
     cast(_BitBltMethod, bitblt.BitBltCaptureMethod).do_get_frame = do_get_frame
     _installed = True

@@ -1,12 +1,13 @@
 import ctypes
 import unittest
-from threading import Event
+from threading import Event, Thread
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
 
 import numpy as np
 import ok
 import win32con
+from ok.capture.windows.python_wgc import PythonHDRSession, PythonWGCSession
 from ok.device.capture_methods import bitblt, bitblt_utils, update
 from ok.device.capture_methods.windows_graphics import WindowsGraphicsCaptureMethod
 from ok.feature.Box import Box
@@ -21,6 +22,47 @@ class TestWindowCapturePatch(unittest.TestCase):
         self.enterContext(patch.object(update, "windows_graphics_available"))
         self.enterContext(patch.object(bitblt, "capture_by_bitblt"))
         self.enterContext(patch.object(bitblt_utils, "capture_by_bitblt"))
+
+    def test_wgc_close_allows_late_frame_callback_during_native_release(self):
+        capture.install_window_capture_patch()
+        session = PythonWGCSession()
+        pool = session.frame_pool = Mock()
+        texture = session.cputex = Mock()
+        session.request()
+        callback = Thread(target=session.frame_arrived_callback)
+
+        def release():
+            # 模拟原生 Release 等待已派发的回调退出，超时只为防止回归时卡住测试。
+            callback.start()
+            callback.join(timeout=2)
+            self.assertFalse(callback.is_alive(), "Release 持有回调所需的会话锁")
+
+        texture.Release.side_effect = release
+        session.close()
+        self.assertTrue(session.closed)
+        self.assertTrue(session.frame_event.is_set())
+        self.assertFalse(session.frame_requested.is_set())
+        pool.TryGetNextFrame.assert_not_called()
+        session.close()
+        pool.Close.assert_called_once_with()
+        texture.Release.assert_called_once_with()
+
+    def test_wgc_closed_event_and_pool_failure_still_release_remaining_resources_once(self):
+        capture.install_window_capture_patch()
+        session = PythonHDRSession()
+        pool = session.frame_pool = Mock()
+        pool.Close.side_effect = RuntimeError("pool closed")
+        native = session.session = Mock()
+        device = session.dxdevice = Mock()
+        texture = session.cputex = Mock()
+        session._on_closed()
+        with self.assertRaisesRegex(RuntimeError, "pool closed"):
+            session.close()
+        session.close()
+        pool.Close.assert_called_once_with()
+        native.Close.assert_called_once_with()
+        texture.Release.assert_called_once_with()
+        device.Release.assert_called_once_with()
 
     def test_wgc_reopens_after_restore_for_probe_frame_region_and_gpu(self):
         capture.install_window_capture_patch()
