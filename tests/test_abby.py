@@ -408,6 +408,27 @@ class TestAbby(unittest.TestCase):
 
         self.assertEqual(actions, [*(["normal:1"] * 3), "hold:1.35"])
 
+    def test_perform_e_gather_heavy_keeps_uninterruptible_during_heavy_hold(self):
+        from src.combat.combat_events import InterruptKind
+
+        combat = make_rotation_combat(Abby)
+        self.assertTrue(combat.in_combat())
+        abby = combat.require_char(Abby)
+        blocked_during_heavy = []
+
+        def check_hold(dur, settle=0.0):
+            blocked_during_heavy.append(combat.is_interrupt_blocked(InterruptKind.PREEMPT))
+            return True
+
+        with (
+            patch.object(abby, "skill_ready", return_value=True),
+            patch.object(abby, "cast_skill", return_value=True),
+            patch.object(abby, "hold_attack", side_effect=check_hold),
+        ):
+            self.assertTrue(abby._perform_e_gather_heavy())
+
+        self.assertEqual(blocked_during_heavy, [True])
+
     def test_default_scheduler_prioritizes_abby_when_boss_broken_without_other_carry(self):
         combat = make_combat()
         combat.task.hud = (True, 2, 3)

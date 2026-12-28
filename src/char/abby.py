@@ -335,7 +335,7 @@ class Abby(RoleBreak):
         with self.combat.uninterruptible():
             if not self.cast_skill("e"):
                 return self.behavior._can_continue()
-        return self.behavior.execute_char_op("gather_heavy_hold", {}) is PerformResult.COMPLETE
+            return self.behavior.execute_char_op("gather_heavy_hold", {}) is PerformResult.COMPLETE
 
     def should_stay_on_field(self) -> bool:
         """Boss 破防且无其他主输出、先手队友均已完成铺场时，行动后继续留场输出。"""

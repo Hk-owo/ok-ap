@@ -2559,6 +2559,31 @@ class TestCombatScheduling(unittest.TestCase):
         combat.update_state()
         self.assertIs(xb.op_xiaoyu_charge_tick(started=0.0), PerformResult.COMPLETE)
 
+        # update_snapshot 与 ruby_ammo 节流在 track_timers=False 时统一使用 active_time()
+        import numpy as np
+
+        from src.combat.default_scheduler.vision.ruby_ammo import RUBY_AMMO_SNAPSHOT_KEY, update_ruby_ammo_vision
+
+        combat.task.hud = (True, ruby.index, 3)
+        combat.update_state()
+        scheduler = DefaultScheduler(combat)
+        combat._scheduler = scheduler
+        frame1 = np.zeros((1, 1, 3), dtype=np.uint8)
+        frame2 = np.zeros((1, 1, 3), dtype=np.uint8)
+        with patch("src.combat.default_scheduler.vision.ruby_ammo.sample_ammo", side_effect=[6, 4]) as sample:
+            self.assertEqual(update_ruby_ammo_vision(scheduler, frame1), 6)
+            snap1 = scheduler.get_snapshot(RUBY_AMMO_SNAPSHOT_KEY)
+            self.assertIsNotNone(snap1)
+            assert snap1 is not None
+            self.assertEqual(snap1.timestamp, 10.0)
+            combat.task.now = 10.5
+            self.assertEqual(update_ruby_ammo_vision(scheduler, frame2), 4)
+            snap2 = scheduler.get_snapshot(RUBY_AMMO_SNAPSHOT_KEY)
+            self.assertIsNotNone(snap2)
+            assert snap2 is not None
+            self.assertEqual(snap2.timestamp, 10.5)
+        self.assertEqual(sample.call_count, 2)
+
     def test_metsa_behavior_buff_duration_and_cathbelle_n4_timeout_gate(self):
         from src.char.cathbelle import CathbelleBehavior
         from src.char.metsa import Metsa, MetsaBehavior

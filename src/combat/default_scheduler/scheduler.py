@@ -183,9 +183,10 @@ class DefaultScheduler(BaseScheduler):
 
     def update_snapshot(self, key: str, value: object, *, epoch: int | None = None) -> AsyncSnapshot:
         with self._epoch_lock:
-            snap = AsyncSnapshot(
-                value=value, epoch=self._epoch if epoch is None else epoch, timestamp=self.combat.state.clock.now
+            now = (
+                self.combat.state.clock.now if self.combat.state.policy.track_timers else self.combat.task.active_time()
             )
+            snap = AsyncSnapshot(value=value, epoch=self._epoch if epoch is None else epoch, timestamp=now)
             self._snapshots[key] = snap
             return snap
 

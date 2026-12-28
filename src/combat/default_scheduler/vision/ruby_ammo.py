@@ -36,7 +36,8 @@ def update_ruby_ammo_vision(scheduler: DefaultScheduler, frame: np.ndarray | Non
 
     # 保留引用，避免旧帧释放后新帧复用同一个 id。
     frame_mark = (frame, epoch)
-    if existing is not None and 0.0 <= combat.state.clock.now - existing.timestamp < RUBY_AMMO_SAMPLE_INTERVAL:
+    now = combat.state.clock.now if combat.state.policy.track_timers else combat.task.active_time()
+    if existing is not None and 0.0 <= now - existing.timestamp < RUBY_AMMO_SAMPLE_INTERVAL:
         if marks is not None:
             marks[RUBY_AMMO_SNAPSHOT_KEY] = frame_mark
         return existing.value
