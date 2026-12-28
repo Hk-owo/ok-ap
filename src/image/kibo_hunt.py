@@ -40,22 +40,40 @@ def capture_notice_visible(frame) -> bool:
 
 
 class AimPatch:
-    """Track a selected pixel through a short pan. Discard ambiguous or textureless matches."""
+    """Track only the image detail selected by the model, independent of its meaning."""
 
     def __init__(self, frame, x, y):
-        gray = cv2.cvtColor(hunt_view(frame), cv2.COLOR_BGR2GRAY)
-        left, top = max(x - 18, 0), max(y - 18, 0)
-        self.patch = gray[top : y + 19, left : x + 19].copy()
+        image = hunt_view(frame)
+        left, top = max(x - 13, 0), max(y - 13, 0)
+        patch = image[top : y + 14, left : x + 14]
         self.anchor = x - left, y - top
         self.origin = x, y
+        # Prefer chroma for colourful details whose luminance changes with the
+        # background. Retain full luminance for grey or low-saturation targets.
+        ycc = cv2.cvtColor(patch, cv2.COLOR_BGR2YCrCb)
+        self.colour = ycc[:, :, 1:].std(axis=(0, 1)).max() >= 10
+        self.patch = self._features(patch)
 
-    def locate(self, frame):
-        if self.patch.std() < 5:
+    def _features(self, image):
+        if not self.colour:
+            return cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+        features = cv2.cvtColor(image, cv2.COLOR_BGR2YCrCb)
+        features[:, :, 0] //= 4
+        return features
+
+    def locate(self, frame, *, panning=True):
+        if self.patch.std(axis=(0, 1)).max() < 5:
             return None
         x, y = self.origin
-        left, top = max(0, min(x, 480) - 100), max(0, min(y, 270) - 100)
-        gray = cv2.cvtColor(hunt_view(frame), cv2.COLOR_BGR2GRAY)
-        search = gray[top : max(y, 270) + 101, left : max(x, 480) + 101]
+        # Before input allow local motion only. A pan can cross the reticle
+        # horizontally and vertically, including a large pitch change on mounts.
+        if panning:
+            half_w, half_h = abs(x - 480) + 128, abs(y - 270) + 180
+            x, y = 480, 270
+        else:
+            half_w = half_h = 96
+        left, top = max(0, x - half_w), max(0, y - half_h)
+        search = self._features(hunt_view(frame)[top : y + half_h + 1, left : x + half_w + 1])
         scores = cv2.matchTemplate(search, self.patch, cv2.TM_CCOEFF_NORMED)
         _, score, _, (u, v) = cv2.minMaxLoc(scores)
         if score < 0.6:

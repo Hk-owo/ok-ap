@@ -109,7 +109,7 @@ class ShinyScheduler(DefaultScheduler):
         from src.super_queue.shiny_agent.encounter import catch_shiny, configured
 
         config = configured(self.task, "route")
-        if not config or not catch_shiny(self.task, config, alert.badges):
+        if not config or not catch_shiny(self.task, config):
             return False
         self.combat.reset_combat_state("shiny caught")
         self._start_attempts = 0

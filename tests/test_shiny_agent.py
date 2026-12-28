@@ -20,8 +20,9 @@ from PySide6.QtWidgets import QApplication
 
 from src.core.base_mixin.runtime_mixin import FocusRecoveryFailed
 from src.gui.agent_settings import AgentSettings
-from src.image.shiny_detector import ShinyBadge
-from src.interaction.key import require_input
+from src.image.kibo_hunt import AimPatch
+from src.image.team_portraits import read_switch_hud
+from src.interaction.key import require_input, restrict_inputs
 from src.route.shiny_alert import ShinyAlert
 from src.route.shiny_scheduler import ShinyScheduler
 from src.super_queue.model import Member, Plan
@@ -33,6 +34,7 @@ from src.super_queue.shiny_agent.encounter import (
     catch_shiny,
     configured,
 )
+from src.super_queue.shiny_agent.images import reference_icon
 from src.super_queue.shiny_agent.process import HARNESS_LABELS, HARNESSES, AgentConfig, discover, launch
 from src.super_queue.shiny_agent.protocol import Session, arguments
 from src.super_queue.shiny_agent.python_tools import PythonTools
@@ -375,22 +377,25 @@ class ShinyControl(unittest.TestCase):
         task.is_loading_screen.return_value = False
         self.agent = Encounter(task)
         self.frame = np.full((540, 960, 3), 190, np.uint8)
-        self.field = View(self.frame, (ShinyBadge(467, 186, 20, 20, 0.9, False),), False, False, None, 0)
+        self.field = View(self.frame, False, False, None, 0)
         self.aim = replace(self.field, link=True, ring=SimpleNamespace(box=object(), color="green"))
         self.frames = []
+        self.idle_frames = []
 
         def loop(time_out, yield_frame=True, raise_if_time_out=True):
             start = self.now
             while self.now - start < time_out:
                 self.now += 0.25
-                yield (self.frames.pop(0) if self.frames else None) if yield_frame else None
+                queue = self.idle_frames if time_out > 6 else self.frames
+                yield (queue.pop(0) if queue else None) if yield_frame else None
             if raise_if_time_out:
                 raise TimeoutError
 
         task.loop = loop
 
     def test_toggle_lost_delayed_and_already_done(self):
-        self.frames = [None, self.field, None, *([self.field] * 9), self.aim, self.aim]
+        zooming = replace(self.aim, ring=None)
+        self.frames = [None, self.field, None, *([self.field] * 9), zooming, zooming, self.aim, self.aim]
         self.agent._observe = Mock(side_effect=lambda f: f)
         self.assertIs(self.agent.act({"action": "aim"}), self.aim)
         self.assertEqual(self.task.send_key.call_count, 3)
@@ -398,8 +403,8 @@ class ShinyControl(unittest.TestCase):
         self.assertEqual(self.task.send_key.call_count, 3)
 
     def test_mounted_aim_does_not_require_a_badge_or_dismount(self):
-        mounted = replace(self.field, mounted=True, badges=())
-        self.frames = [mounted, replace(mounted, link=True)]
+        mounted = replace(self.field, mounted=True)
+        self.frames = [mounted, *([replace(mounted, link=True)] * 3)]
         with patch.object(self.agent, "_observe", side_effect=lambda frame: frame):
             self.assertTrue(self.agent.play("aim")["mounted"])
         self.task.send_key.assert_called_once_with("g", down_time=0.07)
@@ -407,7 +412,6 @@ class ShinyControl(unittest.TestCase):
         self.task.find_one.return_value = True
         with (
             patch.object(self.agent, "_ring", return_value=None),
-            patch("src.super_queue.shiny_agent.encounter.special_kibo_badges", return_value=[]),
         ):
             self.assertTrue(self.agent._observe(self.frame).mounted)
 
@@ -423,8 +427,8 @@ class ShinyControl(unittest.TestCase):
         self.agent._ring = Mock(return_value=None)
         self.task.find_one.side_effect = [False, True]
         self.frames = [self.frame, self.frame]
-        self.agent.play("throw")
-        self.agent.play("throw")
+        self.agent.play("look", ms=0)
+        self.agent.play("look", ms=0)
         self.assertEqual(self.agent._ring.call_count, 1)
         self.task.click.assert_not_called()
         self.agent._fresh = Mock(return_value=self.field)
@@ -437,17 +441,16 @@ class ShinyControl(unittest.TestCase):
                 self.agent.act(bad)
         self.task._route_turn.assert_not_called()
 
-    def test_face_retries_only_remaining_angle_and_stops_when_pin_disappears(self):
-        pin = ShinyBadge(94, 56, 12.5, 13.5, 0.9, True)
-        view = replace(self.field, badges=(pin,))
-        bearing = view.description()["map"][0]["bearing"]
+    def test_face_retries_only_model_bearing_and_stops_on_entering_aim(self):
+        view = self.field
+        bearing = 90
         aligned = replace(view, camera=bearing)
         self.agent._observe = Mock(side_effect=lambda frame: frame)
-        self.frames = [view, None, view, None, replace(view, camera=bearing - 12), None, aligned, self.field]
+        self.frames = [view, None, view, None, replace(view, camera=bearing - 12), None, aligned, self.aim]
         self.assertIs(self.agent._face(bearing), aligned)
         self.assertEqual(self.task._route_turn.call_count, 3)
         self.assertAlmostEqual(self.task._route_turn.call_args.args[0], 120, delta=5)
-        self.assertIs(self.agent._face(bearing), self.field)
+        self.assertIs(self.agent._face(bearing), self.aim)
         self.assertEqual(self.task._route_turn.call_count, 3)
 
     def test_cancel_releases_held_movement(self):
@@ -469,27 +472,220 @@ class ShinyControl(unittest.TestCase):
         self.task.ocr.assert_not_called()
         self.task.send_key.assert_not_called()
 
-    def test_skill_lists_localized_prefixes_and_badges(self):
+    def test_skill_lists_localized_prefixes_and_colorful_talent(self):
         labels = json.loads(Path("assets/lang/kibo_hut.json").read_bytes())
         for locale in ("zh_CN", "zh_TW", "ja_JP", "en_US", "ko_KR"):
             words = []
-            for key in ("star_color", "shiny", "flash"):
+            for key in ("star_color", "shiny"):
                 entry = labels[key][locale]
                 words.append((entry.get("string") or entry["pattern"]).split("|")[0])
             self.assertIn(" | ".join(words), SKILL)
-        for hint in (
-            "只准星结，严禁战斗",
-            "金边",
-            "额外的特殊彩色天赋",
-            "report_capture",
-            "30 分钟",
-            "严禁换卡",
-            "turn_to",
-            "aim_at",
-            "capture_notice",
-            "左侧",
+        for sign in ("gold outline", "three colorful four-pointed diamonds", "silver-white circle"):
+            self.assertIn(sign, SKILL)
+        for obsolete in ("auto_throw", "burst_ms", 'play("burst"', 'play("throw"'):
+            self.assertNotIn(obsolete, SKILL)
+
+    def test_skill_fallback_requests_and_diagnostic_script_work_on_executor(self):
+        self.agent.python = PythonTools(self.agent, self.workspace)
+        self.addCleanup(self.agent.python.close)
+        self.agent._observe = Mock(return_value=self.field)
+        self.frames = [self.frame] * 16
+        requests = [json.loads(part) for part in SKILL.split("`") if part.startswith('{"tool":')]
+        self.assertEqual([request["tool"] for request in requests], ["screenshot", "play"])
+        for request, count in zip(requests, (1, 3), strict=True):
+            reply = self.agent._call(request)
+            self.assertIn("now", json.loads(reply["text"]))
+            self.assertEqual(len(reply["images"]), count)
+        source = SKILL.split("```python\n", 1)[1].split("\n```", 1)[0]
+        result = self.agent._call({"tool": "run_code", "source": source})
+        self.assertIn("def _pixel_action", result["text"])
+        self.assertNotIn("Traceback", result["text"])
+        self.assertEqual(len(result["images"]), 4)
+        self.task.send_key.assert_not_called()
+        self.task.click.assert_not_called()
+        self.assertFalse(self.agent.report)
+
+    def test_switch_hud_requires_white_health_not_just_lit_number_or_blue_bar(self):
+        frame = np.full((1080, 1920, 3), 55, np.uint8)
+        frame[271:275, 1686:1770] = (250, 220, 70)
+        for y in (350, 435):
+            frame[y - 2 : y + 3, 1686:1770] = 255
+        with patch("src.image.team_portraits.read_team_hud") as digits:
+            digits.return_value = (198, 72, 193)
+            for h in (1080, 720, 540):
+                resized = cv2.resize(frame, (h * 16 // 9, h), interpolation=cv2.INTER_AREA)
+                self.assertEqual(read_switch_hud(resized), (2, (2, 3)))
+            digits.return_value = (198, 72, 0)
+            self.assertEqual(read_switch_hud(frame), (2, (2,)))
+            digits.return_value = (80, 72, 92)
+            self.assertEqual(read_switch_hud(frame), (None, ()))
+            digits.return_value = (198, 72, 193)
+            frame[:] = 255
+            self.assertEqual(read_switch_hud(frame), (2, ()))
+
+    def test_switch_rechecks_swallowed_and_delayed_inputs_and_scopes_number_key(self):
+        self.task._map_hud.return_value = True
+        self.frames = [self.frame] * 14
+        old = (1, (1, 2, 3))
+        new = (2, (1, 2, 3))
+
+        def press(key, **kwargs):
+            self.assertEqual(key, "2")
+            require_input(key)
+            with self.assertRaises(PermissionError):
+                require_input("1")
+            return self.task.send_key.call_count >= 3
+
+        self.task.send_key.side_effect = press
+        with (
+            restrict_inputs(STAR_LINK_INPUTS),
+            patch("src.super_queue.shiny_agent.encounter.read_switch_hud", side_effect=[old] * 12 + [new] * 2),
         ):
-            self.assertIn(hint, SKILL)
+            self.assertEqual(self.agent.play("switch", slot=2), {"status": "switched", "active_slot": 2})
+            with self.assertRaises(PermissionError):
+                require_input("2")
+        self.assertEqual(self.task.send_key.call_count, 3)
+        self.assertIsNone(self.agent.last_image)
+
+    def test_switch_skips_dead_slots_and_accepts_automatic_replacement(self):
+        self.task._map_hud.return_value = True
+        dead = (1, (2, 3))
+        replaced = (2, (2, 3))
+        with patch("src.super_queue.shiny_agent.encounter.read_switch_hud") as hud:
+            self.frames = [self.frame] * 10
+            hud.return_value = replaced
+            self.assertEqual(self.agent.play("switch", slot=1)["status"], "slot_unavailable")
+            self.assertEqual(self.agent.play("switch", slot=2)["status"], "already_active")
+            hud.side_effect = [dead, dead, replaced]
+            self.assertEqual(self.agent.play("switch", slot=3), {"status": "party_changed", "active_slot": 2})
+            hud.side_effect = [replaced, (2, (2,))]
+            self.assertEqual(self.agent.play("switch", slot=3)["status"], "slot_unavailable")
+        self.task.send_key.assert_not_called()
+        self.assertFalse(self.agent.report)
+
+    def test_switch_never_uses_numbers_in_star_link_or_unknown_frames(self):
+        for invalid in (None, False, 0, 4, "2"):
+            with self.assertRaises(ValueError):
+                self.agent.play("switch", slot=invalid)
+        self.frames = [self.frame] * 2
+        self.task.find_one.return_value = True
+        self.agent._ring = Mock(return_value=None)
+        self.assertEqual(self.agent.play("switch", slot=2)["status"], "exit_star_link_first")
+        self.task.find_one.return_value = False
+        self.task._map_hud.return_value = False
+        self.assertEqual(self.agent.play("switch", slot=2)["status"], "source_changed")
+        self.task._map_hud.return_value = True
+        self.frames = [None, self.frame, self.frame]
+        self.task.is_loading_screen.side_effect = [True, False]
+        self.assertEqual(self.agent.play("switch", slot=2)["status"], "unconfirmed")
+        self.task.send_key.assert_not_called()
+
+    def test_switch_stops_retrying_on_source_loss_or_cancellation(self):
+        self.task._map_hud.return_value = True
+        self.frames = [self.frame] * 4
+        self.task.find_one.side_effect = [False, False, True, TaskDisabledException()]
+        self.agent._ring = Mock(return_value=None)
+        with patch("src.super_queue.shiny_agent.encounter.read_switch_hud", return_value=(1, (1, 2, 3))):
+            self.assertEqual(self.agent.play("switch", slot=2)["status"], "exit_star_link_first")
+            with self.assertRaises(TaskDisabledException):
+                self.agent.play("switch", slot=2)
+        self.task.send_key.assert_called_once_with("2", down_time=0.07)
+
+    def test_look_sequence_skips_loading_masks_all_and_remembers_only_latest(self):
+        frames = [np.full((720, 1280, 3), n, np.uint8) for n in (25, 50, 100, 150, 200)]
+        self.frames = [None, *frames]
+        self.task.is_loading_screen.side_effect = lambda f: f is frames[0]
+        self.agent._observe = Mock(side_effect=lambda f: replace(self.field, frame=f))
+        res = self.agent._call({"tool": "play", "action": "look", "ms": 750, "frames": 4})
+        state = json.loads(res["text"])
+        self.assertEqual(state["frame_times_ms"], [0, 250, 500, 750])
+        self.assertEqual(state["now"]["image_size"], [1280, 720])
+        images = [decode(data) for _, data in res["images"]]
+        self.assertEqual([im.shape[1] for im in images], [960, 960, 960, 1280])
+        self.assertEqual([int(im[0, 0, 0]) for im in images], [50, 100, 150, 200])
+        self.assertTrue(all(im.min() == 0 for im in images))
+        self.assertEqual([im.min() for im in frames], [25, 50, 100, 150, 200])
+        self.assertTrue(np.all(self.agent.last_image == 200))
+        self.assertEqual(self.agent.last_view, ((720, 1280), False))
+        self.task.send_key.assert_not_called()
+        self.task.click.assert_not_called()
+
+    def test_move_sequence_includes_before_during_and_after_without_assuming_progress(self):
+        self.task._map_hud.return_value = True
+        self.agent._observe = Mock(side_effect=lambda f: replace(self.field, frame=f))
+        device = self.task.executor.interaction
+        device.hold_route_key = None
+        request = {"tool": "play", "action": "move", "keys": ["w"], "ms": 750, "frames": 4}
+        for levels in ((60, 60, 60, 60, 60), (60, 60, 70, 80, 90)):
+            self.frames = [np.full_like(self.frame, n) for n in levels]
+            reply = self.agent._call(request)
+            state = json.loads(reply["text"])
+            self.assertFalse(state["movement_interrupted"])
+            self.assertEqual(state["frame_times_ms"], [0, 250, 500, 1000])
+            values = [int(decode(data)[0, 0, 0]) for _, data in reply["images"]]
+            self.assertEqual(values, [*levels[:3], levels[-1]])
+        self.assertEqual(device.send_key_down.call_count, 2)
+        self.assertEqual(device.send_key_up.call_count, 2)
+
+    def test_move_sequence_releases_on_source_loss_and_returns_actual_panel(self):
+        device = self.task.executor.interaction
+        device.hold_route_key = None
+        self.task._map_hud.return_value = False
+        self.agent._observe = Mock(side_effect=[self.field, None])
+        self.frames = [self.frame, self.frame, None, self.frame]
+        with patch("src.super_queue.shiny_agent.encounter.party_and_minimap_visible", return_value=False):
+            res = self.agent._call({"tool": "play", "action": "move", "keys": ["a"], "ms": 1500, "frames": 4})
+        state = json.loads(res["text"])
+        self.assertTrue(state["movement_interrupted"])
+        self.assertFalse(state["now"]["field_hud"])
+        self.assertEqual(state["frame_times_ms"], [0, 750])
+        self.assertEqual(len(res["images"]), 2)
+        self.assertIsNone(self.agent.last_image)
+        device.send_key_up.assert_called_once()
+
+    def test_sequence_rejects_invalid_arguments_and_handles_timeout(self):
+        for options in ({"frames": True}, {"frames": 5}, {"frames": 1}, {"frames": 2, "ms": 0}):
+            with self.assertRaises(ValueError):
+                self.agent.play("move", keys=["w"], **options)
+        with self.assertRaises(ValueError):
+            self.agent.play("burst", frames=3)
+        self.agent._remember(self.field)
+        with self.assertRaises(TimeoutError):
+            self.agent.play("look", frames=3)
+        self.assertIsNone(self.agent.last_image)
+        self.task.executor.interaction.hold_route_key.assert_not_called()
+        self.task.click.assert_not_called()
+
+    def test_move_sequence_releases_on_loading_and_cancellation(self):
+        self.agent._fresh = Mock(return_value=self.field)
+        self.agent._observe = Mock(return_value=None)
+        device = self.task.executor.interaction
+        device.hold_route_key = None
+        self.frames = [self.frame] * 3
+        self.task.is_loading_screen.side_effect = [True, False, TaskDisabledException()]
+        result = self.agent.play("move", keys=["w"], ms=1000, frames=4)
+        self.assertTrue(result["movement_interrupted"])
+        self.assertEqual(len(result["frame_times_ms"]), 2)
+        with self.assertRaises(TaskDisabledException):
+            self.agent.play("move", keys=["w"], ms=1000, frames=4)
+        self.assertEqual(device.send_key_up.call_count, 2)
+
+    def test_python_can_inspect_source_and_request_a_sequence(self):
+        self.agent.python = PythonTools(self.agent, self.workspace)
+        self.addCleanup(self.agent.python.close)
+        self.frames = [self.frame] * 3
+        self.agent._observe = Mock(return_value=self.field)
+        result = self.agent._call(
+            {
+                "tool": "run_code",
+                "source": "import inspect\nprint(inspect.getsource(type(play.__self__)._pixel_action)[:32])\n"
+                'play("look", ms=500, frames=3)["frame_times_ms"]',
+            }
+        )
+        self.assertIn("def _pixel_action", result["text"])
+        self.assertIn("[0, 250, 500]", result["text"])
+        self.assertEqual(len(result["images"]), 3)
+        self.assertFalse(self.agent.previews)
 
     def test_screenshot_preserves_detail_aspect_ratio_and_does_not_require_ocr(self):
         for h, w, expected in [(1080, 1920, (1080, 1920)), (1440, 3200, (864, 1920)), (768, 1024, (768, 1024))]:
@@ -545,7 +741,7 @@ class ShinyControl(unittest.TestCase):
             self.task.find_one.return_value = True
             self.task.click.side_effect = lambda *a, **kw: require_input("mouse:left")
             agent._ring = Mock(return_value=self.aim.ring)
-            self.assertTrue(agent.play("throw")["input_sent"])
+            self.assertEqual(agent.observe()["auto_inputs_total"], 1)
             with self.assertRaises(PermissionError):
                 require_input("mouse:left")
             raise TaskDisabledException()
@@ -565,17 +761,18 @@ class ShinyControl(unittest.TestCase):
         self.assertFalse(self.agent.report)
         self.assertEqual(self.frame.min(), 190)
 
-    def test_throw_does_not_decide_the_outcome_or_limit_attempts(self):
-        self.task.find_one.return_value = True
-        self.agent._ring = Mock(return_value=self.aim.ring)
-        self.frames = [self.frame] * 3
-        for _ in range(3):
-            self.assertEqual(self.agent.play("throw"), {"input_sent": True})
-        self.assertEqual(self.task.click.call_count, 3)
-        self.assertFalse(self.agent.report)
-        self.task.ocr.assert_not_called()
+    def test_manual_fire_and_temporary_authorization_are_removed(self):
+        for action, params in (
+            ("throw", {}),
+            ("burst", {}),
+            ("look", {"auto_throw": False}),
+            ("aim_at", {"burst_ms": 500}),
+        ):
+            with self.assertRaises(ValueError):
+                self.agent.play(action, **params)
+        self.task.click.assert_not_called()
 
-    def test_burst_rechecks_every_ring_and_stops_on_leaving_star_link(self):
+    def test_automatic_locks_recheck_every_color_and_stop_outside_star_link(self):
         def ring(color, x):
             frame = np.full((1080, 1920, 3), 30, np.uint8)
             cv2.ellipse(frame, (x, 542), (52, 52), 0, -60, 60, color, 5)
@@ -586,10 +783,12 @@ class ShinyControl(unittest.TestCase):
         red = ring((0, 0, 255), 958)
         self.task.box_of_screen.return_value = Box(907, 478, 123, 128)
         self.task.resolution_scale.return_value = 1.0
-        self.task.find_one.side_effect = [True, True, True, True, False]
+        self.task.find_one.side_effect = [True, True, True, True, True, False]
         self.task.click.side_effect = [True, False, True]
-        self.frames = [green, None, np.zeros_like(green), yellow, red, green, green]
-        self.assertEqual(self.agent.play("burst", ms=3000), {"inputs_sent": 2})
+        self.frames = [green, None, np.zeros_like(green), yellow, red, red, green, green]
+        for _ in self.agent._frames(time_out=1.75, raise_if_time_out=False):
+            pass
+        self.assertEqual(self.agent._shots, 2)
         self.assertEqual(len(self.frames), 1)
         self.assertEqual(self.task.click.call_count, 3)
         for call in self.task.click.call_args_list:
@@ -606,9 +805,247 @@ class ShinyControl(unittest.TestCase):
         for x, y, size in [(1920, 0, None), (-1, 0, None), (0, True, None), (0, 0, [300, 300]), (0, 0, [0, 0])]:
             with self.assertRaises(ValueError):
                 self.agent._pixel_position(frame, x, y, size)
-        for duration in (0, 3001, False):
+        for track in ([1], [2, 1, 0], [False, 0], [960, 10], "10,20"):
+            self.frames = [self.frame]
             with self.assertRaises(ValueError):
-                self.agent.play("aim_at", x=480, y=270, burst_ms=duration)
+                self.agent.play("turn_to", x=480, y=270, track=track)
+        self.task._route_turn.assert_not_called()
+
+    def _detail(self, *points):
+        frame = self.frame.copy()
+        texture = np.random.default_rng(42).integers(0, 256, (27, 27, 3), dtype=np.uint8)
+        for x, y in points:
+            frame[y - 13 : y + 14, x - 13 : x + 14] = texture
+        return frame
+
+    def _ready_target(self):
+        self.task.find_one.return_value = True
+        self.task.executor.interaction.hold_route_key = None
+        start = self._detail((480, 270))
+        self.agent._remember(replace(self.aim, frame=start, ring=None))
+        self.test_ring = Mock(return_value=None)
+        self.agent._ring = self.test_ring
+        return start
+
+    def test_model_wait_keeps_firing_without_commands_and_without_clicking_after_report(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event, get_ident
+
+        self.task.find_one.return_value = True
+        self.agent._ring = Mock(return_value=self.aim.ring)
+        self.idle_frames = [self.frame] * 6
+        done = Event()
+        owner = get_ident()
+
+        def click(**kwargs):
+            self.assertEqual(get_ident(), owner)
+            if self.task.click.call_count == 2:
+                done.set()
+
+        self.task.click.side_effect = click
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            self.assertTrue(self.agent._request(pool, Mock(directory=self.workspace), done.wait, 2))
+        self.assertEqual(self.task.click.call_count, 2)
+        self.assertFalse(self.agent.report)
+        self.agent.report = "special"
+        self.now += 1
+        self.agent.on_frame(self.frame)
+        self.assertEqual(self.task.click.call_count, 2)
+
+    def test_approach_turns_before_moving_then_releases_before_click(self):
+        start = self._ready_target()
+        left = self._detail((390, 270))
+        self.agent._remember(replace(self.aim, frame=left, ring=None))
+        ring_frame = start.copy()
+        self.test_ring.side_effect = lambda f: self.aim.ring if f is ring_frame or f is self.frame else None
+        self.frames = [left, left, left, start, start, start, ring_frame, self.frame, ring_frame]
+        device = self.task.executor.interaction
+        self.task.click.side_effect = lambda **kw: device.send_key_up.assert_called_once()
+        result = self.agent.play("approach_and_catch", x=390, y=270, move_ms=1500)
+        self.assertEqual(result, {"turns": 2, "status": "fired", "inputs_sent": 1})
+        device.send_key_down.assert_called_once_with("w", activate=False)
+        device.send_key_up.assert_called_once_with("w")
+        self.task.click.assert_called_once()
+
+    def test_approach_already_in_range_retries_swallowed_clicks_across_tools(self):
+        start = self._ready_target()
+        self.test_ring.return_value = self.aim.ring
+        self.frames = [start] * 7
+        self.task.click.side_effect = [False, False, True, True]
+        result = self.agent.play("approach_and_catch", x=480, y=270)
+        self.assertEqual(result["status"], "locked")
+        self.agent.play("look", ms=1250)
+        self.agent._call({"tool": "screenshot"})
+        self.assertEqual(self.agent._shots, 2)
+        self.task.executor.interaction.send_key_down.assert_not_called()
+        self.task._route_turn.assert_not_called()
+
+    def test_nearby_marker_disappears_body_controls_motion_but_any_ring_fires(self):
+        body = self._ready_target()
+        start = body.copy()
+        start[207:234, 467:494] = np.random.default_rng(5).integers(0, 256, (27, 27, 3), dtype=np.uint8)
+        for close, ring, expected in (
+            (body, None, "no_ring"),
+            (self.frame, None, "target_lost"),
+            (self.frame, self.aim.ring, "fired"),
+            (self._detail((480, 270), (545, 270)), self.aim.ring, "fired"),
+        ):
+            self.test_ring.side_effect = lambda f: ring if f is not start else None
+            self.agent._remember(replace(self.aim, frame=start))
+            self.frames = [start, start] + [close] * 6
+            result = self.agent.play("approach_and_catch", x=480, y=270, track=[480, 220], move_ms=500)
+            self.assertEqual(result["status"], expected)
+        self.assertEqual(self.task.click.call_count, 2)
+
+    def test_approach_requires_fresh_star_link_and_valid_movement_budget(self):
+        with self.assertRaises(ValueError):
+            self.agent.play("approach_and_catch", x=480, y=270)
+        for ms in (False, 59, 3001, 0.5):
+            with self.assertRaises(ValueError):
+                self.agent.play("approach_and_catch", x=480, y=270, move_ms=ms)
+        self.agent._remember(self.field)
+        with self.assertRaises(ValueError):
+            self.agent.play("approach_and_catch", x=480, y=270)
+        self.task.click.assert_not_called()
+        self.task.executor.interaction.send_key_down.assert_not_called()
+
+    def test_approach_releases_on_timeout_loading_and_cancellation(self):
+        device = self.task.executor.interaction
+        start = self._ready_target()
+        self.frames = [start] * 10
+        res = self.agent.play("approach_and_catch", x=480, y=270, move_ms=500)
+        self.assertEqual(res["status"], "no_ring")
+        self.assertNotIn("auto_throw", res)
+        self.assertLessEqual(self.now, 1.5)
+        self.agent._remember(replace(self.aim, frame=start))
+        self.frames = [start] * 3
+        self.task.is_loading_screen.side_effect = [False, False, True]
+        self.assertEqual(self.agent.play("approach_and_catch", x=480, y=270)["status"], "source_changed")
+        self.agent._remember(replace(self.aim, frame=start))
+        self.task.is_loading_screen.side_effect = [False, False, TaskDisabledException()]
+        self.frames = [start] * 3
+        with self.assertRaises(TaskDisabledException):
+            self.agent.play("approach_and_catch", x=480, y=270)
+        self.assertEqual(device.send_key_up.call_count, 3)
+        self.task.click.assert_not_called()
+
+    def test_automatic_fire_stops_on_focus_loss_loading_unknown_and_cancellation(self):
+        start = self._ready_target()
+        self.test_ring.return_value = self.aim.ring
+        self.frames = [start] * 5
+        self.task._can_drive.return_value = False
+        self.agent.observe()
+        self.task._can_drive.return_value = True
+        self.task.is_loading_screen.side_effect = [True, False, False, False]
+        self.task.find_one.side_effect = [False, True, True]
+        self.agent.observe()
+        self.task.click.assert_not_called()
+        self.agent.observe()
+        self.task.click.assert_called_once()
+        self.task.executor.exit_event.is_set.return_value = True
+        with self.assertRaises(TaskDisabledException):
+            self.agent.observe()
+        self.task.click.assert_called_once()
+
+    def test_zoom_screenshot_and_fresh_look_share_one_cooldown_even_on_reused_buffers(self):
+        start = self._ready_target()
+        self.task.find_one.side_effect = [False, True, True, True, True, True, True]
+        self.frames = [start] * 7
+        self.test_ring.return_value = self.aim.ring
+        self.agent.play("aim")
+        self.assertEqual(self.task.click.call_count, 2)
+        self.agent._call({"tool": "screenshot"})
+        self.assertEqual(self.task.click.call_count, 2)
+        self.test_ring.return_value = None
+        self.agent.play("look", ms=0)
+        self.test_ring.return_value = self.aim.ring
+        self.now += 25
+        self.assertEqual(self.agent.observe()["auto_inputs_total"], 3)
+        self.task.ocr.assert_not_called()
+
+    def test_move_turn_and_look_fire_on_first_lock_without_prior_selection(self):
+        self.task.find_one.return_value = True
+        self.agent._ring = Mock(return_value=self.aim.ring)
+        for action, params in (("move", {"keys": ["w"]}), ("turn", {"dx": 80}), ("look", {"ms": 0})):
+            self.frames = [self.frame] * 2
+            self.now += 1
+            self.agent.play(action, **params)
+        self.assertEqual(self.task.click.call_count, 3)
+        self.task._route_turn.assert_not_called()
+        self.task.executor.interaction.send_key_down.assert_not_called()
+
+    def test_sequence_stops_for_delayed_ring_and_returns_panel(self):
+        start = self._ready_target()
+        ready = start.copy()
+        self.test_ring.side_effect = lambda f: self.aim.ring if f is ready else None
+        self.agent._observe = Mock(side_effect=[replace(self.aim, ring=None), None, None, None])
+        self.frames = [start, start, ready, self.frame, self.frame, self.frame]
+        reply = self.agent._call({"tool": "play", "action": "move", "keys": ["w"], "ms": 1000, "frames": 4})
+        result = json.loads(reply["text"])
+        self.assertEqual(result["result"]["status"], "fired")
+        self.assertTrue(result["movement_interrupted"])
+        self.assertFalse(result["now"]["field_hud"])
+        self.assertEqual(len(reply["images"]), 2)
+        self.task.click.assert_called_once()
+        self.task.executor.interaction.send_key_up.assert_called_once()
+
+    def test_model_detail_crosses_reticle_but_cannot_jump_before_input_or_choose_a_duplicate(self):
+        for start, end in [((332, 300), (607, 263)), ((330, 266), (601, 109))]:
+            patch_ = AimPatch(self._detail(start), *start)
+            self.assertIsNone(patch_.locate(self._detail(end), panning=False))
+            self.assertEqual(patch_.locate(self._detail(end)), end)
+            self.assertIsNone(patch_.locate(self._detail(end, (480, 270))))
+            self.assertIsNone(patch_.locate(self.frame))
+
+    def test_model_anchor_survives_occlusion_and_corrects_overshoot_before_throw(self):
+        self.task.find_one.return_value = True
+        # The model saw (377,196) with the body 40px lower. Reacquire on
+        # the first live frame, then lose one frame and overshoot the centre.
+        self.agent._remember(replace(self.aim, frame=self._detail((377, 196))))
+        start = self._detail((390, 210))
+        overshoot = self._detail((570, 250))
+        aligned = self._detail((480, 230))
+        self.agent._ring = Mock(side_effect=lambda f: self.aim.ring if f is aligned else None)
+        self.frames = [start, self.frame, overshoot, aligned, self.frame]
+        result = self.agent.play("aim_at", x=754, y=472, track=[754, 392], image_size=[1920, 1080])
+        self.assertEqual(result, {"status": "fired", "turns": 2, "inputs_sent": 1})
+        first, second = self.task._route_turn.call_args_list
+        self.assertEqual(first.args, (-158, -20))
+        self.assertTrue(0 < second.args[0] < abs(first.args[0]))
+        self.task.click.assert_called_once()
+
+    def test_missing_selection_stops_turning_but_fires_on_an_unrelated_ring(self):
+        self.task.find_one.return_value = True
+        start = self._detail((600, 226))
+        self.agent._ring = Mock(side_effect=lambda f: None if f is start else self.aim.ring)
+        for visible in (False, True):
+            self.now += 1
+            self.agent._remember(replace(self.aim, frame=start))
+            self.frames = ([start] if visible else []) + [self.frame] * 6
+            result = self.agent.play("aim_at", x=600, y=270, track=[600, 226])
+            self.assertEqual(result, {"status": "fired", "turns": int(visible), "inputs_sent": 1})
+        self.assertEqual(self.task.click.call_count, 2)
+        self.task._route_turn.assert_called_once()
+
+    def test_auto_fire_returns_panel_and_dismiss_saves_it_without_deciding_success(self):
+        panel = self.frame.copy()
+        panel[:] = 110
+        animation = replace(self.aim, ring=None)
+        self.agent._observe = Mock(side_effect=[animation, None, animation, None, None, None, None, self.field])
+        self.frames = [self.frame] * 3 + [panel] * 4 + [self.frame]
+        self.frames.insert(0, self.frame)
+        self.task.find_one.side_effect = [True] + [False] * 8
+        self.agent._ring = Mock(return_value=self.aim.ring)
+        reply = self.agent._call({"tool": "play", "action": "aim_at", "x": 480, "y": 270})
+        self.assertFalse(json.loads(reply["text"])["now"]["field_hud"])
+        self.assertEqual(decode(reply["images"][0][1])[20, 20, 0], 110)
+        self.assertIsNone(self.agent.notification_frame)
+        self.task.queue_context.panel_exit.return_value = None
+        self.agent._call({"tool": "play", "action": "dismiss", "keep": True})
+        assert self.agent.notification_frame is not None
+        self.assertEqual(self.agent.notification_frame[20, 20, 0], 110)
+        self.task.send_key.assert_called_once_with("esc", down_time=0.07)
+        self.assertFalse(self.agent.report)
 
     def test_turn_to_rechecks_lost_and_delayed_turns_then_only_corrects_residual(self):
         def at(x):
@@ -618,12 +1055,14 @@ class ShinyControl(unittest.TestCase):
 
         self.frames = [None, at(600), at(600), at(600), at(600), at(600), at(505), at(505), at(480)]
         result = self.agent.play("turn_to", x=600, y=270)
-        self.assertEqual(result, {"status": "aligned", "turns": 3})
-        self.assertEqual([c.args for c in self.task._route_turn.call_args_list], [(192, 0), (192, 0), (192, 0)])
+        self.assertEqual(result, {"status": "aligned", "turns": 4})
+        self.assertEqual(
+            [c.args for c in self.task._route_turn.call_args_list], [(106, 0), (106, 0), (106, 0), (22, 0)]
+        )
         self.task._route_turn.reset_mock()
         self.frames = [at(600), None, at(505), at(480)]
         self.assertEqual(self.agent.play("turn_to", x=600, y=270)["status"], "aligned")
-        self.assertEqual([c.args for c in self.task._route_turn.call_args_list], [(192, 0), (40, 0)])
+        self.assertEqual([c.args for c in self.task._route_turn.call_args_list], [(106, 0), (22, 0)])
         self.task.click.assert_not_called()
 
     def test_aim_at_throws_on_first_new_ring_even_when_reticle_hides_the_patch(self):
@@ -631,20 +1070,26 @@ class ShinyControl(unittest.TestCase):
         acquired = self.frame.copy()
         self.agent._ring = Mock(side_effect=lambda f: self.aim.ring if f is acquired else None)
         self.frames = [self.frame, None, acquired, self.frame]
-        self.assertEqual(
-            self.agent.play("aim_at", x=580, y=220, burst_ms=100), {"status": "fired", "turns": 1, "inputs_sent": 1}
-        )
-        self.task._route_turn.assert_called_once_with(320, -90)
+        self.assertEqual(self.agent.play("aim_at", x=580, y=220), {"status": "fired", "turns": 1, "inputs_sent": 1})
+        self.task._route_turn.assert_called_once_with(176, -50)
         self.task.click.assert_called_once_with(down_time=0.01, after_sleep=0)
         self.assertFalse(self.agent.report)
+
+    def test_unrelated_ring_after_a_lost_body_still_fires(self):
+        start = self._detail((580, 220))
+        unrelated = self.frame.copy()
+        self.task.find_one.return_value = True
+        self.agent._ring = Mock(side_effect=lambda f: self.aim.ring if f is unrelated else None)
+        self.agent._remember(replace(self.aim, frame=start))
+        self.frames = [start, self.frame, unrelated, unrelated, unrelated]
+        self.assertEqual(self.agent.play("aim_at", x=580, y=220)["status"], "fired")
+        self.task.click.assert_called_once()
 
     def test_aim_at_center_waits_for_valid_ring_without_turning_or_blind_clicks(self):
         self.task.find_one.return_value = True
         self.agent._ring = Mock(return_value=None)
         self.frames = [self.frame] * 4
-        self.assertEqual(
-            self.agent.play("aim_at", x=480, y=270, ms=500), {"status": "no_ring", "turns": 0, "inputs_sent": 0}
-        )
+        self.assertEqual(self.agent.play("aim_at", x=480, y=270), {"status": "no_ring", "turns": 0, "inputs_sent": 0})
         self.task._route_turn.assert_not_called()
         self.task.click.assert_not_called()
         self.frames = [self.frame]
@@ -664,15 +1109,13 @@ class ShinyControl(unittest.TestCase):
             self.assertEqual(result, {"status": "source_changed", "turns": 1, "inputs_sent": 0})
         self.task.click.assert_not_called()
 
-    def test_pixel_actions_do_not_fire_at_old_ring_unknown_frame_or_changed_source(self):
-        self.agent._ring = Mock(return_value=self.aim.ring)
-        self.task.find_one.return_value = True
-        self.frames = [self.frame] * 5
-        self.assertEqual(self.agent.play("aim_at", x=700, y=250)["status"], "target_lost")
+    def test_pixel_actions_drop_old_points_on_unknown_frame_or_changed_source(self):
+        self.agent._ring = Mock(return_value=None)
         self.task.find_one.side_effect = [True, False]
         self.frames = [self.frame] * 2
         self.assertEqual(self.agent.play("aim_at", x=700, y=250)["status"], "source_changed")
         self.task.find_one.side_effect = None
+        self.task.find_one.return_value = True
         self.task._route_turn.reset_mock()
         self.agent._render(self.frame, self.field, attach=False)
         self.frames = [self.frame]
@@ -707,16 +1150,6 @@ class ShinyControl(unittest.TestCase):
         self.assertFalse(self.aim.description()["capture_notice"])
         self.assertFalse(self.agent.report)
         self.task.click.assert_not_called()
-
-    def test_burst_timeout_and_cancellation(self):
-        self.task.find_one.return_value = True
-        self.agent._ring = Mock(return_value=self.aim.ring)
-        self.frames = [self.frame] * 6
-        self.assertEqual(self.agent.play("burst", ms=500), {"inputs_sent": 2})
-        self.task.executor.exit_event.is_set.return_value = True
-        with self.assertRaises(TaskDisabledException):
-            self.agent.play("burst")
-        self.assertEqual(self.task.click.call_count, 2)
 
     def test_python_namespace_can_use_project_registered_task_and_external_file(self):
         self.task.executor.get_all_tasks.return_value = [self.task]
@@ -808,7 +1241,9 @@ class ShinyControl(unittest.TestCase):
             self.assertEqual(decode(result["content"][1]["data"]).shape, (341, 512))
             self.assertFalse(self.agent.preview)
             icons = self.agent._request(pool, io, send, 5, "tools/call", {"name": "reference_icons", "arguments": {}})
-            self.assertEqual(list(ICON_PATHS), ["星彩", "闪光", "异色"])
+            self.assertEqual(list(ICON_PATHS), ["野外与小地图标记", "闪光彩色天赋"])
+            self.assertEqual(len(icons["content"]), 3)
+            self.assertIn("field/minimap marker and the colorful Flash talent", icons["content"][0]["text"])
             originals = self.agent._request(
                 pool, io, send, 6, "tools/call", {"name": "reference_icons", "arguments": {"original": True}}
             )
@@ -826,6 +1261,20 @@ class ShinyControl(unittest.TestCase):
                 self.assertEqual(image.shape[2], 4)
                 self.assertGreaterEqual(min(image.shape[:2]), 42)
 
+            self.frames = [self.frame] * 3
+            series = self.agent._request(
+                pool,
+                io,
+                send,
+                60,
+                "tools/call",
+                {"name": "play", "arguments": {"action": "look", "ms": 500, "frames": 3}},
+            )
+            self.assertEqual(json.loads(series["content"][0]["text"])["frame_times_ms"], [0, 250, 500])
+            self.assertEqual([item["type"] for item in series["content"][1:]], ["image"] * 3)
+
+            self.frame[214:241, 467:494] = np.random.default_rng(6).integers(0, 256, (27, 27, 3), dtype=np.uint8)
+            self.agent._remember(self.field)
             for i, action, status in [(7, "turn_to", "aligned"), (8, "aim_at", "fired")]:
                 self.frames = [self.frame] * 4
                 if action == "aim_at":
@@ -841,11 +1290,53 @@ class ShinyControl(unittest.TestCase):
                     "tools/call",
                     {
                         "name": "play",
-                        "arguments": {"action": action, "x": 480, "y": 270, "image_size": [960, 540], "burst_ms": 50},
+                        "arguments": {
+                            "action": action,
+                            "x": 480,
+                            "y": 270,
+                            "image_size": [960, 540],
+                            "track": [480, 227],
+                        },
                     },
                 )
                 self.assertEqual(json.loads(result["content"][0]["text"])["result"]["status"], status)
                 self.assertEqual(result["content"][1]["type"], "image")
+
+            start = self._ready_target()
+            for i, args, expected in (
+                (9, {"action": "aim_at", "x": 480, "y": 270}, "no_ring"),
+                (10, {"action": "approach_and_catch", "x": 480, "y": 270, "move_ms": 600}, "fired"),
+            ):
+                ring = None if i == 9 else self.aim.ring
+                self.test_ring.return_value = ring
+                self.agent._observe.return_value = replace(self.aim, frame=start, ring=ring)
+                self.frames = [start] * 6
+                result = self.agent._request(pool, io, send, i, "tools/call", {"name": "play", "arguments": args})
+                outcome = json.loads(result["content"][0]["text"])["result"]
+                self.assertEqual(outcome["status"], expected)
+                self.assertNotIn("auto_throw", outcome)
+                self.assertEqual(result["content"][1]["type"], "image")
+            tools = send(11, "tools/list", {})
+            schema = next(t["inputSchema"] for t in tools["tools"] if t["name"] == "play")
+            self.assertIn("switch", schema["properties"]["action"]["enum"])
+            self.assertIn("slot", schema["properties"])
+            self.task.find_one.return_value = False
+            self.task._map_hud.return_value = True
+            self.frames = [start] * 5
+            self.agent._observe.return_value = self.field
+            with patch(
+                "src.super_queue.shiny_agent.encounter.read_switch_hud",
+                side_effect=[(1, (1, 3))] * 2 + [(3, (1, 3))] * 2,
+            ):
+                result = self.agent._request(
+                    pool, io, send, 12, "tools/call", {"name": "play", "arguments": {"action": "switch", "slot": 3}}
+                )
+            self.assertEqual(json.loads(result["content"][0]["text"])["result"]["status"], "switched")
+            self.task.send_key.assert_called_once_with("3", down_time=0.07)
+            for legacy in ("burst", "throw"):
+                self.assertNotIn(legacy, schema["properties"]["action"]["enum"])
+            self.assertFalse({"auto_throw", "burst_ms"} & schema["properties"].keys())
+            self.task.executor.interaction.send_key_down.assert_not_called()
 
     def test_report_terminates_a_live_cli_without_waiting_for_another_model_turn(self):
         # Stand in for Claude. Report a catch, then deliberately never finish the turn.
@@ -881,7 +1372,7 @@ runpy.run_path(path)['request'](Path(folder), 'report_capture', report='golden o
         ):
             cls.return_value.prompt.side_effect = [
                 '{"tool":"run_code","source":"x=42"}',
-                '{"tool":"report_capture","report":"星彩水灵仔，捕获界面有特殊标识"}',
+                '{"tool":"report_capture","report":"星彩水灵仔，捕获界面有星彩前缀"}',
             ]
             self.assertTrue(catch_shiny(self.task, CFG))
             self.assertEqual(cls.return_value.prompt.call_count, 2)
@@ -891,6 +1382,40 @@ runpy.run_path(path)['request'](Path(folder), 'report_capture', report='golden o
         self.assertEqual(sum(c.kwargs.get("notify", False) for c in self.task.log_info.call_args_list), 1)
         self.assertIn("星彩水灵仔", self.task.log_info.call_args.args[0])
         self.assertTrue((self.workspace / "memory").is_dir())
+
+    def test_first_prompt_includes_both_clean_references_then_fresh_masked_frame_with_guides(self):
+        io = Mock(directory=self.workspace)
+        self.frames = [None, self.frame]
+        self.agent._observe = Mock(return_value=self.field)
+        with (
+            patch("src.super_queue.shiny_agent.encounter.launch", return_value=nullcontext(io)),
+            patch("src.super_queue.shiny_agent.encounter.Session") as cls,
+        ):
+            session = cls.return_value
+            session.images = True
+            session.prompt.return_value = "stop"
+            self.assertFalse(self.agent.run(CFG))
+            prompt, (field, talent, screenshot) = session.prompt.call_args.args
+            self.assertNotIn('"field":', prompt)
+            delivered = self.agent._call({"tool": "get_skill"})["text"]
+            self.assertTrue(delivered.startswith(SKILL))
+            self.assertTrue(prompt.startswith(delivered))
+            self.assertIn(str(self.workspace.resolve()), delivered)
+            caption, raw_state = prompt[len(delivered) :].strip().splitlines()
+            self.assertIn("field/minimap marker and the colorful Flash talent", caption)
+            self.assertIn("Only image 3 is the live game frame", caption)
+            self.assertEqual(json.loads(raw_state)["image_size"], [960, 540])
+            self.assertIn('"guides": "x,y in image_size"', prompt)
+            self.assertEqual(field, reference_icon(ICON_PATHS["野外与小地图标记"], original=False))
+            self.assertEqual(talent, reference_icon(ICON_PATHS["闪光彩色天赋"], original=False))
+            self.assertEqual(screenshot[0], "image/jpeg")
+            guided = decode(screenshot[1])
+            self.assertEqual(guided.min(), 0)
+            self.assertGreater(guided[120, 160, 0], 210)
+            self.assertTrue(np.all(guided[220:320, 425:535] == 190))
+            self.assertTrue(np.all(self.agent.last_image == 190))
+            self.assertEqual(self.frame.min(), 190)
+            session.prompt.assert_called_once()
 
     def test_tools_do_not_extend_absolute_deadline_or_reset_stall(self):
         io = Mock(directory=self.workspace)
@@ -963,21 +1488,39 @@ runpy.run_path(path)['request'](Path(folder), 'report_capture', report='golden o
                     self.assertIs(error.exception, alert)
             self.assertEqual(task.teleport_to.call_count, 1 + result)
 
-    def test_star_link_observe_hides_minimap_camera_and_badges(self):
-        self.task.find_one.return_value = True
+    def test_observe_and_render_leave_target_selection_to_model(self):
         self.task._riding.return_value = None
-        map_badge = ShinyBadge(94, 56, 12, 13, 0.9, True)
-        field_badge = ShinyBadge(467, 186, 20, 20, 0.9, False)
         with (
             patch.object(self.agent, "_ring", return_value=None),
-            patch("src.super_queue.shiny_agent.encounter.special_kibo_badges", return_value=[map_badge, field_badge]),
+            patch("src.image.kibo_hunt.shiny_detector", side_effect=AssertionError("no badge detection")),
             patch("src.super_queue.shiny_agent.encounter.minimap_heading", return_value=123.0) as heading,
         ):
-            view = self.agent._observe(self.frame)
-        assert view is not None
-        self.assertIsNone(view.camera)
-        self.assertEqual(view.badges, (field_badge,))
-        heading.assert_not_called()
+            for link in (False, True):
+                self.task.find_one.return_value = link
+                view = self.agent._observe(self.frame)
+                self.assertIsNotNone(view)
+                state, image = self.agent._render(self.frame, view)
+                self.assertNotIn("map", state)
+                self.assertNotIn("field", state)
+                self.assertEqual(state["camera"], None if link else 123.0)
+                self.assertTrue(np.all(decode(image[1])[:400] == 190))
+        heading.assert_called_once()
+
+    def test_aim_guides_do_not_contaminate_tracking_or_notification_images(self):
+        self.agent.act = Mock(return_value=self.aim)
+        reply = self.agent._call({"tool": "play", "action": "aim"})
+        self.assertIn("guides", json.loads(reply["text"])["now"])
+        guided = decode(reply["images"][0][1])
+        self.assertGreater(guided[120, 160, 0], 210)
+        self.assertTrue(np.all(guided[220:320, 425:535] == 190))
+        self.assertTrue(np.all(self.agent.last_image == 190))
+        self.frames = [self.frame]
+        self.agent._observe = Mock(return_value=self.aim)
+        clean = self.agent._call({"tool": "screenshot", "keep": True})
+        self.assertNotIn("guides", json.loads(clean["text"])["now"])
+        self.assertEqual(decode(clean["images"][0][1])[120, 160, 0], 190)
+        assert self.agent.notification_frame is not None
+        self.assertEqual(self.agent.notification_frame[120, 160, 0], 190)
 
     def test_land_and_mount_exit_star_link_before_checking_lingering_mount_hints(self):
         # On foot in Star Link, lingering altitude hints can make mounted=True or None.
@@ -1042,9 +1585,8 @@ runpy.run_path(path)['request'](Path(folder), 'report_capture', report='golden o
         self.task.click.assert_called_once_with(self.task.safe_box)
 
     def test_face_skips_camera_flicker_before_turning(self):
-        pin = ShinyBadge(94, 56, 12.5, 13.5, 0.9, True)
-        view = replace(self.field, badges=(pin,))
-        bearing = view.description()["map"][0]["bearing"]
+        view = self.field
+        bearing = 90
         aligned = replace(view, camera=bearing)
         self.agent._observe = Mock(side_effect=lambda frame: frame)
         self.frames = [replace(view, camera=None), replace(view, camera=bearing - 15), None, aligned]

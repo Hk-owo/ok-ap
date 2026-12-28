@@ -575,7 +575,7 @@ class PatrolScheduler:
                     from src.super_queue.shiny_agent.encounter import configured
 
                     if config := configured(self.task, "patrol"):
-                        raise _AgentHandoff(config, self._shiny_evidence.badges)
+                        raise _AgentHandoff(config)
             finally:
                 self._shiny_evidence = previous_evidence
         if now - self._last_publish >= 0.15:

@@ -98,6 +98,9 @@ class SuperQueueTask(BaseRouteTask):
         ):
             return
         super()._inspect_frame(frame)
+        # Include frames read directly by the agent's Python scripts on the executor.
+        if ctx and ctx.agent_deadline is not None and ctx.agent_on_frame is not None:
+            ctx.agent_on_frame(frame)
 
     def _prepare_member(self):
         self._logged_in = False

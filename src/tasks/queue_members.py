@@ -124,6 +124,7 @@ class MemberSession:
         self.pending_focus = None
         self.recovering = False
         self.agent_deadline: float | None = None
+        self.agent_on_frame = None
         self.device = host.executor.interaction
         if isinstance(self.device, GameInteraction):
             self.window = host.hwnd
@@ -151,10 +152,10 @@ class MemberSession:
         return _temporary(self.host, queue_context=self)
 
     @contextmanager
-    def agent_control(self, deadline: float):
+    def agent_control(self, deadline: float, *, on_frame=None):
         """Charge active time, but preserve the member's previous idle budget during handoff."""
         self.check()
-        with _temporary(self, agent_deadline=deadline):
+        with _temporary(self, agent_deadline=deadline, agent_on_frame=on_frame):
             try:
                 yield
             finally:

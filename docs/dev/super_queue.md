@@ -57,6 +57,10 @@ Windows 子进程挂起创建，加入关闭时清理整个进程树的 Job 后�
 [Python 工具](../../src/super_queue/shiny_agent/python_tools.py)复用 ok-script 的 CodeSession 命名空间和输出捕获，
 提供当前 `self`、`task`、`get_task(id)`、`executor`、`og` 和项目路径。允许导入项目代码、联网检索及运行外部文件。
 `user_data/shiny_agent/{memory,scripts,tests}` 跨会话保留。Python 与应用同权限，指令中的使用边界不提供沙箱隔离。
+遇到动作反复无效或识别结果与画面不一致时，Skill 引导 Agent 核对新帧和报错，
+通过 `run_code` 配合 `inspect.getsource` 或 `project` 下的源码检查实际实现，
+先写短脚本验证，再用 `run_file` 复用。
+脚本沿用当前任务线程和输入约束，不能重新启动任务、切换卡槽、调用战斗或徽标检测。
 接管期间，`SuperQueueTask` 将空帧交给 Agent 的画面循环跳过。退出时恢复原来的路线检查。
 `MemberSession.agent_control` 保留接管前的无进展计时，接管期间仍累计成员活跃时间，
 所有工具调用都不能重置 `stall_timeout`。
@@ -64,44 +68,95 @@ Windows 子进程挂起创建，加入关闭时清理整个进程树的 Job 后�
 Python 可用 `remaining_seconds()` 查看剩余秒数。
 到期后独立计时器终止进程树，任务循环和 Python 脚本也会检查截止时间。阻塞的原生调用需自行设置超时。
 
-接管只允许星结及必要的移动、转镜和结果页确认，严禁战斗和换卡。只用玩家选中的卡槽，确认耗尽后停止投卡。
+接管只允许星结及必要的移动、转镜、换人和结果页确认，严禁战斗和换卡。使用按 G 默认的星结卡，假定数量充足，模型不管理星结卡。
 项目输入层在当前执行上下文限制逻辑按键，阻止战斗入口、锁敌、文本输入、拖拽、滚轮和直接鼠标按下。
-投卡工具在同帧确认星结图标和光圈后才按下不带坐标的左键，避免桌面与云游戏镜头偏移。
+宿主在同帧确认星结图标和光圈后才按下不带坐标的左键，避免桌面与云游戏镜头偏移。
 仅在确认有非野外弹窗时使用 `play("dismiss")`。
 云游戏镜头重居中时在内部临时放行 `alt`。松键始终可用，退出时恢复原输入范围。
 
 Agent 可在骑乘状态下直接瞄准，`play` 同时提供 `land`、`mount`、`look`、`dismiss`、
-`move`（含 `shift`，60–3000ms）、`turn`、`face`、`aim`、`exit`、`throw` 和 `burst`。
-`play("burst", ms=3000)` 在任务线程连续投卡，与辅助星结共用准星区域及光圈检测器。
-每帧检查星结界面，光圈出现就按节奏点击，退出星结立即停止。投卡期间无需等待模型回复。
-单次尝试仍可使用 `play("throw")`。星结模式下小地图隐藏，状态不再输出小地图方向或小地图徽标。
+`move`（含 `shift`，60–3000ms）、`turn`、`face`、`aim`、`exit`。
+接管时 MemberSession 临时挂接 Encounter.on_frame，
+SuperQueueTask 在执行器线程逐帧检查，包含 Python 脚本直接取帧。
+等待模型回复期间仍用 task.loop 取新帧。
+与辅助星结共用准星区域、光圈检测器和默认的 0.35 秒点击冷却。
+星结中红、黄、绿任一有效光圈出现即停步投卡，无需确认目标身份。普通奇波也抓，遇袭优先瞄准攻击者。
+失去光圈、离开星结、加载或失焦时不点击，重新锁定后自动继续。接管结束清除回调。
+星结模式下小地图隐藏，camera 为 null。吸附后准星跟随奇波运动，避免多余转镜。
+
+骑乘时标识可见距离更远，下坐骑可能丢标，进出显示范围都可能有延迟。距离合适仍不见标识时可换人强制刷新。
+`play("switch", slot=2)` 按右侧队伍从上到下的 1–3 号换人。仅在野外且连续新帧确认出战编号和目标白色生命条时，
+临时放行该角色对应的数字键，按后复查出战编号。空条、队伍不清或星结界面不发送数字键。
+角色阵亡时优先沿用游戏自动换上的活人，必要时切换至其他存活角色继续抓捕。切换后丢弃旧瞄准点。
+
+`play("look", ms=750, frames=4)` 在原地取一段画面，
+`play("move", keys=["w"], ms=1200, frames=4)`
+从按键前开始采样，包含移动中的画面和松键后的新帧。
+两者都可从 MCP、JSON 和 Python 调用。
+省略 `frames` 时维持单帧行为。指定时限 2–4 张、60–3000 毫秒，实际图数受帧率和移动中断影响，不复制帧补齐。
+图片按时间排序，`frame_times_ms` 是按任务活跃时间记录的相对首帧采样毫秒数。
+前面的画面长边最多 960 像素，末帧使用常规截图尺寸，只有末帧对应 `now` 和后续选点。全部图片都遮挡隐私区域。
+移动时空帧、加载或来源变化会提前松键并返回 `movement_interrupted=true`。
+自动投卡也会中断移动，先读 `result.status` 和末帧再判断是否需要继续。
+模型结合近景视差、小地图和距离变化判断是否受阻。静止画面本身不能证明卡住。
+
+脚本检测徽标只用于路线和巡游发现。接管时不传徽标坐标，接管期间不调用徽标检测器、不画目标框。
+支持图片输入的会话在首条消息中依次收到野外标记参考图、闪光彩色天赋参考图和交接后重新获取的游戏画面。
+模型自行判断目标、距离及方向。`face` 按模型给出的北起顺时针方位角转镜，用当前小地图视锥核对剩余角度。
 
 截图和操作结果默认附图，保留比例，长边最多 1920 像素，总像素最多 1920×1080，
 采用 JPEG 质量 95、4:4:4 采样。
-frame_size 和 image_size 分别给出原帧和传输图片的宽高，标记沿用 960×540 基准。
+frame_size 和 image_size 分别给出原帧和传输图片的宽高。
+首张游戏画面、开镜和需要重新选点的预览含固定十字坐标刻度，`guides` 表明刻度使用传输图片的像素。
+刻度不进入跟踪、通知或 `screenshot` 截图。
 `show_image` 会将小裁图放大至长边 512，优先使用无损 PNG。
-单次 `run_code` 最多返回最后 4 张。
+单次 `run_code` 或 `run_file` 中，连续帧与 `show_image` 共用最后 4 张图片的额度。
 MCP 工具调用按提交顺序串行执行，
 异常返回 `isError=true` 并在 `play` 失败时尽量附带最新画面。
 
-`play("turn_to", x=720, y=305)` 只转镜。调用 `play("aim")` 进入星结，等变焦稳定后在新图上选奇波身体。
-`play("aim_at", x=720, y=305, burst_ms=3000)` 转镜并在可投光圈出现时立即连投，
-连投时长为 1–3000ms。
-两个动作均以返回整图的左上角为原点。等比缩放后传 `image_size=[宽, 高]`，
-使用原帧坐标则传 `frame_size` 的值。
-新帧中只补剩余偏差，丢失目标或画面变化时根据返回图重新定位。`inputs_sent` 仅记录投卡输入次数。
+模型按目标下方的距离决定何时开镜。
+通常在 18–25 米短移接近，10–18 米开镜，
+10 米以内停止前进，5 米以内必要时退开。
+距离过近时闪光图标会消失。模型需结合身体外形、相对位置和准星吸附连续性判断，近身丢标可先拉开再定位。
+`play("turn_to", x=720, y=305)` 用于转镜。`play("aim")` 开镜，变焦期间已可自动投卡。
+开镜后可用 `play("aim_at", x=720, y=305)` 对准身体。前路安全且仍需接近时用
+`play("approach_and_catch", x=720, y=305, move_ms=800)`，
+前进上限为 60–3000ms，默认 800ms。
+跟踪仅用于决定如何转镜和接近。出现任意可投光圈时优先松开移动键并自动投卡。
+
+三个像素动作均以返回整图的左上角为原点。等比缩放后传 `image_size=[宽, 高]`，
+使用原帧坐标则传 `frame_size` 的值。可另传 `track=[横坐标, 纵坐标]`，例如同图中随身体移动的清晰特征。
+模型指定瞄准点和跟踪点，脚本跟踪这块局部图像并保持两点偏移，不将参考图用于匹配。
+组合动作中若跟踪点消失，尝试复核原选点处的身体纹理。两处都无法确认时停止前进并回图。
+首先在新帧核对选点附近的纹理，转镜后允许越过准星，按各轴实际位移修正剩余偏差。
+遇到遮挡或多个相似候选时暂不操作，超时后返回新图供模型重新选择。切换页面或分辨率时放弃旧点。
+瞄准时触发投卡后工具短暂复查画面，优先返回重新出现的光圈、疑似获得条或弹窗，仍由模型判断结果。
+`inputs_sent` 记录本次动作触发的投卡输入次数，`auto_inputs_total` 记录接管期间累计输入次数，均不能证明抓获。
 
 普通奇波通常只在左侧显示名字、等级、评分和天赋。退出星结后提示可能延迟出现，连抓时依次显示。
 `capture_notice` 仅提示本帧可能有获得条，不累计数量或判定品质。退卡提示和单个金色天赋都不能作为抓闪依据。
-特殊奇波一定显示捕获结果页，普通奇波偶尔也会显示。Agent 根据本次捕获界面上的本地化名称前缀、外观金边、额外彩色天赋或特殊标识判断。
-`reference_icons()` 按星彩、闪光、异色的顺序返回 384×384 深色不透明底的 PNG 预览。
-传入 original=true 可获取[透明 PNG 原图](../../assets/kibo/special/)，
+特殊奇波一定显示捕获结果页，普通奇波偶尔也会显示。Agent 根据本次捕获界面上的星彩或异色名称前缀、外观金边或额外彩色天赋判断。
+闪光彩色天赋在结果页右侧，同一个银白圆底内有三颗横排的彩色四角星，中间大、两侧小，另有一道彩色斜环。
+单颗蓝星、纯金色星组和多个独立的普通天赋都不能据此判为闪光。
+`reference_icons()` 依次返回「野外与小地图标记」「闪光彩色天赋」
+两张 384×384 深色不透明底的 PNG 预览。
+传入 original=true 可获取[透明 PNG](../../assets/kibo/special/)，
 Python 中通过 `icon_paths` 按中文名称取路径。
-国服表版本 `36013498`，纹理版本 `35950337`。原始 Sprite 在 `Assets/Arts/UI/Page/PetBox/Radar/`，
-依次为 `tex_pet_icon_xuancai`、`tex_pet_icon_shanguang`、`tex_pet_icon_yise`。
-更新时用 `tools.game_cdn.GameResources` 读取 Sprite 所在资源包及 `Assets/ResourcesAssets/UI/Atlas/PetBox.spriteatlas`，
-将两者一起交给 `tools.game_assets.configure_unitypy().load`，按 Sprite 名导出 `image`，保留原生尺寸和透明通道。
-Agent 可用 `screenshot(keep=true)` 或 Python 的 `keep_screenshot(frame)` 指定通知配图。
+国服表版本 `36013498`，纹理版本 `35950337`。野外与小地图标记取自
+`Assets/Arts/UI/Icon/MapNode/tex_icon_mapnode_specialqibo.png`，
+导出同名 Sprite 的 70×81 透明图。
+彩色天赋参考图 [per_gene_colorful.png](../../assets/kibo/special/per_gene_colorful.png) 是结算页分层资源的静态预览。
+按 `Assets/ResourcesAssets/UI/Pages/Pet/cellPetGetGene.prefab`
+下的 `per_gene_colorful` 查找图层。
+用 `tools.game_cdn.GameResources` 读取其 Sprite 依赖包（该版本 bundle 401842）
+和 `Assets/ResourcesAssets/UI/Atlas/PetgetNew.spriteatlas`，
+一起交给 `tools.game_assets.configure_unitypy().load`。
+导出 `tex_kibogain_` 前缀的 `bubble_shine2`、`bubble_shine2_color`、
+`star_shine2_left`、`star_shine2_mid`、
+`star_shine2_right`、`bubble_shine2_cycle` 和 `deco_cycle`。
+参照预制体的星位及结果页截图，在 120×120 透明画布上呈现圆底、三颗星、斜环和外圈，省略动态粒子及天赋名称。
+Agent 确认捕获后可用 `play("dismiss", keep=True)` 在关闭前保存通知截图，
+也可用 `screenshot(keep=true)` 或 Python 的 `keep_screenshot(frame)` 指定通知配图。
 回到野外后通过 `report_capture(report)` 自述结果。
 宿主只接收报告，不分析捕获画面，不要求截图或物种名。收到报告立即清理进程、松键，记录一次进展并发送通知。
 超时或无成功报告时，刷闪路线仍抛出原发现事件，巡游保留记录并在当前子路线暂停接管。

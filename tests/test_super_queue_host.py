@@ -50,6 +50,7 @@ from src.route.navigation import (
 from src.route.task import RecordingControl
 from src.super_queue.model import PRODUCTION, Member, Plan, Schedule
 from src.super_queue.scheduler import Defer, Done, Entry, Yield
+from src.super_queue.shiny_agent.encounter import Encounter
 from src.super_queue.store import TimingStore, legacy_plans, load_plan, save_plan, selected_plan
 from src.tasks.daily.daily_task_runner import DailyTaskRunner
 from src.tasks.home_production import ProductionJob
@@ -809,7 +810,11 @@ class QueueRecoveryCase(QueueFixture):
         deadline = time.monotonic() + 1800
         with self.assertRaises(RouteNavigationError):
             host._inspect_frame(None)
-        with self.assertRaisesRegex(RuntimeError, "agent failed"), ctx.agent_control(deadline):
+        inspected = []
+        with (
+            self.assertRaisesRegex(RuntimeError, "agent failed"),
+            ctx.agent_control(deadline, on_frame=inspected.append),
+        ):
             frames = host.loop(time_out=12)
             self.assertIsNone(next(frames))
             self.assertIs(next(frames), self.main)
@@ -820,12 +825,40 @@ class QueueRecoveryCase(QueueFixture):
             self.assertEqual(run.active, 350)
             raise RuntimeError("agent failed")
         self.assertIsNone(ctx.agent_deadline)
+        self.assertIsNone(ctx.agent_on_frame)
+        host._inspect_frame(self.main)
+        self.assertEqual(len(inspected), 1)
+        self.assertIs(inspected[0], self.main)
         with self.assertRaises(RouteNavigationError):
             host._inspect_frame(None)
         self.now = 360
         with self.assertRaises(TimeoutError):
             ctx.check()
         self.assertEqual(run.idle, 15)
+
+    def test_agent_auto_fire_handles_script_and_tool_frames_once_and_ends_with_handoff(self):
+        host = self.host
+        member = Member("patrol", "test", stall_timeout=0)
+        host._load(Plan((member,), production=False))
+        ctx = host.queue_context = MemberSession(host, host.queue, host.queue.acquire(member.id, time.time()))
+        self.replay(host, [(1, self.main), (1.1, self.main), (1.5, self.main), (2, self.main)])
+        host.click = Mock()
+        host._can_drive = Mock(return_value=True)
+        host.find_one = Mock(return_value=True)
+        host.is_loading_screen = Mock(return_value=False)
+        agent = Encounter(host)
+        agent._ring = Mock(return_value=SimpleNamespace(box=object(), color="green"))
+        with ctx.agent_control(agent.deadline, on_frame=agent.on_frame):
+            # Direct Python reads and built-in actions share a single cooldown.
+            next(host.loop(time_out=3))
+            host.click.assert_called_once()
+            next(agent._frames(time_out=3))
+            host.click.assert_called_once()
+            host.next_frame()
+            self.assertEqual(host.click.call_count, 2)
+        host.next_frame()
+        self.assertEqual(host.click.call_count, 2)
+        self.assertEqual(agent._ring.call_count, 3)
 
     def test_agent_deadline_stops_task_loops_even_when_stall_is_disabled(self):
         host = self.host

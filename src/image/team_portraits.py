@@ -53,6 +53,25 @@ def read_team_hud(frame: np.ndarray | None) -> tuple[float, ...]:
     return tuple(contrasts)
 
 
+def read_switch_hud(frame: np.ndarray) -> tuple[int | None, tuple[int, ...]]:
+    """野外换人用的出战编号、有明确剩余生命的编号（从 1 开始）。不确定时不选。"""
+    digits = read_team_hud(frame)
+    # 骑乘或过渡期间数字可能全部变灰，不能直接取最暗的一个。
+    dim = [i for i, value in enumerate(digits) if 0 < value < 115]
+    if len(dim) != 1 or not any(value >= 115 for value in digits):
+        return None, ()
+    live = []
+    for i, value in enumerate(digits):
+        if not value:
+            continue
+        # 头像左侧白色生命条的起始段。下方的蓝条、头像和亮着的数字键都不能证明存活。
+        strip = _slot_crop(frame, i, 1686, 260, 11).min(axis=2).mean(axis=1)
+        fill = strip[4:6].mean()
+        if fill >= 200 and fill - max(strip[:2].mean(), strip[-2:].mean()) >= 35:
+            live.append(i + 1)
+    return dim[0] + 1, tuple(live)
+
+
 def slot_portrait(frame: np.ndarray, index: int) -> np.ndarray:
     return _slot_crop(frame, index, 1768, 215, PORTRAIT_SIZE)
 

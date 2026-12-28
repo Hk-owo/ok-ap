@@ -49,11 +49,29 @@ def preview_scale(w, h, *, crop=False):
     return min(MAX_EDGE / edge, sqrt(MAX_PIXELS / (w * h)), max(1, 512 / edge) if crop else 1)
 
 
-def preview(image, *, crop=False):
+def _coordinate_guides(image):
+    """Fixed preview coordinates only. Never annotate a target or the tracking frame."""
+    canvas = image.copy()
+    h, w = canvas.shape[:2]
+    for y in range(120, h - 60, 120):
+        for x in range(160, w - 90, 160):
+            if abs(x - w / 2) < 85 and abs(y - h / 2) < 75:
+                continue
+            for color, weight in (((0, 0, 0), 3), ((255, 255, 255), 1)):
+                cv2.drawMarker(canvas, (x, y), color, cv2.MARKER_CROSS, 9, weight)
+                cv2.putText(
+                    canvas, f"{x},{y}", (x + 5, y - 6), cv2.FONT_HERSHEY_SIMPLEX, 0.37, color, weight, cv2.LINE_AA
+                )
+    return cv2.addWeighted(canvas, 0.75, image, 0.25, 0)
+
+
+def preview(image, *, crop=False, guides=False, max_edge=MAX_EDGE):
     """Preserve full-frame aspect ratio. Magnify small diagnostic crops for visual inspection."""
     image = _opaque(image)
     h, w = image.shape[:2]
-    image = _resize(image, preview_scale(w, h, crop=crop))
+    image = _resize(image, min(preview_scale(w, h, crop=crop), max_edge / max(w, h)))
+    if guides:
+        image = _coordinate_guides(image)
     return image.shape[1::-1], _encode(image, lossless=crop)
 
 

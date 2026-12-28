@@ -8,7 +8,19 @@ from typing import Literal
 from uuid import uuid4
 
 PlayAction = Literal[
-    "look", "face", "move", "turn", "turn_to", "land", "mount", "aim", "aim_at", "exit", "throw", "burst", "dismiss"
+    "look",
+    "face",
+    "move",
+    "turn",
+    "turn_to",
+    "land",
+    "mount",
+    "switch",
+    "aim",
+    "aim_at",
+    "approach_and_catch",
+    "exit",
+    "dismiss",
 ]
 
 
@@ -36,7 +48,7 @@ def serve(folder):
 
     mcp = MCPServer(
         "promilia",
-        instructions="Star Link capture only. Never switch cards, fight, attack, or use combat skills, including through Python. Use get_skill if hunt instructions are missing. All game calls are serialized on its executor.",
+        instructions="Star Link capture only. Every lock fires automatically, including while you think. Aim at attackers too. Never fight or attack, including through Python. Use get_skill if hunt instructions are missing. All game calls are serialized on its executor.",
     )
 
     def call(tool, **params):
@@ -55,7 +67,7 @@ def serve(folder):
 
     @mcp.tool(structured_output=False)
     def reference_icons(original: bool = False):
-        """Star Color, Flash, Shiny in order. Enlarged opaque PNG previews by default, original=True for native transparent PNGs."""
+        """Field/map marker, then the colorful three-star Flash talent on the result page. original=True for transparent PNGs."""
         return call("reference_icons", original=original)
 
     @mcp.tool(structured_output=False)
@@ -70,7 +82,9 @@ def serve(folder):
 
     @mcp.tool(structured_output=False)
     def run_code(source: str):
-        """Star Link only, no combat. Execute Python in a persistent namespace with self=task, get_task, workspace and play. Returns stdout, last expression and optional show_image(crop)."""
+        """Star Link only, no combat. Inspect project sources and script custom observations here when
+        play is insufficient. Persistent Python namespace with self=task, get_task, project, workspace,
+        observe and play. Returns stdout, last expression and up to four images via show_image or frames."""
         return call("run_code", source=source)
 
     @mcp.tool(structured_output=False)
@@ -89,31 +103,47 @@ def serve(folder):
         x: int | None = None,
         y: int | None = None,
         image_size: list[int] | None = None,
-        burst_ms: int | None = None,
+        track: list[int] | None = None,
+        keep: bool = False,
+        frames: int | None = None,
+        move_ms: int | None = None,
+        slot: int | None = None,
     ):
-        """Star Link only. Never fight or change cards. turn_to(x,y) turns without throwing.
-        After aim, use aim_at(x,y,burst_ms=3000) on the Kibo's body to turn and throw on a verified ring.
-        Pixels start at the top left of the latest full image. Override image_size=[width,height] for a resized image.
-        Other actions: look, face, move, turn, land, mount, aim, exit, throw, burst(ms=3000), dismiss.
+        """Aim and inspect results. The host automatically fires on ANY Star Link ring throughout
+        the session, even during screenshots and model waits. Aim at attacking Kibo too. No combat.
+        aim opens Star Link. On the latest full image, turn_to(x,y) centres a point and aim_at(x,y)
+        aligns on a body in Star Link. Optional track=[x,y] selects a detail moving with the body.
+        approach_and_catch(x,y,track,move_ms=800) also approaches if needed. Any lock stops movement.
+        Outside Star Link, switch(slot=1..3) to a living party member to refresh delayed markers.
+        If the game replaces a fallen character, continue hunting with the survivor.
+        Pixels start at the top left. Override image_size=[width,height] for a resized full image.
+        Other actions: look, face, move, turn, land, mount, exit, dismiss.
+        For look or move only, set frames=2..4 to compare motion over ms in one call. Images are oldest
+        first with frame_times_ms. Only the last image matches now and can be used for coordinates.
+        Inspect the returned panel. dismiss(keep=True) saves a fresh panel before closing it.
         Ordinary catches usually only show a left-side notice. Never report one as special.
         """
         params: dict[str, object] = {"action": action}
+        if frames is not None:
+            params["frames"] = frames
+        if move_ms is not None:
+            params["move_ms"] = move_ms
         if action == "face":
             params["bearing"] = bearing
+        elif action == "switch":
+            params["slot"] = slot
         elif action == "turn":
             params["dx"] = dx
             params["dy"] = dy
-        elif action in ("turn_to", "aim_at"):
-            params.update(x=x, y=y, image_size=image_size)
-            if action == "aim_at":
-                params.update(ms=ms, burst_ms=burst_ms)
+        elif action in ("turn_to", "aim_at", "approach_and_catch"):
+            params.update(x=x, y=y, image_size=image_size, track=track)
         elif action == "move":
             params["keys"] = keys or []
             params["ms"] = 300 if ms is None else ms
-        elif action == "burst":
-            params["ms"] = 3000 if ms is None else ms
         elif action == "look" and ms is not None:
             params["ms"] = ms
+        elif action == "dismiss" and keep:
+            params["keep"] = True
         return call("play", **params)
 
     @mcp.tool(structured_output=False)
