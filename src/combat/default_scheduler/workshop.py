@@ -14,7 +14,18 @@ if TYPE_CHECKING:
 
 class WorkshopBehavior(BaseBehavior):
     def plan_actions(self) -> tuple[ActionStep, ...]:
-        return (act_rotation(self.char.perform),)
+        char = self.char
+        # 类和实例上的自定义入口都必须原样调用，包括先后调用 super() 的包装器。
+        if (
+            self.combat.flash_monitor is not None
+            and char.behavior_cls is not None
+            and getattr(char.perform, "__func__", None) is BaseChar.perform
+            and getattr(char.do_perform, "__func__", None) is BaseChar.do_perform
+            and any(spec.cls.behavior_cls is char.behavior_cls for spec in self.combat.team_manager.factory.characters)
+            and type(char.behavior) is char.behavior_cls
+        ):
+            return (act_rotation(char.behavior.perform_with_step_preemption, step_preempt=True),)
+        return (act_rotation(char.perform),)
 
 
 def has_custom_chars(combat: Combat) -> bool:

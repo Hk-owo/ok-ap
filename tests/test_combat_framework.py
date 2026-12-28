@@ -1355,6 +1355,154 @@ class TestMetadataDictionary(unittest.TestCase):
 
 
 class TestWorkshopActions(unittest.TestCase):
+    def test_mixed_team_resumes_builtin_steps_but_keeps_custom_perform(self):
+        from src.combat.default_scheduler.actions import act_custom, act_normal
+
+        calls = []
+
+        class Combo(Starborn):
+            def perform(self):
+                self.combat.on_flash_defense_sent("red")
+                self.combat.check_combat()
+                calls.append("custom")
+
+        combat = make_combat(meta=META | {"chars": (Combo, None, None)})
+        combat.team_manager.observe.return_value = (
+            TeamSlot(char_name="TushanXiaoyu"),
+            TeamSlot(),
+            TeamSlot(char_name="Starborn"),
+        )
+        self.assertTrue(combat.in_combat())
+        scheduler = combat._scheduler = DefaultScheduler(combat)
+        scheduler.choose_opener = lambda current: current
+        scheduler.choose_switch_target = Mock(return_value=None)
+        combat.flash_monitor = Mock()
+        char = combat.chars[0]
+
+        def interrupted(c, b):
+            calls.append("start")
+            b.prepend_actions((act_normal(2),))
+            c.on_flash_defense_sent("red")
+            c.check_combat()
+            self.fail("expected red flash to interrupt the step")
+
+        with (
+            patch.object(char.behavior, "plan_actions", return_value=(act_custom(interrupted), act_normal(3))) as plan,
+            patch.object(char, "normal_attack", side_effect=lambda n, **_: calls.append(n) or True),
+        ):
+            scheduler.step()
+        plan.assert_called_once()
+        self.assertEqual(calls, ["start", 2, 3])
+        self.assertGreaterEqual(char.last_perform_end, 0)
+        self.assertIsNone(combat._flash_preempt)
+        self.assertFalse(char.behavior._step_preempt)
+        combat.task.hud = (True, 2, 3)
+        combat.update_state()
+        scheduler.step()
+        self.assertEqual(calls, ["start", 2, 3, "custom"])
+
+    def test_workshop_parry_inserts_counter_before_tail_without_replanning(self):
+        from src.char.abby import Abby
+        from src.combat.default_scheduler.actions import act_custom, act_normal
+
+        combat = make_rotation_combat(Abby)
+        self.assertTrue(combat.in_combat())
+        scheduler = combat._scheduler = CharacterPlan(combat)
+        scheduler.choose_switch_target = Mock(return_value=None)
+        combat.flash_monitor = Mock()
+        char = combat.chars[0]
+        calls = []
+
+        def interrupted(c, _b):
+            calls.append("start")
+            c.emit("keep.one")
+            c.on_flash_defense_sent("yellow")
+            c.emit("combat.flash_yellow", source=char)
+            c.emit("combat.flash_yellow", source=c.chars[1])
+            c.emit("keep.two")
+            c.check_combat()
+            self.fail("expected parry to interrupt the step")
+
+        def counter(**_):
+            calls.append("counter")
+            combat.on_flash_defense_sent("red")
+            combat.check_combat()
+            calls.append("protected")
+
+        with (
+            patch.object(char.behavior, "plan_actions", return_value=(act_custom(interrupted), act_normal())) as plan,
+            patch.object(char.behavior, "op_parry_heavy3_hold", side_effect=counter),
+            patch.object(char, "normal_attack", side_effect=lambda *a, **kw: calls.append("tail") or True),
+        ):
+            scheduler.step()
+        plan.assert_called_once()
+        self.assertEqual(calls, ["start", "counter", "protected", "tail"])
+        scheduler.choose_switch_target.assert_called_once_with(char)
+        self.assertEqual(
+            [(e.name, e.source_index) for e in combat.state.events.drain()],
+            [("keep.one", None), ("combat.flash_yellow", 1), ("keep.two", None)],
+        )
+
+    def test_workshop_parry_between_steps_is_consumed_once(self):
+        from src.char.abby import Abby
+        from src.combat.default_scheduler.actions import act_normal
+
+        combat = make_rotation_combat(Abby)
+        self.assertTrue(combat.in_combat())
+        scheduler = combat._scheduler = CharacterPlan(combat)
+        scheduler.choose_switch_target = Mock(return_value=None)
+        combat.flash_monitor = Mock()
+        char = combat.chars[0]
+        calls = []
+        frames = char.action_frames
+
+        def between_steps(timeout):
+            for i, frame in enumerate(frames(timeout)):
+                if i == 1:
+                    self.assertIsNone(combat._flash_preempt)
+                    combat.on_flash_defense_sent("yellow")
+                    combat.emit("combat.flash_yellow", source=char)
+                yield frame
+
+        with (
+            patch.object(char, "action_frames", side_effect=between_steps),
+            patch.object(char.behavior, "plan_actions", return_value=(act_normal(1), act_normal(2))),
+            patch.object(char.behavior, "op_parry_heavy3_hold", side_effect=lambda: calls.append("counter")),
+            patch.object(char, "normal_attack", side_effect=lambda n, **_: calls.append(n) or True),
+        ):
+            scheduler.step()
+        self.assertEqual(calls, [1, "counter", 2])
+
+    def test_workshop_interruption_at_return_rechecks_owner_and_timeout(self):
+        from src.combat.default_scheduler.actions import act_custom, act_normal
+
+        for reason in ("switch", "timeout", "last"):
+            with self.subTest(reason=reason):
+                combat = make_rotation_combat(Starborn)
+                self.assertTrue(combat.in_combat())
+                scheduler = combat._scheduler = CharacterPlan(combat)
+                scheduler.choose_switch_target = Mock(return_value=None)
+                combat.flash_monitor = Mock()
+                char = combat.chars[0]
+
+                def interrupt(c, b):
+                    c.on_flash_defense_sent("red")
+                    if reason == "switch":
+                        c.task.hud = (True, 1, 3)
+                    elif reason == "timeout":
+                        c.task.now += b.MAX_FIELD_DURATION + 1
+
+                steps = (act_custom(interrupt),) + (() if reason == "last" else (act_normal(),))
+                with (
+                    patch.object(char.behavior, "plan_actions", return_value=steps),
+                    patch.object(char, "normal_attack") as attack,
+                ):
+                    scheduler.step()
+                attack.assert_not_called()
+                self.assertLess(char.last_perform_end, 0)
+                self.assertIsNone(char.behavior._rotation)
+                self.assertIsNone(combat._flash_preempt)
+
     def test_builtin_and_workshop_share_plan_and_keep_followups_local(self):
         from src.combat.default_scheduler.actions import act_custom, act_normal
 

@@ -112,7 +112,9 @@ class AbilityRunner:
 
         try:
             rotation = step.kind == "rotation"
-            if combat.flash_monitor is None or (rotation and not current.preempt_on_parry):
+            if combat.flash_monitor is None or (
+                rotation and (step.params.get("step_preempt") or not current.preempt_on_parry)
+            ):
                 res = _invoke()
             else:
                 with combat.preempt_perform_on_flash(dodge=not rotation) as preempted:
@@ -146,9 +148,14 @@ class AbilityRunner:
         return out
 
 
-def act_rotation(perform: Callable[[], None]) -> ActionStep:
+def act_rotation(perform: Callable[[], None], *, step_preempt: bool = False) -> ActionStep:
     """工坊角色的 perform 自行管理整段动作的起止时间。"""
-    return ActionStep("rotation", name="character.perform", fn=lambda _combat, _behavior: perform())
+    return ActionStep(
+        "rotation",
+        name="character.perform",
+        fn=lambda _combat, _behavior: perform(),
+        params={"step_preempt": step_preempt},
+    )
 
 
 def act_normal(

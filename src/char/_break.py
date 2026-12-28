@@ -28,21 +28,27 @@ class MarkedBreakBehavior(RoleBreakBehavior):
     MARKS_WITHOUT_TRACKING: int
     ROTATION_DONE_EVENT: str
 
-    def _consume_recent_parry_event(self) -> bool:
-        now = self._now()
-        parried = False
-        for event in self.state.events.drain():
-            if event.name != "combat.flash_yellow" or event.source_index not in (None, self.index):
-                self.state.events.emit(event)
-            elif 0 <= now - event.timestamp <= 1.5:
-                parried = True
-        return parried
+    def _consume_recent_parry_event(self) -> CombatEvent | None:
+        event = self.state.events.take_latest("combat.flash_yellow", self.index)
+        return event if event is not None and 0 <= self._now() - event.timestamp <= 1.5 else None
+
+    def rotation_parry_steps(self) -> tuple[ActionStep, ...]:
+        event = self._consume_recent_parry_event()
+        if event is None or not self._can_follow_parry(self.combat, event):
+            return ()
+        if self._rotation and self._rotation[0].has_tag(TAG_ACTION_PARRY_COUNTER):
+            return ()
+        return self._parry_steps()
+
+    def _parry_steps(self) -> tuple[ActionStep, ...]:
+        for rule in self.get_axis_rules():
+            if rule.event == "combat.flash_yellow" and not rule.switch:
+                return rule.steps
+        return ()
 
     def rotation_steps(self):
-        if self._consume_recent_parry_event():
-            for rule in self.get_axis_rules():
-                if rule.event == "combat.flash_yellow" and not rule.switch:
-                    return rule.steps
+        if self._consume_recent_parry_event() and (steps := self._parry_steps()):
+            return steps
         return super().rotation_steps()
 
     def _usable_marks(self) -> int:

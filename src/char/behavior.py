@@ -9,6 +9,7 @@ from math import isfinite
 from typing import TYPE_CHECKING, Any, cast
 
 from src.char.base_char import BaseChar, SkillCastResult, SwitchPriority
+from src.combat.combat_events import FlashDefensePreempted, InterruptKind
 from src.combat.default_scheduler.actions import ActionStep, PerformResult, act_skill
 from src.combat.default_scheduler.effects import EffectPolicy, GameplayEffect
 from src.combat.default_scheduler.game_mechanics import ScopedTimers
@@ -18,7 +19,7 @@ if TYPE_CHECKING:
     import numpy as np
 
     from src.combat.combat import Combat
-    from src.combat.combat_events import CombatEvent, InterruptKind
+    from src.combat.combat_events import CombatEvent
     from src.combat.combat_state import CombatState
     from src.combat.default_scheduler.scheduler import DefaultScheduler
     from src.core.base_game_task import BaseGameTask
@@ -37,6 +38,7 @@ class BaseBehavior:
 
     def __init__(self, char: BaseChar) -> None:
         self._rotation: deque[ActionStep] | None = None
+        self._step_preempt = False
         self.char = char
         self.combat = char.combat
         self._timers = ScopedTimers(self.combat)
@@ -168,18 +170,56 @@ class BaseBehavior:
     def rotation_steps(self) -> Sequence[ActionStep]:
         return self.plan_actions() or ()
 
+    def rotation_parry_steps(self) -> Sequence[ActionStep]:
+        return ()
+
+    def perform_with_step_preemption(self) -> None:
+        """只在工坊适配器选中的本次调用内接管抢占，直接调用 perform 仍由调用者管理。"""
+        previous = self._step_preempt
+        self._step_preempt = True
+        try:
+            self.char.perform()
+        finally:
+            self._step_preempt = previous
+
+    def _execute_rotation_step(self, step: ActionStep) -> PerformResult | None:
+        if not self._step_preempt or self.combat.flash_monitor is None:
+            return self.execute_step(step, still_current=self._can_continue)
+        try:
+            with self.combat.preempt_perform_on_flash() as signal:
+                result = self.execute_step(step, still_current=self._can_continue)
+        except FlashDefensePreempted:
+            return None
+        # 发键后可能直接返回，没有再经过 check_combat。
+        return None if signal.is_set() else result
+
     def perform_rotation(self) -> bool:
         pending = deque(self.rotation_steps())
         self._rotation = pending
+        interrupted = False
         try:
             if not pending:
                 return self._can_continue()
             for frame in self.char.action_frames(max(self.MAX_FIELD_DURATION, 30.0)):
                 if not self._can_continue():
                     return False
+                # 黄光也可能落在两步之间。只读取本角色的追击，不分发工坊事件。
+                if (
+                    self._step_preempt
+                    and self.char.preempt_on_parry
+                    and self.state.policy.allow_preempt
+                    and not self.combat.is_interrupt_blocked(InterruptKind.PREEMPT)
+                ):
+                    self.prepend_actions(self.rotation_parry_steps())
+                if not pending or (interrupted and self.turn_timed_out()):
+                    return False
                 step = pending.popleft()
                 with self.use_step_frame(frame):
-                    result = self.execute_step(step, still_current=self._can_continue)
+                    result = self._execute_rotation_step(step)
+                interrupted = result is None
+                if interrupted:
+                    # 本步可能已发键，下一张有效帧再决定追击和剩余动作，不重放本步。
+                    continue
                 if result is PerformResult.RETRY and step.on_fail != "skip":
                     return False
                 if not pending:
