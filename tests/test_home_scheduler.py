@@ -1490,3 +1490,127 @@ class SchedulingTests(unittest.TestCase):
         self.assertEqual(session.wait(), scheduler.State.BLOCKED)
         assert session.failure is not None
         self.assertEqual(session.failure[0], "recipe")
+
+    def test_dispatch_groups_ready_steps_by_building_without_revisiting(self):
+        self.load({300000: 18, 300001: 6})
+        self.panel.start_batch.side_effect = lambda recipe, runs, **kw: StartedBatch(runs, kw["inputs"])
+        a = HomeBuilding.WORKBENCH
+        b = HomeBuilding.WORKSHOP
+        s_a1 = planner.Step(350000, TERMINAL_RECIPES[350000], 2, ((300000, 3),), 1, a, 0, 0, 6)
+        s_b1 = planner.Step(350001, TERMINAL_RECIPES[350001], 2, ((300001, 3),), 2, b, 0, 0, 24)
+        s_a2 = planner.Step(350000, TERMINAL_RECIPES[350000], 4, ((300000, 3),), 1, a, 0, 6, 18)
+        bs = scheduler._BuildingSession(self.task)
+        bs.nav = self.nav
+        bs.current = (HomeBuilding.SMELTERY, 0)
+        session = scheduler.ProductionSession(
+            self.task,
+            self.t,
+            self.scanned,
+            False,
+            bs,
+            scheduler._ProductionMemory(self.t.account),
+            observations={
+                (a, 0): scheduler.BuildingObservation(a, 0, 0, Mock(), 4),
+                (b, 0): scheduler.BuildingObservation(b, 0, 0, Mock(), 4),
+            },
+            snapshot=self.t.read(),
+            demand=[s_a1, s_b1, s_a2],
+            current_plan=planner.Plan((s_a1, s_b1, s_a2), Counter(), "optimal", 100),
+        )
+        self.assertEqual(session.dispatch(), scheduler.State.WAIT)
+        self.assertEqual([c.args[0] for c in self.nav.open.call_args_list], [a, b])
+        self.assertEqual([c.args[1] for c in self.panel.start_batch.call_args_list], [2, 4, 2])
+
+    def test_dispatch_groups_same_building_instances_without_revisiting(self):
+        self.load({301000: 18})
+        self.panel.start_batch.side_effect = lambda recipe, runs, **kw: StartedBatch(runs, kw["inputs"])
+        f = HomeBuilding.FURNACE
+        r = TERMINAL_RECIPES[351000]
+        s0 = planner.Step(351000, r, 1, ((301000, 3),), 1, f, 0, 0, 3)
+        s1 = planner.Step(351000, r, 1, ((301000, 3),), 1, f, 1, 0, 3)
+        s2 = planner.Step(351000, r, 1, ((301000, 3),), 1, f, 0, 3, 6)
+        card0, card1 = Mock(), Mock()
+        bs = scheduler._BuildingSession(self.task)
+        bs.nav = self.nav
+        bs.current = (HomeBuilding.SMELTERY, 0)
+        session = scheduler.ProductionSession(
+            self.task,
+            self.t,
+            self.scanned,
+            False,
+            bs,
+            scheduler._ProductionMemory(self.t.account),
+            observations={
+                (f, 0): scheduler.BuildingObservation(f, 0, 0, card0, 4),
+                (f, 1): scheduler.BuildingObservation(f, 1, 0, card1, 4),
+            },
+            snapshot=self.t.read(),
+            demand=[s0, s1, s2],
+            current_plan=planner.Plan((s0, s1, s2), Counter(), "optimal", 100),
+        )
+        self.assertEqual(session.dispatch(), scheduler.State.WAIT)
+        self.assertEqual([c.args[1] for c in self.nav.open.call_args_list], [card0, card1])
+        self.assertEqual(self.panel.start_batch.call_count, 3)
+
+    def test_dispatch_does_not_steal_shared_stock_ahead_of_earlier_step_or_partial(self):
+        # Case 1: Only enough wood for B(0) (3 wood). A(10) must NOT jump ahead and steal it.
+        self.load({300000: 3, 300001: 3})
+        self.panel.start_batch.side_effect = lambda recipe, runs, **kw: StartedBatch(runs, kw["inputs"])
+        a = HomeBuilding.WORKSHOP
+        b = HomeBuilding.WORKBENCH
+        s_b0 = planner.Step(350000, TERMINAL_RECIPES[350000], 1, ((300000, 3),), 1, b, 0, 0, 3)
+        s_a0 = planner.Step(350001, TERMINAL_RECIPES[350001], 1, ((300001, 3),), 2, a, 0, 0, 12)
+        s_a1 = planner.Step(350000, TERMINAL_RECIPES[350000], 1, ((300000, 3),), 3, a, 0, 12, 15)
+        bs = scheduler._BuildingSession(self.task)
+        bs.nav = self.nav
+        bs.current = (a, 0)
+        session = scheduler.ProductionSession(
+            self.task,
+            self.t,
+            self.scanned,
+            False,
+            bs,
+            scheduler._ProductionMemory(self.t.account),
+            observations={
+                (a, 0): scheduler.BuildingObservation(a, 0, 0, Mock(), 4),
+                (b, 0): scheduler.BuildingObservation(b, 0, 0, Mock(), 4),
+            },
+            snapshot=self.t.read(),
+            demand=[s_b0, s_a0, s_a1],
+            current_plan=planner.Plan((s_b0, s_a0, s_a1), Counter(), "optimal", 100),
+        )
+        self.assertEqual(session.dispatch(), scheduler.State.WAIT)
+        self.assertEqual(
+            [(c.args[0].name, c.args[1]) for c in self.panel.start_batch.call_args_list],
+            [(TERMINAL_RECIPES[350001].name, 1), (TERMINAL_RECIPES[350000].name, 1)],
+        )
+
+        # Case 2: B(0) is partial (wants 2, stock only covers 1). Later A(0) sharing the same stock must not run.
+        self.panel.start_batch.reset_mock()
+        self.nav.open.reset_mock()
+        self.t = HomeTerminal("")
+        self.load({300000: 3, 300001: 0})
+        p_b0 = planner.Step(350000, TERMINAL_RECIPES[350000], 2, ((300000, 3),), 1, b, 0, 0, 6)
+        p_a0 = planner.Step(350000, TERMINAL_RECIPES[350000], 1, ((300000, 3),), 2, a, 0, 0, 3)
+        bs2 = scheduler._BuildingSession(self.task)
+        bs2.nav = self.nav
+        bs2.current = (a, 0)
+        session2 = scheduler.ProductionSession(
+            self.task,
+            self.t,
+            self.scanned,
+            False,
+            bs2,
+            scheduler._ProductionMemory(self.t.account),
+            observations={
+                (a, 0): scheduler.BuildingObservation(a, 0, 0, Mock(), 4),
+                (b, 0): scheduler.BuildingObservation(b, 0, 0, Mock(), 4),
+            },
+            snapshot=self.t.read(),
+            demand=[p_b0, p_a0],
+            current_plan=planner.Plan((p_b0, p_a0), Counter(), "optimal", 100),
+        )
+        self.assertEqual(session2.dispatch(), scheduler.State.SYNC_INVENTORY)
+        self.panel.start_batch.assert_called_once()
+        self.assertEqual(self.panel.start_batch.call_args.args[1], 1)
+        self.assertEqual(self.nav.open.call_args.args[0], b)
