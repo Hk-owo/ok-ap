@@ -212,8 +212,13 @@ class CathbelleBehavior(HeavyBreakBehavior):
         heavy_kind: int,
         condition=None,
     ) -> tuple[ActionStep, ...]:
+        run_combo: bool | None = None
+
         def _cond(combat, behavior) -> bool:
-            return condition is None or bool(condition(combat, behavior))
+            nonlocal run_combo
+            if run_combo is None:
+                run_combo = condition is None or bool(condition(combat, behavior))
+            return run_combo
 
         normal_steps = self._normal_combo_steps(name_prefix, hits, _cond)
         return (
@@ -263,6 +268,7 @@ class CathbelleBehavior(HeavyBreakBehavior):
                 "cathbelle_n4_heavy3",
                 hits=4,
                 heavy_kind=3,
+                condition=lambda c, b: not b.turn_timed_out(),
             ),
             *self._e_heavy_steps(
                 "cathbelle_refresh_e_heavy",

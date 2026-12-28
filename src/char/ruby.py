@@ -86,7 +86,7 @@ class RubyBehavior(RoleAssaultBehavior):
             from src.combat.default_scheduler.vision.ruby_ammo import sample_ammo
 
             frame = self._step_frame if frame is None else frame
-            return AsyncSnapshot(sample_ammo(self.combat, frame), 0, self.clock.now) if frame is not None else None
+            return AsyncSnapshot(sample_ammo(self.combat, frame), 0, self._now()) if frame is not None else None
         scheduler = cast("DefaultScheduler | None", self.combat.scheduler)
         if scheduler is None or not hasattr(scheduler, "get_snapshot"):
             return None
@@ -344,7 +344,7 @@ class RubyBehavior(RoleAssaultBehavior):
             return PerformResult.COMPLETE
 
         frame = self._step_frame
-        now = self.clock.now
+        now = self._now()
         started = now if started is None else started
         next_click = now if next_click is None else next_click
         last_decrease = now if last_decrease is None else last_decrease
@@ -361,7 +361,7 @@ class RubyBehavior(RoleAssaultBehavior):
             if self._rotation is not None:
                 if not self.char.wait_action():
                     return PerformResult.RETRY
-                now = self.clock.now
+                now = self._now()
                 if now - started >= timeout:
                     return PerformResult.COMPLETE
             if snap is not None and snap.timestamp != last_snap_ts:

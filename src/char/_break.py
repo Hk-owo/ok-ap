@@ -29,7 +29,7 @@ class MarkedBreakBehavior(RoleBreakBehavior):
     ROTATION_DONE_EVENT: str
 
     def _consume_recent_parry_event(self) -> bool:
-        now = self.clock.now if self.state.policy.track_timers else self.task.active_time()
+        now = self._now()
         parried = False
         for event in self.state.events.drain():
             if event.name != "combat.flash_yellow" or event.source_index not in (None, self.index):

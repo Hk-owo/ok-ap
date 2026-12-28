@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from src.char.base_char import BaseChar, SwitchPriority
+from src.char.base_char import BaseChar, SkillCastResult, SwitchPriority
 from src.combat.combat_events import InterruptKind
 from src.combat.default_scheduler.actions import ActionStep, PerformResult, act_char, act_custom, act_skill_once
 
@@ -76,7 +76,7 @@ class MittyBehavior(RoleAmplifyBehavior):
     def op_mitty_e(self) -> PerformResult:
         if not self.skill_ready("e"):
             return PerformResult.COMPLETE
-        if self.cast_skill_once("e").sent:
+        if self.cast_skill_once("e") is SkillCastResult.CONFIRMED:
             self._timers.set(self._e_cd_key(), self.E_CD)
             self._timers.set(self._charged_key(), self.CHARGED_DURATION)
         return PerformResult.COMPLETE if self._can_continue() else PerformResult.RETRY
@@ -87,9 +87,12 @@ class MittyBehavior(RoleAmplifyBehavior):
             if not self.has_r_buff_active():
                 self._timers.set(self._r_buff_key(), self.Q_RECHECK_CD)
             return PerformResult.COMPLETE
-        if self.cast_skill_once("r").sent:
+        result = self.cast_skill_once("r")
+        if result is SkillCastResult.CONFIRMED:
             self._timers.set(self._r_buff_key(), self.R_BUFF_DURATION)
             self._timers.set(self._charged_key(), self.CHARGED_DURATION)
+        elif result is SkillCastResult.SENT and not self.has_r_buff_active():
+            self._timers.set(self._r_buff_key(), self.Q_RECHECK_CD)
         return PerformResult.COMPLETE if self._can_continue() else PerformResult.RETRY
 
     def op_mitty_hold(self) -> PerformResult:

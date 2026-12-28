@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from src.char.base_char import BaseChar
+from src.char.base_char import BaseChar, SkillCastResult
 from src.combat.default_scheduler.actions import (
     ActionStep,
     PerformResult,
@@ -57,7 +57,7 @@ class StarbornBehavior(RoleAmplifyBehavior):
     def op_starborn_e(self) -> PerformResult:
         if not self.skill_ready("e"):
             return PerformResult.COMPLETE
-        if self.cast_skill_once("e").sent:
+        if self.cast_skill_once("e") is SkillCastResult.CONFIRMED:
             self._timers.set(self._e_cd_key(), self.E_CD)
         return PerformResult.COMPLETE if self._can_continue() else PerformResult.RETRY
 
@@ -66,8 +66,11 @@ class StarbornBehavior(RoleAmplifyBehavior):
             if not self._timers.active(self._r_used_key()):
                 self._timers.set(self._r_used_key(), self.R_MISS_BACKOFF)
             return PerformResult.COMPLETE
-        if self.cast_skill_once("r").sent:
+        result = self.cast_skill_once("r")
+        if result is SkillCastResult.CONFIRMED:
             self._timers.set(self._r_used_key(), self.R_RECHECK_INTERVAL)
+        elif result is SkillCastResult.SENT:
+            self._timers.set(self._r_used_key(), self.R_MISS_BACKOFF)
         return PerformResult.COMPLETE if self._can_continue() else PerformResult.RETRY
 
     def op_starborn_mark_outro(self) -> PerformResult:

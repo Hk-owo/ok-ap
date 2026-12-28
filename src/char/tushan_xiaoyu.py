@@ -40,13 +40,13 @@ class TushanXiaoyuBehavior(RoleAssaultBehavior):
         self._bonded_angle: float = 60.0
 
     def _has_recent_burst(self) -> bool:
-        return self.clock.now < self._burst_until
+        return self._now() < self._burst_until
 
     def _read_fan_snapshot(self) -> AsyncSnapshot | None:
         if self._rotation is not None and self._step_frame is not None:
             from src.image.xiaoyu_fan import read_xiaoyu_fan
 
-            return AsyncSnapshot(read_xiaoyu_fan(self._step_frame), 0, self.clock.now)
+            return AsyncSnapshot(read_xiaoyu_fan(self._step_frame), 0, self._now())
         scheduler = cast("DefaultScheduler | None", self.combat.scheduler)
         if scheduler is None or not hasattr(scheduler, "get_snapshot"):
             return None
@@ -152,7 +152,7 @@ class TushanXiaoyuBehavior(RoleAssaultBehavior):
 
     def op_xiaoyu_burst(self) -> PerformResult:
         if self.cast_skill("r"):
-            self._burst_until = self.clock.now + 6.0
+            self._burst_until = self._now() + 6.0
             return PerformResult.COMPLETE
         if not self._can_continue():
             return PerformResult.RETRY
@@ -174,7 +174,7 @@ class TushanXiaoyuBehavior(RoleAssaultBehavior):
             return PerformResult.RETRY
 
         frame = self._step_frame
-        now = self.clock.now
+        now = self._now()
         started = now if started is None else started
         next_heavy = (now + 0.45) if next_heavy is None else next_heavy
         next_attack = now if next_attack is None else next_attack
@@ -212,7 +212,7 @@ class TushanXiaoyuBehavior(RoleAssaultBehavior):
                 ),
             )
             if self.cast_skill("r"):
-                self._burst_until = self.clock.now + 6.0
+                self._burst_until = self._now() + 6.0
             return PerformResult.COMPLETE
 
         do_heavy = now >= next_attack and charging and now >= next_heavy
@@ -257,7 +257,7 @@ class TushanXiaoyuBehavior(RoleAssaultBehavior):
         if not self._can_continue():
             return PerformResult.RETRY
 
-        now = self.clock.now
+        now = self._now()
         obscured_until = (now + self.BOND_DURATION) if obscured_until is None else obscured_until
         expected_end = (now + self.BOND_DURATION * self._bonded_angle / 60) if expected_end is None else expected_end
         next_attack = now if next_attack is None else next_attack

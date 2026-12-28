@@ -567,12 +567,17 @@ class DefaultScheduler(BaseScheduler):
         if not self._is_current(current):
             self.terminate("post_step_switched", clear_queue=(step.kind != "switch"))
             return False
-        if not queue and ex.result is PerformResult.COMPLETE and step.kind not in ("switch", "rotation"):
-            self._mark_perform_end(current)
         self.process_events()
         if not self._is_current(current):
             self.terminate("post_step_switched", clear_queue=True)
             return False
+        if (
+            not queue
+            and queue.revision == queue_rev
+            and ex.result is PerformResult.COMPLETE
+            and step.kind not in ("switch", "rotation")
+        ):
+            self._mark_perform_end(current)
         if self.apply_pending_switch(current) or queue.revision != queue_rev:
             return False
         if ex.result is PerformResult.RETRY and step.on_fail in ("retry", "clear"):

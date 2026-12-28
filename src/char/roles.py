@@ -105,13 +105,22 @@ class RoleAmplifyBehavior(BaseBehavior):
             return SwitchPriority.NORMAL
         return SwitchPriority.NORMAL - 10
 
+    def _amplify_buff_step(self, keys: tuple[str, ...]) -> ActionStep:
+        previous = self._confirmed_skills.copy()
+
+        def mark(_combat, _behavior) -> PerformResult:
+            confirmed = tuple(k for k in keys if self._confirmed_skills.get(k) != previous.get(k))
+            return self._mark_buff(duration=self.confirmed_remaining(confirmed, self.BUFF_DURATION))
+
+        return act_custom(mark, on_fail="skip", name="mark_amplify_buff")
+
     def plan_actions(self) -> Sequence[ActionStep] | None:
         return (
             *_ready_skills("eq"),
-            act_custom(self._mark_buff, on_fail="skip", name="mark_amplify_buff"),
             act_normal(4),
             act_hold(0.85, settle=0.25, uninterruptible=True),
             *_ready_skills("r"),
+            self._amplify_buff_step(("e", "q", "r")),
             act_custom(self._emit_done, on_fail="skip", name="emit_amplify_ready"),
         )
 

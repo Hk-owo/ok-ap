@@ -77,6 +77,9 @@ class BaseBehavior:
     def clock(self):
         return self.combat.state.clock
 
+    def _now(self) -> float:
+        return self.clock.now if self.state.policy.track_timers else self.task.active_time()
+
     @property
     def timers(self):
         return self.combat.state.timers
@@ -338,10 +341,10 @@ class BaseBehavior:
     def _wait_attack_tick(self, next_at: float) -> None:
         """下一拍已入队。分段等到点击窗口，冻结或中断时交回调度器复核。"""
         for _ in range(4):  # 最长点击间隔 0.2 秒
-            now = self.clock.now
+            now = self._now()
             if now >= next_at or not self.char.wait_action(min(0.05, next_at - now)):
                 return
-            if self.clock.now <= now or not self._can_continue():
+            if self._now() <= now or not self._can_continue():
                 return
 
     def _can_continue(self) -> bool:

@@ -15,6 +15,7 @@ class MetsaBehavior(RoleEndowBehavior):
     HEAVY_DOWN_TIME: float = 0.65
     HEAVY_SETTLE: float = 0.35
     E_CD: float = 24.0
+    BUFF_DURATION: float = 24.0
     SHRED_DURATION: float = 24.0
     WIND_BUFF_DURATION: float = 24.0
 
@@ -120,7 +121,7 @@ class Metsa(BaseChar):
     display_name = "米砂"
     HEAVY_DOWN_TIME = MetsaBehavior.HEAVY_DOWN_TIME
     HEAVY_SETTLE_TIME = MetsaBehavior.HEAVY_SETTLE
-    BUFF_DURATION = 24.0
+    BUFF_DURATION = MetsaBehavior.BUFF_DURATION
     PASSIVE_TIMER_KEY = ("team", "metsa_passive")
     PASSIVE_DURATION = 24.0
     BURST_TIMER_KEY = ("team", "metsa_burst")

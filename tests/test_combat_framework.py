@@ -2444,6 +2444,145 @@ class TestCombatScheduling(unittest.TestCase):
         sched_plan = combat_plan._create_scheduler()
         self.assertTrue(sched_plan._character_actions)
 
+    def test_event_appended_followup_does_not_mark_perform_end_early(self):
+        from src.combat.default_scheduler.actions import PerformResult, act_custom
+        from src.combat.default_scheduler.rules import AxisRule
+
+        combat = make_combat()
+        combat.team_manager.observe = Mock(
+            return_value=(
+                TeamSlot(char_name="Luruka", similarity=1.0),
+                TeamSlot(char_name="BaseChar", similarity=0.0),
+                TeamSlot(char_name="BaseChar", similarity=0.0),
+            )
+        )
+        self.assertTrue(combat.in_combat())
+        luruka = combat.chars[0]
+        scheduler = DefaultScheduler(combat)
+        combat._scheduler = scheduler
+        combat.state.set_policy(scheduler.policy)
+        scheduler._opening = False
+        scheduler._rules_loaded = True
+        scheduler._axis_rules = [
+            AxisRule(
+                name="test.append_followup",
+                event="test.trigger_followup",
+                source_index=luruka.index,
+                switch=False,
+                step_mode="append",
+                steps=(act_custom(lambda c, b: PerformResult.COMPLETE, name="followup_step"),),
+                priority=40,
+            ),
+        ]
+        scheduler._sync_turn_owner(luruka)
+        scheduler._start_plan(
+            luruka,
+            (act_custom(lambda c, b: (b.emit("test.trigger_followup"), PerformResult.COMPLETE)[1], name="last"),),
+        )
+        scheduler.step()
+        self.assertEqual(scheduler.next_action_name(), "followup_step")
+        self.assertEqual(luruka.last_perform_end, -1.0)
+        with patch.object(scheduler, "_rotate"):
+            scheduler.step()
+        self.assertGreaterEqual(luruka.last_perform_end, 0.0)
+
+    def test_starborn_and_mitty_unconfirmed_sent_does_not_record_full_cd(self):
+        from src.char.mitty import MittyBehavior
+        from src.char.starborn import StarbornBehavior
+
+        combat = make_combat()
+        combat.team_manager.observe = Mock(
+            return_value=(
+                TeamSlot(char_name="Starborn", similarity=1.0),
+                TeamSlot(char_name="Mitty", similarity=1.0),
+                TeamSlot(char_name="BaseChar", similarity=0.0),
+            )
+        )
+        self.assertTrue(combat.in_combat())
+        starborn, mitty, _ = combat.chars
+        sb = starborn.behavior
+        mb = mitty.behavior
+        assert isinstance(sb, StarbornBehavior)
+        assert isinstance(mb, MittyBehavior)
+
+        with (
+            patch.object(starborn, "skill_ready", return_value=True),
+            patch.object(starborn, "cast_skill_once", return_value=SkillCastResult.SENT),
+        ):
+            sb.op_starborn_e()
+            sb.op_starborn_r()
+        self.assertFalse(combat.state.timers.is_active(("char", starborn.index, "starborn_e_cd")))
+        self.assertLessEqual(combat.state.timers.remaining(("char", starborn.index, "starborn_r_used")), 8.5)
+
+        combat.task.hud = (True, mitty.index, 3)
+        combat.update_state()
+        with (
+            patch.object(mitty, "skill_ready", return_value=True),
+            patch.object(mitty, "cast_skill_once", return_value=SkillCastResult.SENT),
+        ):
+            mb.op_mitty_e()
+            mb.op_mitty_r()
+        self.assertFalse(combat.state.timers.is_active(("char", mitty.index, "mitty_e_cd")))
+        self.assertFalse(combat.state.timers.is_active(("char", mitty.index, "mitty_charged")))
+        self.assertLessEqual(combat.state.timers.remaining(("char", mitty.index, "mitty_r_buff")), 8.5)
+
+    def test_ruby_and_xiaoyu_use_active_time_when_track_timers_disabled(self):
+        from src.char.ruby import RubyBehavior
+        from src.char.tushan_xiaoyu import TushanXiaoyuBehavior
+        from src.combat.combat_policy import CombatPolicy
+        from src.combat.default_scheduler.actions import PerformResult
+
+        combat = make_combat()
+        combat.team_manager.observe = Mock(
+            return_value=(
+                TeamSlot(char_name="Ruby", similarity=1.0),
+                TeamSlot(char_name="TushanXiaoyu", similarity=1.0),
+                TeamSlot(char_name="BaseChar", similarity=0.0),
+            )
+        )
+        self.assertTrue(combat.in_combat())
+        combat.state.set_policy(CombatPolicy(track_timers=False))
+        ruby, xiaoyu, _ = combat.chars
+        rb = ruby.behavior
+        xb = xiaoyu.behavior
+        assert isinstance(rb, RubyBehavior)
+        assert isinstance(xb, TushanXiaoyuBehavior)
+
+        combat.task.now = 10.0
+        self.assertEqual(combat.state.clock.now, 0.0)
+        # Ruby: started=0.0, now=10.0 -> 超过 duration=1.0 立即退出
+        with patch.object(ruby, "wait_action", return_value=True):
+            self.assertIs(rb.op_ruby_fire_tick(duration=1.0, started=0.0), PerformResult.COMPLETE)
+
+        # Xiaoyu: started=0.0, now=10.0 -> 超过 10s 立即退出
+        combat.task.hud = (True, xiaoyu.index, 3)
+        combat.update_state()
+        self.assertIs(xb.op_xiaoyu_charge_tick(started=0.0), PerformResult.COMPLETE)
+
+    def test_metsa_behavior_buff_duration_and_cathbelle_n4_timeout_gate(self):
+        from src.char.cathbelle import CathbelleBehavior
+        from src.char.metsa import Metsa, MetsaBehavior
+
+        self.assertEqual(MetsaBehavior.BUFF_DURATION, 24.0)
+        self.assertEqual(Metsa.BUFF_DURATION, 24.0)
+
+        combat = make_combat()
+        combat.team_manager.observe = Mock(
+            return_value=(
+                TeamSlot(char_name="Cathbelle", similarity=1.0),
+                TeamSlot(char_name="BaseChar", similarity=0.0),
+                TeamSlot(char_name="BaseChar", similarity=0.0),
+            )
+        )
+        self.assertTrue(combat.in_combat())
+        cath = combat.chars[0]
+        beh = cath.behavior
+        assert isinstance(beh, CathbelleBehavior)
+        combat.task.now += CathbelleBehavior.MAX_FIELD_DURATION + 1.0
+        n4_steps = [s for s in beh.plan_actions() if s.name.startswith("cathbelle_n4_heavy3")]
+        self.assertEqual(len(n4_steps), 5)
+        self.assertTrue(all(s.condition is not None and not s.condition(combat, beh) for s in n4_steps))
+
 
 if __name__ == "__main__":
     unittest.main()
