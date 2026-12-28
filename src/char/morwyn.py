@@ -41,7 +41,7 @@ class MorwynBehavior(RoleAssaultBehavior):
         self._entry_chase_available: bool = False
 
     def _prune_e_recharges(self) -> None:
-        now = self.clock.now
+        now = self._now()
         while self._e_recharges and self._e_recharges[0] <= now + 1e-9:
             self._e_recharges.pop(0)
 
@@ -60,7 +60,7 @@ class MorwynBehavior(RoleAssaultBehavior):
 
     def _record_e_spent(self) -> None:
         self._prune_e_recharges()
-        now = self.clock.now
+        now = self._now()
         base = self._e_recharges[-1] if self._e_recharges else now
         if len(self._e_recharges) < self.E_MAX_CHARGES:
             self._e_recharges.append(base + self.E_CD)
@@ -70,7 +70,7 @@ class MorwynBehavior(RoleAssaultBehavior):
         if self._e_recharges:
             self._e_recharges.pop(0)
             if self._e_recharges:
-                self._e_recharges[0] = self.clock.now + self.E_CD
+                self._e_recharges[0] = self._now() + self.E_CD
 
     def _sync_entry_chase(self) -> None:
         switch_in = self.last_switch_in_time

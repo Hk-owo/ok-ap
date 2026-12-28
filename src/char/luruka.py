@@ -33,7 +33,7 @@ class LurukaBehavior(RoleEndowBehavior):
         self._e_recharges: list[float] = []
 
     def _prune_e_recharges(self) -> None:
-        now = self.clock.now
+        now = self._now()
         while self._e_recharges and self._e_recharges[0] <= now + 1e-9:
             self._e_recharges.pop(0)
 
@@ -52,7 +52,7 @@ class LurukaBehavior(RoleEndowBehavior):
 
     def _record_e_spent(self) -> None:
         self._prune_e_recharges()
-        now = self.clock.now
+        now = self._now()
         base = self._e_recharges[-1] if self._e_recharges else now
         if len(self._e_recharges) < self.E_MAX_CHARGES:
             self._e_recharges.append(base + self.E_CD)
@@ -67,7 +67,7 @@ class LurukaBehavior(RoleEndowBehavior):
         return self.state.policy.track_timers and self.timers.is_active(self._wisdom_buff_key())
 
     def _mark_wisdom_spirit(self) -> None:
-        self._last_e_cast_at = self.clock.now
+        self._last_e_cast_at = self._now()
         self._record_e_spent()
         if self.state.policy.track_timers:
             self.timers.set(self._wisdom_buff_key(), self.WISDOM_BUFF_DURATION)
@@ -105,7 +105,7 @@ class LurukaBehavior(RoleEndowBehavior):
         return PerformResult.COMPLETE if self._can_continue() else PerformResult.RETRY
 
     def _has_e_accel(self) -> bool:
-        return self._last_e_cast_at >= 0 and 0.0 <= self.clock.now - self._last_e_cast_at <= self.E_ACCEL_WINDOW
+        return self._last_e_cast_at >= 0 and 0.0 <= self._now() - self._last_e_cast_at <= self.E_ACCEL_WINDOW
 
     @staticmethod
     def spirit_step(name: str, *, interrupt_block: InterruptKind | None = None) -> ActionStep:
