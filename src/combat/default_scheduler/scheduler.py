@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Sequence
 from contextlib import suppress
+from inspect import signature
 from threading import RLock
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, cast
@@ -19,6 +20,7 @@ from .axes.registry import AxisCoordinator
 from .chars.base import BaseBehavior
 from .chars.roles import RoleDPS
 from .chars.roster import resolve_behaviors
+from .chars.workshop import WorkshopBehavior, has_custom_chars, pick_teammate
 from .effects import EffectManager
 from .event_board import EventBoard
 from .game_mechanics import GameMechanics
@@ -39,9 +41,23 @@ class DefaultScheduler(BaseScheduler):
     """根据战斗事件、队伍轴和角色状态安排下一步动作。"""
 
     policy = CombatPolicy(auto_break_shield=True)
+    # 旧方案覆写调度钩子或提供自定义角色时自动适配。新派生方案可显式选择微动作。
+    use_character_actions: bool | None = None
 
     def __init__(self, combat: Combat) -> None:
         super().__init__(combat)
+        mode = self.use_character_actions
+        if mode is None:
+            cls = type(self)
+            mode = (
+                (bool(combat.plan_key) and cls is not DefaultScheduler)
+                or cls.step is not DefaultScheduler.step
+                or cls.choose_opener is not DefaultScheduler.choose_opener
+                or cls.choose_switch_target is not DefaultScheduler.choose_switch_target
+                or cls.run is not DefaultScheduler.run
+                or has_custom_chars(combat)
+            )
+        self._character_actions = mode
         self._opening = True
         self._rules_loaded = False
         self._behaviors: dict[int, BaseBehavior] = {}
@@ -216,6 +232,13 @@ class DefaultScheduler(BaseScheduler):
         return self._behaviors
 
     def behavior_for(self, char: BaseChar) -> BaseBehavior:
+        if self._character_actions:
+            behavior = self._behaviors.get(char.index)
+            if behavior is None or behavior.char is not char:
+                if behavior is not None:
+                    self.clear_actions()
+                behavior = self._behaviors[char.index] = WorkshopBehavior(char)
+            return behavior
         behaviors = self._ensure_behaviors()
         beh = behaviors.get(char.index)
         if beh is None or beh.char is not char:
@@ -253,6 +276,9 @@ class DefaultScheduler(BaseScheduler):
         )
 
     def reload_axis_rules(self) -> list[AxisRule]:
+        if self._character_actions:
+            self._rules_loaded = True
+            return []
         behaviors = self._ensure_behaviors()
         matched_axes = self.axes.resolve(behaviors)
         char_rules = (rule for b in behaviors.values() for rule in b.get_axis_rules())
@@ -297,6 +323,8 @@ class DefaultScheduler(BaseScheduler):
             self.board.clear("boss.broken")
 
     def process_events(self) -> bool:
+        if self._character_actions:
+            return False
         self._ensure_rules_loaded()
         self._sync_state()
         consumed = dispatch_events(
@@ -332,10 +360,11 @@ class DefaultScheduler(BaseScheduler):
         self.advance_epoch("switch")
         self._reset_turn_clock(switched)
         if steps and switched is target:
-            self.enqueue_actions(steps, mode="replace", owner_index=switched.index)
-            self.combat.record_perform(switched)
+            self._start_plan(switched, steps)
 
     def apply_pending_switch(self, current: BaseChar) -> bool:
+        if self._character_actions:
+            return False
         self._sync_state()
         return self.handoffs.apply_pending(
             current,
@@ -387,11 +416,23 @@ class DefaultScheduler(BaseScheduler):
 
     def run(self) -> None:
         self._ensure_rules_loaded()
+        # 只在入战时检查一次签名，不能捕获动作内部的 TypeError 后重试。
+        step = self.step
+        try:
+            signature(step).bind(None)
+        except TypeError:
+            accepts_frame = False
+        else:
+            accepts_frame = True
         previous = self.combat.frame_action
-        self.combat.frame_action = self._on_frame
+        if not self._character_actions:
+            self.combat.frame_action = self._on_frame
         try:
             for frame in self.combat.frames():
-                self.step(frame)
+                if accepts_frame:
+                    step(frame)
+                else:
+                    step()
         finally:
             self.combat.frame_action = previous
 
@@ -422,11 +463,10 @@ class DefaultScheduler(BaseScheduler):
         if not self._action_queue:
             self._plan_turn(current, behavior)
 
-        if self._action_queue:
-            finished = self._run_queued_step(current, behavior, frame)
-        else:
-            finished = self._run_fallback(current, behavior)
-        if finished:
+        if not self._is_current(current):
+            self.clear_actions()
+            return
+        if not self._action_queue or self._run_queued_step(current, behavior, frame):
             self._finish_turn(current)
 
     def _is_current(self, current: BaseChar) -> bool:
@@ -470,8 +510,12 @@ class DefaultScheduler(BaseScheduler):
     def _plan_turn(self, current: BaseChar, behavior: BaseBehavior) -> None:
         team_plan = self.axes.select("plan_conflict", lambda axis: axis.plan_for(current))
         planned = team_plan if team_plan is not None else behavior.plan_actions()
-        if planned:
-            self.enqueue_actions(planned, mode="replace", owner_index=current.index)
+        if planned and self._is_current(current):
+            self._start_plan(current, planned)
+
+    def _start_plan(self, current: BaseChar, steps: Sequence[ActionStep]) -> None:
+        self.enqueue_actions(steps, mode="replace", owner_index=current.index)
+        if steps[0].kind != "rotation":
             self.combat.record_perform(current)
 
     def _mark_perform_end(self, current: BaseChar) -> None:
@@ -506,7 +550,7 @@ class DefaultScheduler(BaseScheduler):
             tracer=self._trace_sink,
         )
         if ex.outcome is AbilityOutcome.CANCELLED:
-            if ex.reason == "flash_preempt":
+            if ex.reason == "flash_preempt" and step.kind != "rotation":
                 self._handle_flash_preempt(current, behavior)
             else:
                 self.terminate(ex.reason, clear_queue=(step.kind != "switch"))
@@ -528,23 +572,8 @@ class DefaultScheduler(BaseScheduler):
                 return False
         if queue:
             return False
-        if ex.result is PerformResult.COMPLETE and step.kind != "switch":
+        if ex.result is PerformResult.COMPLETE and step.kind not in ("switch", "rotation"):
             self._mark_perform_end(current)
-        return True
-
-    def _run_fallback(self, current: BaseChar, behavior: BaseBehavior) -> bool:
-        action = self.axes.select("plan_conflict", lambda axis: axis.action_for(current))
-        ex = self.runner.execute_legacy_perform(current, behavior, action)
-        if ex.outcome is AbilityOutcome.CANCELLED:
-            if ex.reason == "flash_preempt":
-                self._handle_flash_preempt(current, behavior)
-            else:
-                self._stay_index = None
-            return False
-        self.process_events()
-        if not self._is_current(current) or self.apply_pending_switch(current) or ex.result is PerformResult.RETRY:
-            self._stay_index = None
-            return False
         return True
 
     def _finish_turn(self, current: BaseChar) -> None:
@@ -562,6 +591,10 @@ class DefaultScheduler(BaseScheduler):
     # ---- 首发与兜底轮换 ----
 
     def choose_opener(self, current: BaseChar) -> BaseChar:
+        if self._character_actions:
+            if current.defer_opening:
+                return pick_teammate(current, opening=True) or current
+            return current
         self._ensure_rules_loaded()
         opener = self.axes.select("opener_conflict", lambda axis: axis.choose_opener())
         if opener is not None and self.behavior_for(opener).can_execute_role_turn(check_switch_cd=False):
@@ -572,6 +605,8 @@ class DefaultScheduler(BaseScheduler):
         return current
 
     def choose_switch_target(self, current: BaseChar) -> BaseChar | None:
+        if self._character_actions:
+            return None if current.should_stay_on_field() else pick_teammate(current)
         candidates = []
         for char in self.combat.chars:
             if char is current:

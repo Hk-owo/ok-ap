@@ -7,9 +7,9 @@ from contextlib import contextmanager, nullcontext
 from math import isfinite
 from typing import TYPE_CHECKING, Any, cast
 
-from src.char.base_char import BaseChar, SkillCastResult
+from src.char.base_char import BaseChar, SkillCastResult, SwitchPriority
 
-from ..actions import ActionStep, PerformResult
+from ..actions import ActionStep, PerformResult, act_skill
 from ..effects import EffectPolicy, GameplayEffect
 from ..game_mechanics import ScopedTimers
 from ..rules import AxisRule
@@ -151,8 +151,8 @@ class BaseBehavior:
         return self.combat.emit(name, source=self.char, **payload)
 
     def plan_actions(self) -> Sequence[ActionStep] | None:
-        """返回本轮微动作序列；返回 None 时回退到整段 perform()。"""
-        return None
+        """无专属打法的角色也通过动作队列逐拍执行。"""
+        return tuple(act_skill(key, on_fail="skip") for key in ("r", "e", "q"))
 
     def get_char_ops(self) -> Mapping[str, Callable[..., Any]]:
         """返回角色专属操作映射，供 act_char(op, **params) 调用。"""
@@ -198,7 +198,7 @@ class BaseBehavior:
                 ok = True
             elif step.kind == "char_op":
                 ok = self.execute_char_op(step.op, step.params)
-            elif step.kind == "custom":
+            elif step.kind in ("custom", "rotation"):
                 if step.fn is None:
                     raise ValueError(f"Custom ActionStep {step.name!r} missing fn")
                 ok = step.fn(self.combat, self)
@@ -220,7 +220,7 @@ class BaseBehavior:
         return False
 
     def get_switch_priority(self, current_char: BaseChar | None = None) -> int:
-        return self.char.get_switch_priority(current_char=current_char)
+        return SwitchPriority.NORMAL
 
     def _allies_behaviors(self) -> list[BaseBehavior]:
         scheduler = cast("DefaultScheduler | None", self.combat.scheduler)
@@ -298,17 +298,6 @@ class BaseBehavior:
                 )
             )
         return PerformResult.COMPLETE
-
-    def perform(self, action: Callable[[], PerformResult | None] | None = None) -> PerformResult | None:
-        self.combat.record_perform(self.char)
-        result = (action or self.do_perform)()
-        if result is not PerformResult.RETRY and self._can_continue():
-            self.combat.slot_state(self.char).last_perform_end = self.task.active_time()
-        return result
-
-    def do_perform(self) -> PerformResult | None:
-        self.char.do_perform()
-        return PerformResult.COMPLETE if self._can_continue() else PerformResult.RETRY
 
     def _wait_attack_tick(self, next_at: float) -> None:
         """下一拍已入队。分段等到点击窗口，冻结或中断时交回调度器复核。"""

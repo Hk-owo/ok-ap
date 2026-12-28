@@ -17,6 +17,7 @@ from src.combat import (
     PreemptBlockedError,
     TeamManager,
 )
+from src.combat.default_scheduler.actions import act_custom
 from src.combat.flash_defense import CombatFlashDefense, FlashDefenseSettings
 from src.combat.meta import META
 from src.combat.team_manager import TeamSlot
@@ -98,7 +99,11 @@ class TestCombatEventInterfaces(unittest.TestCase):
                     ThreadPoolExecutor(max_workers=1) as worker,
                     patch.object(defense, "_is_game_foreground", return_value=True),
                     patch.object(defense, "_send_flash_key", return_value=True),
-                    patch.object(current, "do_perform", side_effect=perform),
+                    patch.object(
+                        scheduler.behavior_for(current),
+                        "plan_actions",
+                        return_value=(act_custom(lambda *_: perform()),),
+                    ),
                     patch.object(scheduler, "choose_switch_target", return_value=None) as choose_switch,
                 ):
                     scheduler.step()
@@ -138,12 +143,14 @@ class TestCombatEventInterfaces(unittest.TestCase):
         with (
             ThreadPoolExecutor(max_workers=1) as worker,
             patch.object(defense, "_is_game_foreground", return_value=True),
-            patch.object(current, "do_perform", side_effect=perform_action),
+            patch.object(
+                scheduler.behavior_for(current), "plan_actions", return_value=(act_custom(lambda *_: perform_action()),)
+            ),
             patch.object(scheduler, "choose_switch_target", return_value=None) as choose_switch,
         ):
             scheduler.step()
 
-        self.assertGreater(current.last_perform_end, 0)
+        self.assertLess(current.last_perform_end, 0)
         choose_switch.assert_not_called()
 
     def test_middle_click_focus_loss_does_not_send_or_preempt(self):

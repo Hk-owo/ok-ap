@@ -112,10 +112,11 @@ class AbilityRunner:
                     return behavior.execute_step(step, still_current=still_current)
 
         try:
-            if combat.flash_monitor is None:
+            rotation = step.kind == "rotation"
+            if combat.flash_monitor is None or (rotation and not current.preempt_on_parry):
                 res = _invoke()
             else:
-                with combat.preempt_perform_on_flash() as preempted:
+                with combat.preempt_perform_on_flash(dodge=not rotation) as preempted:
                     res = _invoke()
                 if preempted.is_set():
                     out = AbilityExecution(AbilityOutcome.CANCELLED, PerformResult.RETRY, "flash_preempt")
@@ -145,28 +146,10 @@ class AbilityRunner:
             tracer({"kind": "ability_end", "step": step.name, "outcome": out.outcome.value, "reason": out.reason})
         return out
 
-    def execute_legacy_perform(
-        self,
-        current: BaseChar,
-        behavior: BaseBehavior,
-        action: Callable[[], PerformResult | None] | None,
-    ) -> AbilityExecution:
-        combat = self.combat
-        try:
-            if combat.flash_monitor is None:
-                res = behavior.perform(action)
-            else:
-                with combat.preempt_perform_on_flash() as preempted:
-                    res = behavior.perform(action)
-                if preempted.is_set():
-                    return AbilityExecution(AbilityOutcome.CANCELLED, PerformResult.RETRY, "flash_preempt")
-        except FlashDefensePreempted:
-            return AbilityExecution(AbilityOutcome.CANCELLED, PerformResult.RETRY, "flash_preempt")
-        if not combat.state.active or combat.get_current_char() is not current:
-            return AbilityExecution(AbilityOutcome.CANCELLED, PerformResult.RETRY, "state_changed")
-        if res is PerformResult.RETRY:
-            return AbilityExecution(AbilityOutcome.FAILED, PerformResult.RETRY, "perform_retry")
-        return AbilityExecution(AbilityOutcome.COMPLETED, PerformResult.COMPLETE)
+
+def act_rotation(perform: Callable[[], None]) -> ActionStep:
+    """工坊角色的 perform 自行管理整段动作的起止时间。"""
+    return ActionStep("rotation", name="character.perform", fn=lambda _combat, _behavior: perform())
 
 
 def act_normal(

@@ -64,9 +64,6 @@ class TeamAxis(ABC):
     def choose_opener(self) -> BaseChar | None:
         return None
 
-    def action_for(self, current: BaseChar) -> Callable[[], PerformResult | None] | None:
-        return None
-
     def get_htn_methods(self) -> Sequence[TaskMethod]:
         return ()
 
