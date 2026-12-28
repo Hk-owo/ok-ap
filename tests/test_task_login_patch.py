@@ -73,6 +73,7 @@ class _DummyTriggerTask(BaseGameTask, TriggerTask):
 
 def _make_executor(*, onetime_tasks=(), trigger_tasks=(), paused=False):
     executor = object.__new__(TaskExecutor)
+    executor.task_exit_code = 0
     executor._frame = None
     executor._last_frame = None
     executor.pause_start = 0.0
@@ -849,7 +850,7 @@ class TestTaskLoginPatch(unittest.TestCase):
         for frame in frames_by_name.values():
             self.assertIsNotNone(frame)
 
-        # ty: ignore[invalid-argument-type]  ok-script 3.0.27 FeatureSet.__init__ 漏标 str | None
+        # ty: ignore[invalid-argument-type]  ok-script 3.0.36 FeatureSet.__init__ 漏标 str | None
         feature_set = FeatureSet(debug=False, coco_json=None, **config["template_matching"])
         executor = _make_executor()
         executor.feature_set = feature_set

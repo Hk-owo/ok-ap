@@ -1,4 +1,4 @@
-"""ok-script 3.0.27 的窗口捕获兼容处理。升级框架时复核能力检查和取帧入口。"""
+"""ok-script 3.0.36 的窗口捕获兼容处理。升级框架时复核能力检查和取帧入口。"""
 
 import ctypes
 import time
@@ -146,7 +146,7 @@ def reset_restored_wgc(hwnd):
     signature = method.capture_target_signature
     if signature and signature[0] == hwnd:
         method.close()
-        # 3.0.27 关闭后 connected() 返回 False，执行器不会再请求帧。
+        # 3.0.36 关闭后 connected() 返回 False，执行器不会再请求帧。
         # 若其他线程已持有取帧锁，它会自行重建会话。
         if method.get_capture_hwnd() == hwnd:
             with suppress(CaptureBusyException):
@@ -162,7 +162,7 @@ def _install_capture_preparation():
 
     @wraps(start_wgc)
     def start_or_stop(self, capture_cursor=False):
-        # 3.0.27 首次建池、探测、整帧、区域和 GPU 查询均在取帧锁内经过这里。
+        # 3.0.36 首次建池、探测、整帧、区域和 GPU 查询均在取帧锁内经过这里。
         target = self.hwnd_window
         if not self.exit_event.is_set() and getattr(target, "hwnd", 0):
             hwnd = local_capture_hwnd(target, prepare=True)

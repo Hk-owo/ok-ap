@@ -17,6 +17,7 @@ from src.data.page import (
     page_commission_daily_material,
     page_main,
 )
+from src.gui.grouped_dropdown_editor import GroupedDropDownEditor
 from src.icons import Icons
 from src.image.button_detector import ButtonThresholds
 
@@ -154,6 +155,7 @@ class CommissionDailyTask(BaseGameTask):
         "选择委托": {
             "type": "drop_down",
             "options": [stage for stages in ALL_COMISSIONS.values() for stage in stages],
+            "editor_factory": GroupedDropDownEditor.from_form,
             "option_groups": {
                 "每日委托-基础材料": ALL_COMISSIONS["daily_material"],
                 "每日委托-首领挑战": ALL_COMISSIONS["daily_boss"],

@@ -50,7 +50,7 @@ class TestShinyTreasure(unittest.TestCase):
 
     def test_page_route_enters_and_retries_hovered_shiny_entry_and_ignores_purchase_dialog(self):
         executor = screen_executor()
-        # ty: ignore[invalid-argument-type]  ok-script 3.0.27 运行时接收拆分模板配置。
+        # ty: ignore[invalid-argument-type]  ok-script 3.0.36 运行时接收拆分模板配置。
         executor.feature_set = FeatureSet(debug=False, coco_json=None, **config["template_matching"])
         executor.exit_event.is_set.return_value = False
         task = BaseGameTask(executor, Mock())

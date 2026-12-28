@@ -110,6 +110,41 @@ class _FakeChildWindow:
 
 
 class TestChildSessionConfig(unittest.TestCase):
+    def test_launch_helper_waits_for_user_token_before_starting_project_agent(self):
+        from ok.child_session import agent, launcher
+
+        # 登录早期 WTS 尚无用户令牌，只有服务账户的锚点。隔离所有进程和权限操作。
+        token = launcher.wintypes.HANDLE(1)
+        user = "S-1-5-21-1-2-3-1001"
+        with (
+            patch.object(child_session_agent, "_bootstrap"),
+            patch.object(child_session_agent, "install_agent_enhancements") as enhance,
+            patch.object(host, "agent_script", host.agent_script),
+            patch.object(agent, "_bootstrap"),
+            patch.object(agent, "_boot_log"),
+            patch.object(agent, "_use_physical_pixels"),
+            patch.object(agent, "time") as clock,
+            patch.object(launcher, "_kernel32"),
+            patch.object(launcher, "_advapi32") as advapi,
+            patch.object(launcher, "_try_get_linked_elevated_token", return_value=token) as linked,
+            patch.object(launcher, "_create_process_as_user", return_value=(True, 42, "ok")) as create,
+            patch.object(
+                launcher, "_token_user_sid", side_effect=["S-1-5-18", "S-1-5-19", "S-1-5-20", OSError(), user]
+            ),
+            patch.object(launcher, "launch_in_session") as launch,
+        ):
+            clock.monotonic.side_effect = lambda: clock.sleep.call_count * 0.4
+            launch.side_effect = lambda session, exe, args, working_dir, elevate: launcher._launch_from_token(
+                token, session, args, working_dir, elevate
+            )
+            self.assertEqual(child_session_agent.main(["--project", os.getcwd(), "--launch-in-session", "7"]), 0)
+            self.assertEqual(clock.sleep.call_count, 4)
+            linked.assert_called_once_with(token)
+            advapi.return_value.DuplicateTokenEx.assert_not_called()
+            create.assert_called_once()
+            self.assertIn(child_session_patch.child_session_agent_script(), create.call_args.args[2])
+            enhance.assert_not_called()
+
     def test_app_config_enables_child_session(self):
         cs_cfg = app_config.get("child_session")
         assert cs_cfg is not None
@@ -414,7 +449,6 @@ class TestChildSessionAgentEnhancements(unittest.TestCase):
         self.stack = ExitStack()
         self.addCleanup(self.stack.close)
 
-        self.stack.enter_context(patch.object(host, "agent_script", host.agent_script))
         self.stack.enter_context(patch.object(agent_input.Input, "_key", agent_input.Input._key))
         self.stack.enter_context(patch.object(agent_input.Input, "_front", agent_input.Input._front))
         self.stack.enter_context(patch.object(agent_input.Input, "bring_to_front", agent_input.Input.bring_to_front))
@@ -434,6 +468,22 @@ class TestChildSessionAgentEnhancements(unittest.TestCase):
         self.stack.enter_context(patch.object(protocol, "write_json", protocol.write_json))
 
         child_session_agent.install_agent_enhancements()
+
+    def test_agent_restarts_and_elevates_through_project_wrapper(self):
+        agent = Mock(project_dir=r"C:\Game Project", elevated=True)
+        script = child_session_patch.child_session_agent_script()
+        with (
+            patch.object(host, "agent_script", return_value="upstream.py") as lookup,
+            patch.object(child_session_agent.subprocess, "Popen") as spawn,
+            patch.object(child_session_agent.ctypes.windll.shell32, "ShellExecuteW", return_value=33) as elevate,
+        ):
+            agent_server.Agent.restart(agent)
+            self.assertTrue(agent_server._relaunch_elevated(agent.project_dir, agent.log))
+            expected = f'"{script}" --project "{agent.project_dir}" --elevated'
+            self.assertIn(expected, spawn.call_args.args[0])
+            self.assertEqual(elevate.call_args.args[3], expected)
+            agent.exit_event.set.assert_called_once_with()
+            lookup.assert_not_called()
 
     def test_agent_publication_retries_while_old_record_is_open(self):
         root = self.stack.enter_context(tempfile.TemporaryDirectory())

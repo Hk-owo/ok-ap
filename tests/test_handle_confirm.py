@@ -43,7 +43,7 @@ def _paste(path: Path, x: int, y: int, width: int = 1920, height: int = 1080) ->
 class TestHandleConfirm(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        # ty: ignore[invalid-argument-type]  ok-script 3.0.27 FeatureSet.__init__ 漏标 str | None
+        # ty: ignore[invalid-argument-type]  ok-script 3.0.36 FeatureSet.__init__ 漏标 str | None
         cls.features = FeatureSet(debug=False, coco_json=None, **config["template_matching"])
         cls.update_popup = _read(OK_TEMPLATES / "0.png")
         cls.announce_popup = _read(OK_TEMPLATES / "screenshot_20260915_215005.png")

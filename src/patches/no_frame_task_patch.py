@@ -9,10 +9,6 @@ from typing import Protocol, cast
 _PATCH_INSTALLED = False
 
 
-class _PatchableBaseTask(Protocol):
-    needs_frame: bool
-
-
 class _WrappedCallable(Protocol):
     __wrapped__: Callable[..., object]
 
@@ -51,12 +47,9 @@ def install_no_frame_task_patch():
     if _PATCH_INSTALLED:
         return
 
-    from ok.task.task import BaseTask
     from ok.task.TaskExecutor import TaskExecutor
 
     _require_upstream_contract(TaskExecutor)
-
-    cast(_PatchableBaseTask, BaseTask).needs_frame = True
 
     _original_next_frame = TaskExecutor.next_frame
 

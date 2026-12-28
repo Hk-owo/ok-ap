@@ -36,7 +36,7 @@ def install_language_patch():
     from ok.ui.qt.settings import settings_page
     from PySide6.QtCore import QLocale
 
-    # 3.0.27 的原生语言名和枚举同序，末尾的 AUTO 由设置页单独翻译，也可能是别名。
+    # 3.0.36 的原生语言名和枚举同序，末尾的 AUTO 由设置页单独翻译，也可能是别名。
     choices = [
         (language, label)
         for language, label in zip(config.Language, settings_page.LANGUAGE_NAMES, strict=False)
@@ -57,7 +57,7 @@ def install_language_patch():
     settings_page.Language = languages
     settings_page.LANGUAGE_NAMES = [label for _, label in choices]
 
-    # 3.0.27 在创建菜单时绑定这两个静态方法。原实现会从空白或过期的 PO 覆盖 ok.mo。
+    # 3.0.36 在创建菜单时绑定这两个静态方法。原实现会从空白或过期的 PO 覆盖 ok.mo。
     page = cast(_PatchableDiagnosisPage, DiagnosisPage)
     page.gen_tr = staticmethod(lambda: _compile_translations(reveal=True))
     page.convert_tr = staticmethod(_compile_translations)

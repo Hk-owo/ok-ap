@@ -72,7 +72,7 @@ class ConfigTypeSpec(TypedDict, total=False):
     option_labels: Mapping[str, str]
     options_provider: Callable[[], Mapping[str, str]]
     repeat_key: str
-    collapsible: bool
+    editor_factory: Callable[..., object]
     min: int | float
     max: int | float
     step: int | float
@@ -94,6 +94,7 @@ class BaseGameTask(AccountOverrideMixin, RuntimeMixin, UIMixin, MapMixin, Framew
 
     previous_trigger_config: str | None = None
     support_multi_account = False
+    needs_frame: bool = True
     ensure_main_on_start: bool = True
     start_ensure_main_timeout: float = 90.0
     suspend_trigger_tasks: bool = False

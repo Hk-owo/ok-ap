@@ -7,7 +7,7 @@
 Python 模块文件统一用 `snake_case.py`，`tests/` 中的测试文件用 `test_*.py`；
 类名保持 `PascalCase`。
 
-**框架版本锁定 `ok-script==3.0.27`**（`pyproject.toml` + `uv.lock` 为唯一来源）。
+**框架版本锁定 `ok-script==3.0.36`**（`pyproject.toml` + `uv.lock` 为唯一来源）。
 
 ### 目录职责
 
@@ -512,9 +512,7 @@ uv run --locked python -m unittest discover -s tests -p "test_home*.py"
 
 终端「装备」页使用 `src/data/home_forging.py` 的
 `EQUIPMENT_TARGETS_BY_ID`、`EQUIPMENT_OPTION_GROUPS` 与 `FORGING_RECIPES`
-（不并入 `RECIPES_BY_BUILDING`，常规 `HomeInventory.scan()` 也不扫描装备页；
-递归级联下拉编辑器 `GroupedDropDownEditor` 仍保留在
-`src/patches/cascade_dropdown_patch.py` 供通用多级分组配置使用），
+（不并入 `RECIPES_BY_BUILDING`，常规 `HomeInventory.scan()` 也不扫描装备页），
 提供全部 132 件可锻造装备的部位与套装/品质联动筛选、拼音搜索和
 新增制作数量 `+N` 下单。
 终端「制作」和超级队列随队制作共用 `src/home/scheduler.py` 的 `run_once`。
@@ -1434,7 +1432,7 @@ def charge_after_normals(chiyo, audio, *, normal_hold, fast_hold):
   读取 `SystemRelativeTime`，从 100 ns 单位换算为与 `perf_counter` 一致的 QPC 秒数。
   `WindowsGraphicsCaptureMethod._do_get_frame` 在取帧锁内将时间戳与整帧配对，按调用线程保存。
   预览线程、区域读取和 GPU 识别不覆盖任务整帧的观测时间，整帧取帧失败时清除旧时间戳。
-  显式设置 `native` 或 `auto` 时沿用框架选择。ok-script 3.0.27 的原生 WGC 未提供
+  显式设置 `native` 或 `auto` 时沿用框架选择。ok-script 3.0.36 的原生 WGC 未提供
   帧时间戳，音游在此后端及其他无时间戳的后端使用截图耗时的中点估计。
 - 停用、暂停、失焦、退出、截图中断和异常均清理持键；清理直接调用交互层，避免框架
   `check_enabled()` 在停用后阻止 key-up。看门线程只负责终止输入，不截图也不按新键。
@@ -1817,6 +1815,11 @@ star_link_icon 存在? ──否──> 返回（不在星结界面，不干预�
 | 数值调优项 | **键名前加 `_`**，留在 `default_config` 但不渲染 | `_连续命中帧数`、`_条带存在阈值` |
 | 调试任务自己的阈值 | 正常显示（调阈值就是它的用途） | `V 下限`、`最大宽度` |
 
+自定义控件通过 `config_type[key]["editor_factory"]` 按字段注册。委托和传送点使用
+`GroupedDropDownEditor.from_form`，自动收集黑名单使用 `CollapsibleTextEditor.from_form`。
+工厂读写当前表单的 `form.config`，让账号覆盖和草稿各自保存。保留原有 `type` 和
+`options`，供无界面模式解析字段。
+
 ### 用 `_` 前缀隐藏调优项
 
 框架的渲染逻辑是 `if not key.startswith('_')`（`ok/ui/qt/tasks/config_form.py`），
@@ -2092,7 +2095,7 @@ uv run python main_debug.py    # Debug（更多日志、overlay、热重载）
 
 - 发布工作流按提交锁定 `pyappify-action v1.1.12`，`version` 指定启动器 `v2.0.1`，
   `app_version` 指定本次应用的 tag。Python 客户端由 `pyproject.toml` 和 `uv.lock`
-  锁定为 `pyappify[standalone]==1.0.29`。升级时一起检查这三处版本。
+  锁定为 `pyappify[standalone]==1.0.30`。升级时一起检查这三处版本。
 
 - 每个地区发布四个文件。传统 Git 安装包保留原文件名。
   China 和 Global 的 Git 安装版分别通过 CNB 和 GitHub 更新。

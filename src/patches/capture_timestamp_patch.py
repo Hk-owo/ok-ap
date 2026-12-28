@@ -1,6 +1,6 @@
 """保留 WGC 帧的 QPC 时间戳，供音游预测补偿截图和识别耗时。
 
-ok-script 3.0.27 的 PythonWGCSession 可读取 100 ns 单位的 SystemRelativeTime，
+ok-script 3.0.36 的 PythonWGCSession 可读取 100 ns 单位的 SystemRelativeTime，
 与 time.perf_counter 使用同一时间轴。原生会话只返回像素。
 """
 
@@ -60,7 +60,7 @@ def install_capture_timestamp_patch():
             size = session.last_size
         generation = self._frame_cancel_generation
         image = original_capture(self, frame_deadline=frame_deadline)
-        # 3.0.27 只在 ContentSize 改变时替换 last_size。最小化还原后，
+        # 3.0.36 只在 ContentSize 改变时替换 last_size。最小化还原后，
         # 原会话可能把不可见的底边计入高度，导致整帧裁剪上移。
         # 丢弃偏移帧，只在原目标上重建一次会话，不激活或恢复窗口。
         if size is not None and self.session is session and session.last_size is not size:

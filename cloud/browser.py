@@ -285,7 +285,7 @@ class BrowserSession(BrowserCaptureMethod):
         await self._open_lobby(page)
 
     async def _close_async(self):
-        # ok-script 3.0.27 uses CDP directly. Our Playwright driver must stop on
+        # ok-script 3.0.36 uses CDP directly. Our Playwright driver must stop on
         # the browser loop after its context closes, including failed launches.
         try:
             await super()._close_async()

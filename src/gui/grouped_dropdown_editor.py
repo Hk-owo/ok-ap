@@ -1,21 +1,14 @@
-"""Extend the native config editor factory for grouped choices and collapsible text."""
+"""按分组展示选项，使用原始值写入当前表单。"""
 
-from collections.abc import Callable, Mapping, Sequence
-from functools import wraps
-from typing import Protocol, cast
+from collections.abc import Mapping, Sequence
 
 from ok import og
 from ok.ui.qt.kit.buttons import Button
-from ok.ui.qt.tasks import config_form
 from ok.ui.qt.tasks.config_editors import ConfigEditor
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QMenu
 
-from src.gui.collapsible_text_editor import CollapsibleTextEditor
-
 type OptionGroupTree = Mapping[str, OptionGroupTree | Sequence[str]]
-
-_PATCH_INSTALLED = False
 
 
 def _app_tr(text: str) -> str:
@@ -23,6 +16,11 @@ def _app_tr(text: str) -> str:
 
 
 class GroupedDropDownEditor(ConfigEditor):
+    @classmethod
+    def from_form(cls, form, key, value):
+        spec = form.config_type[key]
+        return cls(form.config_description, form.config, key, spec["option_groups"], spec.get("option_labels"))
+
     def __init__(
         self,
         description: dict[str, str] | None,
@@ -64,36 +62,3 @@ class GroupedDropDownEditor(ConfigEditor):
         value = self.config[self.key]
         label_key = value if isinstance(value, str) else str(value)
         self.button.setText(_app_tr(self.labels.get(label_key, label_key)))
-
-
-class _PatchableConfigForm(Protocol):
-    config_editor: Callable[..., object]
-
-
-def install_cascade_dropdown_patch() -> None:
-    global _PATCH_INSTALLED
-    if _PATCH_INSTALLED:
-        return
-
-    original = config_form.config_editor
-
-    @wraps(original)
-    def config_editor(
-        config_type: dict[str, object] | None,
-        config_desc: dict[str, str] | None,
-        config: dict[str, object],
-        key: str,
-        value: object,
-        task: object,
-    ) -> object:
-        spec = (config_type or {}).get(key)
-        if isinstance(spec, dict) and spec.get("type") == "drop_down" and spec.get("option_groups"):
-            groups = cast(OptionGroupTree, spec["option_groups"])
-            labels = cast(Mapping[str, str] | None, spec.get("option_labels"))
-            return GroupedDropDownEditor(config_desc, config, key, groups, labels)
-        if isinstance(spec, dict) and spec.get("type") == "text_edit" and spec.get("collapsible"):
-            return CollapsibleTextEditor(config_desc, config, key)
-        return original(config_type, config_desc, config, key, value, task)
-
-    cast(_PatchableConfigForm, config_form).config_editor = config_editor
-    _PATCH_INSTALLED = True

@@ -22,7 +22,7 @@ SOURCE_DIR = ROOT / "ok_templates"
 class TestLoginScreen(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        # ty: ignore[invalid-argument-type]  ok-script 3.0.27 FeatureSet.__init__ 漏标 str | None
+        # ty: ignore[invalid-argument-type]  ok-script 3.0.36 FeatureSet.__init__ 漏标 str | None
         cls.features = FeatureSet(debug=False, coco_json=None, **config["template_matching"])
 
     def test_page_login_matches_jp_and_cn_login_screens_via_icons(self):

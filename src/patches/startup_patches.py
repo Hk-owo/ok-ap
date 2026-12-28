@@ -9,7 +9,6 @@ def install_startup_patches():
         return
 
     from src.core.i18n import ensure_mo_compiled
-    from src.patches.cascade_dropdown_patch import install_cascade_dropdown_patch
     from src.patches.child_session_patch import install_child_session_patch
     from src.patches.key_mapping_settings_patch import install_key_mapping_settings_patch
     from src.patches.manual_screenshot_patch import install_manual_screenshot_patch
@@ -23,7 +22,6 @@ def install_startup_patches():
     from src.patches.trigger_suspension_patch import install_trigger_suspension_patch
 
     ensure_mo_compiled()
-    install_cascade_dropdown_patch()
     install_child_session_patch()
     install_key_mapping_settings_patch()
     install_manual_screenshot_patch()

@@ -911,12 +911,12 @@ requires-dist = [
     { name = "imagehash", specifier = "==4.3.2" },
     { name = "json5", specifier = "==0.15.0" },
     { name = "numpy", specifier = ">=2.3.0" },
-    { name = "ok-script", extras = ["default", "qt", "ocr"], specifier = "==3.0.27" },
+    { name = "ok-script", extras = ["default", "qt", "ocr"], specifier = "==3.0.36" },
     { name = "onnxocr-ppocrv6", extras = ["openvino"] },
     { name = "opencv-python", specifier = ">=5.1.0" },
     { name = "pillow", specifier = ">=10.0.0" },
     { name = "playwright", specifier = "==1.57.0" },
-    { name = "pyappify", extras = ["standalone"], specifier = "==1.0.29" },
+    { name = "pyappify", extras = ["standalone"], specifier = "==1.0.30" },
     { name = "pyautogui", specifier = "==0.9.54" },
     { name = "pynput", specifier = "==1.8.2" },
     { name = "pypinyin", specifier = ">=0.55,<1" },
@@ -973,7 +973,7 @@ wheels = [
 
 [[package]]
 name = "ok-script"
-version = "3.0.27"
+version = "3.0.36"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "mcp" },
@@ -988,10 +988,10 @@ dependencies = [
     { name = "typing-extensions" },
     { name = "websockets" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/82/9b/775efd766bae4289d5e1b8e0efe17764b8a0ab6034ec088ecc241c3f6d6e/ok_script-3.0.27.tar.gz", hash = "sha256:8263256906d9ab98475488daa18a8c2bac01ca072ab0b3ece250392f9b16ea6b", size = 1433216, upload-time = "2026-12-16T03:50:08.361Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/d2/46/58bca0cd933101078036ec69d06eccc3da3cf0fbf9c7778adca899d746f6/ok_script-3.0.36.tar.gz", hash = "sha256:46afae7dd46e4fdb3deb9f7d94920ddb073edb5501116d8498b707bec75ab7c6", size = 1449242, upload-time = "2026-12-28T01:15:54.99Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/89/de/228fc0e5a73382e7493a52dd6bcdb6916c833c126eeb3dbdbc97777e3196/ok_script-3.0.27-cp312-cp312-win_amd64.whl", hash = "sha256:a70fd87c2a9a0a1737d37af3ba8bb05009e79f7269b21e8f5a031c273b3bff74", size = 1154036, upload-time = "2026-12-16T03:50:03.44Z" },
-    { url = "https://files.pythonhosted.org/packages/4a/c4/f62c7c117811f62e65ebb6dbf96545164bb526e41c60dc616839db93901a/ok_script-3.0.27-py3-none-any.whl", hash = "sha256:a584ad3bc0b055af378b1773ae2c07da395f0bf5547468f1e7e1869432035fa1", size = 991604, upload-time = "2026-12-16T03:50:07.238Z" },
+    { url = "https://files.pythonhosted.org/packages/8b/ed/47b82eee91450fc6afc073a3b01f57a5971f32fe46fe1c301ff69d7f651c/ok_script-3.0.36-cp312-cp312-win_amd64.whl", hash = "sha256:b9edae49d0ebcea3346f3676c4b7674f7488502109dd27e253310ff0b86feade", size = 1159917, upload-time = "2026-12-28T01:15:50.497Z" },
+    { url = "https://files.pythonhosted.org/packages/b2/b3/4c98f7f51e955f792ce0f7ae30451675f20feed318606af688caf8fc30ac/ok_script-3.0.36-py3-none-any.whl", hash = "sha256:ee717463687c9f2caa2a0a181b92ee39291190f9d2b9b8150eb60fb5cfb007fe", size = 997409, upload-time = "2026-12-28T01:15:53.774Z" },
 ]
 
 [package.optional-dependencies]
@@ -1225,11 +1225,11 @@ wheels = [
 
 [[package]]
 name = "pyappify"
-version = "1.0.29"
+version = "1.0.30"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/18/8e/2aa2414eb76886bbfe70ad1efe33b2937d31ef545553bebe01de34a26622/pyappify-1.0.29.tar.gz", hash = "sha256:aaaf675e7a7653064115e98b4e111f178dc60d2fd7c54f750983bfb72b35623c", size = 93191, upload-time = "2026-12-16T03:51:01.633Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/4e/32/1130714e154a2f016c2ef822bea47de64202cba72a1a0ebec32b7b5d44cc/pyappify-1.0.30.tar.gz", hash = "sha256:15c68e270ac667e12ea75e6e274cfe5b48c2da4d59592da3e535d9afd1e6e303", size = 93395, upload-time = "2026-12-19T12:40:22.192Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/39/a2/7441780701faabb29a1d765826df49937af6932d83632d8b7c572dcdef7c/pyappify-1.0.29-py3-none-any.whl", hash = "sha256:53dce6dfed46cf4120af73d73ece639b8ca4938e0f93c8d91c7b380f5df5cb94", size = 102755, upload-time = "2026-12-16T03:51:00.564Z" },
+    { url = "https://files.pythonhosted.org/packages/2b/29/364f2a7d38e8499e1e91e48baf50b6efd1a239414e15505d1061e36823ea/pyappify-1.0.30-py3-none-any.whl", hash = "sha256:8098817a620b7ff585b581fadbbf4a10667695ae913590215222bbb4e9730711", size = 102920, upload-time = "2026-12-19T12:40:21.007Z" },
 ]
 
 [package.optional-dependencies]

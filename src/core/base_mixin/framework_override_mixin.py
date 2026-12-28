@@ -153,7 +153,7 @@ class FrameworkOverrideMixin(TaskMixinBase):
             height=height,
         )
 
-    # ok-script 3.0.27 discards the interaction's False result. Keep the framework's
+    # ok-script 3.0.36 discards the interaction's False result. Keep the framework's
     # validation, debug overlays and scene resets, but let the next frame retry a refusal.
     def send_key(self, key, down_time=0.02, interval=-1, after_sleep=0):
         key = self.validate_key(key)

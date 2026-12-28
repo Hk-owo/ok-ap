@@ -6,6 +6,10 @@ from PySide6.QtWidgets import QSizePolicy, QToolButton
 
 
 class CollapsibleTextEditor(TextEditEditor):
+    @classmethod
+    def from_form(cls, form, key, value):
+        return cls(form.config_description, form.config, key)
+
     def __init__(self, description, config, key):
         super().__init__(description, config, key)
         self.header = QToolButton(self)

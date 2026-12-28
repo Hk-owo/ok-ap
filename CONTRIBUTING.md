@@ -56,7 +56,7 @@ uv run python main_debug.py
 #### 依赖锁与 `requirements.txt`
 
 - `pyproject.toml` + `uv.lock` 为唯一依赖来源，框架版本锁定为
-  `ok-script==3.0.27`。
+  `ok-script==3.0.36`。
 - **禁止手改 `requirements.txt`**。它是由发布脚本派生的产物；修改依赖后请运行：
 
 ```powershell
@@ -168,7 +168,7 @@ uv run python main_debug.py
 #### Dependency lock & `requirements.txt`
 
 - `pyproject.toml` and `uv.lock` are the single source of truth; the framework
-  is pinned to `ok-script==3.0.27`.
+  is pinned to `ok-script==3.0.36`.
 - **Never edit `requirements.txt` by hand.** Regenerate it after any dependency
   change:
 

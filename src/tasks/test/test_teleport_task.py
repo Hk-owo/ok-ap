@@ -1,6 +1,7 @@
 from src.core.base_game_task import BaseGameTask
 from src.core.base_mixin.map_mixin import MapLocalizationError, MapLockedError, MapUnavailableError, WaypointLockedError
 from src.data.game_map import map_catalog
+from src.gui.grouped_dropdown_editor import GroupedDropDownEditor
 from src.icons import Icons
 
 
@@ -25,6 +26,7 @@ class TestTeleportTask(BaseGameTask):
             "目标传送点": {
                 "type": "drop_down",
                 "options": list(self._destinations),
+                "editor_factory": GroupedDropDownEditor.from_form,
                 "option_groups": groups,
                 "option_labels": {key: point.name for key, (_, point) in self._destinations.items()},
             }

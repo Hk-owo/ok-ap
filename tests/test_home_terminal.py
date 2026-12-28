@@ -43,6 +43,7 @@ from src.data.home_orders import (
     output_ids,
 )
 from src.data.home_recipes import FORGING_RECIPES_BY_ID
+from src.gui.grouped_dropdown_editor import GroupedDropDownEditor
 from src.gui.home_item_grid import (
     KEY,
     SearchableChoiceBox,
@@ -58,7 +59,6 @@ from src.home.planner import Plan
 from src.home.planner import max_craftable as real_max_craftable
 from src.home.scheduler import CommitConflictError
 from src.home.terminal import HomeTerminal, VirtualRecipe
-from src.patches.cascade_dropdown_patch import GroupedDropDownEditor
 from src.tasks.onetime.home_inventory_task import (
     HomeInventoryTask,
     HomeProductionTask,

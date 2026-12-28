@@ -8,9 +8,11 @@ from threading import Event
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from ok import WaitFailedException, og
+from ok import ConfigOption, WaitFailedException, og
 from ok.core import start_controller
+from ok.core.config_schema import build_config_fields
 from ok.device.DeviceManager import DeviceManager
+from ok.ui.qt.settings.config_section import ConfigSection
 from ok.ui.qt.tasks import config_form
 from ok.ui.qt.tasks.tasks_page import TaskDetail
 from ok.util import win32_window as ok_win32_window
@@ -26,7 +28,7 @@ from src.core.base_game_task import BaseGameTask
 from src.core.base_mixin.map_mixin import WaypointLockedError
 from src.data.game_map import map_catalog
 from src.gui.account_config_tab import AccountConfigTab, InMemoryConfig
-from src.patches import cascade_dropdown_patch, task_config_lock_patch
+from src.patches import task_config_lock_patch
 from src.tasks.onetime.commission_daily_task import CommissionDailyTask
 from src.tasks.test.test_teleport_task import TestTeleportTask
 from src.tasks.trigger.auto_minigame_task import AutoMinigameTask
@@ -145,52 +147,44 @@ class TestFrameworkIntegration(unittest.TestCase):
 
     def test_collection_blacklists_expand_independently_and_keep_edits(self):
         app = QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
-        with (
-            patch.object(config_form, "config_editor", config_form.config_editor),
-            patch.object(cascade_dropdown_patch, "_PATCH_INSTALLED", False),
-        ):
-            cascade_dropdown_patch.install_cascade_dropdown_patch()
-            task = AutoPickupTask(Mock(), SimpleNamespace(tr=str))
-            values = InMemoryConfig(task.default_config, task.default_config)
-            form = config_form.ConfigForm(task, values, task.default_config, task.config_description, task.config_type)
-            form.resize(540, 640)
-            form.show()
+        task = AutoPickupTask(Mock(), SimpleNamespace(tr=str))
+        values = InMemoryConfig(task.default_config, task.default_config)
+        form = config_form.ConfigForm(task, values, task.default_config, task.config_description, task.config_type)
+        form.resize(540, 640)
+        form.show()
+        app.processEvents()
+        editors = [form.config_widget_by_key[key] for key in ("挖矿黑名单", "砍树黑名单", "拾取黑名单")]
+        for editor in editors:
+            self.assertTrue(editor.text_edit.isHidden())
+            self.assertEqual(editor.header.arrowType(), Qt.ArrowType.RightArrow)
+        for editor in editors:
+            collapsed_height = editor.height()
+            header_x = editor.header.x()
+            editor.header.click()
             app.processEvents()
-            editors = [form.config_widget_by_key[key] for key in ("挖矿黑名单", "砍树黑名单", "拾取黑名单")]
-            for editor in editors:
-                self.assertTrue(editor.text_edit.isHidden())
-                self.assertEqual(editor.header.arrowType(), Qt.ArrowType.RightArrow)
-            for editor in editors:
-                collapsed_height = editor.height()
-                header_x = editor.header.x()
-                editor.header.click()
-                app.processEvents()
-                self.assertEqual(editor.header.arrowType(), Qt.ArrowType.DownArrow)
-                self.assertFalse(editor.text_edit.isHidden())
-                self.assertGreater(editor.height(), collapsed_height)
-                self.assertEqual(editor.header.x(), header_x)
-                self.assertTrue(all(other.text_edit.isHidden() for other in editors if other is not editor))
-                editor.text_edit.setPlainText("商店")
-                editor.header.click()
-                form.update_config()
-                app.processEvents()
-                self.assertTrue(editor.text_edit.isHidden())
-                self.assertEqual(editor.height(), collapsed_height)
-                self.assertEqual(values[editor.key], "商店")
-            form.deleteLater()
+            self.assertEqual(editor.header.arrowType(), Qt.ArrowType.DownArrow)
+            self.assertFalse(editor.text_edit.isHidden())
+            self.assertGreater(editor.height(), collapsed_height)
+            self.assertEqual(editor.header.x(), header_x)
+            self.assertTrue(all(other.text_edit.isHidden() for other in editors if other is not editor))
+            editor.text_edit.setPlainText("商店")
+            editor.header.click()
+            form.update_config()
             app.processEvents()
+            self.assertTrue(editor.text_edit.isHidden())
+            self.assertEqual(editor.height(), collapsed_height)
+            self.assertEqual(values[editor.key], "商店")
+        form.deleteLater()
+        app.processEvents()
 
     def test_running_collection_blacklists_can_be_viewed_and_edited_only_when_unlocked(self):
         app = QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
         with (
             TemporaryDirectory() as folder,
             patch.object(Config, "config_folder", folder),
-            patch.object(config_form, "config_editor", config_form.config_editor),
-            patch.object(cascade_dropdown_patch, "_PATCH_INSTALLED", False),
             patch.object(TaskDetail, "refresh", TaskDetail.refresh),
             patch.object(task_config_lock_patch, "_PATCH_INSTALLED", False),
         ):
-            cascade_dropdown_patch.install_cascade_dropdown_patch()
             task_config_lock_patch.install_task_config_lock_patch()
             task = AutoPickupTask(Mock(paused=False), SimpleNamespace(tr=str))
             task.load_config()
@@ -274,6 +268,7 @@ class TestFrameworkIntegration(unittest.TestCase):
                 exe = Path(directory, exe_name)
                 exe.touch()
                 device_manager = Mock()
+                device_manager.hwnd_window = None
                 device_manager.uses_child_session.return_value = False
                 device_manager.get_preferred_device.return_value = {"device": "windows", "connected": False}
                 device_manager.get_exe_path.return_value = str(exe)
@@ -287,6 +282,8 @@ class TestFrameworkIntegration(unittest.TestCase):
                     patch.object(os, "startfile") as launch,
                 ):
                     controller = start_controller.StartController(config, Event())
+                    # 同一路径的两组参数分别模拟全新启动，跳过重启宽限期。
+                    controller.RESTART_GRACE_SECONDS = 0
                     with (
                         patch.object(controller, "_wait_until_started_window_stable", return_value=True),
                         patch.object(controller, "_wait_until_device_ready", return_value=True),
@@ -407,20 +404,29 @@ class TestFrameworkIntegration(unittest.TestCase):
             self.assertEqual(device["full_path"], jp_path)
             self.assertEqual(device["real_hwnd"], jp_hwnd)
 
+    def test_custom_editors_keep_headless_config_fields_serializable(self):
+        for task_class, key, kind in (
+            (CommissionDailyTask, "选择委托", "select"),
+            (TestTeleportTask, "目标传送点", "select"),
+            (AutoPickupTask, "挖矿黑名单", "multiline"),
+        ):
+            with self.subTest(key=key):
+                task = task_class(Mock(), SimpleNamespace(tr=str))
+                fields = build_config_fields(task.default_config, config_types=task.config_type)
+                field = next(row for row in json.loads(json.dumps(fields)) if row["key"] == key)
+                self.assertEqual(field["kind"], kind)
+                self.assertEqual(field["options"], task.config_type[key].get("options"))
+
     def test_grouped_commissions_in_native_settings_form(self):
         app = QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
         key = "选择委托"
         defaults = CommissionDailyTask.sub_task_default_config
         types = CommissionDailyTask.sub_task_config_type
         values = InMemoryConfig(defaults, defaults)
-        with (
-            patch.object(og, "app", SimpleNamespace(tr=str)),
-            patch.object(config_form, "config_editor", config_form.config_editor),
-            patch.object(cascade_dropdown_patch, "_PATCH_INSTALLED", False),
-        ):
-            cascade_dropdown_patch.install_cascade_dropdown_patch()
+        with patch.object(og, "app", SimpleNamespace(tr=str)):
             tab = AccountConfigTab()
-            form = config_form.ConfigForm(None, values, defaults, {}, types, parent=tab)
+            option = ConfigOption("委托每日", config_description={}, config_type=types)
+            form = ConfigSection(values, option, parent=tab)
             editor = form.config_widget_by_key[key]
             groups = editor.button.menu().actions()
             choices = [action for group in groups for action in group.menu().actions()]
@@ -431,18 +437,14 @@ class TestFrameworkIntegration(unittest.TestCase):
             song.trigger()
             self.assertEqual(editor.button.text(), "祖灵战歌")
             self.assertEqual(values[key], "祖灵战歌")
+            self.assertEqual(defaults[key], values.initial[key])
             tab.deleteLater()
             app.processEvents()
 
     def test_teleport_menu_selection_runs_the_exact_waypoint(self):
         app = QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
         key = "目标传送点"
-        with (
-            patch.object(og, "app", SimpleNamespace(tr=str)),
-            patch.object(config_form, "config_editor", config_form.config_editor),
-            patch.object(cascade_dropdown_patch, "_PATCH_INSTALLED", False),
-        ):
-            cascade_dropdown_patch.install_cascade_dropdown_patch()
+        with patch.object(og, "app", SimpleNamespace(tr=str)):
             task = TestTeleportTask(Mock(), og.app)
             task.config = InMemoryConfig(task.default_config, task.default_config)
             form = config_form.ConfigForm(task, task.config, task.default_config, {}, task.config_type)

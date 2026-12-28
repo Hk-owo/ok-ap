@@ -671,7 +671,7 @@ class TestRouteSettingsAndShinyFlows(unittest.TestCase):
                 scheduler.on_point = Mock(side_effect=[alert, None])
                 config = object()
 
-                def handoff(host, cfg, badges):
+                def handoff(host, cfg):
                     self.assertIs(host.scheduler, scheduler)
                     self.assertEqual(host.set_max_world_level.call_count, int(enabled))
                     return True
@@ -682,7 +682,7 @@ class TestRouteSettingsAndShinyFlows(unittest.TestCase):
                     patch("src.super_queue.shiny_agent.encounter.catch_shiny", side_effect=handoff) as catch,
                 ):
                     scheduler.execute()
-                catch.assert_called_once_with(task, config, alert.badges)
+                catch.assert_called_once_with(task, config)
                 self.assertEqual(task.set_max_world_level.call_count, int(enabled))
 
     def test_route_still_hands_off_if_adjustment_fails(self):

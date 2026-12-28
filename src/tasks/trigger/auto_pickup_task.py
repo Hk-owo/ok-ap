@@ -9,6 +9,7 @@ from ok import Logger, TriggerTask
 from src.core.base_game_task import BaseGameTask
 from src.core.config_migration import migrate_collection_switches
 from src.core.gathering import COLLECTION_ICONS, interaction_keys, selected_collection
+from src.gui.collapsible_text_editor import CollapsibleTextEditor
 from src.icons import Icons
 
 logger = Logger.get_logger(__name__)
@@ -64,7 +65,7 @@ class AutoPickupTask(BaseGameTask, TriggerTask):
         self.default_config.update({"挖矿": False, "砍树": False, "拾取": True})
         for key in ("挖矿黑名单", "砍树黑名单", "拾取黑名单"):
             self.default_config[key] = ""
-            self.config_type[key] = {"type": "text_edit", "collapsible": True}
+            self.config_type[key] = {"type": "text_edit", "editor_factory": CollapsibleTextEditor.from_form}
             self.config_description[key] = self.tr(
                 "用换行、逗号或顿号分隔正则表达式。名称匹配任一规则时跳过。规则无效或名称识别不清时跳过当前目标。"
             )
