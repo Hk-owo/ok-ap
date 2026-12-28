@@ -108,6 +108,7 @@ class HatchClaimTests(unittest.TestCase):
                 self.assertFalse(self.collector._challenge_visible(cv2.resize(self.result, size)))
 
     def test_waits_for_baskets_after_opening_and_after_returning_from_result(self):
+        self.task.active_time = lambda: self.tick * 0.5
         self.replay(
             self.empty,
             self.empty,
@@ -177,8 +178,10 @@ class HatchClaimTests(unittest.TestCase):
             [
                 (1, "home_hatch_collect"),
                 (2, (0.5, 0.93)),
+                (3, "home_hatch_collect"),
                 (4, "home_hatch_collect"),
                 (5, (0.5, 0.93)),
+                (6, "home_hatch_collect"),
                 (7, "home_hatch_collect"),
                 (8, "esc"),
                 (9, "esc"),
@@ -200,13 +203,68 @@ class HatchClaimTests(unittest.TestCase):
             self.collector.process_building()
         self.assertEqual(self.actions, [])
 
-    def test_no_result_limits_retries_to_same_slot_and_preserves_timeout(self):
+    def test_stale_bottom_slot_does_not_hide_remaining_basket(self):
+        bottom = self.empty.copy()
+        bottom[553:594, 273:312] = self.queue[355:396, 273:312]
+        self.replay(bottom, self.result, bottom, self.queue, self.result, *([self.empty] * 3))
+        self.collector.process_building()
+        self.assertEqual(self.collector.claimed, 2)
+        self.assertEqual([tick for tick, _ in self.actions], [1, 2, 3, 4, 5])
+        clicks = [c.args[0].center()[1] for c in self.click_box.call_args_list]
+        self.assertEqual(len(clicks), 3)
+        self.assertAlmostEqual(clicks[0], clicks[1], delta=2)
+        self.assertAlmostEqual(clicks[1] - clicks[2], 198, delta=2)
+
+    def test_missing_popup_does_not_block_stable_empty_queue_or_inflate_count(self):
+        self.replay(self.queue, *([self.empty] * 3))
+        self.collector.process_building()
+        self.assertEqual(self.collector.claimed, 0)
+        self.assertEqual(self.actions, [(1, "home_hatch_collect")])
+
+    def test_already_empty_queue_needs_no_input(self):
+        self.replay(*([self.empty] * 3))
+        self.collector.process_building()
+        self.assertEqual(self.actions, [])
+
+    def test_loading_interrupts_empty_check_and_blocks_basket(self):
+        loading = self.queue.copy()
+        self.task.is_loading_screen = lambda frame=None: frame is loading
+        self.replay(self.empty, self.empty, loading, self.empty, self.queue, self.result, *([self.empty] * 3))
+        self.collector.process_building()
+        self.assertEqual(self.actions, [(5, "home_hatch_collect"), (6, (0.5, 0.93))])
+
+    def test_result_preempts_basket_cooldown_and_repeated_clicks_are_throttled(self):
+        self.task.active_time = lambda: self.tick * 0.5
+        self.replay(self.queue, self.queue, self.queue, self.result, self.result, self.result, *([self.empty] * 4))
+        self.collector.process_building()
+        self.assertEqual(
+            self.actions, [(1, "home_hatch_collect"), (3, "home_hatch_collect"), (4, (0.5, 0.93)), (6, (0.5, 0.93))]
+        )
+        self.assertEqual(self.collector.claimed, 1)
+
+    def test_delayed_result_interrupts_empty_check_and_retries_until_closed(self):
+        self.replay(
+            self.queue, self.empty, self.empty, self.result, self.result, None, self.result, *([self.empty] * 3)
+        )
+        self.collector.process_building()
+        self.assertEqual(self.collector.claimed, 1)
+        self.assertEqual(self.actions, [(1, "home_hatch_collect"), *[(i, (0.5, 0.93)) for i in (4, 5, 7)]])
+
+    def test_result_already_open_takes_priority_over_basket(self):
+        overlay = self.queue.copy()
+        overlay[600:640, 380:430] = self.result[600:640, 380:430]
+        self.replay(overlay, self.queue, self.result, *([self.empty] * 3))
+        self.collector.process_building()
+        self.assertEqual(self.actions, [(1, (0.5, 0.93)), (2, "home_hatch_collect"), (3, (0.5, 0.93))])
+        self.assertEqual(self.collector.claimed, 2)
+
+    def test_no_result_relocates_basket_without_extending_timeout(self):
         other_slot = self.empty.copy()
         other_slot[421:462, 273:312] = self.queue[355:396, 273:312]
         self.replay(self.queue, other_slot, *([self.queue] * 12))
         with self.assertRaises(HatchClaimFailed):
             self.collector.process_building()
-        self.assertEqual(self.actions, [(i, "home_hatch_collect") for i in range(1, 12) if i != 2])
+        self.assertEqual(self.actions, [(i, "home_hatch_collect") for i in range(1, 11)])
         self.assertLessEqual(self.tick, 12)
 
     def test_retry_only_on_queue_and_only_close_a_visible_result(self):
@@ -225,13 +283,15 @@ class HatchClaimTests(unittest.TestCase):
         self.collector.process_building()
         self.assertEqual(self.actions, [(1, "home_hatch_collect"), (4, "home_hatch_collect"), (5, (0.5, 0.93))])
 
-    def test_claim_stops_after_four(self):
-        self.replay(*([self.queue, self.result, self.queue] * 4))
+    def test_four_results_still_require_stable_empty_queue(self):
+        self.replay(*([self.queue, self.result] * 4), self.empty, self.transition, *([self.empty] * 3))
         self.collector.process_building()
+        self.assertEqual(self.tick, 13)
+        self.assertEqual(self.collector.claimed, 4)
         self.assertEqual([action for _, action in self.actions], ["home_hatch_collect", (0.5, 0.93)] * 4)
 
     def test_unconfirmed_claim_only_retries_escape_while_raid_is_visible(self):
-        self.replay(self.queue, *([self.empty] * 4), *([self.raid] * 45))
+        self.replay(self.queue, self.empty, self.empty, None, self.transition, *([self.raid] * 45))
         with self.assertRaises(HatchClaimFailed):
             self.collector.process_building()
         self.assertEqual(self.actions, [(1, "home_hatch_collect"), *[(i, "esc") for i in range(6, 17)]])

@@ -77,7 +77,7 @@ Python 模块文件统一用 `snake_case.py`，`tests/` 中的测试文件用 `t
 | `src/image/home_recipes.py` | 生产卡片、已选产物、同图配方的原料、选料弹窗和缺料红字的单帧识别 |
 | `src/image/home_forge.py` | 锻造铺套装竖卡、左对齐难度胶囊、4 格原料与红字及数量控件防呆的单帧识别 |
 | `src/image/home_inventory.py`、`src/image/home_order_board.py` | 背包常规分类与装备 5 部位子页签、按部位全量装备两阶段粗筛与双掩码精验、重叠行去重，以及订单行与卡片的单帧识别 |
-| `src/image/home_hatch.py` | 孵化桩的蛋格位置、特殊标志、占用与选中状态、滚动条和星结卡用量区域 |
+| `src/image/home_hatch.py` | 孵化桩的蛋格位置、特殊标志、右页资质标签、队列占用状态和滚动条 |
 | `src/image/raid_notice.py` | 识别左侧「危机讨伐」通知的倒计时，供孵化桩和种子小铺共用 |
 | `src/data/lang/` | `assets/lang/*.json` 的读取器 |
 | `ok_templates/` | 内置模板页截取的完整游戏画面和源标注 `coco_annotations.json` |

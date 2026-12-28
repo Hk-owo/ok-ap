@@ -1,6 +1,6 @@
 """Claim completed hatches and handle raid overlays."""
 
-from ok import Box, WaitFailedException
+from ok import WaitFailedException
 
 from src.core.base_game_task import BaseGameTask
 from src.data.feature_list import FeatureList
@@ -28,7 +28,6 @@ class _LeftHatchStation(HatchClaimFailed):
 class HatchCollector:
     """Visit hatch stations in reverse grid order and claim completed eggs."""
 
-    MAX_CLAIMS = 4
     MAX_BUILDINGS = 3
     EMPTY_CONFIRM_SECONDS = 1.5
     QUEUE_CORNER_Y = 0.656
@@ -83,25 +82,27 @@ class HatchCollector:
             corner is not None and abs(corner.y / frame.shape[0] - self.QUEUE_CORNER_Y) <= self.QUEUE_CORNER_TOLERANCE
         )
 
-    def _claim_once(self, area: Box, index: int) -> bool:
-        """只有看到结果并回到生产队列才计数。通知消失后重新定位篮子。"""
+    def process_building(self) -> None:
+        """逐帧处理领取结果和整列篮子，直到队列稳定且没有可领取项。"""
+        area = self.task.box_of_screen(0.21, 0.49, 0.25, 0.90)
+        self.claimed = 0
         empty_since = None
         last_empty = 0.0
-        attempts = 0
         closing_result = False
         returning = False
         retry_at = 0.0
-        # 每个阶段沿用 10 秒超时。通知可能持续数十秒，等待其消失也受单次领取总时限约束。
+        # 重复点击不延长超时。通知可以持续数十秒，仍受本桩总时限约束。
         phase_start = self.task.active_time()
         for frame in self.task.loop(45, raise_if_time_out=False):
             now = self.task.active_time()
             if now - phase_start > 10:
                 break
-            if frame is None:
+            if frame is None or self.task.is_loading_screen(frame):
                 empty_since = None
                 continue
 
             if self.task.find_one(FeatureList.home_hatch_result, frame=frame):
+                empty_since = None
                 if not closing_result:
                     closing_result = True
                     phase_start = now
@@ -128,47 +129,36 @@ class HatchCollector:
                     raise _LeftHatchStation(self.task.tr("未能确认孵化领取结果。"))
                 continue
 
+            returning = False
             if closing_result:
-                return True
+                # 补蛋用已确认的结果数校验空位，同一弹窗重试只计一次。
+                self.claimed += 1
+                closing_result = False
+                phase_start = now
             if self._notice_visible(frame):
                 empty_since = None
                 phase_start = now
                 self.task.sleep(0.2)
                 continue
 
-            if now < retry_at:
-                continue
             # 篮子摆动时底色和倾角会变化。只在队列右侧图标列匹配灰度轮廓，避开进度文字。
             if basket := self.task.find_one(
                 FeatureList.home_hatch_collect, box=area, frame=frame, use_gray_scale=True, threshold=0.72
             ):
-                if not attempts:
-                    # 重试只在同一格重新找篮子，避免结果动画出现前抢点另一格。
-                    area = basket.scale(1.5)
-                    phase_start = now
-                attempts += 1
-                returning = False
-                self.task.logger.info(f"孵化领取：第 {index} 次领取，尝试 {attempts}")
-                self.task.click_box(basket, after_sleep=0)
-                retry_at = now + 1
-            elif not attempts:
-                # 打开详情和领取返回时，队列折角会先于篮子出现。长时间丢帧后重新计时。
-                if empty_since is None or now - last_empty >= self.EMPTY_CONFIRM_SECONDS:
-                    empty_since = now
-                elif now - empty_since >= self.EMPTY_CONFIRM_SECONDS:
-                    return False
-                last_empty = now
-                self.task.sleep(0.08)
+                empty_since = None
+                if now >= retry_at:
+                    self.task.click_box(basket, after_sleep=0)
+                    retry_at = now + 1
+                continue
 
-        self.task.logger.warning(f"孵化领取：第 {index} 次领取未确认，尝试 {attempts} 次")
+            # 打开详情和领取返回时，队列折角会先于篮子出现。长时间丢帧后重新计时。
+            if empty_since is None or now - last_empty >= self.EMPTY_CONFIRM_SECONDS:
+                empty_since = now
+            elif now - empty_since >= self.EMPTY_CONFIRM_SECONDS:
+                self.task.logger.info(f"孵化领取：本桩已无可领取项，确认 {self.claimed} 次领取")
+                return
+            last_empty = now
+            self.task.sleep(0.08)
+
+        self.task.logger.warning(f"孵化领取：本桩领取超时，已确认 {self.claimed} 次领取")
         raise HatchClaimFailed(self.task.tr("未能确认孵化领取结果。"))
-
-    def process_building(self) -> None:
-        """领取当前孵化柱中已完成的奇波，最多领取四次。"""
-        claim_area = self.task.box_of_screen(0.21, 0.49, 0.25, 0.90)
-        self.claimed = 0
-        for _ in range(self.MAX_CLAIMS):
-            if not self._claim_once(claim_area, self.claimed + 1):
-                break
-            self.claimed += 1
-        self.task.logger.info(f"孵化领取：本柱完成 {self.claimed} 次领取")

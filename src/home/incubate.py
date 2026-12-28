@@ -1,4 +1,4 @@
-"""孵化桩补蛋。同一颗蛋的选择和开工逐帧核实，确认空位减少后再选下一颗。"""
+"""孵化桩补蛋。按右页的开始按钮开工，确认入队后再选下一颗。"""
 
 import re
 
@@ -8,7 +8,7 @@ from src.home.hatch import HatchCollector
 from src.home.production import IDLE_SLOT_BOX, QUEUE_CAPACITY, count_idle_slots
 from src.home.reading import clean
 from src.image.home_buildings import matches_building_detail
-from src.image.home_hatch import Egg, has_card_cost, queue_slot_occupied, scroll_position, visible_eggs
+from src.image.home_hatch import Egg, queue_slot_occupied, scroll_position, special_egg_preview, visible_eggs
 from src.image.home_items import crop
 from src.image.stability import changed_pixel_ratio, stability_sample
 from src.interaction.cloud_game import cloud_scroll_budget
@@ -32,15 +32,13 @@ class HatchIncubator(HatchCollector):
         super().__init__(task)
         self.include_special = include_special
         self.started = 0
-        self._occupied_prefix = 0
 
     def _on_station(self, frame) -> bool:
         return self._queue_settled(frame) and matches_building_detail(frame, self.building)
 
-    @staticmethod
-    def _shelf_snapshot(frame, *, require_eggs: bool = False):
+    def _shelf_snapshot(self, frame, *, require_eggs: bool = False):
         # 刚开工或收蛋重排时会短暂出现空白书页，不能作为稳态画面。
-        if not visible_eggs(frame) and (require_eggs or scroll_position(frame) is not None):
+        if not visible_eggs(frame) and (require_eggs or scroll_position(frame) is not None) and not self._ready(frame):
             return None
         book = stability_sample(crop(frame, *_EGG_BOOK_BOX))
         slots = stability_sample(crop(frame, *IDLE_SLOT_BOX))
@@ -58,13 +56,11 @@ class HatchIncubator(HatchCollector):
 
     def process_building(self) -> None:
         super().process_building()
-        # 只有本桩的蛋移到最前面。去掉本桩状态条和不孵的特殊蛋后，之前顺序放入的蛋仍占据列表前部。
-        self._occupied_prefix = self.started
-        frame, free = self._queue(min_free=self.claimed) if self.claimed else self._queue()
+        frame, free = self._queue(min_free=self.claimed)
         for _ in range(free):
-            if not (egg := self._select_next(frame, free)):
+            if not self._select_next(frame, free):
                 break
-            frame, free = self._queue(after_start=free, egg=egg)
+            frame, free = self._queue(after_start=free)
             self.started += 1
             self.task.logger.info(f"自动孵蛋：已放入 {self.started} 颗，本桩剩余 {free} 个空位")
 
@@ -72,7 +68,6 @@ class HatchIncubator(HatchCollector):
         self,
         *,
         after_start: int | None = None,
-        egg: Egg | None = None,
         min_free: int = 0,
         require_eggs: bool = False,
     ):
@@ -80,7 +75,7 @@ class HatchIncubator(HatchCollector):
         task = self.task
         ctx = vars(task).get("queue_context")
         previous = prev_shelf = None
-        submitted = False
+        submitted_preview = None
         start_at = 0.0
 
         for frame, blocked in task.loop_with_raid_notice(10):
@@ -104,26 +99,32 @@ class HatchIncubator(HatchCollector):
             else:
                 # 空位图标暂时模糊也会少算一格，看到新蛋才算放入。
                 ready = (
-                    submitted and free == after_start - 1 and queue_slot_occupied(frame, QUEUE_CAPACITY - after_start)
+                    submitted_preview is not None
+                    and free == after_start - 1
+                    and queue_slot_occupied(frame, QUEUE_CAPACITY - after_start)
                 )
             if ready:
                 shelf = self._shelf_snapshot(frame, require_eggs=require_eggs) if free else None
                 if free == previous and (not free or self._shelf_settled(prev_shelf, shelf)):
-                    if submitted and ctx:
+                    if submitted_preview is not None and ctx:
                         ctx.pending_review = ""
                     return frame, free
                 previous, prev_shelf = free, shelf
                 task.sleep(0.12)
                 continue
 
-            if (
-                free == previous == after_start
-                and egg is not None
-                and task.active_time() >= start_at
-                and self._ready(frame, egg)
-            ):
+            if free == previous == after_start and task.active_time() >= start_at and self._ready(frame):
+                # 只约束重发。蛋名、预览图或消耗变化时不能把下一颗当成上次吞输入。
+                preview = stability_sample(crop(frame, 0.655, 0.168, 0.875, 0.394)).copy()
+                if submitted_preview is not None and (
+                    queue_slot_occupied(frame, QUEUE_CAPACITY - after_start)
+                    or changed_pixel_ratio(submitted_preview, preview) >= self.SETTLE_MAX_RATIO
+                ):
+                    task.sleep(0.12)
+                    continue
+                if submitted_preview is None:
+                    submitted_preview = preview
                 task.click(0.82, 0.838, after_sleep=0)
-                submitted = True
                 if ctx:
                     ctx.pending_review = task.tr("未能确认孵化已开始，已停止放入奇波蛋。")
                 start_at = task.active_time() + 1.5
@@ -132,7 +133,9 @@ class HatchIncubator(HatchCollector):
             prev_shelf = None
             task.sleep(0.12)
         if after_start is not None:
-            task.logger.warning(f"自动孵蛋：开工核验超时，原空位={after_start}，已发送开始={submitted}")
+            task.logger.warning(
+                f"自动孵蛋：开工核验超时，原空位={after_start}，已发送开始={submitted_preview is not None}"
+            )
             raise HatchPlacementFailed(task.tr("未能确认孵化已开始，已停止放入奇波蛋。"))
         raise HatchPlacementFailed(task.tr("无法确认孵化桩的空位。"))
 
@@ -141,7 +144,7 @@ class HatchIncubator(HatchCollector):
         ticks = 100 if top else -12
         timeout = 5 + cloud_scroll_budget(self.task, ticks, 3)
         for frame, blocked in self.task.loop_with_raid_notice(timeout):
-            if blocked or frame is None or not self._on_station(frame):
+            if blocked or frame is None or self.task.is_loading_screen(frame) or not self._on_station(frame):
                 continue
             if count_idle_slots(self.task, frame) != free:
                 continue
@@ -156,13 +159,16 @@ class HatchIncubator(HatchCollector):
             attempts += 1
         raise HatchPlacementFailed(self.task.tr("无法确认孵化桩的空位。"))
 
-    def _select_next(self, frame, free: int) -> Egg | None:
+    def _select_next(self, frame, free: int) -> bool:
+        if self._ready(frame):
+            return True
         # 领完最后一颗或刚开工刷新时，左侧空位可能先于蛋架稳定。只在尚未提交时重新读一次列表。
-        prefix = self._occupied_prefix
         if not visible_eggs(frame) and free < QUEUE_CAPACITY:
             frame, current_free = self._queue(min_free=free, require_eggs=True)
             if current_free != free:
                 raise _EggPreviewTimeout(self.task.tr("未能确认选中的奇波蛋可以孵化。"))
+            if self._ready(frame):
+                return True
         try:
             return self._scan_eggs(frame, free)
         except _EggPreviewTimeout:
@@ -170,26 +176,23 @@ class HatchIncubator(HatchCollector):
             fresh, current_free = self._queue()
             if current_free != free:
                 raise
-            self._occupied_prefix = prefix
-            return self._scan_eggs(fresh, free)
+            return self._ready(fresh) or self._scan_eggs(fresh, free)
 
-    def _scan_eggs(self, frame, free: int) -> Egg | None:
+    def _scan_eggs(self, frame, free: int) -> bool:
         if (position := scroll_position(frame)) is not None and position > 3:
             frame = self._scroll_eggs(position, free, top=True)
         for page in range(self.MAX_EGG_SCROLLS + 1):
             position = scroll_position(frame)
             eggs = [e for e in visible_eggs(frame) if not e.busy and (self.include_special or not e.special)]
-            for egg in eggs[self._occupied_prefix if page == 0 else 0 :]:
+            for egg in eggs:
                 if self._preview(egg, free):
-                    return egg
-                if page == 0:
-                    self._occupied_prefix += 1
+                    return True
             if position is None or page == self.MAX_EGG_SCROLLS:
                 break
             frame = self._scroll_eggs(position, free)
             if frame is None:
                 break
-        return None
+        return False
 
     def _matched_text(self, frame, area, key):
         boxes = self.task.ocr(*area, frame=frame, threshold=0.6)
@@ -198,40 +201,28 @@ class HatchIncubator(HatchCollector):
             return text
         return None
 
-    def _ready(self, frame, egg):
-        return (
-            any(
-                e.selected
-                and not e.busy
-                and e.x == egg.x
-                and abs(e.y - egg.y) < 4
-                and e.special == egg.special
-                and (self.include_special or not e.special)
-                for e in visible_eggs(frame)
-            )
-            and has_card_cost(frame)
-            and self._matched_text(frame, (0.774, 0.811, 0.875, 0.864), "start_hatching") is not None
-        )
+    def _ready(self, frame) -> bool:
+        if not self.include_special and special_egg_preview(frame):
+            return False
+        return self._matched_text(frame, (0.774, 0.811, 0.875, 0.864), "start_hatching") is not None
 
     def _preview(self, egg: Egg, free: int) -> bool:
-        """只在仍能定位到原格时点选，等到右页也显示可开工。"""
+        """右页可开工就停止换蛋。其他桩占用的蛋也能点选，但不会显示开始按钮。"""
         task = self.task
+        attempts = 0
         for frame, blocked in task.loop_with_raid_notice(4):
-            if blocked or frame is None or not self._on_station(frame):
+            if blocked or frame is None or task.is_loading_screen(frame) or not self._on_station(frame):
                 continue
             if count_idle_slots(task, frame) != free:
                 continue
+            if self._ready(frame):
+                return True
             current = next((e for e in visible_eggs(frame) if e.x == egg.x and abs(e.y - egg.y) < 4), None)
             if current is None or current.special != egg.special:
                 continue
-            if current.busy or (current.special and not self.include_special):
+            if current.busy or (current.special and not self.include_special) or attempts >= 3:
                 return False
-            if not current.selected:
-                task.click(current.x / 1920, current.y / 1080, after_sleep=0.35)
-            elif not has_card_cost(frame):
-                return False
-            elif self._ready(frame, egg):
-                return True
-            task.sleep(0.12)
+            task.click(current.x / 1920, current.y / 1080, after_sleep=0.35)
+            attempts += 1
         task.logger.warning(f"自动孵蛋：预览超时，目标格 ({egg.x}, {egg.y})，特殊标志 {egg.special}，空位 {free}")
         raise _EggPreviewTimeout(task.tr("未能确认选中的奇波蛋可以孵化。"))

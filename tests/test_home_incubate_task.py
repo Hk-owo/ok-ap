@@ -14,7 +14,7 @@ from src.data.lang import SUPPORTED_LOCALES
 from src.home.hatch import HatchCollector
 from src.home.incubate import HatchIncubator, HatchPlacementFailed
 from src.home.production import count_idle_slots
-from src.image.home_hatch import has_card_cost, queue_slot_occupied, scroll_position, visible_eggs
+from src.image.home_hatch import queue_slot_occupied, scroll_position, special_egg_preview, visible_eggs
 from src.tasks.onetime.home_incubate_task import HomeIncubateTask
 from tests.test_home_fixtures import screen_executor
 
@@ -120,23 +120,55 @@ class HomeIncubateTests(unittest.TestCase):
                 self.assertEqual(len(eggs), 22)
                 self.assertEqual([i for i, e in enumerate(eggs) if e.busy], [0, 1, 2, 3])
                 self.assertEqual([i for i, e in enumerate(eggs) if e.special], [4, 19, 20, 21])
-                self.assertEqual([e.x for e in visible_eggs(cv2.resize(self.ready, size)) if e.selected], [967])
-                self.assertTrue(has_card_cost(cv2.resize(self.ready, size)))
-                self.assertFalse(has_card_cost(cv2.resize(self.other, size)))
                 for i in range(4):
                     self.assertTrue(queue_slot_occupied(cv2.resize(self.claim, size), i))
                     self.assertFalse(queue_slot_occupied(cv2.resize(self.ready, size), i))
         self.assertFalse(visible_eggs(self.empty))
-        self.assertFalse(has_card_cost(np.zeros_like(self.ready)))
+
+    def test_weak_first_nest_does_not_hide_whole_row(self):
+        frame = self.claim.copy()
+        # 第二排第一格仅三条扫描线达到定位阈值，其他列能定位整排。
+        frame[430:448, 618:631] = 220
+        frame[441:444, 618:631] = (80, 170, 220)
+        self.assertEqual([e.x for e in visible_eggs(frame) if abs(e.y - 392) < 4], [586, 713, 840, 967, 1094])
+
+    def test_start_button_needs_neither_shelf_selection_nor_card_icon(self):
+        ready = paste(self.empty.copy(), "start_button", 1470, 866)
+        ready[193:455, 1200:1203] = 181
+        self.assertFalse(visible_eggs(ready))
+        self.replay(ready, ready, ready, ready, self.started, self.started)
+        frame, free = self.inc._queue()
+        self.assertTrue(self.inc._select_next(frame, free))
+        _, free = self.inc._queue(after_start=4)
+        self.assertEqual(free, 3)
+        self.click.assert_called_once_with(0.82, 0.838, after_sleep=0)
+
+    def test_special_preview_respects_option_even_when_start_is_visible(self):
+        special = self.ready.copy()
+        special[438:461, 1260:1325] = (250, 220, 190)
+        for size in ((1280, 720), (1920, 1080), (2560, 1440)):
+            self.assertTrue(special_egg_preview(cv2.resize(special, size)))
+            self.assertFalse(special_egg_preview(cv2.resize(self.ready, size)))
+        self.assertFalse(self.inc._ready(special))
+        self.inc.include_special = True
+        self.assertTrue(self.inc._select_next(special, 4))
+        self.click.assert_not_called()
+
+    def test_changed_preview_after_start_cannot_resubmit_on_stale_free_count(self):
+        changed = self.ready.copy()
+        changed[250:365, 1510:1640] = 0
+        self.task.active_time = Mock(side_effect=range(0, 100, 2))
+        self.replay(self.ready, self.ready, changed, changed, self.started, self.started)
+        self.inc._queue(after_start=4)
+        self.click.assert_called_once_with(0.82, 0.838, after_sleep=0)
 
     def test_only_starts_first_free_unmarked_egg_and_verifies_slot(self):
         self.assertEqual(count_idle_slots(self.task, self.other), 4)
         self.assertEqual(count_idle_slots(self.task, self.started), 3)
         self.task.active_time = Mock(side_effect=range(0, 100, 2))
         self.replay(
-            self.other,
-            self.other,
-            self.queued,
+            *([self.other] * 4),
+            *([self.queued] * 4),
             self.queued,
             self.ready,
             self.ready,
@@ -151,19 +183,17 @@ class HomeIncubateTests(unittest.TestCase):
             self.started,
             self.started,
         )
-        egg = self.inc._select_next(self.other, 4)
-        self.assertIsNotNone(egg)
-        _, free = self.inc._queue(after_start=4, egg=egg)
+        self.assertTrue(self.inc._select_next(self.other, 4))
+        _, free = self.inc._queue(after_start=4)
         self.assertEqual(free, 3)
         clicks = [c.args for c in self.click.call_args_list]
-        self.assertEqual([round(c[0] * 1920) for c in clicks[:3]], [840, 967, 1574])
+        self.assertEqual([round(c[0] * 1920) for c in clicks[:8]], [586] * 3 + [840] * 3 + [967, 1574])
         self.assertEqual(
-            [c[0].name for c in clicks[3:]],
+            [c[0].name for c in clicks[8:]],
             [FeatureList.dialog_remember_uncheck] * 2 + [FeatureList.confirm_button_2] * 2,
         )
 
     def test_repeated_lost_confirmations_use_handle_confirm_and_relocate_button(self):
-        egg = next(e for e in visible_eggs(self.ready) if e.selected)
         ambiguous = self.checked.copy()
         region = (slice(537, 575), slice(865, 910))
         ambiguous[region] = cv2.addWeighted(self.checked[region], 0.5, self.prompt[region], 0.5, 0)
@@ -176,7 +206,7 @@ class HomeIncubateTests(unittest.TestCase):
         self.replay(
             self.ready, self.ready, self.prompt, None, ambiguous, self.checked, shifted, self.started, self.started
         )
-        _, free = self.inc._queue(after_start=4, egg=egg)
+        _, free = self.inc._queue(after_start=4)
         self.assertEqual(free, 3)
         self.assertEqual(ctx.pending_review, "")
         buttons = [c.args[0] for c in self.click.call_args_list[1:]]
@@ -213,34 +243,30 @@ class HomeIncubateTests(unittest.TestCase):
         icon = checked[546:566, 879:900]
         noise = (np.indices(icon.shape[:2]).sum(axis=0) % 2 * 2 - 1) * 90
         icon[:] = np.clip(icon + noise[:, :, None], 0, 255)
-        egg = next(e for e in visible_eggs(self.ready) if e.selected)
         self.replay(self.ready, self.ready, checked, self.started, self.started)
-        self.inc._queue(after_start=4, egg=egg)
+        self.inc._queue(after_start=4)
         self.assertEqual(self.click.call_count, 2)
         self.assertEqual(self.click.call_args.args[0].name, FeatureList.confirm_button_2)
 
     def test_delayed_success_does_not_resend_confirmation(self):
-        egg = next(e for e in visible_eggs(self.ready) if e.selected)
         self.task.active_time = Mock(return_value=0.0)
         self.replay(self.ready, self.ready, self.checked, None, self.ready, self.ready, self.started, self.started)
-        self.inc._queue(after_start=4, egg=egg)
+        self.inc._queue(after_start=4)
         self.assertEqual(self.click.call_count, 2)
         self.assertEqual(self.click.call_args.args[0].name, FeatureList.confirm_button_2)
 
     def test_unchanged_egg_preview_can_retry_after_dialog_closes(self):
-        egg = next(e for e in visible_eggs(self.ready) if e.selected)
         self.task.active_time = Mock(side_effect=range(0, 100, 2))
         clicked = self.replay_tracked(
             self.ready, self.ready, self.checked, self.ready, self.ready, self.checked, self.started, self.started
         )
-        _, free = self.inc._queue(after_start=4, egg=egg)
+        _, free = self.inc._queue(after_start=4)
         self.assertEqual(free, 3)
         self.assertEqual(
             clicked, [(1, 0.82), (2, FeatureList.confirm_button_2), (4, 0.82), (5, FeatureList.confirm_button_2)]
         )
 
     def test_confirmation_recovers_after_loading_notice_and_unknown_frames(self):
-        egg = next(e for e in visible_eggs(self.ready) if e.selected)
         loading = self.jp_checked.copy()
         strips = cv2.imread(str(ROOT / "tests/fixtures/loading/ornaments.png"))
         assert strips is not None
@@ -264,16 +290,15 @@ class HomeIncubateTests(unittest.TestCase):
             self.started,
             self.started,
         )
-        self.inc._queue(after_start=4, egg=egg)
+        self.inc._queue(after_start=4)
         self.assertEqual(
             clicked, [(1, 0.82), (2, FeatureList.dialog_remember_uncheck), (7, FeatureList.confirm_button_2)]
         )
 
     def test_rejected_and_swallowed_confirmations_are_throttled_without_retry_cap(self):
-        egg = next(e for e in visible_eggs(self.ready) if e.selected)
         self.click.side_effect = [True, False, False, True, True, True]
         self.replay(self.ready, self.ready, *([self.checked] * 5), self.started, self.started)
-        _, free = self.inc._queue(after_start=4, egg=egg)
+        _, free = self.inc._queue(after_start=4)
         self.assertEqual(free, 3)
         self.assertEqual(self.click.call_count, 6)
         for click in self.click.call_args_list[1:]:
@@ -292,7 +317,6 @@ class HomeIncubateTests(unittest.TestCase):
         self.click.assert_not_called()
 
     def test_fading_idle_icons_and_swallowed_start_recover(self):
-        egg = next(e for e in visible_eggs(self.ready) if e.selected)
         fading = self.ready.copy()
         panel = fading[530:960, 180:506]
         panel[:] = cv2.GaussianBlur(panel, (25, 25), 0)
@@ -312,12 +336,11 @@ class HomeIncubateTests(unittest.TestCase):
             self.started,
             self.started,
         )
-        _, free = self.inc._queue(after_start=4, egg=egg)
+        _, free = self.inc._queue(after_start=4)
         self.assertEqual(free, 3)
         self.assertEqual(clicked, [(2, 0.82), (6, 0.82), (8, FeatureList.dialog_remember_uncheck)])
 
     def test_weak_idle_icon_cannot_count_as_a_started_egg(self):
-        egg = next(e for e in visible_eggs(self.ready) if e.selected)
         fading = self.ready.copy()
         slot = fading[540:650, 206:330]
         slot[:] = cv2.GaussianBlur(slot, (17, 17), 0)
@@ -325,7 +348,7 @@ class HomeIncubateTests(unittest.TestCase):
         vars(self.task)["queue_context"] = ctx = Mock(pending_review="")
         clicked = self.replay_tracked(self.ready, self.ready, fading, fading, fading)
         with self.assertRaises(WaitFailedException):
-            self.inc._queue(after_start=4, egg=egg)
+            self.inc._queue(after_start=4)
         self.assertTrue(ctx.pending_review)
         self.assertEqual(clicked, [(1, 0.82)])
 
@@ -337,22 +360,20 @@ class HomeIncubateTests(unittest.TestCase):
         panel = fading[530:960, 180:506]
         panel[:] = cv2.GaussianBlur(panel, (25, 25), 0)
         self.assertEqual(count_idle_slots(self.task, fading), 0)
-        egg = next(e for e in visible_eggs(ready) if e.selected)
         clicked = self.replay_tracked(ready, ready, fading, fading, self.checked, self.claim, self.claim)
-        frame, free = self.inc._queue(after_start=1, egg=egg)
+        frame, free = self.inc._queue(after_start=1)
         self.assertIs(frame, self.claim)
         self.assertEqual(free, 0)
         self.assertEqual(clicked, [(1, 0.82), (4, FeatureList.confirm_button_2)])
 
     def test_prompt_takes_priority_over_visible_queue(self):
-        egg = next(e for e in visible_eggs(self.ready) if e.selected)
         overlap = self.started.copy()
         overlap[470:706, 515:1405] = self.jp_checked[470:706, 515:1405]
         self.assertTrue(self.inc._on_station(overlap))
         self.assertEqual(count_idle_slots(self.task, overlap), 3)
         self.task.active_time = Mock(side_effect=range(100))
         clicked = self.replay_tracked(self.ready, self.ready, overlap, overlap, self.started, self.started)
-        frame, free = self.inc._queue(after_start=4, egg=egg)
+        frame, free = self.inc._queue(after_start=4)
         self.assertIs(frame, self.started)
         self.assertEqual(free, 3)
         self.assertEqual(clicked, [(1, 0.82), (2, FeatureList.confirm_button_2), (3, FeatureList.confirm_button_2)])
@@ -360,9 +381,8 @@ class HomeIncubateTests(unittest.TestCase):
     def test_dialog_without_checkbox_confirms_directly_after_start(self):
         no_box = self.checked.copy()
         no_box[537:575, 865:910] = no_box[537, 865]
-        egg = next(e for e in visible_eggs(self.ready) if e.selected)
         self.replay(self.ready, self.ready, no_box, self.started, self.started)
-        _, free = self.inc._queue(after_start=4, egg=egg)
+        _, free = self.inc._queue(after_start=4)
         self.assertEqual(free, 3)
         self.assertEqual(
             [getattr(c.args[0], "name", c.args[0]) for c in self.click.call_args_list],
@@ -425,15 +445,13 @@ class HomeIncubateTests(unittest.TestCase):
         self.assertEqual(self.scroll.call_count, 3)
         self.click.assert_not_called()
 
-    def test_preview_timeout_rescans_fresh_eggs_from_original_prefix(self):
+    def test_preview_timeout_uses_start_button_on_fresh_frame(self):
         fresh = self.ready.copy()
         # 刷新后可孵化的蛋移到第一格，不能沿用上次扫描时跳过的格数。
         fresh[184:325, 530:1200] = self.empty[184:325, 530:1200]
         paste(fresh, "available", 529, 184)
-        self.task.loop = Mock(side_effect=[iter((self.other,)), iter(()), iter((fresh, fresh)), iter((fresh,))])
-        egg = self.inc._select_next(self.other, 4)
-        self.assertEqual(egg and egg.x, 586)
-        self.assertEqual(self.inc._occupied_prefix, 0)
+        self.task.loop = Mock(side_effect=[iter(()), iter((fresh, fresh))])
+        self.assertTrue(self.inc._select_next(self.other, 4))
         self.click.assert_not_called()
 
     def test_preview_timeout_stops_if_free_slots_changed(self):
@@ -449,7 +467,7 @@ class HomeIncubateTests(unittest.TestCase):
         self.assertEqual(self.task.loop.call_count, 3)
         self.click.assert_not_called()
 
-    def test_new_placement_skips_across_stations_and_refreshes_after_reordering(self):
+    def test_new_placement_does_not_skip_eggs_by_previous_station_count(self):
         inc = self.inc
         inc.started = 1
         inc._queue = Mock(side_effect=[(self.other, 2), (self.other, 1), (self.claim, 0)])
@@ -458,7 +476,7 @@ class HomeIncubateTests(unittest.TestCase):
             inc.process_building()
         claim.assert_called_once()
         self.assertEqual([c.kwargs.get("after_start") for c in inc._queue.call_args_list], [None, 2, 1])
-        self.assertEqual([c.args[0].x for c in inc._preview.call_args_list], [840, 967, 967])
+        self.assertEqual([c.args[0].x for c in inc._preview.call_args_list], [586, 840, 586])
         self.assertEqual(inc.started, 3)
 
     def test_full_station_and_failed_placement_do_not_retry(self):
@@ -474,15 +492,14 @@ class HomeIncubateTests(unittest.TestCase):
         self.assertEqual(self.inc.started, 0)
         self.assertEqual(sum(c.args[0] == 0.82 for c in self.click.call_args_list), 1)
 
-    def test_rejects_changed_selection_cancel_and_ambiguous_buttons(self):
-        target = visible_eggs(self.ready)[3]
+    def test_never_submits_cancel_completed_or_ambiguous_buttons(self):
         for text in ("取消孵化", "完成孵化", "确认", ""):
             with self.subTest(text=text):
                 self.task.ocr = Mock(return_value=[Mock(name="button")])
                 self.task.ocr.return_value[0].name = text
                 self.replay(self.ready, self.ready)
                 with self.assertRaises(WaitFailedException):
-                    self.inc._preview(target, 4)
+                    self.inc._queue(after_start=4)
         self.click.assert_not_called()
 
     def test_existing_dialog_is_handled_before_reading_queue(self):
@@ -515,7 +532,6 @@ class HomeIncubateTests(unittest.TestCase):
         self.assertEqual(free, 4)
 
     def test_queue_waits_for_blank_post_start_refresh_and_reordering_before_returning(self):
-        egg = next(e for e in visible_eggs(self.ready) if e.selected)
         vars(self.task)["queue_context"] = ctx = Mock(pending_review="")
         blank_refresh = self.started.copy()
         blank_refresh[193:455, 1200:1203] = 181  # 有滚动条但书页尚未绘制蛋格
@@ -533,7 +549,7 @@ class HomeIncubateTests(unittest.TestCase):
             reordered,
             reordered,
         )
-        frame, free = self.inc._queue(after_start=4, egg=egg)
+        frame, free = self.inc._queue(after_start=4)
         self.assertIs(frame, reordered)
         self.assertEqual(free, 3)
         self.assertEqual(ctx.pending_review, "")
@@ -544,16 +560,14 @@ class HomeIncubateTests(unittest.TestCase):
         reordered[184:325, 530:1200] = self.empty[184:325, 530:1200]
         paste(reordered, "available", 529, 184)
         self.replay(self.started, reordered, reordered, reordered)
-        egg = self.inc._select_next(self.started, 3)
-        assert egg is not None
-        self.assertEqual(egg.x, 586)
+        self.assertTrue(self.inc._select_next(self.started, 3))
+        self.click.assert_not_called()
 
     def test_queue_popup_never_invokes_ocr(self):
-        egg = next(e for e in visible_eggs(self.ready) if e.selected)
         self.task.ocr = Mock(side_effect=[[Box(1520, 888, 120, 32, confidence=1.0, name="开始孵化")]])
         self.task.active_time = Mock(side_effect=range(0, 100, 2))
         self.replay(self.ready, self.ready, self.prompt, self.checked, self.started, self.started)
-        _, free = self.inc._queue(after_start=4, egg=egg)
+        _, free = self.inc._queue(after_start=4)
         self.assertEqual(free, 3)
         self.assertEqual(self.task.ocr.call_count, 1)
         self.assertEqual(

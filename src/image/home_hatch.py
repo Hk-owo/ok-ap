@@ -23,7 +23,6 @@ class Egg:
     y: int
     special: bool
     busy: bool
-    selected: bool
 
 
 def _straw(frame, x):
@@ -45,16 +44,14 @@ def _read_egg(frame, x, y):
     tick = cv2.inRange(frame[y - 52 : y - 26, x - 47 : x - 22], np.array([75, 155, 0]), np.array([220, 240, 105]))
     busy = cv2.countNonZero(cv2.bitwise_or(green, orange)) > 350 or cv2.countNonZero(tick) > 12
 
-    # 选中后蛋壳上缘外侧出现一圈金光。同种蛋可以相邻，不能靠右页大图判断点中了哪一格。
-    halo = cv2.inRange(frame[y - 46 : y - 35, x - 14 : x + 14], np.array([0, 210, 240]), np.array([220, 255, 255]))
-    return Egg(x, y, bool(special), busy, cv2.countNonZero(halo) > 22)
+    return Egg(x, y, bool(special), busy)
 
 
 def visible_eggs(frame) -> list[Egg]:
-    """从上到下、从左到右读取完整的格子。滚动距离不是整行，按第一列的巢重新定位。"""
+    """任一列的巢都能定位行，再逐格核实，兼容滚动后不完整的首尾行。"""
     frame = reference_frame(frame)
     columns = [_straw(frame, x) for x in _COLUMNS]
-    lines = np.flatnonzero(columns[0] > 4)
+    lines = np.flatnonzero(np.max(columns, axis=0) > 4)
     eggs = []
     for pair in np.split(lines, np.flatnonzero(np.diff(lines) > 5) + 1):
         if len(pair) < 4:
@@ -76,9 +73,7 @@ def scroll_position(frame) -> int | None:
     return int(thumb[0]) if len(thumb) > 8 else None
 
 
-def has_card_cost(frame) -> bool:
-    """其他桩占用的蛋没有星结卡切换图标和用量，右下角却仍有可点击的取消按钮。"""
-    frame = reference_frame(frame)
-    switch = frame[314:340, 1346:1372].max(axis=2)
-    count = frame[382:402, 1292:1400].max(axis=2)
-    return bool(230 < (switch < 160).sum() < 550 and 35 < (count < 175).sum() < 500)
+def special_egg_preview(frame) -> bool:
+    """右页特殊蛋的说明上方有蓝紫色资质标签，普通蛋在此处没有彩色标签。"""
+    badge = reference_frame(frame)[435:464, 1254:1332]
+    return bool(np.count_nonzero(cv2.subtract(badge[:, :, 0], badge[:, :, 2]) > 20) > 200)
