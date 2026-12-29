@@ -181,7 +181,11 @@ class Combat:
         frame_action: bool | None = None,
         switch: bool | None = None,
     ) -> Generator[None, None, None]:
-        """临时屏蔽选定的抢占、帧动作或切人。"""
+        """临时屏蔽选定的中断类型。
+
+        未传 block 时默认屏蔽 InterruptKind.ALL（同时关闭抢占、帧动作/闪光防御与切人）；
+        若仅需防止动作被抢占打断，应显式传入 InterruptKind.PREEMPT。
+        """
         mask = resolve_interrupt_mask(block, preempt=preempt, frame_action=frame_action, switch=switch)
         key = object()
         with self.input_lock, self._interrupt_lock:

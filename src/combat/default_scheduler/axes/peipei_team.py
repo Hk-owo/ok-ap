@@ -9,6 +9,7 @@ from src.char.cathbelle import CathbelleBehavior
 from src.char.luruka import LurukaBehavior
 from src.char.peipei import PeipeiBehavior
 from src.char.roles import RoleAmplifyBehavior, RoleEndowBehavior
+from src.combat.combat_events import InterruptKind
 
 from ..actions import ActionStep, act_char, act_custom, act_normal, act_sleep
 from ..htn import TaskMethod, TransitionSpec
@@ -98,7 +99,7 @@ class PeipeiTeamAxis(TeamAxis):
             return (
                 act_char(
                     "qte_heavy3",
-                    uninterruptible=True,
+                    interrupt_block=InterruptKind.PREEMPT,
                     condition=lambda c, b: (
                         not c.state.boss.broken and b._should_qte_heavy3() and b._usable_marks() >= 2
                     ),
@@ -108,21 +109,21 @@ class PeipeiTeamAxis(TeamAxis):
                 self._skill("q", "peipei_abby_q", require_ready=True),
                 act_char(
                     "cast_e_for_heavy",
-                    uninterruptible=True,
+                    interrupt_block=InterruptKind.PREEMPT,
                     on_fail="skip",
                     name="peipei_abby_e",
                 ),
                 act_char(
                     "gather_heavy_hold",
                     require_e_casted=True,
-                    uninterruptible=True,
+                    interrupt_block=InterruptKind.PREEMPT,
                     condition=lambda c, b: b._e_casted_for_heavy,
                     on_fail="skip",
                     name="peipei_abby_heavy",
                 ),
                 act_char(
                     "cast_burst",
-                    uninterruptible=True,
+                    interrupt_block=InterruptKind.PREEMPT,
                     condition=lambda c, b: b.skill_ready("r"),
                     on_fail="skip",
                     name="peipei_abby_r",
@@ -135,7 +136,7 @@ class PeipeiTeamAxis(TeamAxis):
             return (
                 act_char(
                     "qte_heavy2",
-                    uninterruptible=True,
+                    interrupt_block=InterruptKind.PREEMPT,
                     condition=lambda c, b: (
                         not c.state.boss.broken and b._should_qte_heavy2() and not b._has_poise_active()
                     ),
@@ -145,7 +146,7 @@ class PeipeiTeamAxis(TeamAxis):
                 self._skill("q", "peipei_cathbelle_q", require_ready=True),
                 act_char(
                     "cast_e_for_heavy",
-                    uninterruptible=True,
+                    interrupt_block=InterruptKind.PREEMPT,
                     on_fail="skip",
                     name="peipei_cathbelle_e",
                 ),
@@ -153,14 +154,14 @@ class PeipeiTeamAxis(TeamAxis):
                     "heavy_hold",
                     heavy_kind=None,
                     consume_e_casted=True,
-                    uninterruptible=True,
+                    interrupt_block=InterruptKind.PREEMPT,
                     condition=lambda c, b: b._e_casted_for_heavy,
                     on_fail="skip",
                     name="peipei_cathbelle_heavy",
                 ),
                 act_char(
                     "cast_r_for_heavy",
-                    uninterruptible=True,
+                    interrupt_block=InterruptKind.PREEMPT,
                     on_fail="skip",
                     name="peipei_cathbelle_r",
                 ),
@@ -172,7 +173,7 @@ class PeipeiTeamAxis(TeamAxis):
                 act_char(
                     "heavy_hold",
                     heavy_kind=3,
-                    uninterruptible=True,
+                    interrupt_block=InterruptKind.PREEMPT,
                     condition=lambda c, b: b._r_casted_for_heavy and not c.state.boss.broken,
                     on_fail="skip",
                     name="peipei_cathbelle_r_heavy3",
@@ -205,7 +206,7 @@ class PeipeiTeamAxis(TeamAxis):
                     lambda c, b: (
                         act_char(
                             "qte_heavy3",
-                            uninterruptible=True,
+                            interrupt_block=InterruptKind.PREEMPT,
                             condition=lambda c2, b2: (
                                 not c2.state.boss.broken and b2._should_qte_heavy3() and b2._usable_marks() >= 2
                             ),
@@ -215,21 +216,21 @@ class PeipeiTeamAxis(TeamAxis):
                         self._skill("q", "peipei_la_abby_q", require_ready=True),
                         act_char(
                             "cast_e_for_heavy",
-                            uninterruptible=True,
+                            interrupt_block=InterruptKind.PREEMPT,
                             on_fail="skip",
                             name="peipei_la_abby_e",
                         ),
                         act_char(
                             "gather_heavy_hold",
                             require_e_casted=True,
-                            uninterruptible=True,
+                            interrupt_block=InterruptKind.PREEMPT,
                             condition=lambda c2, b2: b2._e_casted_for_heavy,
                             on_fail="skip",
                             name="peipei_la_abby_heavy",
                         ),
                         act_char(
                             "cast_burst",
-                            uninterruptible=True,
+                            interrupt_block=InterruptKind.PREEMPT,
                             condition=lambda c2, b2: b2.skill_ready("r"),
                             on_fail="skip",
                             name="peipei_la_abby_r",
@@ -367,7 +368,7 @@ class PeipeiTeamAxis(TeamAxis):
                     steps=(
                         act_char(
                             "cast_burst",
-                            uninterruptible=True,
+                            interrupt_block=InterruptKind.PREEMPT,
                             condition=lambda c2, b2: b2.skill_ready("r"),
                             on_fail="skip",
                             name=f"peipei_{tag}_abby_break_r",

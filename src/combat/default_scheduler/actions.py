@@ -56,8 +56,7 @@ class ActionStep:
     op: str = ""
     params: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
     fn: Callable[[Combat, Any], PerformResult | bool | None] | None = None
-    uninterruptible: bool = False
-    interrupt_block: InterruptKind | None = None
+    interrupt_block: InterruptKind = InterruptKind.NONE
     condition: Callable[[Combat, Any], bool] | None = None
     on_done_event: str = ""
     on_fail: str = "retry"  # "retry" | "skip" | "clear"
@@ -163,8 +162,7 @@ def act_normal(
     *,
     interval: float | None = None,
     down_time: float | None = None,
-    uninterruptible: bool = False,
-    interrupt_block: InterruptKind | None = None,
+    interrupt_block: InterruptKind = InterruptKind.NONE,
     condition: Callable[[Combat, Any], bool] | None = None,
     on_done_event: str = "",
     on_fail: str = "retry",
@@ -177,7 +175,6 @@ def act_normal(
         count=count,
         interval=interval,
         down_time=down_time,
-        uninterruptible=uninterruptible,
         interrupt_block=interrupt_block,
         condition=condition,
         on_done_event=on_done_event,
@@ -191,8 +188,7 @@ def act_hold(
     *,
     settle: float = 0.0,
     stop_when: Callable[[Any], bool] | None = None,
-    uninterruptible: bool = False,
-    interrupt_block: InterruptKind | None = None,
+    interrupt_block: InterruptKind = InterruptKind.NONE,
     condition: Callable[[Combat, Any], bool] | None = None,
     on_done_event: str = "",
     on_fail: str = "retry",
@@ -205,7 +201,6 @@ def act_hold(
         duration=duration,
         settle=settle,
         stop_when=stop_when,
-        uninterruptible=uninterruptible,
         interrupt_block=interrupt_block,
         condition=condition,
         on_done_event=on_done_event,
@@ -217,8 +212,7 @@ def act_hold(
 def act_skill(
     key: str,
     *,
-    uninterruptible: bool = False,
-    interrupt_block: InterruptKind | None = None,
+    interrupt_block: InterruptKind = InterruptKind.NONE,
     condition: Callable[[Combat, Any], bool] | None = None,
     on_done_event: str = "",
     on_fail: str = "retry",
@@ -229,7 +223,6 @@ def act_skill(
         "skill",
         name or f"skill:{key}",
         key=key,
-        uninterruptible=uninterruptible,
         interrupt_block=interrupt_block,
         condition=condition,
         on_done_event=on_done_event,
@@ -242,8 +235,7 @@ def act_skill_once(
     key: str,
     *,
     settle: float = 0.35,
-    uninterruptible: bool = False,
-    interrupt_block: InterruptKind | None = None,
+    interrupt_block: InterruptKind = InterruptKind.NONE,
     condition: Callable[[Combat, Any], bool] | None = None,
     on_done_event: str = "",
     on_fail: str = "retry",
@@ -255,7 +247,6 @@ def act_skill_once(
         name or f"skill_once:{key}",
         key=key,
         settle=settle,
-        uninterruptible=uninterruptible,
         interrupt_block=interrupt_block,
         condition=condition,
         on_done_event=on_done_event,
@@ -267,8 +258,7 @@ def act_skill_once(
 def _simple_action(kind: str):
     def make_step(
         *,
-        uninterruptible: bool = False,
-        interrupt_block: InterruptKind | None = None,
+        interrupt_block: InterruptKind = InterruptKind.NONE,
         condition: Callable[[Combat, Any], bool] | None = None,
         on_done_event: str = "",
         on_fail: str = "skip",
@@ -278,7 +268,6 @@ def _simple_action(kind: str):
         return ActionStep(
             kind,
             name,
-            uninterruptible=uninterruptible,
             interrupt_block=interrupt_block,
             condition=condition,
             on_done_event=on_done_event,
@@ -336,8 +325,7 @@ def act_switch(
 def act_char(
     op: str,
     *,
-    uninterruptible: bool = False,
-    interrupt_block: InterruptKind | None = None,
+    interrupt_block: InterruptKind = InterruptKind.NONE,
     condition: Callable[[Combat, Any], bool] | None = None,
     on_done_event: str = "",
     on_fail: str = "retry",
@@ -350,7 +338,6 @@ def act_char(
         name or f"char_op:{op}",
         op=op,
         params=MappingProxyType(params),
-        uninterruptible=uninterruptible,
         interrupt_block=interrupt_block,
         condition=condition,
         on_done_event=on_done_event,
@@ -362,8 +349,7 @@ def act_char(
 def act_custom(
     fn: Callable[[Combat, Any], PerformResult | bool | None],
     *,
-    uninterruptible: bool = False,
-    interrupt_block: InterruptKind | None = None,
+    interrupt_block: InterruptKind = InterruptKind.NONE,
     condition: Callable[[Combat, Any], bool] | None = None,
     on_done_event: str = "",
     on_fail: str = "retry",
@@ -374,7 +360,6 @@ def act_custom(
         "custom",
         name,
         fn=fn,
-        uninterruptible=uninterruptible,
         interrupt_block=interrupt_block,
         condition=condition,
         on_done_event=on_done_event,

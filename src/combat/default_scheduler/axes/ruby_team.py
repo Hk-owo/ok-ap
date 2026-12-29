@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from src.char.faridah import FaridahBehavior
 from src.char.luruka import LurukaBehavior
 from src.char.roles import RoleEndowBehavior
+from src.combat.combat_events import InterruptKind
 
 from ..actions import act_char, act_normal
 from ..htn import TaskMethod, TransitionSpec
@@ -78,7 +79,7 @@ class RubyTeamAxis(TeamAxis):
                 self._skill("q", "ruby_faridah_q", require_ready=True),
                 act_char(
                     "cast_burst",
-                    uninterruptible=True,
+                    interrupt_block=InterruptKind.PREEMPT,
                     condition=lambda c2, b2: b2._should_cast_r_before_e(),
                     on_fail="skip",
                     name="ruby_faridah_pre_r",
@@ -89,7 +90,7 @@ class RubyTeamAxis(TeamAxis):
                 ),
                 act_char(
                     "cast_burst",
-                    uninterruptible=True,
+                    interrupt_block=InterruptKind.PREEMPT,
                     condition=lambda c2, b2: b2.skill_ready("r"),
                     on_fail="skip",
                     name="ruby_faridah_post_r",

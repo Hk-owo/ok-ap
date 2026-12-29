@@ -86,14 +86,12 @@ class MapleBehavior(RoleAmplifyBehavior):
         return (
             act_char(
                 "maple_r",
-                uninterruptible=True,
                 interrupt_block=InterruptKind.PREEMPT,
                 on_fail="skip",
                 name="maple_r",
             ),
             act_char(
                 "maple_heavy",
-                uninterruptible=True,
                 interrupt_block=InterruptKind.PREEMPT,
                 condition=lambda c, b: not b.has_cat() and b.skill_ready("e"),
                 on_fail="skip",
@@ -101,7 +99,6 @@ class MapleBehavior(RoleAmplifyBehavior):
             ),
             act_skill_once(
                 "q",
-                uninterruptible=True,
                 interrupt_block=InterruptKind.PREEMPT,
                 condition=lambda c, b: b.skill_ready("q"),
                 on_fail="skip",
@@ -109,7 +106,6 @@ class MapleBehavior(RoleAmplifyBehavior):
             ),
             act_char(
                 "maple_e1",
-                uninterruptible=True,
                 interrupt_block=InterruptKind.PREEMPT,
                 condition=lambda c, b: b.skill_ready("e") and not b.has_e2_window(),
                 on_fail="skip",
@@ -117,7 +113,6 @@ class MapleBehavior(RoleAmplifyBehavior):
             ),
             act_char(
                 "maple_e2",
-                uninterruptible=True,
                 interrupt_block=InterruptKind.PREEMPT,
                 condition=lambda c, b: b.has_e2_window() and b.skill_ready("e"),
                 on_fail="skip",

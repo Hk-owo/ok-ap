@@ -99,7 +99,6 @@ class PeipeiBehavior(RoleBurstBehavior):
         heavies = tuple(
             act_char(
                 "heavy",
-                uninterruptible=True,
                 interrupt_block=InterruptKind.PREEMPT,
                 condition=lambda c, b: (
                     c.state.boss.broken and self.has_earth_light_marks(c, 2) and b._has_enhanced_window()
@@ -112,7 +111,6 @@ class PeipeiBehavior(RoleBurstBehavior):
         return (
             act_custom(
                 self._cast_r_and_mark_window,
-                uninterruptible=True,
                 interrupt_block=InterruptKind.PREEMPT,
                 condition=can_cast_r,
                 on_fail="skip",
@@ -130,7 +128,6 @@ class PeipeiBehavior(RoleBurstBehavior):
         steps: list[ActionStep] = [
             act_skill_once(
                 "q",
-                uninterruptible=True,
                 interrupt_block=InterruptKind.PREEMPT,
                 condition=lambda c, b: b.skill_ready("q"),
                 on_fail="skip",
@@ -138,7 +135,6 @@ class PeipeiBehavior(RoleBurstBehavior):
             ),
             act_custom(
                 self._cast_e_and_mark_window,
-                uninterruptible=True,
                 interrupt_block=InterruptKind.PREEMPT,
                 condition=lambda c, b: b.skill_ready("e"),
                 on_fail="skip",
@@ -146,7 +142,6 @@ class PeipeiBehavior(RoleBurstBehavior):
             ),
             act_custom(
                 self._cast_r_and_mark_window,
-                uninterruptible=True,
                 interrupt_block=InterruptKind.PREEMPT,
                 condition=lambda c, b: (
                     b.skill_ready("r")
@@ -165,7 +160,6 @@ class PeipeiBehavior(RoleBurstBehavior):
         def heavy(name: str) -> ActionStep:
             return act_char(
                 "heavy",
-                uninterruptible=True,
                 interrupt_block=InterruptKind.PREEMPT,
                 condition=has_window,
                 on_fail="skip",

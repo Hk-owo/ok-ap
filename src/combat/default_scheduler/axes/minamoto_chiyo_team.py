@@ -110,7 +110,9 @@ class MinamotoChiyoTeamAxis(TeamAxis):
 
         steps.extend(
             (
-                act_char("cast_r_for_heavy", uninterruptible=True, on_fail="skip", name="chiyo_cath_r"),
+                act_char(
+                    "cast_r_for_heavy", interrupt_block=InterruptKind.PREEMPT, on_fail="skip", name="chiyo_cath_r"
+                ),
                 act_sleep(
                     CathbelleBehavior.ULT_AXE_LAND_DELAY,
                     condition=lambda c, b: b._r_casted_for_heavy,
@@ -120,7 +122,8 @@ class MinamotoChiyoTeamAxis(TeamAxis):
                 act_char(
                     "heavy_hold",
                     heavy_kind=3,
-                    uninterruptible=True,
+                    settle=0.0,
+                    interrupt_block=InterruptKind.PREEMPT,
                     condition=lambda c, b: not _use_preserve_heavy2(c, b),
                     on_fail="skip",
                     name="chiyo_cath_heavy3",
@@ -128,7 +131,8 @@ class MinamotoChiyoTeamAxis(TeamAxis):
                 act_char(
                     "heavy_hold",
                     heavy_kind=2,
-                    uninterruptible=True,
+                    settle=0.0,
+                    interrupt_block=InterruptKind.PREEMPT,
                     condition=lambda c, b: preserved and not skipped_ult_heavy,
                     on_fail="skip",
                     name="chiyo_cath_heavy2_preserve",
@@ -163,7 +167,7 @@ class MinamotoChiyoTeamAxis(TeamAxis):
                 act_char(
                     "heavy_hold",
                     heavy_kind=2,
-                    uninterruptible=True,
+                    interrupt_block=InterruptKind.PREEMPT,
                     condition=lambda c, b: not _should_skip_heavy(c, b),
                     on_fail="skip",
                     name=f"chiyo_cath_{stage}_heavy2",
@@ -654,7 +658,6 @@ class MinamotoChiyoTeamAxis(TeamAxis):
                 act_char(
                     "cast_r",
                     condition=lambda c, b: c.state.boss.broken and b.skill_ready("r"),
-                    uninterruptible=True,
                     interrupt_block=InterruptKind.PREEMPT,
                     on_fail="skip",
                     name="chiyo_broken_r",

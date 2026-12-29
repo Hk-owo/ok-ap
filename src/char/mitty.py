@@ -75,6 +75,8 @@ class MittyBehavior(RoleAmplifyBehavior):
 
     def op_mitty_e(self) -> PerformResult:
         if not self.skill_ready("e"):
+            if not self._timers.active(self._e_cd_key()):
+                self._timers.set(self._e_cd_key(), self.Q_RECHECK_CD)
             return PerformResult.COMPLETE
         result = self.cast_skill_once("e")
         if result is SkillCastResult.CONFIRMED:
@@ -120,7 +122,6 @@ class MittyBehavior(RoleAmplifyBehavior):
             steps.append(
                 act_char(
                     "mitty_e",
-                    uninterruptible=True,
                     interrupt_block=InterruptKind.PREEMPT,
                     condition=lambda c, b: b.skill_ready("e"),
                     on_fail="skip",
@@ -131,7 +132,6 @@ class MittyBehavior(RoleAmplifyBehavior):
             (
                 act_skill_once(
                     "q",
-                    uninterruptible=True,
                     interrupt_block=InterruptKind.PREEMPT,
                     condition=lambda c, b: b.skill_ready("q"),
                     on_fail="skip",
@@ -140,7 +140,6 @@ class MittyBehavior(RoleAmplifyBehavior):
                 # 已有蓄电且 R 就绪时先重击消耗蓄电，避免 R 覆盖已有蓄电；随后 R 补充新蓄电。
                 act_char(
                     "mitty_hold",
-                    uninterruptible=True,
                     interrupt_block=InterruptKind.PREEMPT,
                     condition=lambda c, b: b.has_charged() and b.needs_heavy(),
                     on_fail="skip",
@@ -148,7 +147,6 @@ class MittyBehavior(RoleAmplifyBehavior):
                 ),
                 act_char(
                     "mitty_r",
-                    uninterruptible=True,
                     interrupt_block=InterruptKind.PREEMPT,
                     condition=lambda c, b: b.skill_ready("r"),
                     on_fail="skip",
@@ -162,7 +160,6 @@ class MittyBehavior(RoleAmplifyBehavior):
                 # 若此前无蓄电而刚开出 R（获得蓄电），或追猎未叠满，再打满蓄重击。
                 act_char(
                     "mitty_hold",
-                    uninterruptible=True,
                     interrupt_block=InterruptKind.PREEMPT,
                     condition=lambda c, b: b.needs_heavy(),
                     on_fail="skip",
@@ -173,6 +170,8 @@ class MittyBehavior(RoleAmplifyBehavior):
         return tuple(steps)
 
     def _finish_mitty_r_check(self, combat=None, behavior=None) -> PerformResult:
+        if not self._timers.active(self._e_cd_key()) and not self.skill_ready("e"):
+            self._timers.set(self._e_cd_key(), self.Q_RECHECK_CD)
         if not self.has_r_buff_active() and not self.skill_ready("r"):
             self._timers.set(self._r_buff_key(), self.Q_RECHECK_CD)
         return PerformResult.COMPLETE

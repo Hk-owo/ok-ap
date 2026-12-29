@@ -71,7 +71,6 @@ class MetsaBehavior(RoleEndowBehavior):
         return (
             act_char(
                 "metsa_r",
-                uninterruptible=True,
                 interrupt_block=InterruptKind.PREEMPT,
                 condition=lambda c, b: b.skill_ready("r"),
                 on_fail="skip",
@@ -79,7 +78,6 @@ class MetsaBehavior(RoleEndowBehavior):
             ),
             act_skill_once(
                 "q",
-                uninterruptible=True,
                 interrupt_block=InterruptKind.PREEMPT,
                 condition=lambda c, b: b.skill_ready("q"),
                 on_fail="skip",
@@ -87,7 +85,6 @@ class MetsaBehavior(RoleEndowBehavior):
             ),
             act_char(
                 "metsa_e",
-                uninterruptible=True,
                 interrupt_block=InterruptKind.PREEMPT,
                 condition=lambda c, b: b.skill_ready("e"),
                 on_fail="skip",
@@ -95,7 +92,6 @@ class MetsaBehavior(RoleEndowBehavior):
             ),
             act_char(
                 "metsa_heavy",
-                uninterruptible=True,
                 interrupt_block=InterruptKind.PREEMPT,
                 condition=lambda c, b: not b.has_shred_active(),
                 on_fail="retry",

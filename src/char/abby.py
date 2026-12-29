@@ -7,6 +7,7 @@ from typing import cast
 
 from src.char.base_char import BaseChar
 from src.char.roles import RoleBreak
+from src.combat.combat_events import InterruptKind
 from src.combat.default_scheduler.actions import ActionStep, PerformResult, act_char, act_custom, act_skill_once
 
 from ._break import HeavyBreakBehavior
@@ -198,7 +199,7 @@ class AbbyBehavior(HeavyBreakBehavior):
             act_custom(_reset_e_casted, on_fail="skip", name=f"{name_prefix}_reset"),
             act_char(
                 "cast_e_for_heavy",
-                uninterruptible=True,
+                interrupt_block=InterruptKind.PREEMPT,
                 condition=condition,
                 on_fail="skip",
                 name=f"{name_prefix}_e",
@@ -206,7 +207,7 @@ class AbbyBehavior(HeavyBreakBehavior):
             act_char(
                 "gather_heavy_hold",
                 require_e_casted=True,
-                uninterruptible=True,
+                interrupt_block=InterruptKind.PREEMPT,
                 condition=lambda c, b: b._e_casted_for_heavy,
                 on_fail="retry",
                 name=f"{name_prefix}_heavy",
@@ -233,7 +234,7 @@ class AbbyBehavior(HeavyBreakBehavior):
         heavy_op = "gather_heavy_hold" if heavy_kind == "gather" else "charge3_heavy_hold"
         heavy_step = act_char(
             heavy_op,
-            uninterruptible=True,
+            interrupt_block=InterruptKind.PREEMPT,
             condition=_cond,
             on_fail="retry",
             name=f"{name_prefix}_heavy",
@@ -246,7 +247,7 @@ class AbbyBehavior(HeavyBreakBehavior):
         return (
             act_char(
                 "qte_heavy3",
-                uninterruptible=True,
+                interrupt_block=InterruptKind.PREEMPT,
                 condition=lambda c, b: b._should_qte_heavy3(),
                 on_fail="retry",
                 name="abby_qte_heavy3",
@@ -254,14 +255,14 @@ class AbbyBehavior(HeavyBreakBehavior):
             act_skill_once(
                 "q",
                 settle=self.Q_SETTLE_TIME,
-                uninterruptible=True,
+                interrupt_block=InterruptKind.PREEMPT,
                 condition=lambda c, b: b.skill_ready("q"),
                 on_fail="skip",
                 name="abby_q",
             ),
             act_char(
                 "cast_burst",
-                uninterruptible=True,
+                interrupt_block=InterruptKind.PREEMPT,
                 condition=lambda c, b: b.skill_ready("r") and b._usable_marks() > 0 and b._has_dragon_breath_active(),
                 on_fail="skip",
                 name="abby_pre_r",
@@ -272,7 +273,7 @@ class AbbyBehavior(HeavyBreakBehavior):
             ),
             act_char(
                 "cast_burst",
-                uninterruptible=True,
+                interrupt_block=InterruptKind.PREEMPT,
                 condition=lambda c, b: b.skill_ready("r"),
                 on_fail="skip",
                 name="abby_post_r",
@@ -332,7 +333,7 @@ class Abby(RoleBreak):
         """保留给旧工坊角色子类复用 E 接聚怪重击流程。"""
         if not self.skill_ready("e"):
             return self.behavior._can_continue()
-        with self.combat.uninterruptible():
+        with self.combat.uninterruptible(InterruptKind.PREEMPT):
             if not self.cast_skill("e"):
                 return self.behavior._can_continue()
             return self.behavior.execute_char_op("gather_heavy_hold", {}) is PerformResult.COMPLETE

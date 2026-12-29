@@ -194,7 +194,6 @@ class MinamotoChiyoBehavior(RoleBurstBehavior):
         steps = [
             act_custom(
                 warmup_e,
-                uninterruptible=True,
                 interrupt_block=InterruptKind.PREEMPT,
                 on_fail="skip",
                 name="chiyo_warmup_e",
@@ -227,7 +226,6 @@ class MinamotoChiyoBehavior(RoleBurstBehavior):
                 and (self._fire() or 0) < max_before_heavy
                 and (prefix == "open" or c.state.boss.broken)
             ),
-            uninterruptible=True,
             interrupt_block=InterruptKind.PREEMPT,
             on_fail="skip",
             name=f"chiyo_{prefix}_heavy",
@@ -280,7 +278,6 @@ class MinamotoChiyoBehavior(RoleBurstBehavior):
                 act_char(
                     "cast_r",
                     condition=lambda c, b: self._burst_active() and b.skill_ready("r"),
-                    uninterruptible=True,
                     interrupt_block=InterruptKind.PREEMPT,
                     on_fail="skip",
                     name="chiyo_refill_r",
@@ -329,7 +326,6 @@ class MinamotoChiyoBehavior(RoleBurstBehavior):
                     and b.skill_ready("r")
                     and (not reserve_r or c.state.boss.broken or not c.state.boss.present)
                 ),
-                uninterruptible=True,
                 interrupt_block=InterruptKind.PREEMPT,
                 on_fail="skip",
                 name="chiyo_r",

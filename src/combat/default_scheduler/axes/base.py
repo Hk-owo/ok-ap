@@ -267,7 +267,6 @@ class TeamAxis(ABC):
         if hold_cast:
             return act_skill(
                 key,
-                uninterruptible=True,
                 interrupt_block=InterruptKind.PREEMPT,
                 condition=cond,
                 on_fail=on_fail,
@@ -276,7 +275,6 @@ class TeamAxis(ABC):
         return act_skill_once(
             key,
             settle=settle,
-            uninterruptible=True,
             interrupt_block=InterruptKind.PREEMPT,
             condition=cond,
             on_fail=on_fail,
@@ -335,7 +333,6 @@ class TeamAxis(ABC):
                 steps.append(
                     act_custom(
                         _cast,
-                        uninterruptible=True,
                         interrupt_block=InterruptKind.PREEMPT,
                         on_fail="skip",
                         name=f"{prefix}_{key}",
@@ -350,7 +347,6 @@ class TeamAxis(ABC):
         return act_hold(
             duration,
             settle=settle,
-            uninterruptible=True,
             interrupt_block=InterruptKind.PREEMPT,
             condition=condition,
             on_fail=on_fail,

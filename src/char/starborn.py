@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from src.char.base_char import BaseChar, SkillCastResult
+from src.combat.combat_events import InterruptKind
 from src.combat.default_scheduler.actions import (
     ActionStep,
     PerformResult,
@@ -56,6 +57,8 @@ class StarbornBehavior(RoleAmplifyBehavior):
 
     def op_starborn_e(self) -> PerformResult:
         if not self.skill_ready("e"):
+            if not self._timers.active(self._e_cd_key()):
+                self._timers.set(self._e_cd_key(), self.R_MISS_BACKOFF)
             return PerformResult.COMPLETE
         result = self.cast_skill_once("e")
         if result is SkillCastResult.CONFIRMED:
@@ -79,6 +82,8 @@ class StarbornBehavior(RoleAmplifyBehavior):
         return PerformResult.COMPLETE if self._can_continue() else PerformResult.RETRY
 
     def op_starborn_mark_outro(self) -> PerformResult:
+        if not self._timers.active(self._e_cd_key()) and not self.skill_ready("e"):
+            self._timers.set(self._e_cd_key(), self.R_MISS_BACKOFF)
         if not self._timers.active(self._r_used_key()) and not self.skill_ready("r"):
             self._timers.set(self._r_used_key(), self.R_MISS_BACKOFF)
         self.mark_outro_buff()
@@ -88,24 +93,24 @@ class StarbornBehavior(RoleAmplifyBehavior):
         return (
             act_char(
                 "starborn_e",
-                uninterruptible=True,
+                interrupt_block=InterruptKind.PREEMPT,
                 condition=lambda c, b: b.skill_ready("e"),
                 on_fail="skip",
                 name="starborn_e",
             ),
             act_skill(
                 "q",
-                uninterruptible=True,
+                interrupt_block=InterruptKind.PREEMPT,
                 condition=lambda c, b: b.skill_ready("q"),
                 on_fail="skip",
                 name="starborn_q",
             ),
             act_normal(4),
             # 解包 19900110：可取消点 55f(0.92s)，0.80 + 0.18 = 0.98s 保留适度余量。
-            act_hold(0.80, settle=0.18, uninterruptible=True),
+            act_hold(0.80, settle=0.18, interrupt_block=InterruptKind.PREEMPT),
             act_char(
                 "starborn_r",
-                uninterruptible=True,
+                interrupt_block=InterruptKind.PREEMPT,
                 on_fail="skip",
                 name="starborn_r",
             ),

@@ -255,6 +255,25 @@ class TestCombatEventInterfaces(unittest.TestCase):
             switched = combat.switch_to(target)
             self.assertIs(switched, target)
 
+    def test_action_step_interrupt_block_is_explicit_and_granular(self):
+        from src.combat.default_scheduler.actions import act_custom
+
+        combat = make_combat()
+        self.assertTrue(combat.in_combat())
+        behavior = combat.chars[0].behavior
+        observed: list[InterruptKind] = []
+
+        def record(c, _b):
+            observed.append(c.blocked_interrupts)
+            return True
+
+        behavior.execute_step(act_custom(record, name="default_none"))
+        behavior.execute_step(act_custom(record, interrupt_block=InterruptKind.PREEMPT, name="preempt_only"))
+        behavior.execute_step(act_custom(record, interrupt_block=InterruptKind.ALL, name="block_all"))
+
+        self.assertEqual(observed, [InterruptKind.NONE, InterruptKind.PREEMPT, InterruptKind.ALL])
+        self.assertEqual(combat.blocked_interrupts, InterruptKind.NONE)
+
     def test_system_exceptions_still_abort_inside_uninterruptible(self):
         for exc_cls, setup in (
             (NotInCombatException, lambda combat: setattr(combat.task, "battle_visible", False)),

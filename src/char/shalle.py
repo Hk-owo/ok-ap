@@ -8,7 +8,14 @@ from typing import TYPE_CHECKING
 from src.char.base_char import BaseChar, SkillCastResult
 from src.char.roles import RoleBurst
 from src.combat.combat_events import InterruptKind
-from src.combat.default_scheduler.actions import ActionStep, PerformResult, act_char, act_custom, act_skill_once
+from src.combat.default_scheduler.actions import (
+    ActionStep,
+    PerformResult,
+    act_char,
+    act_custom,
+    act_normal,
+    act_skill_once,
+)
 from src.combat.default_scheduler.tags import TAG_ACTION_WARMUP_REPLACEABLE
 
 from .roles import RoleBurstBehavior
@@ -159,6 +166,17 @@ class ShalleBehavior(RoleBurstBehavior):
 
     def plan_actions(self) -> Sequence[ActionStep] | None:
         self._sync_entry_state()
+        if (
+            not self.has_courage()
+            and not self.can_chain_5a()
+            and not self.skill_ready("q")
+            and not self.skill_ready("e")
+            and not self.skill_ready("r")
+        ):
+            return (
+                act_normal(1, on_fail="skip", name="shalle_idle_fill"),
+                act_custom(self._finish_rotation, on_fail="skip", name="finish_shalle_rotation"),
+            )
         return (
             *_burst_core_steps("shalle"),
             act_custom(self._finish_rotation, on_fail="skip", name="finish_shalle_rotation"),
@@ -170,7 +188,6 @@ def _burst_core_steps(prefix: str) -> tuple[ActionStep, ...]:
     return (
         act_skill_once(
             "q",
-            uninterruptible=True,
             interrupt_block=InterruptKind.PREEMPT,
             condition=lambda c, b: b.skill_ready("q"),
             on_fail="skip",
@@ -179,7 +196,6 @@ def _burst_core_steps(prefix: str) -> tuple[ActionStep, ...]:
         act_char(
             "throw_spear",
             require_courage=True,
-            uninterruptible=True,
             interrupt_block=InterruptKind.PREEMPT,
             condition=lambda c, b: b.has_courage() and (b.skill_ready("e") or b.skill_ready("r")),
             on_fail="skip",
@@ -187,7 +203,6 @@ def _burst_core_steps(prefix: str) -> tuple[ActionStep, ...]:
         ),
         act_char(
             "cast_e",
-            uninterruptible=True,
             interrupt_block=InterruptKind.PREEMPT,
             condition=lambda c, b: b.skill_ready("e") and not b.has_courage(),
             on_fail="skip",
@@ -196,7 +211,6 @@ def _burst_core_steps(prefix: str) -> tuple[ActionStep, ...]:
         act_char(
             "throw_spear",
             require_courage=True,
-            uninterruptible=True,
             interrupt_block=InterruptKind.PREEMPT,
             condition=lambda c, b: b.has_courage(),
             on_fail="skip",
@@ -204,7 +218,6 @@ def _burst_core_steps(prefix: str) -> tuple[ActionStep, ...]:
         ),
         act_char(
             "cast_r",
-            uninterruptible=True,
             interrupt_block=InterruptKind.PREEMPT,
             condition=lambda c, b: b.skill_ready("r") and not b.has_courage(),
             on_fail="skip",
@@ -213,7 +226,6 @@ def _burst_core_steps(prefix: str) -> tuple[ActionStep, ...]:
         act_char(
             "throw_spear",
             require_courage=True,
-            uninterruptible=True,
             interrupt_block=InterruptKind.PREEMPT,
             condition=lambda c, b: b.has_courage(),
             on_fail="skip",
@@ -229,7 +241,6 @@ def _burst_core_steps(prefix: str) -> tuple[ActionStep, ...]:
         act_char(
             "throw_spear",
             require_courage=True,
-            uninterruptible=True,
             interrupt_block=InterruptKind.PREEMPT,
             condition=lambda c, b: b.has_courage(),
             on_fail="skip",
@@ -243,7 +254,6 @@ def refill_steps() -> tuple[ActionStep, ...]:
     return (
         act_skill_once(
             "q",
-            uninterruptible=True,
             interrupt_block=InterruptKind.PREEMPT,
             condition=lambda c, b: b.skill_ready("q"),
             on_fail="skip",
@@ -253,7 +263,6 @@ def refill_steps() -> tuple[ActionStep, ...]:
         act_char(
             "throw_spear",
             require_courage=True,
-            uninterruptible=True,
             interrupt_block=InterruptKind.PREEMPT,
             condition=lambda c, b: b.has_courage() and (b.skill_ready("e") or b.has_spear_window()),
             on_fail="skip",
@@ -262,7 +271,6 @@ def refill_steps() -> tuple[ActionStep, ...]:
         ),
         act_char(
             "cast_e",
-            uninterruptible=True,
             interrupt_block=InterruptKind.PREEMPT,
             condition=lambda c, b: b.skill_ready("e") and not b.has_courage(),
             on_fail="skip",
@@ -272,7 +280,6 @@ def refill_steps() -> tuple[ActionStep, ...]:
         act_char(
             "throw_spear",
             require_courage=True,
-            uninterruptible=True,
             interrupt_block=InterruptKind.PREEMPT,
             condition=lambda c, b: b.has_courage() and b.has_spear_window(),
             on_fail="skip",

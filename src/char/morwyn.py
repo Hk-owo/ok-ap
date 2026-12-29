@@ -164,7 +164,6 @@ class MorwynBehavior(RoleAssaultBehavior):
         normal_steps = tuple(
             act_normal(
                 1,
-                uninterruptible=True,
                 interrupt_block=InterruptKind.PREEMPT,
                 condition=lambda c, b: b._e_casted_for_followup,
                 on_fail=on_fail,
@@ -177,7 +176,6 @@ class MorwynBehavior(RoleAssaultBehavior):
             act_char(
                 "morwyn_e_cast",
                 require_marks=require_marks,
-                uninterruptible=True,
                 interrupt_block=InterruptKind.PREEMPT,
                 condition=_cond,
                 on_fail=on_fail,
@@ -200,7 +198,6 @@ class MorwynBehavior(RoleAssaultBehavior):
             return (
                 act_skill_once(
                     "q",
-                    uninterruptible=True,
                     interrupt_block=InterruptKind.PREEMPT,
                     condition=lambda c, b: b.skill_ready("q"),
                     on_fail="skip",
@@ -215,7 +212,6 @@ class MorwynBehavior(RoleAssaultBehavior):
                 ),
                 act_char(
                     "morwyn_r_cast",
-                    uninterruptible=True,
                     interrupt_block=InterruptKind.PREEMPT,
                     on_fail="skip",
                     name="morwyn_burst_r",
@@ -238,7 +234,6 @@ class MorwynBehavior(RoleAssaultBehavior):
         return (
             act_skill_once(
                 "q",
-                uninterruptible=True,
                 interrupt_block=InterruptKind.PREEMPT,
                 condition=lambda c, b: b.skill_ready("q"),
                 on_fail="skip",
@@ -278,7 +273,6 @@ def quickswap_sustain_steps() -> tuple[ActionStep, ...]:
     return (
         act_skill_once(
             "q",
-            uninterruptible=True,
             interrupt_block=InterruptKind.PREEMPT,
             condition=lambda c, b: b.skill_ready("q"),
             on_fail="skip",
@@ -327,7 +321,6 @@ def quickswap_burst_steps(
         ),
         act_skill_once(
             "q",
-            uninterruptible=True,
             interrupt_block=InterruptKind.PREEMPT,
             condition=lambda c, b: b.skill_ready("q"),
             on_fail="skip",
@@ -335,7 +328,6 @@ def quickswap_burst_steps(
         ),
         act_char(
             "morwyn_r_cast",
-            uninterruptible=True,
             interrupt_block=InterruptKind.PREEMPT,
             condition=_can_r,
             on_fail="skip",

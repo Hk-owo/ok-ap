@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, ClassVar, TypedDict, cast
 
 from src.char.base_char import SwitchPriority
+from src.combat.combat_events import InterruptKind
 from src.combat.default_scheduler.actions import ActionStep, PerformResult, act_char, act_normal, act_sleep
 from src.combat.default_scheduler.rules import AxisRule
 from src.combat.default_scheduler.tags import TAG_ACTION_PARRY_COUNTER
@@ -128,7 +129,7 @@ class HeavyBreakBehavior(MarkedBreakBehavior):
                     ),
                     act_char(
                         self.PARRY_HEAVY_OP,
-                        uninterruptible=True,
+                        interrupt_block=InterruptKind.PREEMPT,
                         on_fail="skip",
                         name=f"{self.PARRY_PREFIX}_parry_heavy3",
                         tags=(TAG_ACTION_PARRY_COUNTER,),

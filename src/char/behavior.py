@@ -250,7 +250,7 @@ class BaseBehavior:
         if still_current is not None and not still_current():
             return PerformResult.RETRY
 
-        guard = self.uninterruptible(step.interrupt_block) if step.uninterruptible else nullcontext()
+        guard = self.uninterruptible(step.interrupt_block) if step.interrupt_block else nullcontext()
         with guard:
             ok: PerformResult | bool | None
             if step.kind == "normal":

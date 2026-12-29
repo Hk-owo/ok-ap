@@ -417,7 +417,7 @@ class TestAbby(unittest.TestCase):
         blocked_during_heavy = []
 
         def check_hold(dur, settle=0.0):
-            blocked_during_heavy.append(combat.is_interrupt_blocked(InterruptKind.PREEMPT))
+            blocked_during_heavy.append(combat.blocked_interrupts)
             return True
 
         with (
@@ -427,7 +427,7 @@ class TestAbby(unittest.TestCase):
         ):
             self.assertTrue(abby._perform_e_gather_heavy())
 
-        self.assertEqual(blocked_during_heavy, [True])
+        self.assertEqual(blocked_during_heavy, [InterruptKind.PREEMPT])
 
     def test_default_scheduler_prioritizes_abby_when_boss_broken_without_other_carry(self):
         combat = make_combat()

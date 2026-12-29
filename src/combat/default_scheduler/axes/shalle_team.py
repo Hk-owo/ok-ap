@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, cast
 from src.char.luruka import LurukaBehavior
 from src.char.roles import RoleEndowBehavior
 from src.char.shalle import ShalleBehavior, break_extend_steps, refill_steps, team_burst_steps
+from src.combat.combat_events import InterruptKind
 
 from ..actions import ActionStep, act_char, act_normal
 from ..htn import TaskMethod, TransitionSpec
@@ -36,7 +37,7 @@ class ShalleTeamAxis(TeamAxis):
     def __init__(self, combat: Combat, behaviors: dict[int, BaseBehavior]) -> None:
         super().__init__(combat, behaviors)
         self._mode = self._resolve_mode()
-        self._phase = "abby_open"
+        self._phase = "abby_open" if self._mode == "abby_luruka" else "idle"
         self._break_extends: int = 0
 
     @classmethod
@@ -92,7 +93,7 @@ class ShalleTeamAxis(TeamAxis):
         return (
             act_char(
                 "qte_heavy3",
-                uninterruptible=True,
+                interrupt_block=InterruptKind.PREEMPT,
                 condition=lambda c2, b2: not c2.state.boss.broken and b2._should_qte_heavy3(),
                 on_fail="skip",
                 name="shalle_al_abby_consume_z",
@@ -120,7 +121,11 @@ class ShalleTeamAxis(TeamAxis):
             steps.append(LurukaBehavior.half_heavy_step(f"shalle_al_luruka_{kind}_z"))
             acted = True
         if include_r:
-            steps.append(act_char("luruka_r", uninterruptible=True, on_fail="skip", name=f"shalle_al_luruka_{kind}_r"))
+            steps.append(
+                act_char(
+                    "luruka_r", interrupt_block=InterruptKind.PREEMPT, on_fail="skip", name=f"shalle_al_luruka_{kind}_r"
+                )
+            )
             acted = acted or behavior.skill_ready("r")
         if not acted:
             steps.append(act_normal(2, on_fail="skip", name=f"shalle_al_luruka_{kind}_fill"))
@@ -180,14 +185,12 @@ class ShalleTeamAxis(TeamAxis):
         return core.has_courage() or core.can_chain_5a() or core.skill_ready("e") or core.skill_ready("r")
 
     def _fill_before_handoff(self, combat: Combat, behavior: BaseBehavior) -> bool:
-        # 只利用交接必须等待的时间，不阻塞已可切入的辅助或破防爆发。
-        support = combat.has_char("Luruka")
+        # 暖机位若无技能/勇毅/5A 可用，补 2A 充能避免 +0.10s 空转（破防时可被爆发直接替换）。
         return (
             not combat.state.boss.broken
-            and support is not None
-            and combat.on_switch_cooldown(support)
             and isinstance(behavior, ShalleBehavior)
             and not behavior.can_refill()
+            and not behavior.skill_ready("q")
         )
 
     def _can_replace_refill(self, combat: Combat) -> bool:
@@ -368,7 +371,7 @@ class ShalleTeamAxis(TeamAxis):
                     "Luruka",
                     "Shalle",
                     phase="shalle_burst",
-                    priority=35,
+                    priority=45,
                     when=lambda: self.combat.state.boss.broken,
                     extra_consume=("role.endow_ready",),
                 ),
@@ -378,7 +381,7 @@ class ShalleTeamAxis(TeamAxis):
                     "Luruka",
                     "Abby",
                     phase="abby_break",
-                    when=lambda: not self.combat.state.boss.broken or self._char_has_any_skill("Abby", ("q", "r", "e")),
+                    when=lambda: not self.combat.state.boss.broken,
                     extra_consume=("role.endow_ready",),
                 ),
                 TransitionSpec(

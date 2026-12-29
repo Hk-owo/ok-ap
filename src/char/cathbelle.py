@@ -6,6 +6,7 @@ from collections.abc import Sequence
 
 from src.char.base_char import BaseChar
 from src.char.roles import RoleBreak
+from src.combat.combat_events import InterruptKind
 from src.combat.default_scheduler.actions import (
     ActionStep,
     PerformResult,
@@ -164,7 +165,7 @@ class CathbelleBehavior(HeavyBreakBehavior):
             act_custom(_reset_e_casted, on_fail="skip", name=f"{name_prefix}_reset"),
             act_char(
                 "cast_e_for_heavy",
-                uninterruptible=True,
+                interrupt_block=InterruptKind.PREEMPT,
                 condition=condition,
                 on_fail="skip",
                 name=f"{name_prefix}_e",
@@ -173,7 +174,7 @@ class CathbelleBehavior(HeavyBreakBehavior):
                 "heavy_hold",
                 heavy_kind=None,
                 consume_e_casted=True,
-                uninterruptible=True,
+                interrupt_block=InterruptKind.PREEMPT,
                 condition=lambda c, b: b._e_casted_for_heavy,
                 on_fail="retry",
                 name=f"{name_prefix}_heavy",
@@ -184,7 +185,7 @@ class CathbelleBehavior(HeavyBreakBehavior):
         return (
             act_char(
                 "cast_r_for_heavy",
-                uninterruptible=True,
+                interrupt_block=InterruptKind.PREEMPT,
                 condition=lambda c, b: b.skill_ready("r"),
                 on_fail="skip",
                 name="cathbelle_r",
@@ -197,7 +198,7 @@ class CathbelleBehavior(HeavyBreakBehavior):
             act_char(
                 "heavy_hold",
                 heavy_kind=3,
-                uninterruptible=True,
+                interrupt_block=InterruptKind.PREEMPT,
                 condition=lambda c, b: b._r_casted_for_heavy,
                 on_fail="retry",
                 name="cathbelle_r_heavy3",
@@ -226,7 +227,7 @@ class CathbelleBehavior(HeavyBreakBehavior):
             act_char(
                 "heavy_hold",
                 heavy_kind=heavy_kind,
-                uninterruptible=True,
+                interrupt_block=InterruptKind.PREEMPT,
                 condition=_cond,
                 on_fail="retry",
                 name=f"{name_prefix}_heavy",
@@ -240,7 +241,7 @@ class CathbelleBehavior(HeavyBreakBehavior):
         return (
             act_char(
                 "qte_heavy2",
-                uninterruptible=True,
+                interrupt_block=InterruptKind.PREEMPT,
                 condition=lambda c, b: b._should_qte_heavy2(),
                 on_fail="retry",
                 name="cathbelle_qte_heavy2",
@@ -248,7 +249,7 @@ class CathbelleBehavior(HeavyBreakBehavior):
             act_skill_once(
                 "q",
                 settle=self.Q_SETTLE_TIME,
-                uninterruptible=True,
+                interrupt_block=InterruptKind.PREEMPT,
                 condition=lambda c, b: b.skill_ready("q"),
                 on_fail="skip",
                 name="cathbelle_q",
