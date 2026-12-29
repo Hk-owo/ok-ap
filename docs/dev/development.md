@@ -98,7 +98,7 @@ Python 模块文件统一用 `snake_case.py`，`tests/` 中的测试文件用 `t
 | `tools/extract_char_portraits.py` | 按角色和服装表更新内置透明头像与角色索引 |
 | `tools/extract_home.py` | 家园资产统一入口，选择区服、版本和输出目录，一次更新全部家园资产 |
 | `tools/home/` | 家园表解析、建筑和配方关联、订单和背包索引、纹理导出与文件发布 |
-| `tools/sync_game_text.py` | 按游戏 ID 核对国服、日服和台服文本，更新 gettext、地图名称、奇波进化表和 OCR 回归样本 |
+| `tools/sync_game_text.py` | 按游戏 ID 核对国服、日服和台服文本，更新 gettext、地图名称、奇波图鉴与进化表、调查界面标签和 OCR 回归样本 |
 | `tools/sync_game_update.py` | 一站式同步游戏热更新：解析显式版本或本地游戏目录，预检三服清单与 OCR 规则，更新 `RELEASES` 并按依赖顺序同步家园、规划器预计算、地图、角色头像、三服文本与 i18n |
 | `tests/` | unittest 测试 |
 
@@ -298,7 +298,7 @@ uv run --locked python tools/sync_game_update.py `
 
 默认模式不修改仓库文件，会先校验各服 `raw_base_package`、
 `raw_streaming_package`、`default_package` 清单，
-汇总全部不匹配的 OCR 规则、译名变化、奇波进化变化及国服资产摘要。
+汇总全部不匹配的 OCR 规则、译名变化、奇波图鉴与进化变化及国服资产摘要。
 存在任意 OCR 规则失败时即使加上 `--write` 也会在写入前中止；全部通过后才更新
 `tools/game_cdn.py` 的 `RELEASES`，并按依赖顺序通过独立子进程依次执行
 `extract_home` → `build_planner_data` → `extract_maps` →
@@ -2025,8 +2025,19 @@ uv run --locked python -m unittest discover -s tests -p test_game_text.py
   配方和分品质成品分别对照。例如台服「奶香薯泥」的配方叫「乳香薯泥」，成品有「普通奶香薯泥」。
   日服种子商店选项去掉「普通の」，背包中的种子保留完整品质名。
 - 地区、普通传送点和家园路牌分别使用 `world_area`、`world_filter_mark` 和 `world_borthpos`。
-  OCR 文件只自动写入 `assets/lang/map_names.json` 对应语言的 `string`。
-  其他 OCR 规则逐语言核对，遇到不匹配时会指出模块和键名。
+  地图名称自动写入 `assets/lang/map_names.json` 对应语言的 `string`。
+- 奇波调查读取 `pet` 表中 `iconographyshow` 开启的条目，按数字编号和形态后缀排序，
+  生成 `assets/kibo/survey_{cn,jp,tw}.json`。同名的 12 和 12A 各占一格。
+  调查任务按 OCR 语言读取图鉴，用完整编号关联各服名称，保留以国服名称保存的调查进度。
+  同名条目不自动选用。预检三服数据时运行
+  `uv run --locked python tools/sync_game_update.py --steps text`。
+- `kibo_survey` 和 `abyss_survey` 的完整 OCR 标签取自配置表和对应语言的
+  `ast_staticTextKeyConfig.asset`。国服单队暂停页另取控件原文。
+  试用新表时，若界面资源版本不同，同时指定 `--version` 和 `--texture-version`。
+  `--write` 只同步所选区服的完整标签，短词和正则用客户端原文复核。
+  例如，塑流 IV 的完整关卡名用于校验截图中的「影IV」。
+  默认小队名核对全部十队，技能描述核对五档原文，按各服语序提取奇波名称和目标次数。
+  另用等级任务作为反例，避免计入技能进度。
   手工修正规则时保留已验证的 OCR 字形，按[维护 OCR 匹配文本](#维护-ocr-匹配文本)更新类型桩。
 - `tests/fixtures/{cn,jp,tw}_ocr.json` 记录版本及各服可见文本。动态提示填入示例数量和道具名，
   按键提示去除按键标签。更换星结卡和资源完整性检查是不能自动确认的反例。

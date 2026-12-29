@@ -193,6 +193,17 @@ class SyncGameUpdateTests(unittest.TestCase):
             self.assertTrue(any("prefer_low_quality" in e for e in errors))
             self.assertTrue(any("prefer_high_quality" in e for e in errors))
 
+    def test_survey_preflight_only_allows_planned_label_updates(self):
+        labels = {"retry": {"zh_TW": {"string": "舊按鈕"}}, "tier": {"zh_TW": {"string": "影IV"}}}
+        samples = {"abyss_survey": {"retry": ["重新挑戰本間"], "tier": ["塑流圜影V"]}}
+        with tempfile.TemporaryDirectory() as tmp, patch.object(tool.sync_game_text, "LANG", Path(tmp)):
+            path = Path(tmp) / "abyss_survey.json"
+            path.write_text(json.dumps(labels), encoding="utf-8")
+            self.assertEqual(len(tool._collect_ocr_errors(samples, {}, "zh_TW")), 2)
+            (error,) = tool._collect_ocr_errors(samples, {}, "zh_TW", write_text=True)
+            self.assertIn("abyss_survey.tier", error)
+            self.assertEqual(json.loads(path.read_bytes()), labels)
+
     def test_main_blocks_write_when_ocr_preflight_fails(self):
         failed = [
             tool.ServerPreflight(

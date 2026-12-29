@@ -1,0 +1,257 @@
+{
+  "buff": {
+    "en_US": {
+      "string": "极锐"
+    },
+    "ja_JP": {
+      "string": "極鋭"
+    },
+    "ko_KR": {
+      "string": "极锐"
+    },
+    "zh_CN": {
+      "string": "极锐"
+    },
+    "zh_TW": {
+      "string": "極銳"
+    }
+  },
+  "challenge": {
+    "en_US": {
+      "string": "开始挑战"
+    },
+    "ja_JP": {
+      "string": "挑戦開始"
+    },
+    "ko_KR": {
+      "string": "开始挑战"
+    },
+    "zh_CN": {
+      "string": "开始挑战"
+    },
+    "zh_TW": {
+      "string": "開始挑戰"
+    }
+  },
+  "close": {
+    "en_US": {
+      "string": "关闭"
+    },
+    "ja_JP": {
+      "string": "閉じる"
+    },
+    "ko_KR": {
+      "string": "关闭"
+    },
+    "zh_CN": {
+      "string": "关闭"
+    },
+    "zh_TW": {
+      "string": "關閉"
+    }
+  },
+  "commission": {
+    "en_US": {
+      "string": "委托"
+    },
+    "ja_JP": {
+      "string": "依頼"
+    },
+    "ko_KR": {
+      "string": "委托"
+    },
+    "zh_CN": {
+      "string": "委托"
+    },
+    "zh_TW": {
+      "string": "委託"
+    }
+  },
+  "echo": {
+    "en_US": {
+      "string": "恒溯"
+    },
+    "ja_JP": {
+      "string": "悠久"
+    },
+    "ko_KR": {
+      "string": "恒溯"
+    },
+    "zh_CN": {
+      "string": "恒溯"
+    },
+    "zh_TW": {
+      "string": "恆溯"
+    }
+  },
+  "gather": {
+    "en_US": {
+      "string": "星协集会"
+    },
+    "ja_JP": {
+      "string": "星協集会"
+    },
+    "ko_KR": {
+      "string": "星协集会"
+    },
+    "zh_CN": {
+      "string": "星协集会"
+    },
+    "zh_TW": {
+      "string": "星協集會"
+    }
+  },
+  "go": {
+    "en_US": {
+      "string": "前往"
+    },
+    "ja_JP": {
+      "string": "向かう"
+    },
+    "ko_KR": {
+      "string": "前往"
+    },
+    "zh_CN": {
+      "string": "前往"
+    },
+    "zh_TW": {
+      "string": "前往"
+    }
+  },
+  "mode": {
+    "en_US": {
+      "string": "塑流"
+    },
+    "ja_JP": {
+      "string": "創流"
+    },
+    "ko_KR": {
+      "string": "塑流"
+    },
+    "zh_CN": {
+      "string": "塑流"
+    },
+    "zh_TW": {
+      "string": "塑流"
+    }
+  },
+  "pause": {
+    "en_US": {
+      "string": "时序暂停"
+    },
+    "ja_JP": {
+      "string": "時の流れを停止"
+    },
+    "ko_KR": {
+      "string": "时序暂停"
+    },
+    "zh_CN": {
+      "string": "时序暂停"
+    },
+    "zh_TW": {
+      "string": "時序暫停"
+    }
+  },
+  "retry": {
+    "en_US": {
+      "string": "重新挑战本间"
+    },
+    "ja_JP": {
+      "string": "ステージやり直し"
+    },
+    "ko_KR": {
+      "string": "重新挑战本间"
+    },
+    "zh_CN": {
+      "string": "重新挑战本间"
+    },
+    "zh_TW": {
+      "string": "重新挑戰本間"
+    }
+  },
+  "squad": {
+    "en_US": {
+      "string": "预设编队"
+    },
+    "ja_JP": {
+      "string": "プリセット編成"
+    },
+    "ko_KR": {
+      "string": "预设编队"
+    },
+    "zh_CN": {
+      "string": "预设编队"
+    },
+    "zh_TW": {
+      "string": "預設編隊"
+    }
+  },
+  "tide": {
+    "en_US": {
+      "string": "汐变"
+    },
+    "ja_JP": {
+      "string": "潮汐"
+    },
+    "ko_KR": {
+      "string": "汐变"
+    },
+    "zh_CN": {
+      "string": "汐变"
+    },
+    "zh_TW": {
+      "string": "汐變"
+    }
+  },
+  "tier": {
+    "en_US": {
+      "string": "影IV"
+    },
+    "ja_JP": {
+      "string": "環IV"
+    },
+    "ko_KR": {
+      "string": "影IV"
+    },
+    "zh_CN": {
+      "string": "影IV"
+    },
+    "zh_TW": {
+      "string": "影IV"
+    }
+  },
+  "title": {
+    "en_US": {
+      "string": "日渡尘影"
+    },
+    "ja_JP": {
+      "string": "天道の余塵"
+    },
+    "ko_KR": {
+      "string": "日渡尘影"
+    },
+    "zh_CN": {
+      "string": "日渡尘影"
+    },
+    "zh_TW": {
+      "string": "日渡塵影"
+    }
+  },
+  "wave": {
+    "en_US": {
+      "string": "波次"
+    },
+    "ja_JP": {
+      "string": "ウェーブ"
+    },
+    "ko_KR": {
+      "string": "波次"
+    },
+    "zh_CN": {
+      "string": "波次"
+    },
+    "zh_TW": {
+      "string": "波次"
+    }
+  }
+}

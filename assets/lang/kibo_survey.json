@@ -1,0 +1,376 @@
+{
+  "activate": {
+    "en_US": {
+      "string": "启用编队"
+    },
+    "ja_JP": {
+      "string": "編成を有効化"
+    },
+    "ko_KR": {
+      "string": "启用编队"
+    },
+    "zh_CN": {
+      "string": "启用编队"
+    },
+    "zh_TW": {
+      "string": "啟用編隊"
+    }
+  },
+  "choose": {
+    "en_US": {
+      "string": "角色选择"
+    },
+    "ja_JP": {
+      "string": "キャラクター選択"
+    },
+    "ko_KR": {
+      "string": "角色选择"
+    },
+    "zh_CN": {
+      "string": "角色选择"
+    },
+    "zh_TW": {
+      "string": "角色選擇"
+    }
+  },
+  "codex": {
+    "en_US": {
+      "string": "星临图志"
+    },
+    "ja_JP": {
+      "string": "キボ図鑑"
+    },
+    "ko_KR": {
+      "string": "星临图志"
+    },
+    "zh_CN": {
+      "string": "星临图志"
+    },
+    "zh_TW": {
+      "string": "星臨圖志"
+    }
+  },
+  "confirm": {
+    "en_US": {
+      "string": "确认"
+    },
+    "ja_JP": {
+      "string": "確認"
+    },
+    "ko_KR": {
+      "string": "确认"
+    },
+    "zh_CN": {
+      "string": "确认"
+    },
+    "zh_TW": {
+      "string": "確認"
+    }
+  },
+  "ecology": {
+    "en_US": {
+      "string": "生态记录"
+    },
+    "ja_JP": {
+      "string": "生態記録"
+    },
+    "ko_KR": {
+      "string": "生态记录"
+    },
+    "zh_CN": {
+      "string": "生态记录"
+    },
+    "zh_TW": {
+      "string": "生態記錄"
+    }
+  },
+  "edit": {
+    "en_US": {
+      "string": "快速编队"
+    },
+    "ja_JP": {
+      "string": "クイック編成"
+    },
+    "ko_KR": {
+      "string": "快速编队"
+    },
+    "zh_CN": {
+      "string": "快速编队"
+    },
+    "zh_TW": {
+      "string": "快速編隊"
+    }
+  },
+  "entry_number": {
+    "en_US": {
+      "pattern": "N[O0][.,。]?(\\d{1,3}[A-Z]?)(?!\\d)"
+    },
+    "ja_JP": {
+      "pattern": "N[O0][.,。]?(\\d{1,3}[A-Z]?)(?!\\d)"
+    },
+    "ko_KR": {
+      "pattern": "N[O0][.,。]?(\\d{1,3}[A-Z]?)(?!\\d)"
+    },
+    "zh_CN": {
+      "pattern": "N[O0][.,。]?(\\d{1,3}[A-Z]?)(?!\\d)"
+    },
+    "zh_TW": {
+      "pattern": "N[O0][.,。]?(\\d{1,3}[A-Z]?)(?!\\d)"
+    }
+  },
+  "house": {
+    "en_US": {
+      "pattern": "奇波小屋(\\d{1,2})号"
+    },
+    "ja_JP": {
+      "pattern": "キボ小屋(\\d{1,2})号"
+    },
+    "ko_KR": {
+      "pattern": "奇波小屋(\\d{1,2})号"
+    },
+    "zh_CN": {
+      "pattern": "奇波小屋(\\d{1,2})号"
+    },
+    "zh_TW": {
+      "pattern": "奇波小屋(\\d{1,2})號"
+    }
+  },
+  "inactive": {
+    "en_US": {
+      "string": "当前队伍预设尚未启用"
+    },
+    "ja_JP": {
+      "string": "現在のチームプリセットはまだ出撃チームに設定されていません"
+    },
+    "ko_KR": {
+      "string": "当前队伍预设尚未启用"
+    },
+    "zh_CN": {
+      "string": "当前队伍预设尚未启用"
+    },
+    "zh_TW": {
+      "string": "目前隊伍預設尚未啟用"
+    }
+  },
+  "leave": {
+    "en_US": {
+      "string": "直接退出"
+    },
+    "ja_JP": {
+      "string": "このまま退出"
+    },
+    "ko_KR": {
+      "string": "直接退出"
+    },
+    "zh_CN": {
+      "string": "直接退出"
+    },
+    "zh_TW": {
+      "string": "直接退出"
+    }
+  },
+  "level": {
+    "en_US": {
+      "string": "调查等级提升"
+    },
+    "ja_JP": {
+      "string": "調査レベル"
+    },
+    "ko_KR": {
+      "string": "调查等级提升"
+    },
+    "zh_CN": {
+      "string": "调查等级提升"
+    },
+    "zh_TW": {
+      "string": "調查等級提升"
+    }
+  },
+  "level_exp": {
+    "en_US": {
+      "pattern": "下一等级\\((\\d+)/(\\d+)\\)"
+    },
+    "ja_JP": {
+      "pattern": "次のレベル\\((\\d+)/(\\d+)\\)"
+    },
+    "ko_KR": {
+      "pattern": "下一等级\\((\\d+)/(\\d+)\\)"
+    },
+    "zh_CN": {
+      "pattern": "下一等级\\((\\d+)/(\\d+)\\)"
+    },
+    "zh_TW": {
+      "pattern": "下一等級\\((\\d+)/(\\d+)\\)"
+    }
+  },
+  "locked": {
+    "en_US": {
+      "string": "与奇波相遇解锁该条目"
+    },
+    "ja_JP": {
+      "string": "キボと出会うと、この項目が解放されます"
+    },
+    "ko_KR": {
+      "string": "与奇波相遇解锁该条目"
+    },
+    "zh_CN": {
+      "string": "与奇波相遇解锁该条目"
+    },
+    "zh_TW": {
+      "string": "與奇波相遇解鎖該條目"
+    }
+  },
+  "party": {
+    "en_US": {
+      "string": "编队"
+    },
+    "ja_JP": {
+      "string": "編成"
+    },
+    "ko_KR": {
+      "string": "编队"
+    },
+    "zh_CN": {
+      "string": "编队"
+    },
+    "zh_TW": {
+      "string": "編隊"
+    }
+  },
+  "proceed": {
+    "en_US": {
+      "string": "点击继续"
+    },
+    "ja_JP": {
+      "string": "タップして続ける"
+    },
+    "ko_KR": {
+      "string": "点击继续"
+    },
+    "zh_CN": {
+      "string": "点击继续"
+    },
+    "zh_TW": {
+      "string": "點擊繼續"
+    }
+  },
+  "quick": {
+    "en_US": {
+      "string": "快捷编队"
+    },
+    "ja_JP": {
+      "string": "クイック編成"
+    },
+    "ko_KR": {
+      "string": "快捷编队"
+    },
+    "zh_CN": {
+      "string": "快捷编队"
+    },
+    "zh_TW": {
+      "string": "快捷編隊"
+    }
+  },
+  "rare": {
+    "en_US": {
+      "pattern": "珍迹"
+    },
+    "ja_JP": {
+      "pattern": "珍種(?:の)?"
+    },
+    "ko_KR": {
+      "pattern": "珍迹"
+    },
+    "zh_CN": {
+      "pattern": "珍迹"
+    },
+    "zh_TW": {
+      "pattern": "珍跡"
+    }
+  },
+  "reward": {
+    "en_US": {
+      "string": "调查奖励"
+    },
+    "ja_JP": {
+      "string": "調査報酬"
+    },
+    "ko_KR": {
+      "string": "调查奖励"
+    },
+    "zh_CN": {
+      "string": "调查奖励"
+    },
+    "zh_TW": {
+      "string": "調查獎勵"
+    }
+  },
+  "save": {
+    "en_US": {
+      "string": "确认编队"
+    },
+    "ja_JP": {
+      "string": "編成を確定"
+    },
+    "ko_KR": {
+      "string": "确认编队"
+    },
+    "zh_CN": {
+      "string": "确认编队"
+    },
+    "zh_TW": {
+      "string": "確認編隊"
+    }
+  },
+  "skill": {
+    "en_US": {
+      "pattern": "累计释放(?P<name>.+?)主动战斗技能(?P<goal>\\d{1,2})次"
+    },
+    "ja_JP": {
+      "pattern": "(?P<name>.+?)のアクティブスキルを(?P<goal>\\d{1,2})回発動する"
+    },
+    "ko_KR": {
+      "pattern": "累计释放(?P<name>.+?)主动战斗技能(?P<goal>\\d{1,2})次"
+    },
+    "zh_CN": {
+      "pattern": "累计释放(?P<name>.+?)主动战斗技能(?P<goal>\\d{1,2})次"
+    },
+    "zh_TW": {
+      "pattern": "累計施放(?P<name>.+?)主動戰鬥技能(?P<goal>\\d{1,2})次"
+    }
+  },
+  "skill_level": {
+    "en_US": {
+      "string": "Lv."
+    },
+    "ja_JP": {
+      "string": "Lv."
+    },
+    "ko_KR": {
+      "string": "Lv."
+    },
+    "zh_CN": {
+      "string": "Lv."
+    },
+    "zh_TW": {
+      "string": "Lv."
+    }
+  },
+  "squad_name": {
+    "en_US": {
+      "pattern": "第([一二三四五六七八九十])小队"
+    },
+    "ja_JP": {
+      "pattern": "チーム(10|[1-9])(?!\\d)"
+    },
+    "ko_KR": {
+      "pattern": "第([一二三四五六七八九十])小队"
+    },
+    "zh_CN": {
+      "pattern": "第([一二三四五六七八九十])小队"
+    },
+    "zh_TW": {
+      "pattern": "第([一二三四五六七八九十])小隊"
+    }
+  }
+}

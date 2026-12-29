@@ -81,6 +81,7 @@ class GameTextTests(unittest.TestCase):
     def test_write_updates_only_selected_locale_and_compiles_once(self):
         names = {"家园": "家園", "种子": "種子"}
         game = Mock(server="tw", version="1")
+        game.resources.texture_version = "1"
         game.text.return_value = game.word.return_value = "排除项"
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -111,13 +112,58 @@ class GameTextTests(unittest.TestCase):
             rule = other.read_bytes()
             samples = {"map_names": {"a": ["家園"]}, "map_ui": {"locked": ["未啟動"]}}
             with self.assertRaisesRegex(ValueError, "map_ui.locked"):
-                sync.check_ocr(samples, "zh_TW", write_maps=True)
+                sync.check_ocr(samples, "zh_TW", write_labels=True)
             self.assertEqual(path.read_bytes(), original)
             samples["map_ui"]["locked"] = ["未解鎖"]
-            sync.check_ocr(samples, "zh_TW", write_maps=True)
+            sync.check_ocr(samples, "zh_TW", write_labels=True)
             data = json.loads(path.read_text(encoding="utf-8"))
             self.assertEqual(data["a"], {"zh_CN": {"string": "家园"}, "zh_TW": {"string": "家園"}})
             self.assertEqual(other.read_bytes(), rule)
+
+    def test_survey_uses_numeric_order_and_keeps_same_name_forms(self):
+        game = Mock(server="tw")
+        pets = {
+            100: {"iconographyshow": 1, "iconographyNum": 12, "iconographyNumSuffix": "A"},
+            101: {"iconographyshow": 0, "iconographyNum": 0, "iconographyNumSuffix": ""},
+            102: {"iconographyshow": 1, "iconographyNum": 12, "iconographyNumSuffix": ""},
+            103: {"iconographyshow": 1, "iconographyNum": 2, "iconographyNumSuffix": ""},
+        }
+        game.index.return_value = pets
+        game.text.side_effect = lambda table, key: {100: "苗雞", 102: "苗雞", 103: "蓬尾狐"}[key]
+        with tempfile.TemporaryDirectory() as tmp, patch.object(sync, "ROOT", Path(tmp)):
+            path = Path(tmp) / "assets/kibo/survey_tw.json"
+            sync.sync_survey(game, write=True)
+            self.assertEqual(json.loads(path.read_bytes()), [["2", "蓬尾狐"], ["12", "苗雞"], ["12A", "苗雞"]])
+            before = path.read_bytes()
+            pets[100]["iconographyNumSuffix"] = "B"
+            with self.assertRaisesRegex(ValueError, "图鉴有变"):
+                sync.sync_survey(game, write=False)
+            pets[100]["iconographyNumSuffix"] = ""
+            with self.assertRaisesRegex(ValueError, "编号重复"):
+                sync.sync_survey(game, write=True)
+            self.assertEqual(path.read_bytes(), before)
+
+    def test_survey_sync_only_writes_whole_labels_for_selected_locale(self):
+        labels = {
+            "codex": {"ja_JP": {"string": "旧"}, "zh_CN": {"string": "星临图志"}},
+            "skill": {"ja_JP": {"pattern": r"(.+)のアクティブスキルを(\d+)回発動する"}},
+            "house": {"ja_JP": {"pattern": r"キボ小屋(\d+)号"}},
+        }
+        cases = {
+            "codex": ["キボ図鑑"],
+            "skill": ["シュネルフのアクティブスキルを3回発動する"],
+            "house": ["キボ小屋12号"],
+        }
+        with tempfile.TemporaryDirectory() as tmp, patch.object(sync, "LANG", Path(tmp)):
+            path = Path(tmp) / "kibo_survey.json"
+            path.write_text(json.dumps(labels), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "kibo_survey.codex"):
+                sync.check_ocr({"kibo_survey": cases}, "ja_JP")
+            sync.check_ocr({"kibo_survey": cases}, "ja_JP", write_labels=True)
+            labels["codex"]["ja_JP"]["string"] = "キボ図鑑"
+            self.assertEqual(json.loads(path.read_bytes()), labels)
+            with self.assertRaisesRegex(ValueError, "kibo_survey.skill"):
+                sync.check_ocr({"kibo_survey": {**cases, "skill": ["別の目標"]}}, "ja_JP", write_labels=True)
 
     def test_pinned_tables_match_checked_in_data_when_cached(self):
         with patch("tools.game_cdn.requests.get", side_effect=unittest.SkipTest("本机没有该服解包缓存")):
@@ -149,6 +195,7 @@ class GameLanguageTests(unittest.TestCase):
                 snapshot = self.snapshots[server]
                 self.assertEqual(snapshot["cn"], RELEASES["cn"].version)
                 self.assertEqual(snapshot[server], RELEASES[server].version)
+                self.assertEqual(snapshot["texture"], RELEASES[server].texture_version)
                 cases = snapshot["examples"]
                 self.assertEqual(expected, {module: set(entries) for module, entries in cases.items()})
                 self.assertTrue(all(samples for entries in cases.values() for samples in entries.values()))

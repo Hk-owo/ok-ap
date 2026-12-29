@@ -6,6 +6,9 @@ import argparse
 import json
 import re
 import sys
+import unicodedata
+import warnings
+from functools import cached_property
 from pathlib import Path
 
 if __package__ in (None, ""):
@@ -27,11 +30,17 @@ from src.data.home_forging import EQUIPMENT_TARGETS, FORGING_RECIPES, ROMAN_DIFF
 from src.data.home_orders import BACKPACK_ITEMS, PARTICLE_TAB
 from src.data.home_recipes import RECIPES_BY_ID, Item
 from src.data.lang import build_matcher
+from tools.game_assets import configure_unitypy
 from tools.game_cdn import CACHE, GameResources, package_language
 
 ROOT = Path(__file__).resolve().parents[1]
 LANG = ROOT / "assets/lang"
 LOCALES = {"cn": "zh_CN", "jp": "ja_JP", "tw": "zh_TW"}
+# 这些区域只截取句子或关卡名的一部分。保留短词，用解包的完整文本复核。
+SURVEY_FRAGMENTS = {
+    "kibo_survey": {"inactive", "leave", "level", "locked"},
+    "abyss_survey": {"echo", "mode", "tide", "tier", "wave"},
+}
 
 
 def fixture_path(server: str) -> Path:
@@ -42,6 +51,7 @@ class GameText:
     """按主表的实际文本引用读取。words 用有符号的 64 位 ID，部分表的文本列号与字段顺序不同。"""
 
     def __init__(self, resources: GameResources):
+        self.resources = resources
         self.server = resources.server
         self.version = resources.version
         self.archive = resources.archive
@@ -70,6 +80,29 @@ class GameText:
 
     def word(self, title):
         return self.text("words", title, "words")
+
+    @cached_property
+    def static_text(self) -> dict[str, str]:
+        """按控件的 m_StaticTextKey 取译文。日服预制体的默认文案也可能是简中。"""
+        unity = configure_unitypy()
+
+        def components(path):
+            asset = self.resources.assets_by_prefix(path)[path]
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", UserWarning)
+                env = unity.load(self.resources.read_bundle(asset))
+                return [obj.read_typetree() for obj in env.objects if obj.type.name == "MonoBehaviour"]
+
+        (config,) = components(f"Assets/ResourcesLang/{self.lang}/UI/StaticText/ast_staticTextKeyConfig.asset")
+        if config["version"] != self.lang:
+            raise ValueError(f"静态文本语言不符：{config['version']} / {self.lang}")
+        labels = {item["key"]: item["value"] for item in config["list"]}
+        # 国服单队暂停页直接使用控件原文，不能用它补其他区服的缺译。
+        if self.server == "cn":
+            for node in components("Assets/ResourcesAssets/UI/Pages/Abbys/pageAbbysInsideSinglePause.prefab"):
+                if key := node.get("m_StaticTextKey"):
+                    labels.setdefault(key, node["m_text"])
+        return labels
 
     def item_reference(self, item: Item):
         table = self.index("reward_type")[item.item_type]["tableName"]
@@ -161,6 +194,65 @@ def game_names(cn: GameText, game: GameText):
             table = "world_borthpos" if point.category == "home_roadsign" else "world_filter_mark"
             maps[f"waypoint_{point.id}"] = pair(table, point.id, expected=point.name)
     return names, stages, maps
+
+
+def survey_ocr(game: GameText):
+    """从编队、星临图志和单队塑流 IV 取样，按任务的 OCR 预处理去空白并归一化罗马数字。"""
+    word, text, ui = game.word, game.text, game.static_text
+    inactive = word("notice_formation_DefaultDisable")
+    buff_id = game.index("abbys_level")[10004]["buffId"]
+    modules = {
+        "kibo_survey": {
+            "activate": ui["E077FEF8"],
+            "choose": ui["C2076C45"],
+            "codex": text("ui_top_bar", 16, "backTxt"),
+            "confirm": word("common_window_1"),
+            "ecology": ui["735DE487"],
+            "edit": ui["B13EA6DF"],
+            "entry_number": ui["0B476CBB"],
+            "house": word("ui_petState").format(12),
+            "inactive": inactive,
+            "leave": inactive,
+            "level": re.sub(r"<[^>]+>", "", word("ui_iconography_taskclear")).format(2),
+            "level_exp": word("ui_modulePetCatalogDetail_06").format(10, 20),
+            "locked": word("ui_iconography_text_01"),
+            "party": text("ui_top_bar", 26, "backTxt"),
+            "proceed": ui["C9761A71"] if game.server == "cn" else ui["C9761A71+1"],
+            "quick": text("ui_top_bar", 27, "backTxt"),
+            "rare": word("ui_explore_special_pet_refresh_01"),
+            "reward": ui["1957251C"],
+            "save": ui["BA8F90C6"],
+            "skill_level": word("info_char_lv"),
+        },
+        "abyss_survey": {
+            "buff": text("abbys_buff", buff_id),
+            "challenge": word("Abbys_pageAbbysLevelPreparation_1001"),
+            "close": word("ui_shortcut_text_close"),
+            "commission": text("ui_top_bar", 80, "backTxt"),
+            "echo": text("abbys_mode", 2),
+            "gather": text("dungeon_entrust_toggle", 3),
+            "go": word("ui_shortcut_text_goto"),
+            "mode": text("abbys_mode", 1),
+            "pause": ui["2EACA079"],
+            "retry": ui["72283B97"],
+            "squad": word("Abbys_pageAbbysLevelPreparation_1002"),
+            "tide": text("abbys_mode", 3),
+            "tier": text("abbys_level", 10004),
+            "title": text("ui_top_bar", 68, "backTxt"),
+            "wave": word("dungeon_show_2").format("", 1, 2),
+        },
+    }
+
+    def normalize(value):
+        return "".join(unicodedata.normalize("NFKC", value).split())
+
+    samples = {
+        module: {key: [normalize(value)] for key, value in entries.items()} for module, entries in modules.items()
+    }
+    survey = samples["kibo_survey"]
+    survey["skill"] = [normalize(text("iconography_task", i, "taskname")) for i in range(1, 6)]
+    survey["squad_name"] = [normalize(word(f"ui_formaiton_default_name_{i}")) for i in range(1, 11)]
+    return samples
 
 
 def ocr_examples(game: GameText, stages, maps):
@@ -315,6 +407,7 @@ def ocr_examples(game: GameText, stages, maps):
             "click_continue": [{"cn": "点击继续", "jp": "タップして続行", "tw": "點擊繼續"}[game.server]],
             "click_end": [{"cn": "点击结束", "jp": "タップして終了", "tw": "點擊結束"}[game.server]],
         },
+        **survey_ocr(game),
         "login": {
             "cpu_warning": [word("processor_compatibility_main_text")],
             "resource_update": [word("client_not_latest"), text("errorCode", 1909)],
@@ -358,29 +451,34 @@ def ocr_examples(game: GameText, stages, maps):
 
 def _matches(matcher, sample, module, key):
     if not isinstance(matcher, re.Pattern):
+        if key in SURVEY_FRAGMENTS.get(module, ()):
+            return bool(matcher) and matcher in sample
         return matcher == sample
-    if module == "home_production" and key != "hatch_card_prompt":
+    if (module == "home_production" and key != "hatch_card_prompt") or (module, key) == ("kibo_survey", "skill"):
         return matcher.fullmatch(sample) is not None
     return matcher.search(sample) is not None
 
 
-def check_ocr(examples, locale, *, exclusions=None, write_maps=False):
-    """逐项读取指定语言，避免语言回退或跨服匹配掩盖漏译。所有规则通过后才写地图名称。"""
-    maps = None
+def generated_survey_string(module, key, node):
+    return module in SURVEY_FRAGMENTS and key not in SURVEY_FRAGMENTS[module] and set(node) == {"string"}
+
+
+def check_ocr(examples, locale, *, exclusions=None, write_labels=False):
+    """逐项读取指定语言。所有规则通过后才写地图名称和调查界面的完整标签。"""
+    updates = {}
     for module, entries in examples.items():
         labels = json.loads((LANG / f"{module}.json").read_text(encoding="utf-8"))
-        if module == "map_names":
-            if labels.keys() != entries.keys():
-                raise ValueError(f"地图 OCR 键与地图目录不符：{labels.keys() ^ entries.keys()}")
-            maps = labels
+        if module == "map_names" and labels.keys() != entries.keys():
+            raise ValueError(f"地图 OCR 键与地图目录不符：{labels.keys() ^ entries.keys()}")
         for key, samples in entries.items():
             node = labels[key][locale]
             if not samples:
                 raise ValueError(f"{locale} OCR {module}.{key} 缺少样本")
-            if module == "map_names" and write_maps:
+            if write_labels and (module == "map_names" or generated_survey_string(module, key, node)):
                 if set(node) != {"string"}:
                     raise ValueError(f"地图名称 {key} 不是纯文本")
                 (node["string"],) = samples
+                updates[module] = labels
             matcher = build_matcher(node)
             for sample in samples:
                 if not sample.strip() or not _matches(matcher, sample, module, key):
@@ -388,9 +486,13 @@ def check_ocr(examples, locale, *, exclusions=None, write_maps=False):
             for sample in (exclusions or {}).get(module, {}).get(key, []):
                 if _matches(matcher, sample, module, key):
                     raise ValueError(f"OCR {module}.{key} 误匹配 {locale} 原文 {sample!r}")
-    if write_maps and maps:
-        lines = [f'    "{key}": {json.dumps(node, ensure_ascii=False)}' for key, node in maps.items()]
-        (LANG / "map_names.json").write_text("{\n" + ",\n".join(lines) + "\n}\n", encoding="utf-8", newline="\n")
+    for module, labels in updates.items():
+        if module == "map_names":
+            lines = [f'    "{key}": {json.dumps(node, ensure_ascii=False)}' for key, node in labels.items()]
+            content = "{\n" + ",\n".join(lines) + "\n}\n"
+        else:
+            content = json.dumps(labels, ensure_ascii=False, indent=2) + "\n"
+        (LANG / f"{module}.json").write_text(content, encoding="utf-8", newline="\n")
 
 
 def ocr_exclusions(game: GameText) -> dict[str, dict[str, list[str]]]:
@@ -408,6 +510,7 @@ def ocr_exclusions(game: GameText) -> dict[str, dict[str, list[str]]]:
             "claim": [game.word("ui_novicetask_alreadyreceived")],
         },
         "home_production": {"hatch_card_prompt": [game.word("ui_eggSelectCard_tip_text_1")]},
+        "kibo_survey": {"skill": [game.text("iconography_task", 6, "taskname")]},
         "login": {"resource_update": [game.word("notice_res_check_content")]},
         "navigation": {"panel_exit": [game.word("common_window_1"), game.word("ui_challenge_retry_defeat_btn")]},
     }
@@ -419,8 +522,14 @@ def sync_text(cn: GameText, game: GameText, *, write: bool):
     names, stages, maps = game_names(cn, game)
     examples = ocr_examples(game, stages, maps)
     exclusions = ocr_exclusions(game)
-    snapshot = {"cn": cn.version, game.server: game.version, "examples": examples, "exclusions": exclusions}
-    check_ocr(examples, locale, exclusions=exclusions, write_maps=write)
+    snapshot = {
+        "cn": cn.version,
+        game.server: game.version,
+        "texture": game.resources.texture_version,
+        "examples": examples,
+        "exclusions": exclusions,
+    }
+    check_ocr(examples, locale, exclusions=exclusions, write_labels=write)
     if write:
         counts, _ = update_source_entries(
             {source: {locale: target} for source, target in names.items()},
@@ -443,6 +552,31 @@ def sync_text(cn: GameText, game: GameText, *, write: bool):
     print(
         f"{locale} {game.version}：{len(names)} 条 UI 名称，{sum(map(len, examples.values()))} 个 OCR 键、{samples} 条样本校验通过。"
     )
+
+
+def survey_rows(game: GameText) -> list[list[str]]:
+    """星临图志按数字和形态后缀排列。同名的 12 和 12A 各占一个格子。"""
+    pets = sorted(
+        (p["iconographyNum"], p["iconographyNumSuffix"], pet_id)
+        for pet_id, p in game.index("pet").items()
+        if p["iconographyshow"]
+    )
+    rows = [[f"{number}{suffix}", game.text("pet", pet_id)] for number, suffix, pet_id in pets]
+    if not rows or len(dict(rows)) != len(rows):
+        raise ValueError(f"{game.server} 奇波图鉴为空或编号重复")
+    return rows
+
+
+def sync_survey(game: GameText, *, write: bool):
+    path = ROOT / "assets" / "kibo" / f"survey_{game.server}.json"
+    rows = survey_rows(game)
+    if write:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        lines = ["  " + json.dumps(row, ensure_ascii=False, separators=(",", ":")) for row in rows]
+        path.write_text("[\n" + ",\n".join(lines) + "\n]\n", encoding="utf-8", newline="\n")
+    if not path.is_file() or json.loads(path.read_bytes()) != rows:
+        raise ValueError(f"{game.server} 奇波图鉴有变，请核对后用 --write 更新")
+    print(f"  [survey] {game.server} 图鉴 {len(rows)} 项校验通过")
 
 
 def sync_kibo_evolutions(game: GameText, *, write: bool):
@@ -476,16 +610,24 @@ def main(argv=None):
     parser.add_argument("--cache", type=Path, default=CACHE)
     parser.add_argument("--server", choices=LOCALES, help="只检查指定区服，默认检查所有区服")
     parser.add_argument("--version", help="试用指定区服的配置表版本")
+    parser.add_argument("--texture-version", help="静态界面文本所在的 default_package 版本，与 --version 一起指定")
     parser.add_argument(
-        "--write", action="store_true", help="更新 UI 翻译、地图名称和 OCR 样本并编译 ok.mo，保留手写匹配规则"
+        "--write", action="store_true", help="更新 UI 翻译、地图名称、奇波图鉴、调查标签和 OCR 样本，保留手写匹配规则"
     )
     args = parser.parse_args(argv)
     if args.version and not args.server:
         parser.error("--version 需要同时指定 --server")
-    cn = GameText(GameResources("cn", args.version if args.server == "cn" else None, args.cache))
+    if args.texture_version and not args.version:
+        parser.error("--texture-version 需要同时指定 --version")
+
+    def load(server):
+        return GameText(GameResources(server, args.version, args.cache, texture_version=args.texture_version))
+
+    cn = load("cn") if args.server == "cn" else GameText(GameResources("cn", cache=args.cache))
     for server in [args.server] if args.server else LOCALES:
-        game = cn if server == "cn" else GameText(GameResources(server, args.version, args.cache))
+        game = cn if server == "cn" else load(server)
         sync_text(cn, game, write=args.write)
+        sync_survey(game, write=args.write)
         sync_kibo_evolutions(game, write=args.write)
 
 

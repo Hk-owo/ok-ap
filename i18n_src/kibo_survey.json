@@ -1,0 +1,38 @@
+{
+  "仅简中服。请预留一支空白小队，在日渡尘影的塑流 IV 重开首间，调查奇波技能并领取图鉴奖励。": {
+    "zh_TW": "僅支援簡中服。請預留一支空白小隊，在日渡塵影的塑流 IV 重開首間，調查奇波技能並領取圖鑑獎勵。",
+    "en_US": "Simplified Chinese servers only. Reserve an empty squad to repeat the first room of 塑流 IV in 日渡尘影 and claim Kibo skill survey rewards.",
+    "ja_JP": "簡体字版のみ対応。空き小隊を用意してください。日渡尘影の塑流 IV の最初の部屋でキボのスキルを繰り返し使い、図鑑報酬を受け取ります。",
+    "ko_KR": "중국어 간체 서버만 지원합니다. 빈 부대를 준비하세요. 日渡尘影의 塑流 IV 첫 방에서 키보 스킬을 반복 사용하고 도감 보상을 수령합니다."
+  },
+  "奇波技能调查": {
+    "zh_TW": "奇波技能調查",
+    "en_US": "Kibo skill survey",
+    "ja_JP": "キボのスキル調査",
+    "ko_KR": "키보 스킬 조사"
+  },
+  "每日调查分钟": {
+    "zh_TW": "每日調查分鐘",
+    "en_US": "Daily survey time (minutes)",
+    "ja_JP": "1日の調査時間（分）",
+    "ko_KR": "하루 조사 시간(분)"
+  },
+  "设为 0 时不限每日调查时长。": {
+    "zh_TW": "設為 0 時不限每日調查時長。",
+    "en_US": "Set to 0 for unlimited daily survey time.",
+    "ja_JP": "0 に設定すると、1日の調査時間が無制限になります。",
+    "ko_KR": "0으로 설정하면 일일 조사 시간에 제한이 없습니다."
+  },
+  "调查备用小队": {
+    "zh_TW": "調查備用小隊",
+    "en_US": "Reserve squad (5–10)",
+    "ja_JP": "調査用の予備小隊（5～10）",
+    "ko_KR": "조사용 예비 부대(5~10)"
+  },
+  "调查次数档位": {
+    "zh_TW": "調查次數檔位",
+    "en_US": "Target casts per species",
+    "ja_JP": "種類ごとの目標発動回数",
+    "ko_KR": "종별 목표 사용 횟수"
+  }
+}
