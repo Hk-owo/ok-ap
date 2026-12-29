@@ -18,7 +18,7 @@ from src.combat.combat_events import CombatEvent, PreemptBlockedError
 from src.combat.combat_policy import CombatPolicy
 
 from .action_queue import ActionQueue
-from .actions import AbilityOutcome, AbilityRunner, ActionStep, PerformResult
+from .actions import AbilityExecution, AbilityOutcome, AbilityRunner, ActionStep, PerformResult
 from .axes.registry import AxisCoordinator
 from .effects import EffectManager
 from .event_board import EventBoard
@@ -43,6 +43,12 @@ class DefaultScheduler(BaseScheduler):
     policy = CombatPolicy(auto_break_shield=True)
     # 派生方案或自定义角色默认保留整段动作；需要官方微动作的派生方案显式设为 False。
     use_character_actions: bool | None = None
+    # 切人后僵直窗口内，因瞬时吞键失败（NOT_SENT）的微动作在队列头部做有上限的原地重试；
+    # 若本回合尚未成功执行任何动作（常见于入场技 1.2s~1.9s 后摇），放宽首拍重试预算。
+    POST_SWITCH_RETRY_WINDOW: float = 0.65
+    POST_SWITCH_RETRY_LIMIT: int = 4
+    OPENING_STEP_RETRY_WINDOW: float = 1.65
+    OPENING_STEP_RETRY_LIMIT: int = 16
 
     def __init__(self, combat: Combat) -> None:
         super().__init__(combat)
@@ -74,6 +80,8 @@ class DefaultScheduler(BaseScheduler):
         self._trace_sink: Callable[[dict[str, Any]], None] | None = None
 
         self._retry_after_events_revision: int | None = None
+        self._step_retry_counts: dict[int, int] = {}
+        self._turn_acted: bool = False
         self._turn_owner_index: int | None = None
         self._turn_start_time: float = -1.0
 
@@ -95,6 +103,7 @@ class DefaultScheduler(BaseScheduler):
 
     def clear_actions(self) -> None:
         self._action_queue.clear()
+        self._step_retry_counts.clear()
 
     def enqueue_actions(
         self,
@@ -130,6 +139,7 @@ class DefaultScheduler(BaseScheduler):
         if reset_turn:
             self._turn_owner_index = None
             self._turn_start_time = -1.0
+            self._turn_acted = False
         if advance_epoch:
             self.advance_epoch(reason, clear_queue=clear_queue)
         elif clear_queue:
@@ -156,10 +166,12 @@ class DefaultScheduler(BaseScheduler):
         if self._turn_owner_index != current.index or self._turn_start_time < 0:
             self._turn_owner_index = current.index
             self._turn_start_time = self.combat.task.active_time()
+            self._turn_acted = False
 
     def _reset_turn_clock(self, current: BaseChar) -> None:
         self._turn_owner_index = current.index
         self._turn_start_time = self.combat.task.active_time()
+        self._turn_acted = False
 
     def turn_elapsed(self, char: BaseChar) -> float:
         if self._turn_owner_index == char.index and self._turn_start_time >= 0:
@@ -581,13 +593,47 @@ class DefaultScheduler(BaseScheduler):
             self._mark_perform_end(current)
         if self.apply_pending_switch(current) or queue.revision != queue_rev:
             return False
-        if ex.result is PerformResult.RETRY and step.on_fail in ("retry", "clear"):
-            queue.clear_failed_plan(event_insertion)
-            if step.on_fail == "retry":
-                if queue:
-                    self._retry_after_events_revision = queue.revision
+        if ex.result is PerformResult.RETRY:
+            if self._should_retry_step_in_place(current, behavior, step, ex):
+                self._step_retry_counts[id(step)] = self._step_retry_counts.get(id(step), 0) + 1
+                self.enqueue_actions((step,), mode="prepend", owner_index=current.index)
                 return False
+            self._step_retry_counts.pop(id(step), None)
+            if step.on_fail in ("retry", "clear"):
+                queue.clear_failed_plan(event_insertion)
+                if step.on_fail == "retry":
+                    if queue:
+                        self._retry_after_events_revision = queue.revision
+                    return False
+        else:
+            self._step_retry_counts.pop(id(step), None)
+            if ex.outcome is AbilityOutcome.COMPLETED and step.kind not in ("switch", "sleep"):
+                self._turn_acted = True
         return not queue
+
+    def _should_retry_step_in_place(
+        self,
+        current: BaseChar,
+        behavior: BaseBehavior,
+        step: ActionStep,
+        ex: AbilityExecution,
+    ) -> bool:
+        """切人僵直期内遇到未发出（FAILED/NOT_SENT）的动作时，允许在队头做有上限的原地重试。"""
+        if ex.outcome is not AbilityOutcome.FAILED:
+            return False
+        if step.kind not in ("skill", "skill_once", "normal", "hold", "char_op", "custom"):
+            return False
+        if self._turn_start_time < 0.0:
+            return False
+        window = self.POST_SWITCH_RETRY_WINDOW if self._turn_acted else self.OPENING_STEP_RETRY_WINDOW
+        limit = self.POST_SWITCH_RETRY_LIMIT if self._turn_acted else self.OPENING_STEP_RETRY_LIMIT
+        if self.combat.state.clock.now - self._turn_start_time > window:
+            return False
+        if self._step_retry_counts.get(id(step), 0) >= limit:
+            return False
+        if step.kind in ("skill", "skill_once") and not behavior.skill_ready(step.key):
+            return False
+        return self._is_current(current)
 
     def _finish_turn(self, current: BaseChar) -> None:
         stay = self._stay_index == current.index

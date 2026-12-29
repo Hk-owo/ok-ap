@@ -17,9 +17,13 @@ if TYPE_CHECKING:
 
 class LurukaBehavior(RoleEndowBehavior):
     char: Luruka
-    HALF_HEAVY_DURATION = 1.2
-    FULL_HEAVY_DURATION = 1.9
+    # 解包 10800210（含 0.25s 长按触发）：E 加速 1/2 阶段为 1.03s/1.85s，无加速为 1.73s/2.97s。
+    ACCEL_HALF_HEAVY_DURATION = 1.2
+    ACCEL_FULL_HEAVY_DURATION = 2.0
+    HALF_HEAVY_DURATION = 1.85
+    FULL_HEAVY_DURATION = 3.1
     HEAVY_SETTLE = 0.25
+    FULL_HEAVY_SETTLE = 0.40
     E_CD = 24.0
     E_MAX_CHARGES = 2
     WISDOM_SPIRIT_DURATION = 10.0
@@ -100,8 +104,11 @@ class LurukaBehavior(RoleEndowBehavior):
         if not self.skill_ready("r"):
             self.mark_r_checked_unavailable()
             return PerformResult.COMPLETE
-        if self.cast_skill_once("r").sent:
+        result = self.cast_skill_once("r")
+        if result.sent:
             self._mark_r_used()
+        else:
+            return PerformResult.RETRY
         return PerformResult.COMPLETE if self._can_continue() else PerformResult.RETRY
 
     def _has_e_accel(self) -> bool:
@@ -191,17 +198,21 @@ class LurukaBehavior(RoleEndowBehavior):
         return PerformResult.COMPLETE
 
     def op_half_heavy(self, *, settle: float | None = None) -> PerformResult:
-        duration = self.HALF_HEAVY_DURATION
         if self._has_e_accel():
+            duration = self.ACCEL_HALF_HEAVY_DURATION
             raw = self.combat.meta.get("luruka_accel_half_heavy_duration")
             if raw is not None and not isinstance(raw, (str, int, float)):
                 raise TypeError("Expected a numeric combat setting")
             if raw is not None:
                 duration = max(0.0, float(raw))
+        else:
+            duration = self.HALF_HEAVY_DURATION
         return self._heavy(duration, settle)
 
     def op_full_heavy(self, *, settle: float | None = None) -> PerformResult:
-        return self._heavy(self.FULL_HEAVY_DURATION, settle)
+        duration = self.ACCEL_FULL_HEAVY_DURATION if self._has_e_accel() else self.FULL_HEAVY_DURATION
+        wait = self.FULL_HEAVY_SETTLE if settle is None else settle
+        return self._heavy(duration, wait)
 
     def plan_actions(self) -> Sequence[ActionStep] | None:
         return (

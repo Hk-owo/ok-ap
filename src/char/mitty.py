@@ -76,9 +76,12 @@ class MittyBehavior(RoleAmplifyBehavior):
     def op_mitty_e(self) -> PerformResult:
         if not self.skill_ready("e"):
             return PerformResult.COMPLETE
-        if self.cast_skill_once("e") is SkillCastResult.CONFIRMED:
+        result = self.cast_skill_once("e")
+        if result is SkillCastResult.CONFIRMED:
             self._timers.set(self._e_cd_key(), self.E_CD)
             self._timers.set(self._charged_key(), self.CHARGED_DURATION)
+        if not result.sent:
+            return PerformResult.RETRY
         return PerformResult.COMPLETE if self._can_continue() else PerformResult.RETRY
 
     def op_mitty_r(self) -> PerformResult:
@@ -93,6 +96,8 @@ class MittyBehavior(RoleAmplifyBehavior):
             self._timers.set(self._charged_key(), self.CHARGED_DURATION)
         elif result is SkillCastResult.SENT and not self.has_r_buff_active():
             self._timers.set(self._r_buff_key(), self.Q_RECHECK_CD)
+        if not result.sent:
+            return PerformResult.RETRY
         return PerformResult.COMPLETE if self._can_continue() else PerformResult.RETRY
 
     def op_mitty_hold(self) -> PerformResult:
@@ -190,7 +195,7 @@ class Mitty(BaseChar):
     behavior_cls = MittyBehavior
     display_name = "米蒂"
     HOLD_ATTACK_TIME = 1.6
-    HOLD_SETTLE_TIME = 0.25
+    HOLD_SETTLE_TIME = 0.18
 
     def get_switch_priority(self, current_char: BaseChar | None = None) -> int:
         """让其他先手辅助（如米砂）先行动，米蒂再上场蓄力叠雷印记并把离场技留给主 C。"""

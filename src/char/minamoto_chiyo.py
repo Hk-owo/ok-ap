@@ -35,7 +35,7 @@ class MinamotoChiyoBehavior(RoleBurstBehavior):
     BURST_SETTLE = 5.7
     BURST_CONFIRM_SETTLE = 0.45
     HEAVY_DURATION = 1.4
-    HEAVY_SETTLE = 0.3
+    HEAVY_SETTLE = 0.20
     MAX_FIRE = 6
     FIRE_READ_GRACE = 0.45
     INITIAL_STALL_TIMEOUT = 3.8

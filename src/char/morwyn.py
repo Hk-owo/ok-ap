@@ -109,7 +109,7 @@ class MorwynBehavior(RoleAssaultBehavior):
             return PerformResult.COMPLETE
         self.char.check_combat()
         if not self.cast_skill_once("e", settle=self.POST_SKILL_DELAY).sent:
-            return PerformResult.COMPLETE if self._can_continue() else PerformResult.RETRY
+            return PerformResult.RETRY
         self._entry_chase_available = False
         self._record_e_spent()
         self._e_casted_for_followup = True
@@ -136,7 +136,7 @@ class MorwynBehavior(RoleAssaultBehavior):
         if not self.skill_ready("r"):
             return PerformResult.COMPLETE
         if not self.cast_skill("r"):
-            return PerformResult.COMPLETE if self._can_continue() else PerformResult.RETRY
+            return PerformResult.RETRY
         self._r_casted = True
         self._entry_chase_available = False
         self._record_r_e_refresh()

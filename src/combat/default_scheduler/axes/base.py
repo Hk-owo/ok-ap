@@ -286,6 +286,14 @@ class TeamAxis(ABC):
             self._skill(key, f"{prefix}_{key}", require_ready=key in ready, hold_cast=hold_cast) for key in keys
         )
 
+    def _char_has_any_skill(self, char_name: str, keys: Sequence[str]) -> bool:
+        """检查指定队友是否至少有一个列出的技能当前就绪（纯判定，无副作用）。"""
+        char = self.combat.has_char(char_name)
+        if char is None:
+            return False
+        beh = self.behaviors.get(char.index)
+        return beh is not None and any(beh.skill_ready(k) for k in keys)
+
     def _support_available(self, char: BaseChar, namespace: str) -> bool:
         state = self.combat.state
         if not state.policy.track_timers or self.combat.slot_state(char).burst_ready:
@@ -310,7 +318,9 @@ class TeamAxis(ABC):
                     result = beh.cast_skill_once(_k, settle=0.35)
                     if result.sent and beh.state.policy.track_timers:
                         beh.timers.set(_cd_key, _cd)
-                    return PerformResult.COMPLETE if (result.sent or beh._can_continue()) else PerformResult.RETRY
+                    if not result.sent:
+                        return PerformResult.RETRY
+                    return PerformResult.COMPLETE if beh._can_continue() else PerformResult.RETRY
 
                 steps.append(
                     act_custom(
@@ -377,7 +387,10 @@ class TeamAxis(ABC):
                             or not combat.on_switch_cooldown(target)
                         ):
                             break
-                        combat.sleep(0.05)
+                        if combat.switch_cooldown_remaining(target) >= 0.22:
+                            behavior.normal_attack(1)
+                        else:
+                            combat.sleep(0.05)
                 if not behavior._can_continue():
                     return PerformResult.COMPLETE
             # 回合结束始终推进交接。只有已确认且尚未过期的铺场才授予增益与标记。

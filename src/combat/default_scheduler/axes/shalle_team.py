@@ -135,6 +135,18 @@ class ShalleTeamAxis(TeamAxis):
     def _abby_luruka_burst_steps(self) -> tuple[ActionStep, ...]:
         return (
             *team_burst_steps(),
+            act_normal(
+                4,
+                condition=lambda c, b: (
+                    isinstance(b, ShalleBehavior)
+                    and not b.has_courage()
+                    and not b.can_chain_5a()
+                    and not b.skill_ready("e")
+                    and not b.skill_ready("r")
+                ),
+                on_fail="skip",
+                name="shalle_al_burst_fill",
+            ),
             self._finish_step("finish_shalle_al_burst", (("shalle.rotation_ended", 10.0), ("role.dps_done", 10.0))),
         )
 
@@ -357,11 +369,24 @@ class ShalleTeamAxis(TeamAxis):
                     extra_consume=("role.endow_ready",),
                 ),
                 TransitionSpec(
+                    "shalle.al_luruka_ult_to_shalle_broken",
+                    "shalle.luruka_ult_done",
+                    "Luruka",
+                    "Shalle",
+                    phase="shalle_burst",
+                    priority=45,
+                    when=lambda: (
+                        self.combat.state.boss.broken and not self._char_has_any_skill("Abby", ("q", "r", "e"))
+                    ),
+                    extra_consume=("role.endow_ready",),
+                ),
+                TransitionSpec(
                     "shalle.al_luruka_ult_to_abby",
                     "shalle.luruka_ult_done",
                     "Luruka",
                     "Abby",
                     phase="abby_break",
+                    when=lambda: not self.combat.state.boss.broken or self._char_has_any_skill("Abby", ("q", "r", "e")),
                     extra_consume=("role.endow_ready",),
                 ),
                 TransitionSpec(

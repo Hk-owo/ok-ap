@@ -57,8 +57,11 @@ class StarbornBehavior(RoleAmplifyBehavior):
     def op_starborn_e(self) -> PerformResult:
         if not self.skill_ready("e"):
             return PerformResult.COMPLETE
-        if self.cast_skill_once("e") is SkillCastResult.CONFIRMED:
+        result = self.cast_skill_once("e")
+        if result is SkillCastResult.CONFIRMED:
             self._timers.set(self._e_cd_key(), self.E_CD)
+        if not result.sent:
+            return PerformResult.RETRY
         return PerformResult.COMPLETE if self._can_continue() else PerformResult.RETRY
 
     def op_starborn_r(self) -> PerformResult:
@@ -71,6 +74,8 @@ class StarbornBehavior(RoleAmplifyBehavior):
             self._timers.set(self._r_used_key(), self.R_RECHECK_INTERVAL)
         elif result is SkillCastResult.SENT:
             self._timers.set(self._r_used_key(), self.R_MISS_BACKOFF)
+        if not result.sent:
+            return PerformResult.RETRY
         return PerformResult.COMPLETE if self._can_continue() else PerformResult.RETRY
 
     def op_starborn_mark_outro(self) -> PerformResult:
@@ -97,7 +102,8 @@ class StarbornBehavior(RoleAmplifyBehavior):
             ),
             act_custom(self._mark_buff, on_fail="skip", name="mark_amplify_buff"),
             act_normal(4),
-            act_hold(0.85, settle=0.25, uninterruptible=True),
+            # 解包 19900110：可取消点 55f(0.92s)，0.80 + 0.18 = 0.98s 保留适度余量。
+            act_hold(0.80, settle=0.18, uninterruptible=True),
             act_char(
                 "starborn_r",
                 uninterruptible=True,

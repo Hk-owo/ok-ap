@@ -26,7 +26,9 @@ if TYPE_CHECKING:
 
 
 class RubyBehavior(RoleAssaultBehavior):
-    HEAVY_DOWN_TIME = 0.65
+    # 解包 10300210：长按触发 0.25s + 取消点 18f(0.30s) = 0.55s，保留适度余量。
+    HEAVY_DOWN_TIME = 0.55
+    HEAVY_SETTLE = 0.15
     HEAVY_FIRE_MARK_CD = 10.0
     MAGAZINE_FIRE_TIME = 4.0
     MAX_MAGAZINE_FIRE_TIME = 12.0
@@ -75,7 +77,7 @@ class RubyBehavior(RoleAssaultBehavior):
     def op_ruby_heavy(self) -> PerformResult:
         """重击补 1 发弹药与 1 层红温，10 秒冷却外额外生成 1 枚火印记。"""
         can_gen = self.can_heavy_generate_fire()
-        if not self.hold_attack(self.HEAVY_DOWN_TIME, settle=0.25):
+        if not self.hold_attack(self.HEAVY_DOWN_TIME, settle=self.HEAVY_SETTLE):
             return PerformResult.RETRY
         if can_gen:
             self._mark_heavy_fire_cd()

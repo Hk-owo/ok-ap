@@ -292,6 +292,12 @@ class MinamotoChiyoTeamAxis(TeamAxis):
                 "LanXiangzi",
                 lambda c, b: (
                     *self._skills(f"chiyo_{code}", "erq", ready="erq"),
+                    act_normal(
+                        2,
+                        condition=lambda c2, b2: not any(b2.skill_ready(k) for k in ("e", "r", "q")),
+                        on_fail="skip",
+                        name=f"chiyo_{code}_lan_filler",
+                    ),
                     self._finish_step(
                         "finish_chiyo.cl_lan_done",
                         (("chiyo.cl_lan_done", 12.0), ("role.amplify_ready", 12.0)),
