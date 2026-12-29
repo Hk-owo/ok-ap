@@ -74,6 +74,17 @@ class DailyQueueTests(unittest.TestCase):
         assert self.daily.daily_runner is not None
         return self.daily.daily_runner.final_summary
 
+    def test_gift_pending_review_stops_before_claim(self):
+        self.daily.config.update({"家园每日": False, "孵化奇波": False, "自动送礼": True})
+        self.daily.gift.run = Mock(side_effect=TimeoutError("送礼结果待核对"))
+        with self.assertRaisesRegex(TimeoutError, "送礼结果待核对"):
+            self.daily.run()
+        self.assertEqual(self.events, ["commission"])
+        self.daily.gift.run.assert_called_once_with()
+        report = self.summary["per_round"][0]
+        self.assertEqual(report["failed"], ["自动送礼"])
+        self.assertIn("每日收菜", report["all"])
+
     def test_production_starts_last_and_finished_tasks_never_repeat(self):
         scans = []
 
@@ -96,6 +107,7 @@ class DailyQueueTests(unittest.TestCase):
         self.assertCountEqual(
             self.summary["per_round"][0]["success"], ["家园每日", "孵化奇波", "委托每日", "每日收菜", "等待制作出售"]
         )
+        self.assertIn("自动送礼", self.summary["per_round"][0]["skipped"])
         self.claim.assert_called_once()
         self.manual.assert_not_called()
         self.assertFalse((self.root / "timing.json").exists())
@@ -118,7 +130,8 @@ class DailyQueueTests(unittest.TestCase):
         self.assertEqual(self.home._orders.call_count, 1)
 
     def test_inventory_supplies_latest_scan_without_duplicate_orders(self):
-        self.daily.config["更新背包库存"] = True
+        self.daily.config.update({"自动送礼": True, "更新背包库存": True})
+        self.daily.gift.run = lambda: self.events.append("gift")
 
         def refresh(task, terminal, issued, scanned):
             self.assertEqual(issued, {350000})
@@ -129,7 +142,7 @@ class DailyQueueTests(unittest.TestCase):
         self.advance.side_effect = [("waiting", 102), ("done", None)]
         with patch("src.tasks.onetime.home_inventory_task.update_inventory", side_effect=refresh) as update:
             self.daily.run()
-        self.assertEqual(self.events, ["order", "hatch", "commission", "claim", "inventory"])
+        self.assertEqual(self.events, ["order", "hatch", "commission", "gift", "claim", "inventory"])
         update.assert_called_once()
         self.assertEqual(self.now, 102)
         self.assertEqual(len({id(c.args[1]) for c in self.advance.call_args_list}), 1)

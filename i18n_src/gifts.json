@@ -1,0 +1,56 @@
+{
+  "已送礼次数": {
+    "zh_TW": "已送禮次數",
+    "en_US": "Gifts given",
+    "ja_JP": "贈った回数",
+    "ko_KR": "선물한 횟수"
+  },
+  "按名单从上到下送礼。默认只送带爱心的礼物，跳过牵绊已满的角色。": {
+    "zh_TW": "依名單從上到下送禮。預設只送有愛心的禮物，跳過牽絆已滿的角色。",
+    "en_US": "Give gifts in list order. By default, only gifts marked with a heart are used. Characters at max bond are skipped.",
+    "ja_JP": "リストの上から順にプレゼントします。初期設定ではハート付きの品だけを贈ります。絆レベルが最大のキャラはスキップします。",
+    "ko_KR": "목록 위에서부터 차례로 선물합니다. 기본적으로 하트가 표시된 선물만 사용하며 유대 레벨이 최대인 캐릭터는 건너뜁니다."
+  },
+  "无视喜好送礼": {
+    "zh_TW": "無視喜好送禮",
+    "en_US": "Ignore preferences",
+    "ja_JP": "好みを無視する",
+    "ko_KR": "선호도 무시"
+  },
+  "最大送礼次数": {
+    "zh_TW": "最大送禮次數",
+    "en_US": "Gift limit",
+    "ja_JP": "贈る回数の上限",
+    "ko_KR": "최대 선물 횟수"
+  },
+  "添加角色": {
+    "zh_TW": "新增角色",
+    "en_US": "Add character",
+    "ja_JP": "キャラを追加",
+    "ko_KR": "캐릭터 추가"
+  },
+  "自动送礼": {
+    "zh_TW": "自動送禮",
+    "en_US": "Auto Gifting",
+    "ja_JP": "自動プレゼント",
+    "ko_KR": "자동 선물"
+  },
+  "请先添加要送礼的角色。": {
+    "zh_TW": "請先新增要送禮的角色。",
+    "en_US": "Add a character to the gift list first.",
+    "ja_JP": "先にプレゼントを贈るキャラを追加してください。",
+    "ko_KR": "선물을 받을 캐릭터를 먼저 추가하세요."
+  },
+  "送礼名单": {
+    "zh_TW": "送禮名單",
+    "en_US": "Gift recipients",
+    "ja_JP": "プレゼントする相手",
+    "ko_KR": "선물 대상"
+  },
+  "送礼结果待核对": {
+    "zh_TW": "送禮結果待核對",
+    "en_US": "Gift awaiting verification",
+    "ja_JP": "プレゼント結果の確認待ち",
+    "ko_KR": "선물 결과 확인 대기 중"
+  }
+}

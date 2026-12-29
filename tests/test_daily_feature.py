@@ -17,6 +17,7 @@ from src.tasks.daily.daily_feature import DailyFeature
 from src.tasks.onetime.claim_daily_task import ClaimDailyTask
 from src.tasks.onetime.commission_daily_task import CommissionDailyTask
 from src.tasks.onetime.daily_task import DailyTask
+from src.tasks.onetime.gift_task import GiftTask
 from src.tasks.onetime.home_daily_task import HomeDailyTask
 from src.tasks.onetime.home_incubate_task import HomeIncubateTask
 from src.tasks.onetime.home_inventory_task import HomeInventoryTask, HomeProductionTask
@@ -162,7 +163,7 @@ class TestNewSubTaskParams(unittest.TestCase):
 
     def test_sub_task_config_name_matches_class_name(self):
         # 「账号配置」页的覆盖按任务类名存储，_sub_task_cfg 的查询名必须与之一致
-        for cls in (HomeDailyTask, ClaimDailyTask, CommissionDailyTask, HomeIncubateTask, HomeInventoryTask):
+        for cls in (HomeDailyTask, ClaimDailyTask, CommissionDailyTask, GiftTask, HomeIncubateTask, HomeInventoryTask):
             self.assertEqual(cls.sub_task_config_name, cls.__name__)
 
     def test_daily_appends_optional_home_tasks_and_respects_account_settings(self):
@@ -174,7 +175,11 @@ class TestNewSubTaskParams(unittest.TestCase):
         production = HomeProductionTask(executor, app)
         executor.onetime_tasks = [daily, home, incubation, inventory, production]
         keys = [key for key, _ in daily.build_task_plan()]
-        self.assertEqual(keys, ["家园每日", "孵化奇波", "委托每日", "每日收菜", "更新背包库存", "等待制作出售"])
+        self.assertEqual(
+            keys, ["家园每日", "孵化奇波", "委托每日", "自动送礼", "每日收菜", "更新背包库存", "等待制作出售"]
+        )
+        self.assertEqual([k for k in daily.default_config if k in keys], keys)
+        self.assertFalse(daily.default_config["自动送礼"])
         self.assertTrue(daily.default_config["等待制作出售"])
         self.assertNotIn("一键家园订单", daily.default_config)
         self.assertFalse(daily.default_config["更新背包库存"])
@@ -213,9 +218,34 @@ class TestNewSubTaskParams(unittest.TestCase):
         )
         assert daily.daily_runner is not None
         self.assertEqual(
-            daily.daily_runner.final_summary["per_round"][0]["success"], [k for k in keys if k != "委托每日"]
+            daily.daily_runner.final_summary["per_round"][0]["success"],
+            [k for k in keys if k not in ("委托每日", "自动送礼")],
         )
         self.assertFalse(home.config["家园订单"])
+
+    def test_gifts_use_account_list_before_claim_and_restore_standalone_config(self):
+        executor, app = Mock(pause_start=None), Mock(tr=str)
+        daily = DailyTask(executor, app)
+        gift = GiftTask(executor, app)
+        executor.onetime_tasks = [daily, gift]
+        daily.config = {"自动送礼": False, "每日收菜": True, "生成汇总文件": False}
+        daily.ensure_main = Mock()
+        daily.log_info = Mock()
+        original = gift.config = {"送礼名单": [{"character": "Metsa"}]}
+        events = []
+        gift._navigate = Mock(side_effect=lambda character: events.append((gift.current_account_id, character)))
+        daily.claim_daily.run = Mock(side_effect=lambda: events.append("claim"))
+        overrides = {
+            "DailyTask": {"家园每日": False, "孵化奇波": False, "自动送礼": True, "等待制作出售": False},
+            "GiftTask": {"送礼名单": [{"character": "MinamotoChiyo"}, {"character": "Pengpeng"}]},
+        }
+        with daily.use_account(AccountScope("first", "user", overrides.get)):
+            daily.run()
+        self.assertEqual(events, [("first", "MinamotoChiyo"), ("first", "Pengpeng"), ("first", None), "claim"])
+        self.assertIs(gift.config, original)
+        self.assertFalse(daily.config["自动送礼"])
+        assert daily.daily_runner is not None
+        self.assertEqual(daily.daily_runner.final_summary["per_round"][0]["success"], ["自动送礼", "每日收菜"])
 
     def test_commission_reads_own_config(self):
         impl = object.__new__(CommissionDailyTask)
