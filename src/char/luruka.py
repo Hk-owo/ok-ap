@@ -17,8 +17,8 @@ if TYPE_CHECKING:
 
 class LurukaBehavior(RoleEndowBehavior):
     char: Luruka
-    HALF_HEAVY_DURATION = 1.0
-    FULL_HEAVY_DURATION = 1.7
+    HALF_HEAVY_DURATION = 1.2
+    FULL_HEAVY_DURATION = 1.9
     HEAVY_SETTLE = 0.25
     E_CD = 24.0
     E_MAX_CHARGES = 2

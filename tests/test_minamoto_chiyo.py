@@ -29,7 +29,7 @@ class TestMinamotoChiyo(unittest.TestCase):
         c = self.char
         scheduler = DefaultScheduler(self.combat)
         self.assertTrue(c.defer_opening)
-        self.assertEqual(c.behavior.HEAVY_DURATION, 1.2)
+        self.assertEqual(c.behavior.HEAVY_DURATION, 1.4)
         self.assertEqual(c.behavior.BURST_SETTLE, 5.7)
         self.assertEqual(c.behavior.MAX_FIELD_DURATION, 20.0)
         self.assertEqual(c.get_switch_priority(), SwitchPriority.LOW)

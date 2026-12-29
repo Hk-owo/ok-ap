@@ -103,7 +103,7 @@ class ChiyoTests(unittest.TestCase):
 
     def test_fire_feedback(self) -> None:
         self.team()
-        self.assertEqual(self.b.HEAVY_DURATION, 1.2)
+        self.assertEqual(self.b.HEAVY_DURATION, 1.4)
         self.assertEqual(self.b.BURST_SETTLE, 5.7)
         self.assertEqual(self.b.MAX_FIELD_DURATION, 20.0)
         self.s.update_snapshot(CHIYO_FIRE_SNAPSHOT_KEY, 6)
@@ -235,7 +235,7 @@ class ChiyoTests(unittest.TestCase):
                 [step.key or step.op for step in steps if step.kind == "skill_once" or step.op == "cast_r"],
                 ["e", "cast_r"] if ready else ["e"],
             )
-            self.assertEqual([step.duration for step in steps if step.kind == "hold"], [] if ready else [1.2])
+            self.assertEqual([step.duration for step in steps if step.kind == "hold"], [] if ready else [1.4])
             self.assertNotIn("chiyo_cancel_e", [step.name for step in steps])
         self.s.enqueue_actions((act_normal(name="pending"),))
         self.emit(0, "combat.flash_yellow")
@@ -526,7 +526,7 @@ class ChiyoTests(unittest.TestCase):
         step = self.s._pop_next_step(self.b.char)
         assert step
         self.assertEqual(step.kind, "hold")
-        self.assertEqual(step.duration, 1.2)
+        self.assertEqual(step.duration, 1.4)
         self.assertEqual(step.settle, 0.3)
 
     def test_dual_burst_cooldown(self) -> None:

@@ -189,7 +189,7 @@ class MittyBehavior(RoleAmplifyBehavior):
 class Mitty(BaseChar):
     behavior_cls = MittyBehavior
     display_name = "米蒂"
-    HOLD_ATTACK_TIME = 1.4
+    HOLD_ATTACK_TIME = 1.6
     HOLD_SETTLE_TIME = 0.25
 
     def get_switch_priority(self, current_char: BaseChar | None = None) -> int:
