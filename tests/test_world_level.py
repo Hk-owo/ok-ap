@@ -559,6 +559,27 @@ class TestMapMixinWorldLevel(unittest.TestCase):
 
 
 class TestRouteSettingsAndShinyFlows(unittest.TestCase):
+    def test_existing_settings_keep_disabled_switch_and_default_to_lowest(self):
+        with tempfile.TemporaryDirectory() as tmp, chdir(tmp):
+            path = Path("configs") / f"{ROUTE_SETTINGS_NAME}.json"
+            path.parent.mkdir()
+            for saved in (
+                '{"自动调整世界等级": false}',
+                '{"自动调整世界等级": false, "目标世界等级": "自动（原逻辑）"}',
+            ):
+                with self.subTest(saved=saved):
+                    path.write_text(saved, encoding="utf-8")
+                    settings = GlobalConfig([ROUTE_SETTINGS_OPTION]).get_config(ROUTE_SETTINGS_OPTION)
+                    self.assertIs(settings[AUTO_WORLD_LEVEL_KEY], False)
+                    self.assertEqual(settings["目标世界等级"], "最低")
+
+    def test_invalid_target_message_uses_app_translation(self):
+        assert ROUTE_SETTINGS_OPTION.validator is not None
+        with patch.object(og, "app", SimpleNamespace(tr=lambda text: f"translated: {text}"), create=True):
+            valid, message = ROUTE_SETTINGS_OPTION.validator("目标世界等级", "8 级")
+            self.assertFalse(valid)
+            self.assertTrue(message.startswith("translated: "))
+
     def test_route_settings_registered_default_on_and_shown_in_settings_page(self):
         self.assertIn(ROUTE_SETTINGS_OPTION, app_config["global_configs"])
         self.assertIs(ROUTE_SETTINGS_OPTION.default_config[AUTO_WORLD_LEVEL_KEY], True)
@@ -579,6 +600,14 @@ class TestRouteSettingsAndShinyFlows(unittest.TestCase):
                 anchor_titles = [a.text() for a in page.anchors]
                 self.assertIn(ROUTE_SETTINGS_NAME, anchor_titles)
                 section = next(s for s in page.sections if s.option.name == ROUTE_SETTINGS_NAME)
+                combo = section.config_widget_by_key["目标世界等级"].combo_box
+                self.assertEqual(combo.currentText(), "最低")
+                self.assertEqual(
+                    [combo.itemText(i) for i in range(combo.count())],
+                    ["最低", "最高", "1 级", "2 级", "3 级", "4 级", "5 级", "6 级", "7 级"],
+                )
+                combo.setCurrentIndex(1)
+                self.assertEqual(global_config.get_config(ROUTE_SETTINGS_OPTION)["目标世界等级"], "最高")
                 row = section.config_widget_by_key[AUTO_WORLD_LEVEL_KEY]
                 self.assertTrue(row.switch_button.isChecked())
                 row.switch_button.click()
@@ -612,23 +641,34 @@ class TestRouteSettingsAndShinyFlows(unittest.TestCase):
 
             task = _MiniMap()
             sched = _Sched(cast(BaseRouteTask, task), route)
-            with patch("src.route.settings.auto_world_level_enabled", return_value=True):
-                sched.go_to_start(0)
-            with patch("src.route.settings.auto_world_level_enabled", return_value=False):
-                sched.go_to_start(0)
-            self.assertEqual(task.seen, [("min", True), None])
 
-            # Patrol teleport also scopes world_level="min" when enabled.
+            # Patrol teleports use the same setting as regular routes.
             patrol_store = PatrolStore(Path(tmp) / "patrol")
             plan = patrol_store.create("p", 100000, 1000001)
             plan = patrol_store.update(plan, points=(PatrolPoint(plan.origin[0] + 5, plan.origin[1]),))
             ptask = _MiniMap()
             psched = PatrolScheduler(ptask, plan)
-            with patch("src.route.settings.auto_world_level_enabled", return_value=True):
+            settings: dict[str, object] = {AUTO_WORLD_LEVEL_KEY: True}
+            with patch.object(og, "global_config", SimpleNamespace(get_config=lambda _: settings), create=True):
+                for value, expected in [
+                    (None, "min"),
+                    ("最低", "min"),
+                    ("最高", "max"),
+                    ("8 级", "min"),
+                    *((f"{n} 级", n) for n in range(1, 8)),
+                ]:
+                    with self.subTest(value=value):
+                        if value is not None:
+                            settings["目标世界等级"] = value
+                        sched.go_to_start(0)
+                        psched._teleport_once(plan.subroutes[0])
+                        self.assertEqual(task.seen[-1], (expected, True))
+                        self.assertEqual(ptask.seen[-1], (expected, True))
+                settings[AUTO_WORLD_LEVEL_KEY] = False
+                sched.go_to_start(0)
                 psched._teleport_once(plan.subroutes[0])
-            with patch("src.route.settings.auto_world_level_enabled", return_value=False):
-                psched._teleport_once(plan.subroutes[0])
-            self.assertEqual(ptask.seen, [("min", True), None])
+                self.assertIsNone(task.seen[-1])
+                self.assertIsNone(ptask.seen[-1])
 
     def test_shiny_human_raises_world_level_and_pauses_queue_at_max(self):
         frame = np.zeros((540, 960, 3), dtype=np.uint8)

@@ -1,4 +1,46 @@
 {
+  "1 级": {
+    "zh_TW": "1 級",
+    "en_US": "Level 1",
+    "ja_JP": "ランク1",
+    "ko_KR": "1등급"
+  },
+  "2 级": {
+    "zh_TW": "2 級",
+    "en_US": "Level 2",
+    "ja_JP": "ランク2",
+    "ko_KR": "2등급"
+  },
+  "3 级": {
+    "zh_TW": "3 級",
+    "en_US": "Level 3",
+    "ja_JP": "ランク3",
+    "ko_KR": "3등급"
+  },
+  "4 级": {
+    "zh_TW": "4 級",
+    "en_US": "Level 4",
+    "ja_JP": "ランク4",
+    "ko_KR": "4등급"
+  },
+  "5 级": {
+    "zh_TW": "5 級",
+    "en_US": "Level 5",
+    "ja_JP": "ランク5",
+    "ko_KR": "5등급"
+  },
+  "6 级": {
+    "zh_TW": "6 級",
+    "en_US": "Level 6",
+    "ja_JP": "ランク6",
+    "ko_KR": "6등급"
+  },
+  "7 级": {
+    "zh_TW": "7 級",
+    "en_US": "Level 7",
+    "ja_JP": "ランク7",
+    "ko_KR": "7등급"
+  },
   "{count} 条子路线 · {points} 段": {
     "zh_TW": "{count} 條子路線 · {points} 段",
     "en_US": "{count} sub-routes · {points} segments",
@@ -287,11 +329,11 @@
     "ja_JP": "「{name}」をごみ箱に移動しました。",
     "ko_KR": "‘{name}’ 경로를 휴지통으로 이동했습니다."
   },
-  "开启后，子路线开始传送时自动调至最低世界等级；发现闪光奇波时自动调至最高可用世界等级。": {
-    "zh_TW": "開啟後，子路線開始傳送時自動調至最低世界等級；發現閃光奇波時自動調至最高可用世界等級。",
-    "en_US": "When enabled, automatically lowers world level to the minimum on each sub-route teleport and raises it to the highest unlocked tier when a shiny Kibo is spotted.",
-    "ja_JP": "有効にすると、各サブルート開始時のテレポートで世界ランクを最低レベルに調整し、輝くキボ発見時に利用可能な最高レベルへ引き上げます。",
-    "ko_KR": "활성화하면 각 하위 경로 시작 워프 시 세계 등급을 최저 등급으로 낮추고, 이색 키보 발견 시 해금된 최고 등급으로 올립니다."
+  "开启后，子路线开始传送时调整至目标世界等级；发现闪光奇波时调至最高可用等级。": {
+    "zh_TW": "開啟後，子路線開始傳送時調整至目標世界等級；發現閃光奇波時調至最高可用等級。",
+    "en_US": "Apply the target world level when teleporting to the start of a sub-route. Switch to the highest unlocked level when a shiny Kibo is spotted.",
+    "ja_JP": "サブルート開始時のテレポートで指定の世界ランクに調整し、輝くキボ発見時に利用可能な最高ランクへ引き上げます。",
+    "ko_KR": "하위 경로 시작 지점으로 워프할 때 목표 세계 등급으로 조정하고, 이색 키보 발견 시 해금된 최고 등급으로 올립니다."
   },
   "录制、回放和运行会执行路线目录中的 meta.py，请仅使用可信路线。": {
     "zh_TW": "錄製、回放和執行時會執行路線資料夾中的 meta.py，請只使用可信的路線。",
@@ -407,6 +449,24 @@
     "ja_JP": "未対応のルートの種類（{type}）",
     "ko_KR": "지원하지 않는 경로 유형({type})"
   },
+  "最低": {
+    "zh_TW": "最低",
+    "en_US": "Lowest",
+    "ja_JP": "最低",
+    "ko_KR": "최저"
+  },
+  "最低和最高按当前区域可用等级选择。指定等级不可用时跳过调整。": {
+    "zh_TW": "最低和最高依目前區域可用等級選擇。指定等級不可用時略過調整。",
+    "en_US": "Lowest and Highest use the levels available in the current area. If the selected level is unavailable, no change is made.",
+    "ja_JP": "最低と最高は現在のエリアで利用可能なランクを基準にします。指定のランクが利用できない場合は変更しません。",
+    "ko_KR": "최저 및 최고 등급은 현재 지역에서 이용 가능한 등급 기준입니다. 지정한 등급을 이용할 수 없으면 변경하지 않습니다."
+  },
+  "最高": {
+    "zh_TW": "最高",
+    "en_US": "Highest",
+    "ja_JP": "最高",
+    "ko_KR": "최고"
+  },
   "未启用任何子路线时将无法运行。": {
     "zh_TW": "未啟用任何子路線時將無法執行。",
     "en_US": "Cannot run while no sub-route is enabled.",
@@ -466,6 +526,18 @@
     "en_US": "Leave blank to use the waypoint name.",
     "ja_JP": "空欄の場合はテレポート地点名を使用します。",
     "ko_KR": "비워 두면 텔레포트 지점 이름을 사용합니다."
+  },
+  "目标世界等级": {
+    "zh_TW": "目標世界等級",
+    "en_US": "Target world level",
+    "ja_JP": "目標世界ランク",
+    "ko_KR": "목표 세계 등급"
+  },
+  "目标世界等级无效，已恢复为最低。": {
+    "zh_TW": "目標世界等級無效，已重設為最低。",
+    "en_US": "Invalid target world level. Reset to Lowest.",
+    "ja_JP": "無効な目標世界ランクを最低にリセットしました。",
+    "ko_KR": "잘못된 목표 세계 등급을 최저 등급으로 초기화했습니다."
   },
   "站在当前子路线的起始传送点或上一点，点击「录制下一段」。保存时的角色坐标就是新终点。": {
     "zh_TW": "站在目前子路線的起始傳送點或上一點，點擊「錄製下一段」。儲存時的角色座標就是新終點。",

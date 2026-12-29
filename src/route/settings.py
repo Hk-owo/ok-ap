@@ -7,16 +7,16 @@ from contextlib import nullcontext
 from ok.task.exceptions import FinishedException, TaskDisabledException
 
 from src.core.base_mixin.map_mixin import MapMixin
-from src.core.route_settings import auto_world_level_enabled
+from src.core.route_settings import auto_world_level_enabled, target_world_level
 from src.interaction.key import InputReleaseError
 from src.interaction.mouse import InputFocusError
 
 
 def subroute_teleport_world_level(task):
-    """Apply automatic lowest-level checks during subroute start teleports when enabled."""
+    """Apply the configured world level during subroute start teleports when enabled."""
     if not auto_world_level_enabled() or not isinstance(task, MapMixin):
         return nullcontext()
-    return task.teleport_world_level("min", best_effort=True)
+    return task.teleport_world_level(target_world_level(), best_effort=True)
 
 
 def try_max_world_level_for_shiny(task) -> None:
