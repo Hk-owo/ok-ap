@@ -393,6 +393,18 @@ class BaseBehavior:
     def skill_ready(self, key: str, *, frame=None) -> bool:
         return self.char.skill_ready(key, frame=frame)
 
+    def read_skill_state(self, key: str, *, frame=None) -> bool | None:
+        """读取技能三态：True=就绪，False=有效在场帧确认未就绪，None=取帧失败或已切出。"""
+        if type(self.char).skill_ready is BaseChar.skill_ready and "skill_ready" not in self.char.__dict__:
+            return self.char.skill_state(key, frame=frame)
+        if not (self.state.active and self.is_current_char and self.state.hud_visible):
+            return None
+        if self.skill_ready(key, frame=frame):
+            return True
+        if not (self.state.active and self.is_current_char and self.state.hud_visible):
+            return None
+        return False
+
     def cast_skill_once(self, key: str, *, settle: float = 0.35) -> SkillCastResult:
         result = self.char.cast_skill_once(key, settle=settle)
         if result is SkillCastResult.CONFIRMED:

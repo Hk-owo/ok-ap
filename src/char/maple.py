@@ -46,8 +46,9 @@ class MapleBehavior(RoleAmplifyBehavior):
         )
 
     def op_maple_r(self) -> PerformResult:
-        if not self.skill_ready("r"):
-            if not self._timers.active(("char", self.index, "maple_r_used")):
+        ready = self.read_skill_state("r")
+        if ready is not True:
+            if ready is False and not self._timers.active(("char", self.index, "maple_r_used")):
                 self._timers.set(("char", self.index, "maple_r_used"), self.R_MISS_BACKOFF)
             return PerformResult.COMPLETE
         if self.cast_skill("r"):

@@ -152,23 +152,28 @@ class BaseChar:
         until = self.task.active_time() + duration
         return any(self.task.active_time() >= until for _ in self.action_frames(duration + 1.0))
 
-    def skill_ready(self, key: str, *, frame=None) -> bool:
-        """查询 R/E/Q。传入现有画面时只读取该帧，不会推进全队的识别状态。"""
+    def skill_state(self, key: str, *, frame=None) -> bool | None:
+        """查询 R/E/Q 就绪状态；未取得有效在场帧或已切出时返回 None。"""
         if key not in ("r", "e", "q"):
             raise ValueError(f"Unknown skill: {key}")
         if frame is not None:
             visible, index, count = self.combat.team_manager.team_state(frame)
-            return (
+            if not (
                 self.state.active
                 and visible
                 and 0 <= index < count == len(self.combat.chars)
                 and index == self.index
                 and self.combat.chars[index] is self
-                and skill_ready(frame, key)
-            )
+            ):
+                return None
+            return skill_ready(frame, key)
         for frame in self.action_frames(1.0):
             return skill_ready(frame, key)
-        return False
+        return None
+
+    def skill_ready(self, key: str, *, frame=None) -> bool:
+        """查询 R/E/Q。传入现有画面时只读取该帧，不会推进全队的识别状态。"""
+        return self.skill_state(key, frame=frame) is True
 
     def cast_skill_once(self, key: str, *, settle: float = 0.35) -> SkillCastResult:
         """后端明确拒绝时重新检查角色。充能未熄灭时只报告已发送，避免多耗一层。"""

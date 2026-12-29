@@ -56,8 +56,9 @@ class StarbornBehavior(RoleAmplifyBehavior):
         self._timers.set(self._outro_key(), self.OUTRO_BUFF_DURATION)
 
     def op_starborn_e(self) -> PerformResult:
-        if not self.skill_ready("e"):
-            if not self._timers.active(self._e_cd_key()):
+        ready = self.read_skill_state("e")
+        if ready is not True:
+            if ready is False and not self._timers.active(self._e_cd_key()):
                 self._timers.set(self._e_cd_key(), self.R_MISS_BACKOFF)
             return PerformResult.COMPLETE
         result = self.cast_skill_once("e")
@@ -68,8 +69,9 @@ class StarbornBehavior(RoleAmplifyBehavior):
         return PerformResult.COMPLETE if self._can_continue() else PerformResult.RETRY
 
     def op_starborn_r(self) -> PerformResult:
-        if not self.skill_ready("r"):
-            if not self._timers.active(self._r_used_key()):
+        ready = self.read_skill_state("r")
+        if ready is not True:
+            if ready is False and not self._timers.active(self._r_used_key()):
                 self._timers.set(self._r_used_key(), self.R_MISS_BACKOFF)
             return PerformResult.COMPLETE
         result = self.cast_skill_once("r")
@@ -82,9 +84,9 @@ class StarbornBehavior(RoleAmplifyBehavior):
         return PerformResult.COMPLETE if self._can_continue() else PerformResult.RETRY
 
     def op_starborn_mark_outro(self) -> PerformResult:
-        if not self._timers.active(self._e_cd_key()) and not self.skill_ready("e"):
+        if not self._timers.active(self._e_cd_key()) and self.read_skill_state("e") is False:
             self._timers.set(self._e_cd_key(), self.R_MISS_BACKOFF)
-        if not self._timers.active(self._r_used_key()) and not self.skill_ready("r"):
+        if not self._timers.active(self._r_used_key()) and self.read_skill_state("r") is False:
             self._timers.set(self._r_used_key(), self.R_MISS_BACKOFF)
         self.mark_outro_buff()
         return PerformResult.COMPLETE

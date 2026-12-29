@@ -74,8 +74,9 @@ class MittyBehavior(RoleAmplifyBehavior):
         )
 
     def op_mitty_e(self) -> PerformResult:
-        if not self.skill_ready("e"):
-            if not self._timers.active(self._e_cd_key()):
+        ready = self.read_skill_state("e")
+        if ready is not True:
+            if ready is False and not self._timers.active(self._e_cd_key()):
                 self._timers.set(self._e_cd_key(), self.Q_RECHECK_CD)
             return PerformResult.COMPLETE
         result = self.cast_skill_once("e")
@@ -87,9 +88,10 @@ class MittyBehavior(RoleAmplifyBehavior):
         return PerformResult.COMPLETE if self._can_continue() else PerformResult.RETRY
 
     def op_mitty_r(self) -> PerformResult:
-        if not self.skill_ready("r"):
-            # 在场亲眼确认 R 尚未就绪时，设置短暂复检间隔，避免下一拍立刻重复空切复查。
-            if not self.has_r_buff_active():
+        ready = self.read_skill_state("r")
+        if ready is not True:
+            # 在场有效帧确认 R 尚未就绪时，设置短暂复检间隔，避免下一拍立刻重复空切复查。
+            if ready is False and not self.has_r_buff_active():
                 self._timers.set(self._r_buff_key(), self.Q_RECHECK_CD)
             return PerformResult.COMPLETE
         result = self.cast_skill_once("r")
@@ -170,9 +172,9 @@ class MittyBehavior(RoleAmplifyBehavior):
         return tuple(steps)
 
     def _finish_mitty_r_check(self, combat=None, behavior=None) -> PerformResult:
-        if not self._timers.active(self._e_cd_key()) and not self.skill_ready("e"):
+        if not self._timers.active(self._e_cd_key()) and self.read_skill_state("e") is False:
             self._timers.set(self._e_cd_key(), self.Q_RECHECK_CD)
-        if not self.has_r_buff_active() and not self.skill_ready("r"):
+        if not self.has_r_buff_active() and self.read_skill_state("r") is False:
             self._timers.set(self._r_buff_key(), self.Q_RECHECK_CD)
         return PerformResult.COMPLETE
 

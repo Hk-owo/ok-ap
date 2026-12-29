@@ -274,6 +274,44 @@ class TestCombatEventInterfaces(unittest.TestCase):
         self.assertEqual(observed, [InterruptKind.NONE, InterruptKind.PREEMPT, InterruptKind.ALL])
         self.assertEqual(combat.blocked_interrupts, InterruptKind.NONE)
 
+    def test_mitty_and_starborn_ignore_frame_failure_when_recording_cd_backoff(self):
+        from src.char.mitty import MittyBehavior
+        from src.char.starborn import StarbornBehavior
+
+        for char_name, expected_key_fn in (
+            ("Mitty", lambda b: b._e_cd_key()),
+            ("Starborn", lambda b: b._e_cd_key()),
+        ):
+            with self.subTest(char=char_name):
+                combat = make_combat(slots=(TeamSlot(char_name=char_name), TeamSlot(), TeamSlot()))
+                self.assertTrue(combat.in_combat())
+                char = combat.chars[0]
+                beh = char.behavior
+                key = expected_key_fn(beh)
+
+                # 取帧超时 / 未取得有效帧：skill_state 返回 None，不得误记 E 冷却退避
+                with patch.object(char, "action_frames", return_value=iter(())):
+                    if isinstance(beh, MittyBehavior):
+                        beh.op_mitty_e()
+                        beh._finish_mitty_r_check()
+                    else:
+                        assert isinstance(beh, StarbornBehavior)
+                        beh.op_starborn_e()
+                        beh.op_starborn_mark_outro()
+                self.assertFalse(combat.state.timers.is_active(key))
+
+                # 有效在场帧明确确认 E 未就绪：skill_state 返回 False，应记录 E 冷却退避
+                with (
+                    patch.object(char, "action_frames", return_value=iter((object(),))),
+                    patch("src.char.base_char.skill_ready", return_value=False),
+                ):
+                    if isinstance(beh, MittyBehavior):
+                        beh.op_mitty_e()
+                    else:
+                        assert isinstance(beh, StarbornBehavior)
+                        beh.op_starborn_e()
+                self.assertTrue(combat.state.timers.is_active(key))
+
     def test_system_exceptions_still_abort_inside_uninterruptible(self):
         for exc_cls, setup in (
             (NotInCombatException, lambda combat: setattr(combat.task, "battle_visible", False)),

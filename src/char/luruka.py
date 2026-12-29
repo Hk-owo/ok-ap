@@ -101,8 +101,10 @@ class LurukaBehavior(RoleEndowBehavior):
         )
 
     def op_luruka_r(self) -> PerformResult:
-        if not self.skill_ready("r"):
-            self.mark_r_checked_unavailable()
+        ready = self.read_skill_state("r")
+        if ready is not True:
+            if ready is False:
+                self.mark_r_checked_unavailable()
             return PerformResult.COMPLETE
         result = self.cast_skill_once("r")
         if result is SkillCastResult.CONFIRMED:
