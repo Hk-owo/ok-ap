@@ -368,10 +368,8 @@ class ShalleTeamAxis(TeamAxis):
                     "Luruka",
                     "Shalle",
                     phase="shalle_burst",
-                    priority=45,
-                    when=lambda: (
-                        self.combat.state.boss.broken and not self._char_has_any_skill("Abby", ("q", "r", "e"))
-                    ),
+                    priority=35,
+                    when=lambda: self.combat.state.boss.broken,
                     extra_consume=("role.endow_ready",),
                 ),
                 TransitionSpec(
