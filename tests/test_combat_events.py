@@ -289,16 +289,17 @@ class TestCombatEventInterfaces(unittest.TestCase):
                 beh = char.behavior
                 key = expected_key_fn(beh)
 
-                # 取帧超时 / 未取得有效帧：skill_state 返回 None，不得误记 E 冷却退避
-                with patch.object(char, "action_frames", return_value=iter(())):
-                    if isinstance(beh, MittyBehavior):
-                        beh.op_mitty_e()
-                        beh._finish_mitty_r_check()
-                    else:
-                        assert isinstance(beh, StarbornBehavior)
-                        beh.op_starborn_e()
-                        beh.op_starborn_mark_outro()
-                self.assertFalse(combat.state.timers.is_active(key))
+                # 取帧超时 / 返回 None 帧：skill_state 返回 None，不得误记 E 冷却退避
+                for frames in ((), (None,)):
+                    with patch.object(char, "action_frames", return_value=iter(frames)):
+                        if isinstance(beh, MittyBehavior):
+                            beh.op_mitty_e()
+                            beh._finish_mitty_r_check()
+                        else:
+                            assert isinstance(beh, StarbornBehavior)
+                            beh.op_starborn_e()
+                            beh.op_starborn_mark_outro()
+                    self.assertFalse(combat.state.timers.is_active(key))
 
                 # 有效在场帧明确确认 E 未就绪：skill_state 返回 False，应记录 E 冷却退避
                 with (

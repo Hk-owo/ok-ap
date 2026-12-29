@@ -168,7 +168,7 @@ class BaseChar:
                 return None
             return skill_ready(frame, key)
         for frame in self.action_frames(1.0):
-            return skill_ready(frame, key)
+            return None if frame is None else skill_ready(frame, key)
         return None
 
     def skill_ready(self, key: str, *, frame=None) -> bool:

@@ -395,7 +395,12 @@ class BaseBehavior:
 
     def read_skill_state(self, key: str, *, frame=None) -> bool | None:
         """读取技能三态：True=就绪，False=有效在场帧确认未就绪，None=取帧失败或已切出。"""
-        if type(self.char).skill_ready is BaseChar.skill_ready and "skill_ready" not in self.char.__dict__:
+        if (
+            type(self).skill_ready is BaseBehavior.skill_ready
+            and "skill_ready" not in self.__dict__
+            and type(self.char).skill_ready is BaseChar.skill_ready
+            and "skill_ready" not in self.char.__dict__
+        ):
             return self.char.skill_state(key, frame=frame)
         if not (self.state.active and self.is_current_char and self.state.hud_visible):
             return None

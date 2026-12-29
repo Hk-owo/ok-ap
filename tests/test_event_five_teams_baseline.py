@@ -656,6 +656,7 @@ class FiveTeamsBaselineTest(unittest.TestCase):
         c, s, _ = self.setup_team("MinamotoChiyo", "Luruka", "Maple")
         luruka = s.behavior_for(c.chars[1])
         maple = s.behavior_for(c.chars[2])
+        c.state.current_index = 1
         with (
             patch.object(luruka, "skill_ready", return_value=False),
             patch.object(luruka, "_should_skip_heavy", return_value=True),
@@ -669,6 +670,7 @@ class FiveTeamsBaselineTest(unittest.TestCase):
             if st.name == "test_r":
                 self.assertIsNone(st.condition)
 
+        c.state.current_index = 2
         with patch.object(maple, "skill_ready", return_value=False):
             for st in maple.setup_steps():
                 if st.name == "maple_r":
