@@ -93,9 +93,9 @@ class HatchCollector:
         retry_at = 0.0
         # 重复点击不延长超时。通知可以持续数十秒，仍受本桩总时限约束。
         phase_start = self.task.active_time()
-        for frame in self.task.loop(45, raise_if_time_out=False):
+        for frame in self.task.loop(90, raise_if_time_out=False):
             now = self.task.active_time()
-            if now - phase_start > 10:
+            if now - phase_start > 20:
                 break
             if frame is None or self.task.is_loading_screen(frame):
                 empty_since = None

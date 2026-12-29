@@ -198,7 +198,7 @@ class HatchClaimTests(unittest.TestCase):
         self.assertEqual(self.actions, [(17, "home_hatch_collect"), (18, (0.5, 0.93))])
 
     def test_persistent_notice_cannot_extend_claim_indefinitely(self):
-        self.replay(*([self.notice] * 45))
+        self.replay(*([self.notice] * 90))
         with self.assertRaises(HatchClaimFailed):
             self.collector.process_building()
         self.assertEqual(self.actions, [])
@@ -258,14 +258,20 @@ class HatchClaimTests(unittest.TestCase):
         self.assertEqual(self.actions, [(1, (0.5, 0.93)), (2, "home_hatch_collect"), (3, (0.5, 0.93))])
         self.assertEqual(self.collector.claimed, 2)
 
+    def test_four_slow_claims_can_finish_after_45_seconds(self):
+        claim = [self.queue, *([None] * 11), self.result]
+        self.replay(*(claim * 4), *([self.empty] * 3))
+        self.collector.process_building()
+        self.assertEqual(self.collector.claimed, 4)
+
     def test_no_result_relocates_basket_without_extending_timeout(self):
         other_slot = self.empty.copy()
         other_slot[421:462, 273:312] = self.queue[355:396, 273:312]
-        self.replay(self.queue, other_slot, *([self.queue] * 12))
+        self.replay(self.queue, other_slot, *([self.queue] * 22))
         with self.assertRaises(HatchClaimFailed):
             self.collector.process_building()
-        self.assertEqual(self.actions, [(i, "home_hatch_collect") for i in range(1, 11)])
-        self.assertLessEqual(self.tick, 12)
+        self.assertEqual(self.actions, [(i, "home_hatch_collect") for i in range(1, 21)])
+        self.assertLessEqual(self.tick, 22)
 
     def test_retry_only_on_queue_and_only_close_a_visible_result(self):
         self.replay(
@@ -294,7 +300,7 @@ class HatchClaimTests(unittest.TestCase):
         self.replay(self.queue, self.empty, self.empty, None, self.transition, *([self.raid] * 45))
         with self.assertRaises(HatchClaimFailed):
             self.collector.process_building()
-        self.assertEqual(self.actions, [(1, "home_hatch_collect"), *[(i, "esc") for i in range(6, 17)]])
+        self.assertEqual(self.actions, [(1, "home_hatch_collect"), *[(i, "esc") for i in range(6, 27)]])
 
     def test_exit_to_grid_discards_old_positions_and_rescans_only_once(self):
         self.task.ui_ensure = Mock(return_value=True)
