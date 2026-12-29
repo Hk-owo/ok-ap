@@ -70,6 +70,16 @@ class ProductionPanelTests(unittest.TestCase):
         self.task.find_feature = Mock(return_value=[])
         self.assertEqual(panel.read_queue("full"), ("still full", 0))
 
+    def test_quality_timeout_reports_recipe_and_pending_priority(self):
+        recipe = HOME_RECIPES["golden_wheat_bread"]
+        self.task.loop = Mock(return_value=[np.zeros((108, 192, 3), dtype=np.uint8)])
+        self.worker.on_recipe = Mock(return_value=True)
+        self.task.ocr = Mock(return_value=[])
+        with self.assertRaises(HomeReadError) as error:
+            self.worker.refresh_quality(recipe, "high")
+        self.assertTrue(self.task.ocr.call_args.kwargs["log"])
+        self.assertIn(f"recipe={recipe.name}, waiting=None", str(error.exception))
+
     def test_quality_switch_refreshes_without_changing_quantity(self):
         panel = self.building(HomeBuilding.COOKING_POT)
         self.task.click = Mock()

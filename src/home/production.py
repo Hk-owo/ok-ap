@@ -280,7 +280,8 @@ class ProductionPanel:
     def _words(self, frame, region):
         h, w = frame.shape[:2]
         return [
-            (b.name, b.center()[0] / w, b.center()[1] / h) for b in self.task.ocr(*region, frame=frame, threshold=0.55)
+            (b.name, b.center()[0] / w, b.center()[1] / h)
+            for b in self.task.ocr(*region, frame=frame, threshold=0.55, log=True)
         ]
 
     def _text(self, frame, region):
@@ -446,7 +447,7 @@ class ProductionPanel:
                     return frame
                 priority = target
             self.task.click(*control[1:], after_sleep=0.30)
-        raise HomeReadError(f"Cannot verify {target} ingredient priority")
+        raise HomeReadError(f"Cannot verify {target} ingredient priority: recipe={recipe.name}, waiting={priority}")
 
     has_red_ingredient_count = staticmethod(has_red_ingredient_count)
 
