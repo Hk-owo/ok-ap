@@ -122,7 +122,7 @@ class MinamotoChiyoTeamAxis(TeamAxis):
                 act_char(
                     "heavy_hold",
                     heavy_kind=3,
-                    settle=0.0,
+                    switch_cancel=True,
                     interrupt_block=InterruptKind.PREEMPT,
                     condition=lambda c, b: not _use_preserve_heavy2(c, b),
                     on_fail="skip",
@@ -131,7 +131,7 @@ class MinamotoChiyoTeamAxis(TeamAxis):
                 act_char(
                     "heavy_hold",
                     heavy_kind=2,
-                    settle=0.0,
+                    switch_cancel=True,
                     interrupt_block=InterruptKind.PREEMPT,
                     condition=lambda c, b: preserved and not skipped_ult_heavy,
                     on_fail="skip",

@@ -136,8 +136,9 @@ class CathbelleBehavior(HeavyBreakBehavior):
         duration: float | None = None,
         settle: float | None = None,
         consume_e_casted: bool = False,
+        switch_cancel: bool = False,
     ) -> PerformResult:
-        """单步长按接二型或三型重击（heavy_kind=None 时一命自动选三型）。"""
+        """单步长按接二型或三型重击（heavy_kind=None 时一命自动选三型；switch_cancel=True 触发后直接切人合轴）。"""
         kind = (3 if self._is_c1() else 2) if heavy_kind is None else heavy_kind
         if kind not in (2, 3):
             raise ValueError(f"Invalid cathbelle heavy_kind: {kind!r}; expected 2 or 3")
@@ -148,7 +149,7 @@ class CathbelleBehavior(HeavyBreakBehavior):
             return PerformResult.COMPLETE
         default_hold = self.HEAVY2_HOLD_TIME if kind == 2 else self.HEAVY3_HOLD_TIME
         hold_time = default_hold if duration is None else duration
-        wait = self.HEAVY_SETTLE_TIME if settle is None else settle
+        wait = 0.0 if switch_cancel and settle is None else (self.HEAVY_SETTLE_TIME if settle is None else settle)
         if not self.hold_attack(hold_time, settle=wait):
             return PerformResult.RETRY
         if consume_e_casted:
@@ -156,7 +157,7 @@ class CathbelleBehavior(HeavyBreakBehavior):
         self._complete_heavy(kind, from_e=from_e)
         return PerformResult.COMPLETE
 
-    def _e_heavy_steps(self, name_prefix: str, *, condition) -> tuple[ActionStep, ...]:
+    def _e_heavy_steps(self, name_prefix: str, *, condition, switch_cancel: bool = False) -> tuple[ActionStep, ...]:
         def _reset_e_casted(_combat, behavior) -> PerformResult:
             behavior._e_casted_for_heavy = False
             return PerformResult.COMPLETE
@@ -174,6 +175,7 @@ class CathbelleBehavior(HeavyBreakBehavior):
                 "heavy_hold",
                 heavy_kind=None,
                 consume_e_casted=True,
+                switch_cancel=switch_cancel,
                 interrupt_block=InterruptKind.PREEMPT,
                 condition=lambda c, b: b._e_casted_for_heavy,
                 on_fail="retry",
@@ -274,6 +276,7 @@ class CathbelleBehavior(HeavyBreakBehavior):
             *self._e_heavy_steps(
                 "cathbelle_refresh_e_heavy",
                 condition=lambda c, b: b.skill_ready("e"),
+                switch_cancel=True,
             ),
             act_custom(self._finish_rotation, on_fail="skip", name="finish_cathbelle_rotation"),
         )

@@ -173,6 +173,7 @@ class PeipeiTeamAxis(TeamAxis):
                 act_char(
                     "heavy_hold",
                     heavy_kind=3,
+                    switch_cancel=True,
                     interrupt_block=InterruptKind.PREEMPT,
                     condition=lambda c, b: b._r_casted_for_heavy and not c.state.boss.broken,
                     on_fail="skip",
