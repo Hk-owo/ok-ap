@@ -100,9 +100,12 @@ class Bond:
         return self.total - self.current
 
     def gained(self, points: int, after: "Bond") -> bool:
-        if points >= self.remaining:
-            return after.level == self.level + 1
-        return after == Bond(self.level, self.current + points, self.total)
+        if points < self.remaining:
+            return after == Bond(self.level, self.current + points, self.total)
+        if self.level == 9:
+            return after.level == 10
+        # 牵绊按累计值显示，跨级只改变上限，连升多级也不扣除中间等级的门槛。
+        return self.level < after.level < 10 and after.current == self.current + points and after.total > after.current
 
 
 def bond_strips(frame, center):
@@ -113,6 +116,9 @@ def bond_strips(frame, center):
 def parse_bond(level: str, progress: str) -> Bond | None:
     if level == "10":
         return Bond(10, 0, 0)
+    # 角色详情页会把个位数牵绊等级补零，赠礼页可能只显示一位。
+    if len(level) == 2:
+        level = level.removeprefix("0")
     current, _, total = progress.partition("/")
     if (
         level.isdecimal()
@@ -132,6 +138,7 @@ class Tray:
     gifts: tuple[Gift, ...]
     selected: int | None = None
     quantity: int | None = None
+    quantity_selected: bool = False
 
     @property
     def empty(self):
@@ -201,6 +208,15 @@ def _selected(frame, centers) -> int | None:
     return None
 
 
+def _quantity_selected(strip) -> bool:
+    """选中整个旧数值后才可覆盖输入。排除光标和仅选中一位的情况。"""
+    blue, _, red = cv2.split(strip.astype(np.int16))
+    highlight = (blue > 180) & (blue - red > 25)
+    columns = np.flatnonzero(highlight.sum(axis=0) >= 5)
+    digits = np.flatnonzero((strip.max(axis=2) < 150).any(axis=0))
+    return bool(len(columns) >= 6 and len(digits) and columns[0] <= digits[0] + 1 and columns[-1] >= digits[-1] - 1)
+
+
 def read_tray(frame, recognize) -> Tray | None:
     """批读同一帧的花朵、今日余量、每张完整卡片的加成和库存，缺失读数不能当作零。"""
     bar = hud_crop(frame, 320, 880, 1580, 1030)
@@ -229,4 +245,6 @@ def read_tray(frame, recognize) -> Tray | None:
             return None
         gifts.append(Gift(x, int(points), int(stock), _liked(bar, x)))
     quantity = int(texts[-1]) if selected is not None and texts[-1].isdecimal() else None
-    return Tray(bond, int(daily), tuple(gifts), selected, quantity)
+    return Tray(
+        bond, int(daily), tuple(gifts), selected, quantity, selected is not None and _quantity_selected(strips[-1])
+    )

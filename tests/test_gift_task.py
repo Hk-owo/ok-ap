@@ -8,11 +8,12 @@ import cv2
 import numpy as np
 
 from src.config import config
-from src.data.gifts import Gift, Recipient, choose_gift, recipients
+from src.data.gifts import Gift, Recipient, choose_gift, gift_quantity, recipients
 from src.data.page import page_main, page_menu
 from src.image import gifts as ui
+from src.interaction.cloud_game import CloudInteraction
 from src.tasks.onetime.gift_task import GiftTask
-from tests.test_home_fixtures import screen_executor
+from tests.test_home_fixtures import FIXTURES, screen_executor
 
 
 def blank():
@@ -118,22 +119,23 @@ class GiftTests(unittest.TestCase):
         self.assertEqual(recipients(plan), [Recipient("Metsa", 2)])
 
     def test_daily_quota_and_limit_are_per_recipient(self):
-        plan = [Recipient("Metsa"), CHIYO, Recipient("Pengpeng", 2), Recipient("Lily"), Recipient("Peipei")]
+        plan = [Recipient("Metsa"), CHIYO, Recipient("Pengpeng", 5), Recipient("Lily"), Recipient("Peipei")]
         self.task.config = {"送礼名单": [asdict(r) for r in plan]}
         navigate = self.task._navigate = Mock(side_effect=[BOND, BOND, BOND, ui.Bond(9, 900, 1000), None, None])
-        give = self.task._give_one = Mock(
+        give = self.task._give_batch = Mock(
             side_effect=[
                 None,  # 第一位已用完次数
-                replace(AFTER, daily=0),  # 第二位只剩一次
-                AFTER,
-                replace(AFTER, bond=ui.Bond(0, 720, 1000), daily=7),  # 第三位配置上限为两份
-                replace(AFTER, bond=ui.Bond(10, 0, 0)),  # 第四位升满
+                (replace(AFTER, daily=0), 1),  # 第二位只剩一次
+                (replace(AFTER, bond=ui.Bond(0, 720, 1000)), 2),
+                (replace(AFTER, bond=ui.Bond(1, 1440, 3000), daily=5), 3),  # 换礼物后只剩三份额度
+                (replace(AFTER, bond=ui.Bond(10, 0, 0)), 1),  # 第四位升满
             ]
         )
         self.task.run()
         self.assertEqual(navigate.call_args_list, [call(r.character) for r in plan] + [call(None)])
         self.assertEqual([c.args[0] for c in give.call_args_list], [plan[0], CHIYO, plan[2], plan[2], plan[3]])
-        self.assertEqual(self.task.info["已送礼次数"], "4")
+        self.assertEqual([c.args[2] for c in give.call_args_list], [10, 10, 5, 3, 10])
+        self.assertEqual(self.task.info["已送礼次数"], "7")
 
     def test_only_empty_inventory_ends_the_whole_list(self):
         self.task.config = {"送礼名单": [asdict(CHIYO), asdict(Recipient("Metsa"))]}
@@ -183,6 +185,35 @@ class GiftTests(unittest.TestCase):
         self.assertEqual(ui.parse_bond("9", "900/1000"), ui.Bond(9, 900, 1000))
         self.assertTrue(ui.Bond(9, 900, 1000).gained(120, ui.Bond(10, 0, 0)))
 
+    def test_navigation_matches_padded_detail_level_to_gift_dialog(self):
+        character, dialog = details(), gifting()
+        self.replay((0, character), (0.5, character), (1.2, dialog))
+        readings = [["01", "1410/3000"], ["1", "1410/3000"]]
+        with patch("src.tasks.onetime.gift_task.recognize", side_effect=readings):
+            self.assertEqual(self.task._navigate("TushanXiaoyu"), ui.Bond(1, 1410, 3000))
+        self.click.assert_called_once_with(*ui.DETAIL_FLOWER, down_time=0.05)
+
+    def test_batch_respects_stock_quota_limit_and_cheapest_last_gift(self):
+        options = {360, 240, 120}
+        self.assertEqual(gift_quantity(FIRST, 10, 9, 1, 1590, options), 9)
+        self.assertEqual(gift_quantity(FIRST, 4, 9, 1, 1590, options), 4)
+        self.assertEqual(gift_quantity(replace(FIRST, stock=3), 10, 9, 1, 1590, options), 3)
+        self.assertEqual(gift_quantity(FIRST, 10, 9, 8, 400, options), 2)
+        self.assertEqual(gift_quantity(FIRST, 10, 9, 9, 850, options), 2)
+        self.assertEqual(gift_quantity(FIRST, 10, 9, 9, 850, {360, 120}), 3)
+        self.assertEqual(gift_quantity(FIRST, 10, 9, 9, 720, options), 2)
+        self.assertEqual(gift_quantity(FIRST, 10, 9, 9, 270, options), 1)
+        self.assertEqual(gift_quantity(FIRST, 10, 9, 10, 0, options), 0)
+
+    def test_bond_level_accepts_only_one_optional_leading_zero(self):
+        for level in range(10):
+            with self.subTest(level=level):
+                self.assertEqual(ui.parse_bond(f"{level:02d}", "1410/3000"), ui.Bond(level, 1410, 3000))
+        for invalid in ("", "O1", "001", "11"):
+            with self.subTest(invalid=invalid):
+                self.assertIsNone(ui.parse_bond(invalid, "1410/3000"))
+        self.assertIsNone(ui.parse_bond("01", ""))
+
     def test_detail_and_dialog_are_different_pages(self):
         for scale in (1, 4 / 3):
             frame = cv2.resize(details(), None, fx=scale, fy=scale)
@@ -219,6 +250,22 @@ class GiftTests(unittest.TestCase):
                     self.assertEqual((tray.left, tray.right), ends)
                     self.assertEqual([i for i, g in enumerate(tray.gifts) if g.liked], hearts)
                     self.assertEqual((tray.selected, tray.quantity), (tray.gifts[selected].x, 1))
+                    self.assertFalse(tray.quantity_selected)
+
+    def test_read_quantity_selection_at_the_selected_card(self):
+        reader = GiftTask(screen_executor(), SimpleNamespace(tr=str))
+        frame = gifting("left")
+        # 同款数量框全选 1 时的实机样本，放到第二张礼物卡的数量位置。
+        focus = cv2.imread(str(FIXTURES / "sale_focus.webp"))
+        assert focus is not None
+        frame[831:869, 545 - 36 : 545 + 36] = focus[15:53, 30:102]
+        for scale in (1, 4 / 3, 2):
+            tray = reader._tray(cv2.resize(frame, None, fx=scale, fy=scale))
+            assert tray is not None
+            self.assertEqual((tray.selected, tray.quantity, tray.quantity_selected), (545, 1, True))
+        strip = frame[831:869, 545 - 36 : 545 + 36]
+        strip[10:27, 45:49] = 90  # 还有一位没有选中
+        self.assertFalse(ui._quantity_selected(strip))
 
     def test_missing_ocr_fields_are_not_zero(self):
         frame = gifting("eight")
@@ -300,10 +347,146 @@ class GiftTests(unittest.TestCase):
             (3.5, single),
             (3.8, single),
         )
-        self.assertEqual(self.task._give_one(CHIYO, bond), finished)
+        self.assertEqual(self.task._give_batch(CHIYO, bond, 10), (finished, 1))
         self.assertEqual([c.args[2] for c in self.scroll.call_args_list], [6, 6, -6])
         self.assertEqual([c.args for c in self.click.call_args_list], [(545, 965), (415, 850)])
         self.assertEqual(submit.call_args.args[-1], second)
+
+    def test_retry_focus_and_replace_truncated_ten_before_confirming(self):
+        frame = gifting("left")
+        initial = replace(BEFORE, daily=10)
+        focused = replace(initial, quantity_selected=True)
+        ready = replace(initial, quantity=10)
+        submit = self.task._submit = Mock(return_value=replace(AFTER, daily=0))
+        self.task._tray = Mock(side_effect=[initial] * 6 + [focused] * 2 + [initial] * 2 + [focused] * 2 + [ready] * 2)
+        # 前两次聚焦被吞。第一次填 10 只写入 1，再次全选才能重填。
+        self.replay(*[(i * 0.3, frame) for i in range(14)])
+        self.assertEqual(self.task._give_batch(CHIYO, BOND, 10), (submit.return_value, 10))
+        self.assertEqual(self.click.call_args_list, [call(402, 850, down_time=0.05)] * 4)
+        self.assertEqual(
+            self.send_key.call_args_list,
+            [call("1", after_sleep=0.04), call("0", after_sleep=0.04), call("enter")] * 2,
+        )
+        submit.assert_called_once_with(frame, CHIYO, ready, FIRST)
+
+    def test_batch_already_set_or_waiting_for_late_input(self):
+        frame = gifting("left")
+        ready = replace(BEFORE, quantity=4)
+        focused = replace(BEFORE, quantity_selected=True)
+        for readings in ([ready, ready], [focused, focused, BEFORE, BEFORE, ready, ready]):
+            with self.subTest(readings=readings):
+                submit = self.task._submit = Mock()
+                self.task._tray = Mock(side_effect=readings)
+                self.replay(*[(t, frame) for t in (0, 0.2, 0.3, 0.55, 0.7, 1.0)])
+                self.task._give_batch(CHIYO, BOND, 4)
+                submit.assert_called_once_with(frame, CHIYO, ready, FIRST)
+                self.click.assert_not_called()
+                keys = [] if len(readings) == 2 else [call("4", after_sleep=0.04), call("enter")]
+                self.assertEqual(self.send_key.call_args_list, keys)
+
+    def test_quantity_requires_same_tray_and_readable_value(self):
+        frame = gifting("left")
+        focused = replace(BEFORE, quantity_selected=True)
+        for changed in (
+            None,
+            replace(focused, daily=8),
+            replace(focused, bond=AFTER.bond),
+            replace(focused, quantity=None),
+        ):
+            with self.subTest(changed=changed):
+                self.click.reset_mock()
+                self.task._tray = Mock(side_effect=[BEFORE, BEFORE, changed, changed])
+                submit = self.task._submit = Mock()
+                self.replay((0, frame), (0.3, frame), (0.4, None), (1, frame), (1.4, frame), (2, blank()))
+                with self.assertRaises(TimeoutError):
+                    self.task._give_batch(CHIYO, BOND, 4)
+                self.click.assert_called_once_with(402, 850, down_time=0.05)
+                self.send_key.assert_not_called()
+                submit.assert_not_called()
+
+    def test_cloud_quantity_rechecks_after_lost_and_overshooting_clicks(self):
+        self.task.executor.interaction = Mock(spec=CloudInteraction)
+        frame = gifting("left")
+        submit = self.task._submit = Mock()
+        self.task._tray = Mock(side_effect=[replace(BEFORE, quantity=q) for q in (1, 1, 1, 1, 3, 3, 2, 2)])
+        self.replay(*[(i * 0.3, frame) for i in range(8)])
+        self.task._give_batch(CHIYO, BOND, 2)
+        self.assertEqual([c.args for c in self.click.call_args_list], [(491, 850), (491, 850), (313, 850)])
+        self.send_key.assert_not_called()
+        submit.assert_called_once_with(frame, CHIYO, replace(BEFORE, quantity=2), FIRST)
+
+    def test_batch_checks_both_deltas_and_does_not_retry_after_partial_result(self):
+        frame = gifting("left")
+        before = replace(BEFORE, quantity=2)
+        after = ui.Tray(ui.Bond(0, 720, 1000), 7, (replace(FIRST, stock=18),))
+        self.task._tray = Mock(
+            side_effect=[before, before, AFTER, AFTER, before, before, replace(after, bond=AFTER.bond), after, after]
+        )
+        self.replay(*[(t, frame) for t in (0.1, 2.2, 2.5, 2.9, 5, 5.5, 6, 6.4, 6.7)])
+        self.assertEqual(self.task._submit(frame, CHIYO, before, FIRST), after)
+        self.assertEqual(self.click.call_args_list, [call(591, 850, down_time=0.05)] * 2)
+
+    def test_run_fills_remaining_nine_once_and_waits_for_level_progress(self):
+        frame = gifting("left")
+        initial = replace(BEFORE, bond=ui.Bond(1, 1410, 3000), gifts=(replace(FIRST, stock=19),))
+        focused = replace(initial, quantity_selected=True)
+        ready = replace(initial, quantity=9)
+        after = ui.Tray(ui.Bond(2, 4650, 6000), 0, (replace(FIRST, stock=10),))
+        updating = replace(after, bond=ui.Bond(2, 0, 6000))
+        self.task.config = {"送礼名单": [asdict(CHIYO)]}
+        self.task._navigate = Mock(side_effect=[initial.bond, None])
+        self.task._tray = Mock(side_effect=[t for t in (initial, focused, ready, updating, after) for _ in range(2)])
+        self.replay(*[(i * 0.3, frame) for i in range(6)])
+        self.task.run()
+        self.assertEqual([c.args for c in self.click.call_args_list], [(402, 850), (591, 850)])
+        self.assertEqual([c.args for c in self.send_key.call_args_list], [("9",), ("enter",)])
+        self.assertEqual(self.task._tray.call_count, 10)
+        self.assertEqual(self.task.info["已送礼次数"], "9")
+
+    def test_level_up_keeps_all_previous_bond_points(self):
+        # 源千代实机：送 2 份 +360，跨过 3000 后显示 3570/6000。
+        before = ui.Bond(1, 2850, 3000)
+        self.assertTrue(before.gained(720, ui.Bond(2, 3570, 6000)))
+        self.assertFalse(before.gained(720, ui.Bond(2, 570, 6000)))
+        self.assertFalse(before.gained(720, ui.Bond(2, 3210, 6000)))
+        self.assertFalse(before.gained(720, ui.Bond(1, 3570, 6000)))
+
+    def test_multiple_level_ups_require_the_exact_cumulative_gain(self):
+        frame = gifting("left")
+        before = replace(BEFORE, bond=ui.Bond(0, 900, 1000), daily=10, quantity=10)
+        after = ui.Tray(ui.Bond(2, 4500, 6000), 0, (replace(FIRST, stock=10),))
+        stale = replace(after, bond=before.bond)
+        partial = replace(after, bond=ui.Bond(2, 4140, 6000))
+        self.task._tray = Mock(side_effect=[stale, stale, partial, partial, after, after])
+        self.replay(*[(i * 0.5, frame) for i in range(6)])
+        self.assertEqual(self.task._submit(frame, CHIYO, before, FIRST), after)
+        self.click.assert_called_once()
+
+    def test_invalid_batch_does_not_submit_or_mark_pending(self):
+        frame = gifting("left")
+        for invalid in (
+            replace(BEFORE, quantity=0),
+            replace(BEFORE, quantity=10),
+            replace(BEFORE, quantity_selected=True),
+            replace(BEFORE, selected=545),
+            replace(BEFORE, gifts=()),
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                self.task._submit(frame, CHIYO, invalid, FIRST)
+        self.click.assert_not_called()
+        self.assertNotIn("送礼结果待核对", self.task.info)
+
+    def test_unverified_batch_keeps_quantity_in_pending_record(self):
+        frame = gifting("left")
+        ctx = SimpleNamespace(pending_review="", progress=Mock())
+        self.task._tray = Mock(return_value=AFTER)
+        self.replay((0.2, frame), (0.6, frame), (3, frame))
+        with patch.object(self.task, "queue_context", ctx, create=True), self.assertRaises(TimeoutError):
+            self.task._submit(frame, CHIYO, replace(BEFORE, quantity=5), FIRST)
+        self.click.assert_called_once()
+        self.assertIn("+360 × 5", self.task.info["送礼结果待核对"])
+        self.assertIn("+360 × 5", ctx.pending_review)
+        ctx.progress.assert_not_called()
 
     def test_retry_only_same_submission_then_wait_for_both_readings(self):
         frame = gifting("left")
@@ -349,7 +532,7 @@ class GiftTests(unittest.TestCase):
             (1.9, frame),
             (2.2, frame),
         )
-        self.assertEqual(self.task._give_one(CHIYO, BOND), AFTER)
+        self.assertEqual(self.task._give_batch(CHIYO, BOND, 1), (AFTER, 1))
         self.assertEqual([c.args for c in self.click.call_args_list], [(1498, 586), (1498, 586)])
         submit.assert_called_once_with(frame, CHIYO, BEFORE, FIRST)
 
@@ -385,7 +568,7 @@ class GiftTests(unittest.TestCase):
     def test_unknown_frame_timeout(self):
         self.replay((0, None), (0.5, blank()), (2, blank()))
         with self.assertRaises(TimeoutError):
-            self.task._give_one(CHIYO, BOND)
+            self.task._give_batch(CHIYO, BOND, 10)
         self.click.assert_not_called()
         self.send_key.assert_not_called()
         self.scroll.assert_not_called()

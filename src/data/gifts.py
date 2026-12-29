@@ -1,4 +1,4 @@
-"""赠礼名单与单份礼物的选择规则。"""
+"""赠礼名单、选礼和同种礼物的批量赠送规则。"""
 
 from dataclasses import dataclass
 
@@ -35,13 +35,32 @@ class Gift:
     stock: int
     liked: bool
 
+    def eligible(self, recipient: Recipient) -> bool:
+        return self.stock > 0 and (self.liked or recipient.ignore_preference)
+
 
 def choose_gift(gifts: tuple[Gift, ...], recipient: Recipient, level: int, remaining: int) -> Gift | None:
     if level >= 10 or remaining <= 0:
         return None
-    eligible = [g for g in gifts if g.stock > 0 and (g.liked or recipient.ignore_preference)]
+    eligible = [g for g in gifts if g.eligible(recipient)]
     if level == 9:
         finishing = [g for g in eligible if g.points >= remaining]
         if finishing:
             return min(finishing, key=lambda g: g.points)
     return max(eligible, key=lambda g: g.points, default=None)
+
+
+def gift_quantity(gift: Gift, limit: int, daily: int, level: int, remaining: int, options: set[int]) -> int:
+    """按本轮剩余上限、今日次数和当前库存合批。options 是各屏可用礼物的单份加成。"""
+    quantity = min(limit, daily, gift.stock)
+    if level >= 10 or remaining <= 0:
+        return 0
+    if level < 8:
+        return quantity
+    # 升到 9 级后重新比较所有礼物。9 级时只送到满级，并保留更便宜的最后一份。
+    needed = (remaining + gift.points - 1) // gift.points
+    if level == 9 and 1 < needed <= quantity:
+        last = remaining - (needed - 1) * gift.points
+        if any(last <= points < gift.points for points in options):
+            return needed - 1
+    return min(quantity, needed)
