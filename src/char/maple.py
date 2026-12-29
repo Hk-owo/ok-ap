@@ -128,7 +128,6 @@ class MapleBehavior(RoleAmplifyBehavior):
     def _finish_rotation(self, combat=None, behavior=None) -> PerformResult:
         if not self._can_continue():
             return PerformResult.COMPLETE
-        self._mark_buff()
         self._emit_done()
         self.emit("maple.rotation_done", _ttl=self.BUFF_DURATION)
         return PerformResult.COMPLETE
@@ -136,6 +135,7 @@ class MapleBehavior(RoleAmplifyBehavior):
     def plan_actions(self) -> Sequence[ActionStep]:
         return (
             *self.setup_steps(),
+            self._amplify_buff_step(("e", "q", "r")),
             act_custom(self._finish_rotation, on_fail="skip", name="finish_maple_rotation"),
         )
 

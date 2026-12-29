@@ -155,6 +155,8 @@ class DefaultScheduler(BaseScheduler):
             self.combat.state.events.drop_source(old_char.index)
             if not self._character_actions:
                 self.behavior_for(old_char).on_switch_out()
+                for axis in self.axes.axes:
+                    axis.on_switch_out(old_char)
         self.mechanics.switch_skills.record_switch(old_char, new_char)
 
     def _sync_turn_owner(self, current: BaseChar) -> None:
@@ -594,7 +596,10 @@ class DefaultScheduler(BaseScheduler):
         if self.apply_pending_switch(current) or queue.revision != queue_rev:
             return False
         if ex.result is PerformResult.RETRY:
-            if self._should_retry_step_in_place(current, behavior, step, ex):
+            retry_in_place = self._should_retry_step_in_place(current, behavior, step, ex)
+            if not still():
+                return False
+            if retry_in_place:
                 self._step_retry_counts[id(step)] = self._step_retry_counts.get(id(step), 0) + 1
                 self.enqueue_actions((step,), mode="prepend", owner_index=current.index)
                 return False
@@ -627,7 +632,7 @@ class DefaultScheduler(BaseScheduler):
             return False
         window = self.POST_SWITCH_RETRY_WINDOW if self._turn_acted else self.OPENING_STEP_RETRY_WINDOW
         limit = self.POST_SWITCH_RETRY_LIMIT if self._turn_acted else self.OPENING_STEP_RETRY_LIMIT
-        if self.combat.state.clock.now - self._turn_start_time > window:
+        if self.turn_elapsed(current) > window:
             return False
         if self._step_retry_counts.get(id(step), 0) >= limit:
             return False

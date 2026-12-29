@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
-from src.char.base_char import BaseChar
+from src.char.base_char import BaseChar, SkillCastResult
 from src.combat.combat_events import InterruptKind
 from src.combat.default_scheduler.actions import ActionStep, PerformResult, act_char, act_custom, act_skill_once
 
@@ -105,8 +105,10 @@ class LurukaBehavior(RoleEndowBehavior):
             self.mark_r_checked_unavailable()
             return PerformResult.COMPLETE
         result = self.cast_skill_once("r")
-        if result.sent:
+        if result is SkillCastResult.CONFIRMED:
             self._mark_r_used()
+        elif result is SkillCastResult.SENT:
+            self._mark_r_used(self.R_MISS_BACKOFF)
         else:
             return PerformResult.RETRY
         return PerformResult.COMPLETE if self._can_continue() else PerformResult.RETRY
@@ -181,10 +183,12 @@ class LurukaBehavior(RoleEndowBehavior):
                 return False
             if not self.skill_ready("e"):
                 break
-            if not self.cast_skill_once("e", settle=wait).sent:
+            result = self.cast_skill_once("e", settle=wait)
+            if not result.sent:
                 break
             cast_any = True
-            self._mark_wisdom_spirit()
+            if result is SkillCastResult.CONFIRMED:
+                self._mark_wisdom_spirit()
         return self._can_continue() if cast_any or self._can_continue() else False
 
     def _should_skip_heavy(self) -> bool:

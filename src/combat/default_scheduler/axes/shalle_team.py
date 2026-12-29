@@ -48,6 +48,10 @@ class ShalleTeamAxis(TeamAxis):
     def max_field_duration_for(self, current: BaseChar) -> float | None:
         return 20.0
 
+    def on_switch_out(self, char: BaseChar) -> None:
+        if self._core is not None and char is self._core.char:
+            self._break_extends = 0
+
     def _resolve_mode(self) -> str:
         if self.combat.has_char("Abby") is not None:
             if self.combat.has_char("Luruka") is not None:
@@ -357,16 +361,6 @@ class ShalleTeamAxis(TeamAxis):
                     "Luruka",
                     phase="luruka_ult",
                     when=lambda: self._phase == "shalle_refill",
-                ),
-                TransitionSpec(
-                    "shalle.al_luruka_ult_to_shalle_broken",
-                    "shalle.luruka_ult_done",
-                    "Luruka",
-                    "Shalle",
-                    phase="shalle_burst",
-                    priority=45,
-                    when=lambda: self.combat.state.boss.broken,
-                    extra_consume=("role.endow_ready",),
                 ),
                 TransitionSpec(
                     "shalle.al_luruka_ult_to_shalle_broken",

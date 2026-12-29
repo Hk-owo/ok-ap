@@ -144,6 +144,12 @@ class FiveTeamsBaselineTest(unittest.TestCase):
             patch.object(luruka, "cast_skill_once", return_value=SkillCastResult.SENT),
         ):
             luruka.execute_step(r)
+        self.assertEqual(c.state.timers.remaining(key), luruka.R_MISS_BACKOFF)
+        with (
+            patch.object(luruka, "skill_ready", return_value=True),
+            patch.object(luruka, "cast_skill_once", return_value=SkillCastResult.CONFIRMED),
+        ):
+            luruka.execute_step(r)
         self.assertEqual(c.state.timers.remaining(key), luruka.WISDOM_BUFF_DURATION)
 
     def test_faridah_skipped_second_e_does_not_repeat_first_chain(self) -> None:

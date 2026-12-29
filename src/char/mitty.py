@@ -180,13 +180,13 @@ class MittyBehavior(RoleAmplifyBehavior):
     def _finish_mitty(self, combat=None, behavior=None) -> PerformResult:
         if self._can_continue():
             self._finish_mitty_r_check()
-            self._mark_buff()
             self._emit_done()
         return PerformResult.COMPLETE
 
     def plan_actions(self) -> Sequence[ActionStep]:
         return (
             *self.setup_steps("mitty", include_e=True),
+            self._amplify_buff_step(("e", "q", "r")),
             act_custom(self._finish_mitty, on_fail="skip", name="finish_mitty"),
         )
 

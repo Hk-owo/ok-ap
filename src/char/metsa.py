@@ -105,13 +105,13 @@ class MetsaBehavior(RoleEndowBehavior):
 
     def _finish_metsa(self, combat=None, behavior=None) -> PerformResult:
         if self._can_continue():
-            self._mark_buff()
             self._emit_done()
         return PerformResult.COMPLETE
 
     def plan_actions(self) -> Sequence[ActionStep]:
         return (
             *self.setup_steps(),
+            self._endow_buff_step(("e", "q", "r")),
             act_custom(self._finish_metsa, on_fail="skip", name="finish_metsa"),
         )
 

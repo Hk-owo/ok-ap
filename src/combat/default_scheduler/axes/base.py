@@ -88,6 +88,9 @@ class TeamAxis(ABC):
     def max_field_duration_for(self, current: BaseChar) -> float | None:
         return None
 
+    def on_switch_out(self, char: BaseChar) -> None:
+        """角色确认离开驻场时清理队伍轴的驻场状态。"""
+
     def _member(self, name: str) -> BaseBehavior:
         char = self.combat.has_char(name)
         assert char is not None
@@ -292,7 +295,14 @@ class TeamAxis(ABC):
         if char is None:
             return False
         beh = self.behaviors.get(char.index)
-        return beh is not None and any(beh.skill_ready(k) for k in keys)
+        if beh is None:
+            return False
+        if self.combat.get_current_char() is char:
+            return any(beh.skill_ready(k) for k in keys)
+        if "r" in keys and self.combat.slot_state(char).burst_ready:
+            return True
+        # 场外角色无法通过前台 HUD 直接读取 Q/E 就绪状态；保守返回 True 保留交接退路。
+        return True
 
     def _support_available(self, char: BaseChar, namespace: str) -> bool:
         state = self.combat.state

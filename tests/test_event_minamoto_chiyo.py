@@ -527,7 +527,7 @@ class ChiyoTests(unittest.TestCase):
         assert step
         self.assertEqual(step.kind, "hold")
         self.assertEqual(step.duration, 1.4)
-        self.assertEqual(step.settle, 0.3)
+        self.assertEqual(step.settle, 0.2)
 
     def test_dual_burst_cooldown(self) -> None:
         from src.char.roles import RoleBurstBehavior

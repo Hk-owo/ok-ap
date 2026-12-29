@@ -100,7 +100,6 @@ class StarbornBehavior(RoleAmplifyBehavior):
                 on_fail="skip",
                 name="starborn_q",
             ),
-            act_custom(self._mark_buff, on_fail="skip", name="mark_amplify_buff"),
             act_normal(4),
             # 解包 19900110：可取消点 55f(0.92s)，0.80 + 0.18 = 0.98s 保留适度余量。
             act_hold(0.80, settle=0.18, uninterruptible=True),
@@ -110,6 +109,7 @@ class StarbornBehavior(RoleAmplifyBehavior):
                 on_fail="skip",
                 name="starborn_r",
             ),
+            self._amplify_buff_step(("e", "q", "r")),
             act_char("starborn_mark_outro", on_fail="skip", name="starborn_outro"),
             act_custom(self._emit_done, on_fail="skip", name="emit_amplify_ready"),
         )
