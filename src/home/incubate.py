@@ -20,10 +20,6 @@ class HatchPlacementFailed(WaitFailedException):
     """本次补蛋无法继续，退出孵化界面后可执行其他任务。"""
 
 
-class _EggPreviewTimeout(HatchPlacementFailed):
-    """仅用于未提交孵化操作的选蛋预览超时。"""
-
-
 class HatchIncubator(HatchCollector):
     MAX_EGG_SCROLLS = 18
     SETTLE_MAX_RATIO = 0.02
@@ -32,6 +28,7 @@ class HatchIncubator(HatchCollector):
         super().__init__(task)
         self.include_special = include_special
         self.started = 0
+        self._next_index = 0
 
     def _on_station(self, frame) -> bool:
         return self._queue_settled(frame) and matches_building_detail(frame, self.building)
@@ -56,11 +53,15 @@ class HatchIncubator(HatchCollector):
 
     def process_building(self) -> None:
         super().process_building()
+        # 各桩共用蛋架。换桩领取后，已核实移出的蛋不再占用列表前面的格子。
+        self._next_index = max(0, self._next_index - self.claimed)
         frame, free = self._queue(min_free=self.claimed)
         for _ in range(free):
             if not self._select_next(frame, free):
                 break
             frame, free = self._queue(after_start=free)
+            # 入队的蛋移到最前面，原来排在它之前的蛋都后移一格。
+            self._next_index += 1
             self.started += 1
             self.task.logger.info(f"自动孵蛋：已放入 {self.started} 颗，本桩剩余 {free} 个空位")
 
@@ -166,27 +167,20 @@ class HatchIncubator(HatchCollector):
         if not visible_eggs(frame) and free < QUEUE_CAPACITY:
             frame, current_free = self._queue(min_free=free, require_eggs=True)
             if current_free != free:
-                raise _EggPreviewTimeout(self.task.tr("未能确认选中的奇波蛋可以孵化。"))
+                raise HatchPlacementFailed(self.task.tr("未能确认选中的奇波蛋可以孵化。"))
             if self._ready(frame):
                 return True
-        try:
-            return self._scan_eggs(frame, free)
-        except _EggPreviewTimeout:
-            self.task.logger.warning("自动孵蛋：选蛋预览超时，重新核对空位和蛋架一次")
-            fresh, current_free = self._queue()
-            if current_free != free:
-                raise
-            return self._ready(fresh) or self._scan_eggs(fresh, free)
-
-    def _scan_eggs(self, frame, free: int) -> bool:
-        if (position := scroll_position(frame)) is not None and position > 3:
+        if not self._next_index and (position := scroll_position(frame)) is not None and position > 3:
             frame = self._scroll_eggs(position, free, top=True)
         for page in range(self.MAX_EGG_SCROLLS + 1):
             position = scroll_position(frame)
-            eggs = [e for e in visible_eggs(frame) if not e.busy and (self.include_special or not e.special)]
-            for egg in eggs:
-                if self._preview(egg, free):
+            for egg in visible_eggs(frame):
+                if egg.index < self._next_index:
+                    continue
+                if not egg.busy and (self.include_special or not egg.special) and self._preview(egg, free):
+                    self._next_index = egg.index
                     return True
+                self._next_index = egg.index + 1
             if position is None or page == self.MAX_EGG_SCROLLS:
                 break
             frame = self._scroll_eggs(position, free)
@@ -194,35 +188,66 @@ class HatchIncubator(HatchCollector):
                 break
         return False
 
-    def _matched_text(self, frame, area, key):
-        boxes = self.task.ocr(*area, frame=frame, threshold=0.6)
-        text = clean("".join(b.name for b in boxes))
-        if any(re.search(p, text) for p in self.task.lang.home_production.matchers_for_all_locales(key)):
-            return text
+    def _hatchable(self, frame) -> bool | None:
+        """右页按钮区分可孵、已占用和未识别。仅右侧的开始按钮允许提交。"""
+
+        def label(left):
+            boxes = self.task.ocr(left, 0.811, 0.875, 0.864, frame=frame, threshold=0.6)
+            return clean("".join(b.name for b in boxes))
+
+        lang = self.task.lang.home_production
+        text = label(0.774)
+        if any(re.fullmatch(p, text) for p in lang.matchers_for_all_locales("start_hatching")):
+            return self.include_special or not special_egg_preview(frame)
+        unavailable = lang.matchers_for_all_locales("hatch_unavailable")
+        if any(re.fullmatch(p, text) for p in unavailable):
+            return False
+        # 只有一个按钮时文字居中，例如「完成孵化」。
+        text = label(0.70)
+        if any(re.fullmatch(p, text) for p in unavailable):
+            return False
         return None
 
     def _ready(self, frame) -> bool:
-        if not self.include_special and special_egg_preview(frame):
-            return False
-        return self._matched_text(frame, (0.774, 0.811, 0.875, 0.864), "start_hatching") is not None
+        return self._hatchable(frame) is True
+
+    def _preview_frames(self, free: int):
+        """预览超时只重新核对一次空位和蛋架，保留当前格的点击进度。"""
+        task = self.task
+        for attempt in range(2):
+            if attempt:
+                task.logger.warning("自动孵蛋：选蛋预览超时，重新核对空位和蛋架一次")
+                frame, current_free = self._queue()
+                if current_free != free:
+                    return
+                yield frame
+            for frame, blocked in task.loop_with_raid_notice(4):
+                if blocked or frame is None or task.is_loading_screen(frame) or not self._on_station(frame):
+                    continue
+                if count_idle_slots(task, frame) == free:
+                    yield frame
 
     def _preview(self, egg: Egg, free: int) -> bool:
-        """右页可开工就停止换蛋。其他桩占用的蛋也能点选，但不会显示开始按钮。"""
+        """每格只点一次。右页出现开始就开工，仍显示取消就换下一颗。"""
         task = self.task
-        attempts = 0
-        for frame, blocked in task.loop_with_raid_notice(4):
-            if blocked or frame is None or task.is_loading_screen(frame) or not self._on_station(frame):
-                continue
-            if count_idle_slots(task, frame) != free:
-                continue
-            if self._ready(frame):
+        check_after = None
+        for frame in self._preview_frames(free):
+            hatchable = self._hatchable(frame)
+            if hatchable:
                 return True
-            current = next((e for e in visible_eggs(frame) if e.x == egg.x and abs(e.y - egg.y) < 4), None)
+            if hatchable is None:
+                continue
+            if check_after is not None:
+                # 刚点完时可能仍显示上一颗的取消按钮，留出翻页时间，不补点。
+                if task.active_time() >= check_after:
+                    return False
+                continue
+            current = next((e for e in visible_eggs(frame) if e.index == egg.index), None)
             if current is None or current.special != egg.special:
                 continue
-            if current.busy or (current.special and not self.include_special) or attempts >= 3:
+            if current.busy or (current.special and not self.include_special):
                 return False
-            task.click(current.x / 1920, current.y / 1080, after_sleep=0.35)
-            attempts += 1
+            task.click(current.x / 1920, current.y / 1080, after_sleep=0)
+            check_after = task.active_time() + 0.2
         task.logger.warning(f"自动孵蛋：预览超时，目标格 ({egg.x}, {egg.y})，特殊标志 {egg.special}，空位 {free}")
-        raise _EggPreviewTimeout(task.tr("未能确认选中的奇波蛋可以孵化。"))
+        raise HatchPlacementFailed(task.tr("未能确认选中的奇波蛋可以孵化。"))

@@ -177,6 +177,9 @@ class HomeProductionModule(_LangModuleBaseT):
     start_hatching: re.Pattern[str]
     """^开始孵化$"""
 
+    hatch_unavailable: re.Pattern[str]
+    """^(?:取消孵化|退出孵化队列|完成孵化)$"""
+
     hatch_card_prompt: re.Pattern[str]
     """^本次孵化将消耗[^*×xX0-9]+星结卡[*×xX]1[,，]?是否确认孵化[?？]?$"""
 

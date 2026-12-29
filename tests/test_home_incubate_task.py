@@ -42,6 +42,7 @@ class HomeIncubateTests(unittest.TestCase):
         cls.empty = paste(empty, "empty_slots", 211, 550)
         # 同一座空桩，前四格依次为其他桩孵化中、带标志、其他桩排队中、可用。
         cls.other = paste(empty.copy(), "other_station", 530, 184)
+        paste(cls.other, "cancel_button", 1486, 876)
         cls.queued = paste(cls.other.copy(), "other_queue", 530, 184)
         cls.ready = paste(cls.queued.copy(), "available", 910, 184)
         cls.ready[184:325, 775:901] = cls.other[184:325, 775:901]
@@ -120,6 +121,7 @@ class HomeIncubateTests(unittest.TestCase):
                 self.assertEqual(len(eggs), 22)
                 self.assertEqual([i for i, e in enumerate(eggs) if e.busy], [0, 1, 2, 3])
                 self.assertEqual([i for i, e in enumerate(eggs) if e.special], [4, 19, 20, 21])
+                self.assertEqual([e.index for e in eggs], list(range(22)))
                 for i in range(4):
                     self.assertTrue(queue_slot_occupied(cv2.resize(self.claim, size), i))
                     self.assertFalse(queue_slot_occupied(cv2.resize(self.ready, size), i))
@@ -167,8 +169,10 @@ class HomeIncubateTests(unittest.TestCase):
         self.assertEqual(count_idle_slots(self.task, self.started), 3)
         self.task.active_time = Mock(side_effect=range(0, 100, 2))
         self.replay(
-            *([self.other] * 4),
-            *([self.queued] * 4),
+            self.other,
+            self.other,
+            self.other,
+            self.queued,
             self.queued,
             self.ready,
             self.ready,
@@ -187,11 +191,39 @@ class HomeIncubateTests(unittest.TestCase):
         _, free = self.inc._queue(after_start=4)
         self.assertEqual(free, 3)
         clicks = [c.args for c in self.click.call_args_list]
-        self.assertEqual([round(c[0] * 1920) for c in clicks[:8]], [586] * 3 + [840] * 3 + [967, 1574])
+        # 第一、三格均显示取消，第二格带特殊标志，第四格显示开始。
+        self.assertEqual([round(c[0] * 1920) for c in clicks[:4]], [586, 840, 967, 1574])
         self.assertEqual(
-            [c[0].name for c in clicks[8:]],
+            [c[0].name for c in clicks[4:]],
             [FeatureList.dialog_remember_uncheck] * 2 + [FeatureList.confirm_button_2] * 2,
         )
+
+    def test_identical_cancel_frames_advance_once_per_candidate_even_if_clicks_are_lost(self):
+        self.task.active_time = Mock(side_effect=range(100))
+        self.replay(*[self.other] * 6)
+        self.assertFalse(self.inc._select_next(self.other, 4))
+        self.assertFalse(self.inc._select_next(self.other, 4))
+        self.assertEqual([round(c.args[0] * 1920) for c in self.click.call_args_list], [586, 840, 967])
+
+    def test_delayed_selection_skips_unknown_frames_and_stops_at_start(self):
+        egg = visible_eggs(self.queued)[3]
+        unreadable = self.queued.copy()
+        unreadable[870:945, 1250:1700] = 0
+        self.task.active_time = Mock(return_value=0)
+        clicked = self.replay_tracked(
+            unreadable, self.queued, self.queued, None, np.zeros_like(self.ready), unreadable, self.ready
+        )
+        self.assertTrue(self.inc._preview(egg, 4))
+        self.assertEqual(clicked, [(1, 967 / 1920)])
+
+    def test_missing_target_or_changed_queue_does_not_replay_old_click(self):
+        egg = visible_eggs(self.queued)[3]
+        self.task.active_time = Mock(side_effect=range(100))
+        self.inc._queue = Mock(return_value=(self.started, 3))
+        clicked = self.replay_tracked(self.empty, self.queued, self.started, self.prompt, None)
+        with self.assertRaisesRegex(HatchPlacementFailed, "未能确认选中的奇波蛋可以孵化"):
+            self.inc._preview(egg, 4)
+        self.assertEqual(clicked, [(1, 967 / 1920)])
 
     def test_repeated_lost_confirmations_use_handle_confirm_and_relocate_button(self):
         ambiguous = self.checked.copy()
@@ -436,6 +468,46 @@ class HomeIncubateTests(unittest.TestCase):
         self.assertEqual((egg.x, egg.y), (713, 286))
         self.assertEqual(self.scroll.call_count, 2)
 
+    def test_overlapping_rows_and_return_to_top_do_not_revisit_cancelled_eggs(self):
+        # 实机滚动 12 格后滑块移动 50 像素，原第五行从 y=838 移到了 y=435。
+        top = paste(self.empty.copy(), "other_station", 530, 778)
+        top[193:287, 1200:1203] = 181
+        lower = paste(self.empty.copy(), "other_station", 530, 375)
+        paste(lower, "other_station", 530, 523)
+        lower[243:337, 1200:1203] = 181
+        self.assertEqual([e.index for e in visible_eggs(top)], [20, 21, 22, 23])
+        self.assertEqual([e.index for e in visible_eggs(lower)], [20, 21, 22, 23, 25, 26, 27, 28])
+        inc = self.inc
+        inc._queue = Mock(side_effect=[(top, 2), (top, 1), (self.claim, 0)])
+        inc._scroll_eggs = Mock(return_value=lower)
+        inc._preview = Mock(side_effect=lambda egg, free: egg.index >= 25)
+        with patch.object(HatchCollector, "process_building"):
+            inc.process_building()
+        self.assertEqual([c.args[0].index for c in inc._preview.call_args_list], [20, 22, 23, 25, 27])
+        self.assertEqual(inc._scroll_eggs.call_count, 2)
+
+    def test_start_on_preselected_egg_continues_on_same_scrolled_page(self):
+        # 进度在第 28 格时已显示开始按钮，直接孵当前蛋，再从第 29 格接着找。
+        lower = paste(self.empty.copy(), "other_station", 530, 523)
+        paste(lower, "other_queue", 530, 523)
+        paste(lower, "cancel_button", 1486, 876)
+        lower[243:337, 1200:1203] = 181
+        lower[550:747, 211:304] = self.claim[550:747, 211:304]
+        ready = paste(lower.copy(), "start_button", 1470, 866)
+        lower[747:845, 211:304] = self.claim[747:845, 211:304]
+        next_ready = lower.copy()
+        next_ready[523:664, 530:1200] = self.ready[184:325, 530:1200]
+        paste(next_ready, "start_button", 1470, 866)
+        self.inc._next_index = 27
+        self.replay(
+            ready, ready, ready, ready, lower, lower, lower, next_ready, next_ready, next_ready, self.claim, self.claim
+        )
+        with patch.object(HatchCollector, "process_building"):
+            self.inc.process_building()
+        self.assertEqual([c.args[0] for c in self.click.call_args_list], [0.82, 967 / 1920, 0.82])
+        self.assertEqual(self.inc.started, 2)
+        self.scroll.assert_not_called()
+
     def test_end_of_list_and_no_eggs_stop_without_click(self):
         self.assertFalse(self.inc._select_next(self.empty, 4))
         frame = self.empty.copy()
@@ -461,25 +533,45 @@ class HomeIncubateTests(unittest.TestCase):
         self.click.assert_not_called()
 
     def test_preview_timeout_only_retries_once(self):
-        self.task.loop = Mock(side_effect=[iter(()), iter((self.other, self.other)), iter(())])
+        unreadable = self.other.copy()
+        unreadable[870:945, 1250:1700] = 0
+        self.task.loop = Mock(side_effect=[iter(()), iter((unreadable, unreadable)), iter(())])
         with self.assertRaisesRegex(WaitFailedException, "未能确认选中的奇波蛋可以孵化"):
             self.inc._select_next(self.other, 4)
         self.assertEqual(self.task.loop.call_count, 3)
         self.click.assert_not_called()
 
-    def test_new_placement_does_not_skip_eggs_by_previous_station_count(self):
+    def test_cancel_after_preview_timeout_does_not_repeat_the_last_click(self):
+        self.task.active_time = Mock(side_effect=range(100))
+        self.task.loop_with_raid_notice = self.replay_raid_notice
+        self.task.loop = Mock(
+            side_effect=[iter((self.other, None)), iter((self.other, self.other)), iter((self.other, self.ready))]
+        )
+        self.assertTrue(self.inc._select_next(self.other, 4))
+        self.assertEqual([round(c.args[0] * 1920) for c in self.click.call_args_list], [586, 840])
+
+    def test_resume_after_front_insertion_and_account_for_claims_at_next_station(self):
         inc = self.inc
-        inc.started = 1
-        inc._queue = Mock(side_effect=[(self.other, 2), (self.other, 1), (self.claim, 0)])
-        inc._preview = Mock(side_effect=[False, True, True])
+        inc.started = 1  # 没有选蛋位置时不能按累计开工数跳格。
+        # 第三格入队移到首位。第一格已确认占用，移到第二格后不必重查。
+        reordered = self.other.copy()
+        reordered[184:325, 657:911] = self.other[184:325, 530:784]
+        reordered[184:325, 530:657] = self.claim[184:325, 530:657]
+        inc._queue = Mock(
+            side_effect=[(self.other, 2), (reordered, 1), (self.claim, 0), (self.other, 1), (self.claim, 0)]
+        )
+        inc._preview = Mock(side_effect=[False, True, True, True])
         with patch.object(HatchCollector, "process_building") as claim:
             inc.process_building()
-        claim.assert_called_once()
-        self.assertEqual([c.kwargs.get("after_start") for c in inc._queue.call_args_list], [None, 2, 1])
-        self.assertEqual([c.args[0].x for c in inc._preview.call_args_list], [586, 840, 586])
-        self.assertEqual(inc.started, 3)
+            inc.claimed = 2
+            inc.process_building()
+        self.assertEqual(claim.call_count, 2)
+        self.assertEqual([c.kwargs.get("after_start") for c in inc._queue.call_args_list], [None, 2, 1, None, 1])
+        self.assertEqual([c.args[0].x for c in inc._preview.call_args_list], [586, 840, 967, 840])
+        self.assertEqual(inc.started, 4)
 
     def test_full_station_and_failed_placement_do_not_retry(self):
+        self.task.active_time = Mock(side_effect=range(100))
         with patch.object(HatchCollector, "process_building"):
             self.replay(self.claim, self.claim)
             self.inc.process_building()

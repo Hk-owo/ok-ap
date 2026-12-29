@@ -50,6 +50,23 @@
       "pattern": "^부화(?:시작|하기)?$"
     }
   },
+  "hatch_unavailable": {
+    "zh_CN": {
+      "pattern": "^(?:取消孵化|退出孵化队列|完成孵化)$"
+    },
+    "zh_TW": {
+      "pattern": "^(?:取消孵化|退出孵化隊列|完成孵化)$"
+    },
+    "en_US": {
+      "pattern": "(?i)^(?:(?:cancel|complete)(?:hatching|incubation)|exit(?:hatching|incubation)queue)$"
+    },
+    "ja_JP": {
+      "pattern": "^(?:孵化|ふ化)(?:を?キャンセル|キューを終了|を?完了)$"
+    },
+    "ko_KR": {
+      "pattern": "^부화(?:취소|대기열나가기|완료)$"
+    }
+  },
   "hatch_card_prompt": {
     "zh_CN": {
       "pattern": "^本次孵化将消耗[^*×xX0-9]+星结卡[*×xX]1[,，]?是否确认孵化[?？]?$"

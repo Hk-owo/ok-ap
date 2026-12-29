@@ -8,6 +8,9 @@ import numpy as np
 from src.image.home_items import crop, reference_frame
 
 _COLUMNS = (586, 713, 840, 967, 1094)
+_FIRST_ROW = 244
+_ROW_HEIGHT = 148.5
+_TRACK_HEIGHT = 742
 
 
 def queue_slot_occupied(frame, index: int) -> bool:
@@ -23,6 +26,7 @@ class Egg:
     y: int
     special: bool
     busy: bool
+    index: int
 
 
 def _straw(frame, x):
@@ -31,7 +35,7 @@ def _straw(frame, x):
     return ((r > 185) & (g > 135) & (b < 160) & (r - b > 75)).sum(axis=1)
 
 
-def _read_egg(frame, x, y):
+def _read_egg(frame, x, y, index):
     # 右上角的星彩标志含蓝紫色尖角。也排除角上出现其他图案的蛋。
     corner = frame[y - 52 : y - 29, x + 19 : x + 45]
     blue = cv2.subtract(corner[:, :, 0], corner[:, :, 2])
@@ -44,12 +48,15 @@ def _read_egg(frame, x, y):
     tick = cv2.inRange(frame[y - 52 : y - 26, x - 47 : x - 22], np.array([75, 155, 0]), np.array([220, 240, 105]))
     busy = cv2.countNonZero(cv2.bitwise_or(green, orange)) > 350 or cv2.countNonZero(tick) > 12
 
-    return Egg(x, y, bool(special), busy)
+    return Egg(x, y, bool(special), busy, index)
 
 
 def visible_eggs(frame) -> list[Egg]:
     """任一列的巢都能定位行，再逐格核实，兼容滚动后不完整的首尾行。"""
     frame = reference_frame(frame)
+    # 滑块移动一个自身高度，列表滚过一屏。用巢的实际纵坐标补齐非整行滚动。
+    thumb = _scroll_thumb(frame)
+    offset = thumb[0] * _TRACK_HEIGHT / thumb[1] if thumb else 0
     columns = [_straw(frame, x) for x in _COLUMNS]
     lines = np.flatnonzero(np.max(columns, axis=0) > 4)
     eggs = []
@@ -59,18 +66,25 @@ def visible_eggs(frame) -> list[Egg]:
         y = int(pair[-1]) - 52
         if not 230 <= y <= 860:
             continue
-        for x, straw in zip(_COLUMNS, columns, strict=True):
+        row = round((offset + y - _FIRST_ROW) / _ROW_HEIGHT)
+        for col, (x, straw) in enumerate(zip(_COLUMNS, columns, strict=True)):
             if straw[y + 41 : y + 55].sum() >= 24:
-                eggs.append(_read_egg(frame, x, y))
+                eggs.append(_read_egg(frame, x, y, row * len(_COLUMNS) + col))
     return eggs
+
+
+def _scroll_thumb(frame) -> tuple[int, int] | None:
+    # 只取滑块中间两列。缩放后的边缘会混入底色，使末页滑块高度少算一两个像素。
+    track = frame[193 : 193 + _TRACK_HEIGHT, 1200:1202, 1]
+    gray = track.mean(axis=1)
+    thumb = np.flatnonzero((gray > 165) & (gray < 190))
+    return (int(thumb[0]), int(thumb[-1] - thumb[0]) + 1) if len(thumb) > 8 else None
 
 
 def scroll_position(frame) -> int | None:
     """返回滑块上缘。没有滚动条时列表只有一屏。"""
-    track = reference_frame(frame)[193:935, 1200:1203, 1]
-    gray = track.mean(axis=1)
-    thumb = np.flatnonzero((gray > 165) & (gray < 190))
-    return int(thumb[0]) if len(thumb) > 8 else None
+    thumb = _scroll_thumb(reference_frame(frame))
+    return thumb[0] if thumb else None
 
 
 def special_egg_preview(frame) -> bool:

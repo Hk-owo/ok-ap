@@ -275,6 +275,11 @@ def ocr_examples(game: GameText, stages, maps):
                 word("ui_common_time_04").format("09"),
             ],
             "start_hatching": [text("home_building_group", 3023, "startButtonWord")],
+            "hatch_unavailable": [
+                word("ui_shortcut_text_module_product_queue_cancel_item_egg"),
+                word("ui_shortcut_text_module_product_queue_back_egg"),
+                word("Product_moduleProductFormula_Normal_1002"),
+            ],
             "hatch_card_prompt": [
                 hatch_prompt.format("", text("common_item", key))
                 for key, item in BACKPACK_ITEMS.items()
