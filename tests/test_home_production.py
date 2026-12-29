@@ -20,6 +20,7 @@ from src.home.production import (
     SCROLL_AFTER_SLEEP,
     ProductionPanel,
     RecipeNotFoundError,
+    queue_head_seconds,
 )
 from src.home.reading import HomeReadError
 from src.image.home_recipes import recipe_tab_pos
@@ -729,6 +730,36 @@ class ProductionScreenTest(unittest.TestCase):
 
     def building(self, kind):
         return ProductionPanel(BuildingNavigator(self.task), kind)
+
+    def test_first_queue_slot_uses_clock_strip_only(self):
+        for filename, expected in (
+            ("smeltery_default_0", 4919),  # 01时21分
+            ("mill_default_0", None),
+            ("cooking_shop_default_0", None),
+        ):
+            with self.subTest(filename=filename):
+                frame = cv2.imread(f"ok_templates/home_recipes_{filename}.png")
+                self.assertEqual(queue_head_seconds(self.task, frame, HomeBuilding.SMELTERY), expected)
+
+    def test_queue_duration_locales_and_invalid_reads(self):
+        frame = np.zeros((1080, 1920, 3), np.uint8)
+        for label, expected in (
+            ("01時21分", 4919),
+            ("12分16秒", 736),
+            ("01時間02分", 3779),
+            ("05m09s", 309),
+            ("03분15초", 195),
+            ("09秒", 9),
+            ("", None),
+            ("制作完成!", None),
+            ("95/353", None),
+            ("00秒", None),
+            ("60分20秒", None),
+            ("01时", None),
+            ("13分", None),
+        ):
+            with self.subTest(label=label), patch("src.home.production.recognize", return_value=[label]):
+                self.assertEqual(queue_head_seconds(self.task, frame, HomeBuilding.FORGE), expected)
 
     def test_accelerated_preview_must_agree_with_recipe_and_quantity(self):
         panel = self.building(HomeBuilding.MILL)

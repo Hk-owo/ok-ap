@@ -22,7 +22,7 @@ from src.data.home_recipes import ForgingRecipe, HomeRecipe
 from src.data.home_tabs import item_tab_key
 from src.home import market
 from src.home import optimization as opt
-from src.home.building_session import BuildingObservation, BuildingSession
+from src.home.building_session import BuildingObservation, BuildingSession, queue_head_at
 from src.home.buildings import BuildingNavigator
 from src.home.forge import ForgePanel, ForgeRecipeLockedError, planned_slot_targets
 from src.home.harvest import claim_home
@@ -45,7 +45,13 @@ from src.home.planner import (
     ready_forging,
     select_orders,
 )
-from src.home.production import QUEUE_CAPACITY, InsufficientMaterials, ProductionPanel, RecipeNotFoundError
+from src.home.production import (
+    QUEUE_CAPACITY,
+    InsufficientMaterials,
+    ProductionPanel,
+    RecipeNotFoundError,
+    find_claim_baskets,
+)
 from src.home.reading import HomeReadError
 from src.home.sales import HomeSales
 from src.home.terminal import (
@@ -55,6 +61,7 @@ from src.home.terminal import (
     allocate_batches,
     available_stock,
     batch_outputs,
+    batch_remaining,
     remaining_inputs,
 )
 from src.home.workshop import Workshop
@@ -307,7 +314,7 @@ def _start(nav, terminal, snapshot, step, runs, expected_free, machine_eta):
     panel = ProductionPanel(nav, building)
     frame, free = panel.read_queue("free production slots")
     if not free or free < expected_free:
-        return "full", free
+        return "full", (frame, free, len(find_claim_baskets(nav.task, frame)))
     frame = panel.open_recipe(frame, recipe)
     verify = Workshop(panel).select_materials(frame, recipe, step.item, step.inputs)
 
@@ -330,7 +337,7 @@ def _start_forge(nav, terminal, snapshot, step, runs, expected_free, machine_eta
     if baskets:
         return "collect", None
     if not free or free < expected_free:
-        return "full", free
+        return "full", (frame, free, baskets)
     frame = forge.open_recipe(frame, recipe)
     preferred = set(step.costs())
     slots = planned_slot_targets(recipe, preferred)
@@ -587,6 +594,22 @@ class ProductionSession:
         self.demand_status = result.status
         return [step for step in result.steps if isinstance(step.recipe, HomeRecipe)]
 
+    def _expected_slots(self, building, number):
+        # 老批次缺少实例号时，只能在同类建筑唯一时归入该队列。
+        loc = building, number
+        default = loc if len(self.session.locations[building]) == 1 else None
+        return sum(
+            batch_remaining(b) if "attempts" in b else 1
+            for b in self.snapshot["batches"]
+            if b["building"] == building and self.memory.locations.get(b["id"], default) == loc
+        )
+
+    def _probe(self, targets):
+        groups = self.session.probe_all(targets, keep_last_open=True, expected_slots=self._expected_slots)
+        self.observations = {(o.building, o.number): o for group in groups.values() for o in group}
+        self.machine_eta = self.memory.tails(self.snapshot["batches"], self.observations)
+        return groups
+
     def probe_buildings(self):
         self.demand = self._production_steps()
         stock = available_stock(self.snapshot)
@@ -595,9 +618,7 @@ class ProductionSession:
             first_recipe = self.demand[0].recipe
             first_buildings = () if isinstance(first_recipe, dict) else first_recipe.buildings
             ordered = sorted(targets, key=lambda b: b in first_buildings)
-            groups = self.session.probe_all(ordered, keep_last_open=True)
-            self.observations = {(o.building, o.number): o for group in groups.values() for o in group}
-            self.machine_eta = self.memory.tails(self.snapshot["batches"], self.observations)
+            self._probe(ordered)
             for key in list(self.memory.stall_count):
                 if any(o.free_slots and o.building in key for o in self.observations.values()):
                     del self.memory.stall_count[key]
@@ -655,7 +676,9 @@ class ProductionSession:
             case "changed":
                 return State.SYNC_INVENTORY
             case "full":
-                self.observations[location] = replace(obs, free_slots=detail)
+                frame, free, baskets = detail
+                at = queue_head_at(self.task, frame, obs.building, free, baskets, self._expected_slots(*location))
+                self.observations[location] = replace(obs, free_slots=free, baskets=baskets, head_at=at)
                 return State.PLAN
             case "collect":
                 return self._collect_products()
@@ -841,9 +864,7 @@ class ProductionSession:
         try:
             if stop := checkpoint():
                 return stop
-            rows = self.session.probe_all([building], keep_last_open=True)[building]
-            self.observations = {(building, o.number): o for o in rows}
-            self.machine_eta = self.memory.tails(self.snapshot["batches"], self.observations)
+            rows = self._probe([building])[building]
             if any(o.free_slots for o in rows):
                 self.memory.stall_count.pop((building,), None)
             if any(o.baskets for o in rows) and self._collect_products() == State.SYNC_INVENTORY:
@@ -860,7 +881,7 @@ class ProductionSession:
                     occupied |= bool(candidates)
                 else:
                     if occupied and not any("attempts" in b for b in self.snapshot["batches"]):
-                        self._backoff((building,), backoffs)
+                        self._queue_revisit((building,), self.observations.values(), backoffs)
                     return State.SYNC_INVENTORY if changed_recipe else None
                 step = replace(step, building=building, number=obs.number)
                 try:
@@ -882,7 +903,13 @@ class ProductionSession:
             self.observations.clear()
             self._leave()
 
-    def _backoff(self, key, times):
+    def _queue_revisit(self, key, candidates, times):
+        # 仅替代外部占槽的退避时间，已有批次和其他任务的唤醒时间照常生效。
+        heads = [o.head_at for o in candidates if o.head_at is not None]
+        if heads:
+            times.append(min(heads))
+            self.memory.stall_count.pop(key, None)
+            return
         count = self.memory.stall_count.get(key, 0)
         times.append(time.time() + (120, 300, 600)[count])
         self.memory.stall_count[key] = min(count + 1, 2)
@@ -896,7 +923,7 @@ class ProductionSession:
         batches = self.snapshot["batches"]
         backoffs = []
         stock = available_stock(self.snapshot)
-        stalled = set()
+        stalled = {}
         for step in self.demand:
             if isinstance(step.recipe, dict):
                 continue
@@ -920,12 +947,12 @@ class ProductionSession:
                 and (b["id"] not in self.memory.locations or self.memory.locations[b["id"]] in locations)
             ]
             if sum(b.get("attempts", 1) for b in occupied) < QUEUE_CAPACITY * len(candidates):
-                stalled.add(tuple(buildings))
+                stalled.setdefault(tuple(buildings), []).extend(candidates)
             if occupied:
                 # Keep the release deadline when forge_gap replaces observations.
                 backoffs.append(min(b["eta_at"] for b in occupied))
-        for key in stalled:
-            self._backoff(key, backoffs)
+        for key, candidates in stalled.items():
+            self._queue_revisit(key, candidates, backoffs)
         if not batches and not backoffs:
             fallback = ready_batches(
                 self.snapshot,

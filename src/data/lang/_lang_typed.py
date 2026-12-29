@@ -171,6 +171,9 @@ class HomeProductionModule(_LangModuleBaseT):
     batch_duration: re.Pattern[str]
     """(?=[0-9])(?:([0-9]+)小时)?(?:([0-9]{1,2})分钟)?(?:([0-9]{1,2})秒)?"""
 
+    queue_duration: re.Pattern[str]
+    """(?=[0-9])(?:([0-9]{1,3})时)?(?:([0-9]{1,2})分)?(?:([0-9]{1,2})秒)?"""
+
     start_hatching: re.Pattern[str]
     """^开始孵化$"""
 

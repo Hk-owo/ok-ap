@@ -1,5 +1,6 @@
 """Building management session shared by dispatch and read-only queue probes."""
 
+import time
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
 
@@ -9,7 +10,7 @@ from src.core.base_game_task import BaseGameTask
 from src.data.home_buildings import HomeBuilding
 from src.home.buildings import BuildingNavigator
 from src.home.forge import ForgePanel
-from src.home.production import ProductionPanel, find_claim_baskets
+from src.home.production import QUEUE_CAPACITY, ProductionPanel, find_claim_baskets, queue_head_seconds
 
 
 @dataclass(frozen=True, slots=True)
@@ -22,6 +23,17 @@ class BuildingObservation:
     card: Box
     free_slots: int
     baskets: int = 0
+    head_at: float | None = None
+
+
+def queue_head_at(task, frame, building, free, baskets, expected_slots):
+    occupied = QUEUE_CAPACITY - free
+    if not occupied or baskets or expected_slots is None or occupied == expected_slots:
+        return None
+    now = time.time()
+    seconds = queue_head_seconds(task, frame, building)
+    task.log_info(f"Queue {building}: occupied={occupied}, ledger={expected_slots}, head_seconds={seconds}")
+    return now + seconds if seconds else None
 
 
 class BuildingSession:
@@ -64,23 +76,30 @@ class BuildingSession:
         self.nav.open(building, card)
         self.current = location
 
-    def probe(self, building: HomeBuilding, number: int, page: int, card: Box) -> BuildingObservation:
+    def probe(
+        self, building: HomeBuilding, number: int, page: int, card: Box, *, expected_slots: int | None = None
+    ) -> BuildingObservation:
         """Read one queue and leave its panel open. On failure let the caller decide when to leave."""
         self.open(building, number, page, card)
         assert self.nav is not None
         try:
             if building == HomeBuilding.FORGE:
-                _, free, baskets = ForgePanel(self.nav).read_queue()
+                frame, free, baskets = ForgePanel(self.nav).read_queue()
             else:
                 frame, free = ProductionPanel(self.nav, building).read_queue("free production slots")
                 baskets = 0 if free else len(find_claim_baskets(self.task, frame))
-            return BuildingObservation(building, number, page, card, free, baskets)
+            head_at = queue_head_at(self.task, frame, building, free, baskets, expected_slots)
+            return BuildingObservation(building, number, page, card, free, baskets, head_at)
         except BaseException:
             self.current = None
             raise
 
     def probe_all(
-        self, targets: Collection[HomeBuilding], *, keep_last_open: bool = False
+        self,
+        targets: Collection[HomeBuilding],
+        *,
+        keep_last_open: bool = False,
+        expected_slots: Callable[[HomeBuilding, int], int] | None = None,
     ) -> dict[HomeBuilding, list[BuildingObservation]]:
         """Refresh the full target index, then probe each instance in index order."""
         observations = {building: [] for building in targets}
@@ -89,7 +108,8 @@ class BuildingSession:
         self._index(set(observations))
         for building, rows in observations.items():
             for number, (page, card) in enumerate(self.locations[building]):
-                rows.append(self.probe(building, number, page, card))
+                expected = expected_slots(building, number) if expected_slots else None
+                rows.append(self.probe(building, number, page, card, expected_slots=expected))
         if not keep_last_open:
             self.close_panel()
         return observations

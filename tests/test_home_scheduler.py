@@ -325,6 +325,7 @@ class SchedulingTests(unittest.TestCase):
         self.forge.read_queue.return_value = (object(), 4, [])
         self.enterContext(patch("src.home.building_session.ProductionPanel", return_value=self.panel))
         self.enterContext(patch("src.home.building_session.ForgePanel", return_value=self.forge))
+        self.head_seconds = self.enterContext(patch("src.home.building_session.queue_head_seconds", return_value=None))
         self.scanned = set()
 
     def load(self, counts):
@@ -513,6 +514,65 @@ class SchedulingTests(unittest.TestCase):
         self.panel.read_queue.return_value = (None, 0)
         self.assertEqual(self.once(), ("waiting", 130))
         self.panel.start_batch.assert_not_called()
+        self.head_seconds.assert_not_called()
+
+    def test_external_queue_only_changes_revisit_time(self):
+        building = self.setup_wood()
+        before = self.path.read_bytes()
+        frame = object()
+        self.panel.read_queue.return_value = (frame, 0)
+        self.head_seconds.return_value = 1500
+        self.assertEqual(self.once(), ("waiting", 1600))
+        self.head_seconds.assert_called_once_with(self.task, frame, building)
+        self.assertFalse(scheduler._manual_memory[self.t].stall_count)
+        self.assertEqual(self.path.read_bytes(), before)
+        self.claim.assert_not_called()
+        self.scan.assert_not_called()
+
+    def test_queue_head_replaces_only_backoff_and_preserves_existing_batch(self):
+        building = self.setup_wood(3)
+        self.t.confirm_start(self.t.read()["revision"], 350000, TERMINAL_RECIPES[350000], building, 1, {300000: 3}, 900)
+        before = self.path.read_bytes()
+        self.panel.read_queue.return_value = (object(), 0)
+        for seconds, wake in ((None, 220), (360, 460), (1200, 900), (None, 220)):
+            with self.subTest(seconds=seconds):
+                self.head_seconds.return_value = seconds
+                self.assertEqual(self.once(), ("waiting", wake))
+                self.assertEqual(self.path.read_bytes(), before)
+
+    def test_full_instances_use_earliest_readable_head(self):
+        self.setup_wood(3, 3)
+        self.panel.read_queue.return_value = (object(), 0)
+        self.head_seconds.side_effect = [450, None, 380]
+        self.assertEqual(self.once(), ("waiting", 480))
+        self.assertFalse(scheduler._manual_memory[self.t].stall_count)
+
+    def test_queue_head_does_not_delay_new_batch(self):
+        self.setup_wood()
+        self.panel.read_queue.return_value = (object(), 3)
+        self.head_seconds.return_value = 420
+        self.assertEqual(self.once(), ("waiting", 103))
+        self.assertEqual(self.t.read()["batches"][0]["eta_at"], 103)
+
+    def test_dispatch_recheck_uses_new_full_queue_frame(self):
+        building = self.setup_wood()
+        full = object()
+        self.panel.read_queue.side_effect = [(object(), 4), (full, 0)]
+        self.head_seconds.return_value = 420
+        self.assertEqual(self.once(), ("waiting", 520))
+        self.head_seconds.assert_called_once_with(self.task, full, building)
+        self.panel.start_batch.assert_not_called()
+
+    def test_external_forge_queue_uses_head_instead_of_backoff(self):
+        self.t.add_request(50045, 1)
+        self.load(dict.fromkeys(required_items(self.t.read()), 1000))
+        frame = object()
+        self.forge.read_queue.return_value = (frame, 0, 0)
+        self.head_seconds.return_value = 420
+        with patch("src.home.scheduler.time.time", return_value=100):
+            self.assertEqual(self.once(), ("waiting", 520))
+        self.head_seconds.assert_called_once_with(self.task, frame, HomeBuilding.FORGE)
+        self.forge.start_batch.assert_not_called()
 
     def test_manual_wait_rechecks_unsettled_batch_after_cooldown(self):
         now = [100]
@@ -628,12 +688,13 @@ class SchedulingTests(unittest.TestCase):
 
     def test_completed_slots_in_full_production_queue_are_collected_before_backoff(self):
         self.setup_wood()
-        full = object()
-        self.panel.read_queue.side_effect = [(full, 0), (object(), 2), (object(), 2)]
+        full, partial = object(), object()
+        self.panel.read_queue.side_effect = [(full, 0), (partial, 2), (object(), 2)]
         self.task.find_feature.return_value = [SimpleNamespace(y=y, height=36) for y in (550, 650)]
         self.scan.return_value = {300000: 3, 350000: 0}
         self.assertEqual(self.once(), ("waiting", 103))
         self.assertIs(self.task.find_feature.call_args.kwargs["frame"], full)
+        self.head_seconds.assert_called_once_with(self.task, partial, HomeBuilding.WORKBENCH)
         self.claim.assert_called_once()
         self.panel.start_batch.assert_called_once()
 

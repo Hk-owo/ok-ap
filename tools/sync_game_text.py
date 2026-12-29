@@ -269,6 +269,11 @@ def ocr_examples(game: GameText, stages, maps):
                 word("ui_timeUtil_07").format(16, 40),
                 word("ui_timeUtil_11").format(2),
             ],
+            "queue_duration": [
+                word("ui_common_time_02").format("01", "21"),
+                word("ui_common_time_03").format("12", "16"),
+                word("ui_common_time_04").format("09"),
+            ],
             "start_hatching": [text("home_building_group", 3023, "startButtonWord")],
             "hatch_card_prompt": [
                 hatch_prompt.format("", text("common_item", key))

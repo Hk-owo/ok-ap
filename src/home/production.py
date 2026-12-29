@@ -73,7 +73,7 @@ class StartedBatch:
 
 
 def _duration_range(pattern, text):
-    """小时级预览省略秒。返回画面可能表示的最短和最长时长。"""
+    """小时级显示省略秒。返回画面可能表示的最短和最长时长。"""
     if not text or not (match := pattern.fullmatch(text)):
         return None
     hours, minutes, seconds = match.groups()
@@ -87,6 +87,21 @@ def _duration_range(pattern, text):
         return None
     total = h * 3600 + m * 60 + s
     return total, total + (59 if h else 0)
+
+
+def queue_head_seconds(task, frame, building: HomeBuilding) -> int | None:
+    """只读第一格时钟右侧的倒计时，避开上方的已做数量和下方的排队项。"""
+    if frame is None:
+        return None
+    image = reference_frame(frame)
+    strip = image[704:738, 210:341] if building == HomeBuilding.FORGE else image[597:631, 324:455]
+    labels = recognize(task, [strip])
+    if not labels:
+        return None
+    for pattern in task.lang.home_production.matchers_for_all_locales("queue_duration"):
+        if isinstance(pattern, re.Pattern) and (duration := _duration_range(pattern, labels[0])):
+            return duration[1] or None
+    return None
 
 
 def count_idle_slots(task, frame: MatLike) -> int:
