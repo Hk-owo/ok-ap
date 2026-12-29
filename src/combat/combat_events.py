@@ -110,6 +110,18 @@ class EventQueue:
                 return
             self._queue = deque(event for event in self._queue if event.source_index != source_index)
 
+    def take_latest(self, name: str, source_index: int) -> CombatEvent | None:
+        """合并本槽及全局同名事件，保留其他事件的入队顺序。"""
+        with self._lock:
+            latest = None
+            for _ in range(len(self._queue)):
+                event = self._queue.popleft()
+                if event.name == name and event.source_index in (None, source_index):
+                    latest = event
+                else:
+                    self._queue.append(event)
+            return latest
+
     def clear(self) -> None:
         with self._lock:
             self._queue.clear()

@@ -578,6 +578,8 @@ class Combat:
         now = self.task.active_time()
         self.chars = chars
         self.state.reset_team(count)
+        for char in chars:
+            char.reset_behavior()
         self.state.end_reason = ""
         self.state.started_at = now
         self.state.set_current(index, now)

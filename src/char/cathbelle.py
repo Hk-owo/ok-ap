@@ -1,93 +1,89 @@
+"""姬瑟贝露专属行为：QTE/E 派生重击二叠霸体易伤，N4/R 落地/完美格挡派生重击三消耗雷暗印记破架势。"""
+
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from collections.abc import Sequence
 
-from src.char.base_char import BaseChar, SwitchPriority
+from src.char.base_char import BaseChar
+from src.char.roles import RoleBreak
+from src.combat.default_scheduler.actions import (
+    ActionStep,
+    PerformResult,
+    act_char,
+    act_custom,
+    act_skill_once,
+    act_sleep,
+)
 
-if TYPE_CHECKING:
-    from src.combat.combat import Combat
-    from src.combat.combat_state import SlotState
+from ._break import HeavyBreakBehavior
 
 
-class Cathbelle(BaseChar):
-    display_name = "姬瑟贝露"
-    preempt_on_parry = True
-    defer_opening = True
+class CathbelleBehavior(HeavyBreakBehavior):
+    MARK_ELEMENTS = ("lightning", "dark")
+    MARKS_WITHOUT_TRACKING = 2
+    ROTATION_DONE_EVENT = "cathbelle.rotation_done"
+    PARRY_PREFIX = "cathbelle"
+    PARRY_HEAVY_OP = "heavy_hold"
+    PARRY_HEAVY_PARAMS = {"heavy_kind": 3}
 
-    HEAVY2_HOLD_TIME = 0.85
-    HEAVY3_HOLD_TIME = 0.90
-    HEAVY_SETTLE_TIME = 0.25
-    Q_SETTLE_TIME = 0.35
-    ULT_AXE_LAND_DELAY = 0.35
-    PARRY_SETTLE_TIME = 0.08
-    QTE_ENTRY_WINDOW = 2.0
-    POISE_DURATION = 12.0
-    MAX_FIELD_DURATION = 10.0
+    HEAVY2_HOLD_TIME: float = 0.85
+    HEAVY3_HOLD_TIME: float = 0.90
+    HEAVY_SETTLE_TIME: float = 0.25
+    Q_SETTLE_TIME: float = 0.35
+    ULT_AXE_LAND_DELAY: float = 0.35
+    PARRY_SETTLE_TIME: float = 0.08
+    QTE_ENTRY_WINDOW: float = 2.0
 
-    def __init__(
-        self,
-        combat: Combat,
-        index: int,
-        char_name: str | None = None,
-        confidence: float = 1.0,
-    ) -> None:
-        super().__init__(combat, index, char_name=char_name, confidence=confidence)
+    POISE_TIMER_PREFIX: str = "cathbelle_poise"
+    POISE_DURATION: float = 12.0
+    BUFF_DURATION: float = 12.0
+
+    def __init__(self, char: BaseChar) -> None:
+        super().__init__(char)
         self._last_qte_switch_time: float = -1.0
-        self._poise_fallback_started_at: float = -1.0
-        self._poise_fallback_combat_started_at: float = -1.0
-        self._poise_fallback_slot: SlotState | None = None
+        self._e_casted_for_heavy: bool = False
+        self._r_casted_for_heavy: bool = False
+
+    def _would_spend_dark_below_2(self, *, cost: int = 1) -> bool:
+        """优先读取调度器印记预留协议（如源千代声明保留暗印记 ≥ 2）；无调度器时回退直查。"""
+        if not self.state.policy.collect_element_marks:
+            return False
+        mech = self.mechanics
+        if mech is not None and mech.mark_reserves.reserved_minimum("dark", exclude_owner=self.index) > 0:
+            return mech.mark_reserves.would_spend_one_type_violate(
+                "lightning", "dark", cost, marks=self.state.element_marks, exclude_owner=self.index
+            )
+        if self.combat.has_char("MinamotoChiyo") is None:
+            return False
+        dark = int(self.state.element_marks.get("dark", 0))
+        lightning = int(self.state.element_marks.get("lightning", 0))
+        return dark > lightning and dark - cost < 2
+
+    def _should_preserve_dark_for_chiyo_heavy3(self) -> bool:
+        """源千代队中，若重击三型会直接把暗印记消耗到 < 2（且雷印记不足替代），则改用重击二型保留暗印记。"""
+        return self._would_spend_dark_below_2(cost=2)
+
+    def _should_skip_break_heavy_for_chiyo(self) -> bool:
+        """源千代队中已持有怪力增益且本次重击会把暗印记压到 < 2 时，跳过重击保留暗印记供鬼手增伤。"""
+        return self._would_spend_dark_below_2(cost=1) and self._has_poise_active()
 
     def _is_c1(self) -> bool:
-        return bool((getattr(self.combat, "meta", None) or {}).get("cathbelle_c1", False))
+        return bool(self.combat.meta.get("cathbelle_c1", False))
 
     def _ult_axe_delay(self) -> float:
-        raw = (getattr(self.combat, "meta", None) or {}).get("cathbelle_ult_axe_delay", self.ULT_AXE_LAND_DELAY)
+        raw = self.combat.meta.get("cathbelle_ult_axe_delay", self.ULT_AXE_LAND_DELAY)
+        if not isinstance(raw, (str, int, float)):
+            raise TypeError("Expected a numeric combat setting")
         return max(0.0, float(raw))
 
     def _poise_timer_key(self) -> tuple[str, int, str]:
-        return ("char", self.index, "cathbelle_poise")
+        return ("char", self.index, self.POISE_TIMER_PREFIX)
 
     def _mark_poise(self) -> None:
-        if self.state.policy.track_timers:
-            self.state.timers.set(self._poise_timer_key(), self.POISE_DURATION)
-            return
-        self._poise_fallback_started_at = self.task.active_time()
-        self._poise_fallback_combat_started_at = self.state.started_at
-        self._poise_fallback_slot = self.combat.slot_state(self)
+        self._timers.set(self._poise_timer_key(), self.POISE_DURATION)
 
     def _has_poise_active(self) -> bool:
-        if self.state.policy.track_timers:
-            return self.state.timers.is_active(self._poise_timer_key())
-        if (
-            self._poise_fallback_started_at < 0
-            or not self.state.active
-            or self._poise_fallback_combat_started_at != self.state.started_at
-            or not (0 <= self.index < len(self.state.slots))
-            or self._poise_fallback_slot is not self.state.slots[self.index]
-        ):
-            return False
-        return self.time_elapsed_accounting_for_freeze(self._poise_fallback_started_at) < self.POISE_DURATION
-
-    def _turn_elapsed(self) -> float:
-        start = self.last_switch_in_time if self.last_switch_in_time >= 0 else self.last_perform
-        if start < 0:
-            return 0.0
-        return self.time_elapsed_accounting_for_freeze(start)
-
-    def _has_other_carry(self) -> bool:
-        return any(
-            ally is not self
-            and ally.name != self.name
-            and ally.defer_opening
-            and not hasattr(ally, "_should_yield_break")
-            for ally in self.combat.chars
-        )
-
-    def _can_continue(self) -> bool:
-        return self.state.active and self.is_current_char and not self.combat.should_yield_perform(self)
-
-    def _should_yield_break(self) -> bool:
-        return self.state.boss.broken and self._has_other_carry()
+        return self._timers.active(self._poise_timer_key())
 
     def _should_qte_heavy2(self) -> bool:
         switch_in = self.last_switch_in_time
@@ -95,126 +91,195 @@ class Cathbelle(BaseChar):
             switch_in > self.state.started_at + 0.05
             and switch_in > self.last_perform_end
             and switch_in != self._last_qte_switch_time
-            and self._turn_elapsed() <= self.QTE_ENTRY_WINDOW
+            and self.turn_elapsed() <= self.QTE_ENTRY_WINDOW
         )
 
-    def _consume_recent_parry_event(self) -> bool:
-        events = self.state.events.drain()
-        if not events:
-            return False
-        now = self.state.clock.now
-        parried = False
-        for event in events:
-            if (
-                event.name == "combat.flash_yellow"
-                and (event.source_index is None or event.source_index == self.index)
-                and now - event.timestamp <= 1.5
-            ):
-                parried = True
-            elif event.name != "combat.flash_yellow":
-                self.state.events.emit(event)
-        return parried
+    def _complete_heavy(self, heavy_kind: int, *, from_e: bool = False) -> None:
+        if heavy_kind == 2 or from_e:
+            self._mark_poise()
+        if self._can_continue():
+            ttl = self.POISE_DURATION if heavy_kind == 2 else self.BUFF_DURATION
+            self.emit(f"cathbelle.heavy{heavy_kind}_done", _ttl=ttl)
 
-    def _perform_hold_heavy(
+    def op_qte_heavy2(
         self,
-        heavy_kind: int,
         *,
         duration: float | None = None,
         settle: float | None = None,
-    ) -> bool:
-        default_hold = self.HEAVY2_HOLD_TIME if heavy_kind == 2 else self.HEAVY3_HOLD_TIME
+    ) -> PerformResult:
+        """入场 QTE 后直接长按普攻衔接二型重击，获得 12 秒韧性提高并挂易伤。"""
+        if not self._should_qte_heavy2():
+            return PerformResult.COMPLETE
+        self._last_qte_switch_time = self.last_switch_in_time
+        hold_time = self.HEAVY2_HOLD_TIME if duration is None else duration
+        wait = self.HEAVY_SETTLE_TIME if settle is None else settle
+        if not self.hold_attack(hold_time, settle=wait):
+            return PerformResult.RETRY
+        self._complete_heavy(2)
+        return PerformResult.COMPLETE
+
+    def op_cast_r_for_heavy(self) -> PerformResult:
+        """施放 R 并记录状态，供后续落地等待与三型重击步衔接。"""
+        self._r_casted_for_heavy = False
+        if not self.skill_ready("r"):
+            return PerformResult.COMPLETE
+        if not self.cast_skill("r"):
+            return PerformResult.COMPLETE if self._can_continue() else PerformResult.RETRY
+        self._r_casted_for_heavy = True
+        return PerformResult.COMPLETE
+
+    def op_heavy_hold(
+        self,
+        *,
+        heavy_kind: int | None = None,
+        duration: float | None = None,
+        settle: float | None = None,
+        consume_e_casted: bool = False,
+    ) -> PerformResult:
+        """单步长按接二型或三型重击（heavy_kind=None 时一命自动选三型）。"""
+        kind = (3 if self._is_c1() else 2) if heavy_kind is None else heavy_kind
+        if kind not in (2, 3):
+            raise ValueError(f"Invalid cathbelle heavy_kind: {kind!r}; expected 2 or 3")
+        from_e = consume_e_casted and self._e_casted_for_heavy
+        if self._has_poise_active() and self._would_spend_dark_below_2(cost=kind - 1):
+            if consume_e_casted:
+                self._e_casted_for_heavy = False
+            return PerformResult.COMPLETE
+        default_hold = self.HEAVY2_HOLD_TIME if kind == 2 else self.HEAVY3_HOLD_TIME
         hold_time = default_hold if duration is None else duration
         wait = self.HEAVY_SETTLE_TIME if settle is None else settle
-        with self.combat.uninterruptible():
-            if not self.hold_attack(hold_time, settle=wait):
-                return False
-        if heavy_kind == 2:
-            self._mark_poise()
-        return True
+        if not self.hold_attack(hold_time, settle=wait):
+            return PerformResult.RETRY
+        if consume_e_casted:
+            self._e_casted_for_heavy = False
+        self._complete_heavy(kind, from_e=from_e)
+        return PerformResult.COMPLETE
 
-    def _perform_e_heavy(self) -> bool:
-        if not self.skill_ready("e"):
-            return self._can_continue()
-        with self.combat.uninterruptible():
-            if not self.cast_skill("e"):
-                return self._can_continue()
-        duration = self.HEAVY3_HOLD_TIME if self._is_c1() else None
-        return self._perform_hold_heavy(2, duration=duration)
+    def _e_heavy_steps(self, name_prefix: str, *, condition) -> tuple[ActionStep, ...]:
+        def _reset_e_casted(_combat, behavior) -> PerformResult:
+            behavior._e_casted_for_heavy = False
+            return PerformResult.COMPLETE
 
-    def _perform_burst_heavy3(self) -> bool:
-        if not self.skill_ready("r"):
-            return self._can_continue()
-        with self.combat.uninterruptible():
-            if not self.cast_skill("r"):
-                return self._can_continue()
-            delay = self._ult_axe_delay()
-            if delay > 0 and not self.wait_action(delay):
-                return False
-            return self.hold_attack(self.HEAVY3_HOLD_TIME, settle=self.HEAVY_SETTLE_TIME)
-
-    def _perform_combo_heavy(self, *, hits: int, heavy_kind: int) -> bool:
-        if hits > 0 and not self.normal_attack(hits):
-            return False
-        if not self._can_continue():
-            return False
-        return self._perform_hold_heavy(heavy_kind)
-
-    def get_switch_priority(self, current_char: BaseChar | None = None) -> int:
-        """先手队友完成铺场后切入打重击破韧；Boss 破防后若无其他爆发/猛攻位则继续输出。"""
-        has_openers = any(ally is not self and not ally.defer_opening for ally in self.combat.chars)
-        openers_acted = self.combat.allies_acted_since(
-            self,
-            self.last_perform_end,
-            predicate=lambda ally: not ally.defer_opening,
+        return (
+            act_custom(_reset_e_casted, on_fail="skip", name=f"{name_prefix}_reset"),
+            act_char(
+                "cast_e_for_heavy",
+                uninterruptible=True,
+                condition=condition,
+                on_fail="skip",
+                name=f"{name_prefix}_e",
+            ),
+            act_char(
+                "heavy_hold",
+                heavy_kind=None,
+                consume_e_casted=True,
+                uninterruptible=True,
+                condition=lambda c, b: b._e_casted_for_heavy,
+                on_fail="retry",
+                name=f"{name_prefix}_heavy",
+            ),
         )
-        if self.state.boss.broken:
-            has_other_carry = self._has_other_carry()
-            if not has_other_carry and (not has_openers or openers_acted):
-                return SwitchPriority.HIGH + 15
-            return SwitchPriority.NO if has_other_carry else SwitchPriority.LOW
-        if has_openers and not openers_acted:
-            return SwitchPriority.LOW
-        if self.combat.allies_acted_since(self, self.last_perform_end) or has_openers:
-            return SwitchPriority.HIGH + 10
-        return SwitchPriority.NORMAL
 
-    def do_perform(self) -> None:
-        parried = self._consume_recent_parry_event()
-        if parried:
-            if self.PARRY_SETTLE_TIME > 0 and not self.wait_action(self.PARRY_SETTLE_TIME):
-                return
-            if not self._perform_hold_heavy(3):
-                return
+    def _burst_heavy3_steps(self, delay: float) -> tuple[ActionStep, ...]:
+        return (
+            act_char(
+                "cast_r_for_heavy",
+                uninterruptible=True,
+                condition=lambda c, b: b.skill_ready("r"),
+                on_fail="skip",
+                name="cathbelle_r",
+            ),
+            act_sleep(
+                delay,
+                condition=lambda c, b: b._r_casted_for_heavy and delay > 0,
+                name="cathbelle_r_axe_delay",
+            ),
+            act_char(
+                "heavy_hold",
+                heavy_kind=3,
+                uninterruptible=True,
+                condition=lambda c, b: b._r_casted_for_heavy,
+                on_fail="retry",
+                name="cathbelle_r_heavy3",
+            ),
+        )
 
-        if self._should_qte_heavy2():
-            self._last_qte_switch_time = self.last_switch_in_time
-            if not self._perform_hold_heavy(2):
-                return
+    def _combo_steps(
+        self,
+        name_prefix: str,
+        *,
+        hits: int,
+        heavy_kind: int,
+        condition=None,
+    ) -> tuple[ActionStep, ...]:
+        run_combo: bool | None = None
 
-        if self.skill_ready("q"):
-            with self.combat.uninterruptible():
-                self.cast_skill_once("q", settle=self.Q_SETTLE_TIME)
-            if not self._can_continue():
-                return
+        def _cond(combat, behavior) -> bool:
+            nonlocal run_combo
+            if run_combo is None:
+                run_combo = condition is None or bool(condition(combat, behavior))
+            return run_combo
 
-        if not self._perform_e_heavy():
-            return
+        normal_steps = self._normal_combo_steps(name_prefix, hits, _cond)
+        return (
+            *normal_steps,
+            act_char(
+                "heavy_hold",
+                heavy_kind=heavy_kind,
+                uninterruptible=True,
+                condition=_cond,
+                on_fail="retry",
+                name=f"{name_prefix}_heavy",
+            ),
+        )
 
-        if not self._has_poise_active() and not self._perform_combo_heavy(hits=2, heavy_kind=2):
-            return
+    def plan_actions(self) -> Sequence[ActionStep]:
+        self._e_casted_for_heavy = False
+        self._r_casted_for_heavy = False
+        axe_delay = self._ult_axe_delay()
+        return (
+            act_char(
+                "qte_heavy2",
+                uninterruptible=True,
+                condition=lambda c, b: b._should_qte_heavy2(),
+                on_fail="retry",
+                name="cathbelle_qte_heavy2",
+            ),
+            act_skill_once(
+                "q",
+                settle=self.Q_SETTLE_TIME,
+                uninterruptible=True,
+                condition=lambda c, b: b.skill_ready("q"),
+                on_fail="skip",
+                name="cathbelle_q",
+            ),
+            *self._e_heavy_steps(
+                "cathbelle_e_heavy",
+                condition=lambda c, b: b.skill_ready("e"),
+            ),
+            *self._combo_steps(
+                "cathbelle_poise_n2_heavy2",
+                hits=2,
+                heavy_kind=2,
+                condition=lambda c, b: not b._has_poise_active(),
+            ),
+            *self._burst_heavy3_steps(axe_delay),
+            *self._combo_steps(
+                "cathbelle_n4_heavy3",
+                hits=4,
+                heavy_kind=3,
+                condition=lambda c, b: not b.turn_timed_out(),
+            ),
+            *self._e_heavy_steps(
+                "cathbelle_refresh_e_heavy",
+                condition=lambda c, b: b.skill_ready("e"),
+            ),
+            act_custom(self._finish_rotation, on_fail="skip", name="finish_cathbelle_rotation"),
+        )
 
-        if not self._perform_burst_heavy3():
-            return
 
-        if self._should_yield_break():
-            return
-
-        if (
-            not parried
-            and self._turn_elapsed() < self.MAX_FIELD_DURATION
-            and not self._perform_combo_heavy(hits=4, heavy_kind=3)
-        ):
-            return
-
-        if not self._should_yield_break() and self.skill_ready("e"):
-            self._perform_e_heavy()
+class Cathbelle(RoleBreak):
+    behavior_cls = CathbelleBehavior
+    display_name = "姬瑟贝露"
+    preempt_on_parry = True
+    defer_opening = True

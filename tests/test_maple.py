@@ -2,7 +2,7 @@ import unittest
 from unittest.mock import patch
 
 from src.char.base_char import SkillCastResult, SwitchPriority
-from src.char.maple import Maple
+from src.char.maple import Maple, MapleBehavior
 from src.combat.combat import Combat
 from src.combat.team_manager import TeamSlot
 from tests.test_combat_framework import make_combat
@@ -34,8 +34,9 @@ class TestMaple(unittest.TestCase):
         ):
             maple.perform()
 
-        self.assertEqual(actions, ["skill:r", "once:q", "once:e", "once:e"])
-        self.assertFalse(maple._has_e2_window())
+        self.assertEqual(actions, ["skill:r", "once:q", "once:e", "skill:e"])
+        assert isinstance(maple.behavior, MapleBehavior)
+        self.assertFalse(maple.behavior.has_e2_window())
 
     def test_without_r_uses_heavy_to_grant_cat_before_e1_and_e2(self) -> None:
         _combat, maple = _make_maple_team("TushanXiaoyu", "Maple", "Metsa")
@@ -44,6 +45,7 @@ class TestMaple(unittest.TestCase):
 
         with (
             patch.object(maple, "skill_ready", side_effect=lambda k, **_kw: k != "r"),
+            patch.object(maple, "cast_skill", side_effect=lambda k: actions.append(f"skill:{k}") or True),
             patch.object(maple, "hold_attack", side_effect=lambda *_a, **_kw: actions.append("hold") or True),
             patch.object(
                 maple,
@@ -53,27 +55,30 @@ class TestMaple(unittest.TestCase):
         ):
             maple.perform()
 
-        self.assertEqual(actions, ["hold", "once:q", "once:e", "once:e"])
+        self.assertEqual(actions, ["hold", "once:q", "once:e", "skill:e"])
 
     def test_swallowed_e1_does_not_open_and_swallowed_e2_preserves_window(self) -> None:
         combat, maple = _make_maple_team("TushanXiaoyu", "Maple", "Metsa")
         combat.switch_to(maple)
-        combat.state.timers.set(maple._cat_timer_key(), maple.CAT_DURATION)
+        combat.state.timers.set(("char", maple.index, "maple_cat"), MapleBehavior.CAT_DURATION)
 
         with (
             patch.object(maple, "skill_ready", side_effect=lambda k, **_kw: k == "e"),
             patch.object(maple, "cast_skill_once", return_value=SkillCastResult.SENT),
+            patch.object(maple, "cast_skill", return_value=False),
         ):
             maple.perform()
-        self.assertFalse(maple._has_e2_window())
+        assert isinstance(maple.behavior, MapleBehavior)
+        self.assertFalse(maple.behavior.has_e2_window())
 
-        combat.state.timers.set(maple._e2_timer_key(), maple.E2_WINDOW_DURATION)
+        combat.state.timers.set(("char", maple.index, "maple_e2"), MapleBehavior.E2_WINDOW_DURATION)
         with (
             patch.object(maple, "skill_ready", side_effect=lambda k, **_kw: k == "e"),
             patch.object(maple, "cast_skill_once", return_value=SkillCastResult.SENT),
+            patch.object(maple, "cast_skill", return_value=False),
         ):
             maple.perform()
-        self.assertTrue(maple._has_e2_window())
+        self.assertTrue(maple.behavior.has_e2_window())
 
     def test_e2_window_overrides_cooldown_defer(self) -> None:
         combat, maple = _make_maple_team("TushanXiaoyu", "Maple", "Metsa")
@@ -81,7 +86,7 @@ class TestMaple(unittest.TestCase):
         combat.slot_state(maple).burst_ready = False
         self.assertEqual(maple.get_switch_priority(), SwitchPriority.NO)
 
-        combat.state.timers.set(maple._e2_timer_key(), maple.E2_WINDOW_DURATION)
+        combat.state.timers.set(("char", maple.index, "maple_e2"), MapleBehavior.E2_WINDOW_DURATION)
         self.assertEqual(maple.get_switch_priority(), SwitchPriority.NORMAL)
 
 

@@ -1,13 +1,13 @@
 import unittest
 from unittest.mock import patch
 
-from src.char.base_char import SwitchPriority
+from src.char.base_char import SkillCastResult, SwitchPriority
 from src.char.peipei import Peipei
 from src.combat.combat import Combat
 from src.combat.default_scheduler import DefaultScheduler
 from src.combat.team_manager import TeamSlot
 from src.image.combat_hud import BossState
-from tests.test_combat_framework import make_combat
+from tests.test_combat_framework import GameTask, make_combat
 
 
 def _make_peipei_team(*names: str) -> tuple[Combat, Peipei]:
@@ -38,120 +38,45 @@ class TestPeipei(unittest.TestCase):
         self.assertIsNot(opener, peipei)
         self.assertFalse(opener.defer_opening)
 
-    def test_full_rotation_with_e_and_r(self) -> None:
-        combat, peipei = _make_peipei_team("Peipei", "Nono", "Anais")
-        combat.switch_to(peipei)
-        actions: list[str] = []
+    def rotation(self, e, r, *, mode="continuous_heavy", interrupt=False):
+        combat, char = _make_peipei_team("Peipei", "Nono", "Anais")
+        combat.meta = {**combat.meta, "peipei_combo_mode": mode}
+        actions = []
 
-        def cast_skill(key: str) -> bool:
-            actions.append(f"skill:{key}")
-            return True
+        def cast(key, **kwargs):
+            actions.append(key)
+            return {"q": SkillCastResult.CONFIRMED, "e": e, "r": r}[key]
 
-        def normal(count: int = 1) -> bool:
-            actions.append(f"normal:{count}")
-            return True
-
-        def hold(duration: float, settle: float = 0.0) -> bool:
-            actions.append(f"hold:{duration:.2f}:{settle:.2f}")
-            return True
-
-        with (
-            patch.object(peipei, "cast_skill", side_effect=cast_skill),
-            patch.object(peipei, "skill_ready", return_value=True),
-            patch.object(peipei, "normal_attack", side_effect=normal),
-            patch.object(peipei, "hold_attack", side_effect=hold),
-        ):
-            peipei.perform()
-
-        heavy_tag = f"hold:{peipei.HEAVY_DOWN_TIME:.2f}:{peipei.HEAVY_SETTLE:.2f}"
-        self.assertEqual(
-            actions,
-            [
-                "skill:q",
-                "skill:e",
-                heavy_tag,
-                heavy_tag,
-                heavy_tag,
-                heavy_tag,
-                "skill:r",
-            ],
-        )
-
-    def test_fallback_r_when_e_not_cast(self) -> None:
-        combat, peipei = _make_peipei_team("Peipei", "Nono", "Anais")
-        combat.switch_to(peipei)
-        actions: list[str] = []
-
-        def cast_skill(key: str) -> bool:
-            actions.append(f"skill:{key}")
-            return key != "e"
-
-        def normal(count: int = 1) -> bool:
-            actions.append(f"normal:{count}")
-            return True
-
-        def hold(duration: float, settle: float = 0.0) -> bool:
-            actions.append(f"hold:{duration:.2f}:{settle:.2f}")
-            return True
+        def normal(count, **kwargs):
+            actions.append(count)
+            if interrupt:
+                assert isinstance(combat.task, GameTask)
+                combat.task.hud = (True, 1, 3)
+            return not interrupt
 
         with (
-            patch.object(peipei, "cast_skill", side_effect=cast_skill),
-            patch.object(peipei, "skill_ready", return_value=True),
-            patch.object(peipei, "normal_attack", side_effect=normal),
-            patch.object(peipei, "hold_attack", side_effect=hold),
+            patch.object(char, "skill_ready", side_effect=lambda k, **kwargs: k not in actions),
+            patch.object(char, "cast_skill_once", side_effect=cast),
+            patch.object(char, "normal_attack", side_effect=normal),
+            patch.object(char, "hold_attack", side_effect=lambda duration, **kwargs: actions.append(duration) or True),
         ):
-            peipei.perform()
+            char.perform()
+        return actions, char
 
-        heavy_tag = f"hold:{peipei.HEAVY_DOWN_TIME:.2f}:{peipei.HEAVY_SETTLE:.2f}"
-        self.assertEqual(
-            actions,
-            [
-                "skill:q",
-                "skill:e",
-                "skill:r",
-                heavy_tag,
-                heavy_tag,
-                heavy_tag,
-                heavy_tag,
-                "skill:r",
-            ],
-        )
+    def test_full_rotation_with_e_and_r(self):
+        actions, char = self.rotation(SkillCastResult.CONFIRMED, SkillCastResult.CONFIRMED)
+        self.assertEqual(actions, ["q", "e", "r", 0.7, 0.7, 0.7, 0.7])
+        self.assertGreaterEqual(char.last_perform_end, 0)
 
-    def test_aborts_early_when_attack_or_heavy_fails(self) -> None:
-        combat, peipei = _make_peipei_team("Peipei", "Nono", "Anais")
-        combat.switch_to(peipei)
-        actions: list[str] = []
+    def test_fallback_r_when_e_not_cast(self):
+        actions, _ = self.rotation(SkillCastResult.NOT_SENT, SkillCastResult.CONFIRMED)
+        self.assertEqual(actions, ["q", "e", "r", 0.7, 0.7, 0.7, 0.7])
 
-        def cast_skill(key: str) -> bool:
-            actions.append(f"skill:{key}")
-            return True
+    def test_unconfirmed_skills_cannot_open_window(self):
+        actions, _ = self.rotation(SkillCastResult.SENT, SkillCastResult.SENT)
+        self.assertEqual(actions, ["q", "e", "r", 4])
 
-        def normal(count: int = 1) -> bool:
-            actions.append(f"normal:{count}")
-            return False
-
-        def hold(duration: float, settle: float = 0.0) -> bool:
-            actions.append(f"hold:{duration:.2f}:{settle:.2f}")
-            return True
-
-        with (
-            patch.object(combat, "meta", {"peipei_combo_mode": "aa_hh"}),
-            patch.object(peipei, "cast_skill", side_effect=cast_skill),
-            patch.object(peipei, "skill_ready", return_value=True),
-            patch.object(peipei, "normal_attack", side_effect=normal),
-            patch.object(peipei, "hold_attack", side_effect=hold),
-        ):
-            peipei.perform()
-
-        self.assertEqual(actions, ["skill:q", "skill:e", "normal:2"])
-
-        actions.clear()
-        with (
-            patch.object(peipei, "cast_skill", side_effect=cast_skill),
-            patch.object(peipei, "skill_ready", return_value=True),
-            patch.object(peipei, "normal_attack", return_value=True),
-            patch.object(peipei, "hold_attack", return_value=False),
-        ):
-            peipei.perform()
-
-        self.assertEqual(actions, ["skill:q", "skill:e"])
+    def test_external_switch_aborts_remaining_heavies(self):
+        actions, char = self.rotation(SkillCastResult.CONFIRMED, SkillCastResult.NOT_SENT, mode="aa_hh", interrupt=True)
+        self.assertEqual(actions, ["q", "e", "r", 2])
+        self.assertLess(char.last_perform_end, 0)

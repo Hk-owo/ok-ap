@@ -110,7 +110,7 @@ def _validate_scheduler(factory: object) -> None:
 
 
 def _plan_path(key: str) -> Path:
-    if not key or Path(key).name != key or key in (".", ".."):
+    if not key or ":" in key or Path(key).name != key or key in (".", ".."):
         raise ValueError(f"Invalid combat plan directory: {key!r}")
     folder = COMBAT_DIR / key
     path = folder / "meta.py"
@@ -149,6 +149,9 @@ def selected_plans() -> tuple[str, ...]:
         for key in raw_plans:
             if not isinstance(key, str) or not key:
                 raise ValueError(f"Invalid combat selection: {selection}")
+            # 早期可选的事件方案已成为隐式默认项，保留其余方案的顺序。
+            if key == "builtin:event_scheduler":
+                continue
             _plan_path(key)
             folded = key.casefold()
             if folded not in seen:

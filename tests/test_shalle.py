@@ -2,7 +2,7 @@ import unittest
 from unittest.mock import patch
 
 from src.char.base_char import SkillCastResult, SwitchPriority
-from src.char.shalle import Shalle
+from src.char.shalle import Shalle, ShalleBehavior
 from src.combat.combat import Combat
 from src.combat.default_scheduler import DefaultScheduler
 from src.combat.team_manager import TeamSlot
@@ -45,7 +45,7 @@ class TestShalle(unittest.TestCase):
             actions.append(f"skill:{key}")
             return True
 
-        def normal(count: int = 1) -> bool:
+        def normal(count: int = 1, **kwargs) -> bool:
             actions.append(f"normal:{count}")
             return True
 
@@ -68,13 +68,15 @@ class TestShalle(unittest.TestCase):
             [
                 "once:q",
                 "once:e",
-                f"hold:{shalle.SPEAR_HOLD_DURATION}",
-                "skill:r",
-                f"hold:{shalle.SPEAR_HOLD_DURATION}",
+                f"hold:{ShalleBehavior.SPEAR_HOLD_DURATION}",
+                "once:r",
+                "hold:0.85",
+                "normal:2",
+                "hold:0.85",
             ],
         )
 
-    def test_low_marks_fills_water_before_first_spear(self) -> None:
+    def test_low_marks_spends_courage_before_burst(self) -> None:
         combat, shalle = _make_shalle_team("Shalle", "Abby", "Luruka")
         combat.switch_to(shalle)
         combat.state.element_marks.update(water=1, light=0)
@@ -96,7 +98,7 @@ class TestShalle(unittest.TestCase):
             patch.object(
                 shalle,
                 "normal_attack",
-                side_effect=lambda c=1: actions.append(f"normal:{c}") or True,
+                side_effect=lambda c=1, **kwargs: actions.append(f"normal:{c}") or True,
             ),
             patch.object(
                 shalle,
@@ -111,10 +113,11 @@ class TestShalle(unittest.TestCase):
             [
                 "once:q",
                 "once:e",
-                f"normal:{shalle.FOLLOWUP_ATTACKS}",
-                f"hold:{shalle.SPEAR_HOLD_DURATION}",
-                "skill:r",
-                f"hold:{shalle.SPEAR_HOLD_DURATION}",
+                f"hold:{ShalleBehavior.SPEAR_HOLD_DURATION}",
+                "once:r",
+                "hold:0.85",
+                "normal:2",
+                "hold:0.85",
             ],
         )
 
@@ -131,11 +134,11 @@ class TestShalle(unittest.TestCase):
                 "cast_skill_once",
                 side_effect=lambda k, **_kw: actions.append(f"once:{k}") or SkillCastResult.CONFIRMED,
             ),
-            patch.object(shalle, "skill_ready", return_value=False),
+            patch.object(shalle, "skill_ready", side_effect=lambda key, **kwargs: key != "r"),
             patch.object(
                 shalle,
                 "normal_attack",
-                side_effect=lambda c=1: actions.append(f"normal:{c}") or True,
+                side_effect=lambda c=1, **kwargs: actions.append(f"normal:{c}") or True,
             ),
             patch.object(
                 shalle,
@@ -150,13 +153,13 @@ class TestShalle(unittest.TestCase):
             [
                 "once:q",
                 "once:e",
-                f"hold:{shalle.SPEAR_HOLD_DURATION}",
-                f"normal:{shalle.FOLLOWUP_ATTACKS}",
-                f"hold:{shalle.SPEAR_HOLD_DURATION}",
+                f"hold:{ShalleBehavior.SPEAR_HOLD_DURATION}",
+                f"normal:{ShalleBehavior.FOLLOWUP_ATTACKS}",
+                f"hold:{ShalleBehavior.SPEAR_HOLD_DURATION}",
             ],
         )
 
-    def test_no_ult_low_marks_exits_after_first_spear(self) -> None:
+    def test_no_ult_low_marks_uses_followup_after_first_spear(self) -> None:
         combat, shalle = _make_shalle_team("Shalle", "Abby", "Luruka")
         combat.switch_to(shalle)
         combat.state.element_marks.update(water=0, light=0)
@@ -169,11 +172,11 @@ class TestShalle(unittest.TestCase):
                 "cast_skill_once",
                 side_effect=lambda k, **_kw: actions.append(f"once:{k}") or SkillCastResult.CONFIRMED,
             ),
-            patch.object(shalle, "skill_ready", return_value=False),
+            patch.object(shalle, "skill_ready", side_effect=lambda key, **kwargs: key != "r"),
             patch.object(
                 shalle,
                 "normal_attack",
-                side_effect=lambda c=1: actions.append(f"normal:{c}") or True,
+                side_effect=lambda c=1, **kwargs: actions.append(f"normal:{c}") or True,
             ),
             patch.object(
                 shalle,
@@ -188,8 +191,9 @@ class TestShalle(unittest.TestCase):
             [
                 "once:q",
                 "once:e",
-                f"normal:{shalle.FOLLOWUP_ATTACKS}",
-                f"hold:{shalle.SPEAR_HOLD_DURATION}",
+                "hold:0.85",
+                "normal:2",
+                f"hold:{ShalleBehavior.SPEAR_HOLD_DURATION}",
             ],
         )
 
@@ -201,5 +205,9 @@ class TestShalle(unittest.TestCase):
         combat.state.boss = BossState(present=True, broken=True)
         combat.slot_state(abby).last_perform_end = combat.task.active_time() + 1.0
         combat.slot_state(combat.chars[2]).last_perform_end = combat.task.active_time() + 1.0
+        self.assertIs(scheduler.choose_switch_target(abby), combat.chars[2])
+        combat.task.sleep(2)
+        combat.update_state()
+        combat.state.boss = BossState(present=True, broken=True)
         target = scheduler.choose_switch_target(abby)
         self.assertIs(target, shalle)

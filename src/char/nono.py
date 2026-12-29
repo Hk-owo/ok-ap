@@ -1,5 +1,5 @@
-from src.char.base_char import BaseChar
+from src.char.roles import RoleBreak
 
 
-class Nono(BaseChar):
+class Nono(RoleBreak):
     display_name = "诺诺"

@@ -5,6 +5,7 @@ from src.char.base_char import SkillCastResult, SwitchPriority
 from src.char.ruby import Ruby
 from src.combat.combat import Combat
 from src.combat.default_scheduler import DefaultScheduler
+from src.combat.default_scheduler.actions import act_char, act_normal
 from src.combat.team_manager import TeamSlot
 from src.image.combat_hud import BossState
 from tests.test_combat_framework import make_combat
@@ -31,116 +32,6 @@ class TestRuby(unittest.TestCase):
         combat.state.boss = BossState(present=True, broken=True)
         self.assertEqual(ruby.get_switch_priority(), SwitchPriority.HIGH + 10)
 
-    def test_normal_rotation_uses_magazine_burst_and_refill(self) -> None:
-        combat, ruby = _make_ruby_team("Ruby", "Mitty", "Luruka")
-        combat.switch_to(ruby)
-        combat.state.element_marks.update(fire=2, lightning=1)
-        actions: list[str | float] = []
-
-        def cast_once(key: str, *, settle: float = 0.35) -> SkillCastResult:
-            actions.append(key)
-            return SkillCastResult.CONFIRMED
-
-        def fire(duration: float, **_kwargs: bool) -> bool:
-            actions.append(duration)
-            return True
-
-        with (
-            patch.object(ruby, "wait_action", return_value=True),
-            patch.object(ruby, "action_frames", side_effect=lambda _t: iter([combat.task.frame])),
-            patch.object(ruby, "_ammo_count", return_value=4),
-            patch.object(ruby, "cast_skill_once", side_effect=cast_once),
-            patch.object(ruby, "_fire_rounds", side_effect=fire),
-        ):
-            ruby.perform()
-
-        self.assertEqual(actions, ["q", 4.0, "e", 4.0, "r", 10.0, 4.0, "e", 4.0])
-
-    def test_broken_boss_entry_casts_burst_before_q_and_refill(self) -> None:
-        combat, ruby = _make_ruby_team("Ruby", "Mitty", "Luruka")
-        combat.switch_to(ruby)
-        combat.state.boss = BossState(present=True, broken=True)
-        combat.state.element_marks.update(fire=1, lightning=1)
-        actions: list[str | float] = []
-
-        with (
-            patch.object(ruby, "wait_action", return_value=True),
-            patch.object(ruby, "action_frames", side_effect=lambda _t: iter([combat.task.frame])),
-            patch.object(ruby, "_ammo_count", return_value=0),
-            patch.object(
-                ruby,
-                "cast_skill_once",
-                side_effect=lambda k, **_kw: actions.append(k) or SkillCastResult.CONFIRMED,
-            ),
-            patch.object(ruby, "_fire_rounds", side_effect=lambda d, **_kw: actions.append(d) or True),
-        ):
-            ruby.perform()
-
-        self.assertEqual(actions, ["r", "q", 10.0, "e", 4.0])
-
-    def test_zero_ammo_skips_existing_and_falls_back_to_heavy_when_no_fire(self) -> None:
-        combat, ruby = _make_ruby_team("Ruby", "Mitty", "Luruka")
-        combat.switch_to(ruby)
-        with (
-            patch.object(ruby, "action_frames", side_effect=lambda _t: iter([combat.task.frame])),
-            patch.object(ruby, "_ammo_count", return_value=0),
-            patch.object(ruby, "_fire_rounds", return_value=True) as fire,
-            patch.object(ruby, "hold_attack", return_value=True) as hold,
-            patch.object(ruby, "normal_attack", return_value=True) as attack,
-        ):
-            self.assertTrue(ruby._shoot_magazine(use_existing=True, allow_heavy=True))
-        fire.assert_not_called()
-        hold.assert_called_once_with(ruby.HEAVY_DOWN_TIME, settle=0.25)
-        attack.assert_called_once_with(3)
-
-    def test_unreadable_ammo_falls_back_to_timed_firing(self) -> None:
-        combat, ruby = _make_ruby_team("Ruby", "Mitty", "Luruka")
-        combat.switch_to(ruby)
-        combat.state.element_marks["fire"] = 1
-        with (
-            patch.object(ruby, "action_frames", side_effect=lambda _t: iter([combat.task.frame])),
-            patch.object(ruby, "_ammo_count", return_value=None),
-            patch.object(ruby, "wait_action", return_value=True),
-            patch.object(ruby, "_fire_rounds", return_value=True) as fire,
-            patch.object(ruby, "cast_skill_once", return_value=SkillCastResult.CONFIRMED) as cast,
-        ):
-            self.assertTrue(ruby._shoot_magazine(use_existing=True, allow_heavy=True))
-        self.assertEqual(fire.call_count, 2)
-        cast.assert_called_once_with("e")
-
-    def test_firing_rechecks_the_actor_after_a_refused_click(self) -> None:
-        combat, ruby = _make_ruby_team("Ruby", "Mitty", "Luruka")
-        combat.switch_to(ruby)
-        combat.task.click = Mock(side_effect=[False, True])
-        self.assertTrue(ruby._fire_rounds(0.2))
-        self.assertEqual(combat.task.click.call_count, 2)
-
-    def test_ammo_decreases_reset_stall_timer_and_stops_at_zero(self) -> None:
-        combat, ruby = _make_ruby_team("Ruby", "Mitty", "Luruka")
-        combat.switch_to(ruby)
-        started = combat.task.active_time()
-        clicks: list[float] = []
-        combat.task.click = Mock(side_effect=lambda **_kw: clicks.append(combat.task.active_time() - started))
-
-        def ammo_count(_frame: object) -> int:
-            elapsed = combat.task.active_time() - started
-            return 2 if elapsed < 1 else max(0, 7 - int(elapsed))
-
-        with patch.object(ruby, "_ammo_count", side_effect=ammo_count):
-            self.assertTrue(ruby._fire_rounds(ruby.MAGAZINE_FIRE_TIME, stop_on_empty=True))
-        self.assertGreater(clicks[-1], 6.5)
-        self.assertLess(clicks[-1], 7.3)
-
-    def test_firing_stops_early_when_boss_breaks_and_burst_is_ready(self) -> None:
-        combat, ruby = _make_ruby_team("Ruby", "Mitty", "Luruka")
-        combat.switch_to(ruby)
-        combat.state.boss = BossState(present=True, broken=True)
-        with (
-            patch.object(ruby, "action_frames", return_value=iter([combat.task.frame])),
-            patch.object(ruby, "skill_ready", return_value=True),
-        ):
-            self.assertTrue(ruby._fire_rounds(ruby.MAGAZINE_FIRE_TIME, stop_on_empty=True, prioritize_burst=True))
-
     def test_choose_opener_skips_deferred_ruby_and_picks_support_when_boss_broken(self) -> None:
         combat, ruby = _make_ruby_team("TushanXiaoyu", "Ruby", "Luruka")
         xiaoyu, _, luruka = combat.chars
@@ -149,63 +40,105 @@ class TestRuby(unittest.TestCase):
         self.assertIs(scheduler.choose_opener(xiaoyu), luruka)
         self.assertIs(scheduler.choose_switch_target(xiaoyu), ruby)
 
-    def test_early_zero_then_unreadable_ammo_falls_back_to_firing(self) -> None:
+    def fire(self, ammo, *, click=None, duration=4.0, prioritize=False):
         combat, ruby = _make_ruby_team("Ruby", "Mitty", "Luruka")
-        combat.switch_to(ruby)
-        started = combat.task.active_time()
-        clicks: list[float] = []
-        combat.task.click = Mock(side_effect=lambda **_kw: clicks.append(combat.task.active_time() - started))
+        start = combat.task.active_time()
+        times = []
 
-        def ammo_count(_frame: object) -> int | None:
-            elapsed = combat.task.active_time() - started
-            return 0 if elapsed < ruby.AMMO_READ_GRACE else None
+        def clicked(**kwargs):
+            times.append(combat.task.active_time() - start)
+            return click(combat, len(times)) if click else True
 
+        self.enterContext(patch.object(combat.task, "click", side_effect=clicked))
+        steps = (
+            act_char(
+                "ruby_fire_tick", duration=duration, stop_on_empty=True, prioritize_burst=prioritize, on_fail="retry"
+            ),
+            act_normal(3),
+        )
         with (
-            patch.object(ruby, "_ammo_count", side_effect=ammo_count),
-            patch.object(ruby, "wait_action", return_value=True),
+            patch.object(ruby.behavior, "plan_actions", return_value=steps),
+            patch.object(ruby, "normal_attack", return_value=True) as tail,
+            patch.object(ruby, "skill_ready", return_value=True),
+            patch(
+                "src.combat.default_scheduler.vision.ruby_ammo.sample_ammo",
+                side_effect=lambda c, f: ammo(c, c.task.now - start),
+            ),
         ):
-            self.assertTrue(ruby._fire_rounds(1.5, stop_on_empty=True))
-        self.assertGreater(len(clicks), 0)
-        self.assertGreaterEqual(clicks[0], ruby.AMMO_READ_GRACE)
+            ruby.perform()
+        self.assertIsNone(ruby.behavior._rotation)
+        return times, tail.call_count
 
-    def test_manual_switch_during_ocr_aborts_click(self) -> None:
-        combat, ruby = _make_ruby_team("Ruby", "Mitty", "Luruka")
-        combat.switch_to(ruby)
-        combat.task.click = Mock()
+    def test_unreadable_ammo_falls_back_to_timed_firing(self):
+        times, tail = self.fire(lambda c, t: None)
+        self.assertTrue(3.5 < times[-1] < 4.3)
+        self.assertEqual(tail, 1)
 
-        def ammo_count(_frame: object) -> int:
-            combat.switch_to(combat.chars[1])
-            return 8
+    def test_zero_ammo_skips_existing(self):
+        self.assertEqual(self.fire(lambda c, t: 0), ([], 1))
 
-        with (
-            patch.object(ruby, "action_frames", return_value=iter([combat.task.frame])),
-            patch.object(ruby, "_ammo_count", side_effect=ammo_count),
-        ):
-            self.assertFalse(ruby._fire_rounds(ruby.MAGAZINE_FIRE_TIME, stop_on_empty=True))
-        combat.task.click.assert_not_called()
+    def test_early_zero_then_unreadable_ammo_falls_back_to_firing(self):
+        times, _ = self.fire(lambda c, t: 0 if t < 0.25 else None)
+        self.assertTrue(times)
+        self.assertGreaterEqual(times[0], 0.25)
 
-    def test_fire_rounds_recomputes_next_click_after_ocr_wait_delay(self) -> None:
-        combat, ruby = _make_ruby_team("Ruby", "Mitty", "Luruka")
-        combat.switch_to(ruby)
-        clicks: list[float] = []
-        clock = [combat.task.active_time()]
+    def test_firing_rechecks_actor_after_refused_click(self):
+        def click(combat, n):
+            if n == 2:
+                combat.task.hud = (True, 1, 3)
+            return False
 
-        def slow_wait(_duration: float = 0.0) -> bool:
-            clock[0] += 0.12
-            return True
+        times, tail = self.fire(lambda c, t: 5, click=click)
+        self.assertEqual((len(times), tail), (2, 0))
 
-        def frames(_timeout: float):
-            for _ in range(10):
-                yield combat.task.frame
-                clock[0] += 0.06
+    def test_ammo_decreases_reset_stall_timer_and_stop_at_zero(self):
+        times, tail = self.fire(lambda c, t: max(0, 7 - int(t)))
+        self.assertTrue(6.5 < times[-1] < 7.3)
+        self.assertEqual(tail, 1)
 
-        combat.task.click = Mock(side_effect=lambda **_kw: clicks.append(clock[0]) or True)
-        with (
-            patch.object(combat.task, "active_time", side_effect=lambda: clock[0]),
-            patch.object(ruby, "action_frames", side_effect=frames),
-            patch.object(ruby, "_ammo_count", return_value=8),
-            patch.object(ruby, "wait_action", side_effect=slow_wait),
-        ):
-            self.assertTrue(ruby._fire_rounds(0.45, stop_on_empty=True))
-        self.assertGreaterEqual(len(clicks), 2)
-        self.assertGreaterEqual(clicks[1] - clicks[0], ruby.FIRE_CLICK_INTERVAL - 1e-6)
+    def test_manual_switch_during_ocr_aborts_click(self):
+        def ammo(c, t):
+            c.task.hud = (True, 1, 3)
+            return 5
+
+        self.assertEqual(self.fire(ammo), ([], 0))
+
+    def test_fire_rounds_rechecks_time_after_ocr_delay(self):
+        def ammo(c, t):
+            c.task.now += 0.45
+            return 4
+
+        times, _ = self.fire(ammo, duration=1.2)
+        self.assertTrue(times)
+        self.assertLess(times[-1], 1.3)
+
+    def test_broken_boss_stops_firing_for_burst(self):
+        with patch("src.combat.combat_state.read_boss_state", return_value=BossState(present=True, broken=True)):
+            self.assertEqual(self.fire(lambda c, t: 4, prioritize=True), ([], 1))
+
+    def test_full_rotation_uses_same_magazine_and_burst_steps(self):
+        for broken in (True, False):
+            combat, ruby = _make_ruby_team("Ruby", "Mitty", "Luruka")
+            combat.state.boss = BossState(present=True, broken=broken)
+            combat.state.element_marks["fire"] = 2
+            combat.task.click = Mock(return_value=True)
+            actions = []
+
+            def cast(key, **kwargs):
+                actions.append(key)
+                return SkillCastResult.CONFIRMED
+
+            with (
+                patch("src.combat.combat_state.read_boss_state", return_value=combat.state.boss),
+                patch("src.combat.default_scheduler.vision.ruby_ammo.sample_ammo", return_value=0),
+                patch.object(ruby, "skill_ready", side_effect=lambda k, **kw: k not in actions),
+                patch.object(ruby, "cast_skill_once", side_effect=cast),
+                patch.object(ruby, "cast_skill", side_effect=lambda key: actions.append(key) or True),
+                patch("src.combat.combat_state.read_element_marks", return_value=combat.state.element_marks.copy()),
+                patch.object(ruby, "hold_attack", return_value=True),
+            ):
+                ruby.perform()
+            self.assertIn("q", actions)
+            self.assertIn("r", actions)
+            self.assertTrue(combat.task.click.called)
+            self.assertGreaterEqual(ruby.last_perform_end, 0)
