@@ -563,6 +563,12 @@
       "file_name": "shiny_cards.png",
       "width": 1920,
       "height": 1080
+    },
+    {
+      "id": 103,
+      "file_name": "shiny_gifts.png",
+      "width": 1920,
+      "height": 1080
     }
   ],
   "annotations": [
@@ -1709,6 +1715,136 @@
       ],
       "area": 12032.0,
       "iscrowd": 0
+    },
+    {
+      "id": 257,
+      "image_id": 103,
+      "category_id": 231,
+      "bbox": [
+        338.0,
+        359.0,
+        126.0,
+        126.0
+      ],
+      "area": 15876.0,
+      "iscrowd": 0
+    },
+    {
+      "id": 258,
+      "image_id": 103,
+      "category_id": 232,
+      "bbox": [
+        595.0,
+        359.0,
+        126.0,
+        126.0
+      ],
+      "area": 15876.0,
+      "iscrowd": 0
+    },
+    {
+      "id": 259,
+      "image_id": 103,
+      "category_id": 233,
+      "bbox": [
+        852.0,
+        359.0,
+        126.0,
+        126.0
+      ],
+      "area": 15876.0,
+      "iscrowd": 0
+    },
+    {
+      "id": 260,
+      "image_id": 103,
+      "category_id": 234,
+      "bbox": [
+        1109.0,
+        359.0,
+        126.0,
+        126.0
+      ],
+      "area": 15876.0,
+      "iscrowd": 0
+    },
+    {
+      "id": 261,
+      "image_id": 103,
+      "category_id": 235,
+      "bbox": [
+        1365.0,
+        359.0,
+        126.0,
+        126.0
+      ],
+      "area": 15876.0,
+      "iscrowd": 0
+    },
+    {
+      "id": 262,
+      "image_id": 103,
+      "category_id": 236,
+      "bbox": [
+        1622.0,
+        359.0,
+        126.0,
+        126.0
+      ],
+      "area": 15876.0,
+      "iscrowd": 0
+    },
+    {
+      "id": 263,
+      "image_id": 103,
+      "category_id": 237,
+      "bbox": [
+        338.0,
+        719.0,
+        126.0,
+        126.0
+      ],
+      "area": 15876.0,
+      "iscrowd": 0
+    },
+    {
+      "id": 264,
+      "image_id": 103,
+      "category_id": 238,
+      "bbox": [
+        595.0,
+        719.0,
+        126.0,
+        126.0
+      ],
+      "area": 15876.0,
+      "iscrowd": 0
+    },
+    {
+      "id": 265,
+      "image_id": 103,
+      "category_id": 239,
+      "bbox": [
+        852.0,
+        719.0,
+        126.0,
+        126.0
+      ],
+      "area": 15876.0,
+      "iscrowd": 0
+    },
+    {
+      "id": 266,
+      "image_id": 103,
+      "category_id": 240,
+      "bbox": [
+        1109.0,
+        719.0,
+        126.0,
+        126.0
+      ],
+      "area": 15876.0,
+      "iscrowd": 0
     }
   ],
   "categories": [
@@ -2144,6 +2280,56 @@
     {
       "id": 230,
       "name": "shiny_rainbow",
+      "supercategory": ""
+    },
+    {
+      "id": 231,
+      "name": "shiny_gift_jewelry",
+      "supercategory": ""
+    },
+    {
+      "id": 232,
+      "name": "shiny_gift_games",
+      "supercategory": ""
+    },
+    {
+      "id": 233,
+      "name": "shiny_gift_journal",
+      "supercategory": ""
+    },
+    {
+      "id": 234,
+      "name": "shiny_gift_voucher",
+      "supercategory": ""
+    },
+    {
+      "id": 235,
+      "name": "shiny_gift_tea",
+      "supercategory": ""
+    },
+    {
+      "id": 236,
+      "name": "shiny_gift_candle",
+      "supercategory": ""
+    },
+    {
+      "id": 237,
+      "name": "shiny_gift_plush",
+      "supercategory": ""
+    },
+    {
+      "id": 238,
+      "name": "shiny_gift_fruit",
+      "supercategory": ""
+    },
+    {
+      "id": 239,
+      "name": "shiny_gift_bouquet",
+      "supercategory": ""
+    },
+    {
+      "id": 240,
+      "name": "shiny_gift_hanky",
       "supercategory": ""
     }
   ]
