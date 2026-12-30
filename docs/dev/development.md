@@ -41,6 +41,7 @@ Python 模块文件统一用 `snake_case.py`，`tests/` 中的测试文件用 `t
 | `src/image/world_level.py` | 区域地图左上角世界等级胶囊、星脉难度切换页及锁定状态（环匹配与锁孔连通域）的单帧识别 |
 | `src/data/map_images.py` | 下载社区彩色地图、检查地形对齐并缓存，供巡游编辑器、报告和工坊封面使用 |
 | `src/image/combat_hud.py`、`src/image/element_marks.py` | 战斗与技能 HUD、首领架势状态、全队元素印记计数 |
+| `src/image/abyss.py` | 汐变圜影关卡列表的横向定位、锁定状态及列表、准备和结算画面的星数识别 |
 | `src/data/char_templates.py` | 内置角色头像加载、本机头像与绑定索引 |
 | `src/interaction/` | 窗口与键鼠：`GameInteraction`、`CloudInteraction`、`GameChildSessionInteraction`、`child_session_agent`（子会话独立 Agent 入口：单 STA 线程 WGC 捕获、无边框 1080p 窗口贴合、前台保活与 `SendInput` 相对鼠标）、`ChildSessionLogonGuard`（子会话登录防护：Run/RunOnce 策略、StartupApproved 启动目录与 Run/Run32、UWP 启动项、含隐藏项的登录/会话切换计划任务以及 MuMu/UU 远程服务暂避与崩溃恢复）、`Mouse`、`ScreenPosition`。各输入后端与自动冲刺共用 `key_mapping.py`，任务传入原始键名，由发送端映射一次 |
 | `src/image/` | 图像算法：`rotated_template`（旋转模板匹配）、`stability`（图像指纹）、`frame_processes`、`hsv_config`、`button_detector`（固定 Box 按钮检测，无 OCR）、`glow_target_detector`（可射击光圈，HSV+圆弧拟合）、`treasure_band_detector`（开锁颜色带，HSV+连通域）、`rhythm_detector`（音游音符及长条头尾）、`jenga_detector`（祖赞卡之梯的悬挂图腾与塔顶）、`kibo_pair_detector` 和 `kibo_pair_solver`（奇波好伙伴的棋盘识别和配对规划） |
@@ -2031,7 +2032,8 @@ uv run --locked python -m unittest discover -s tests -p test_game_text.py
   调查任务按 OCR 语言读取图鉴，用完整编号关联各服名称，保留以国服名称保存的调查进度。
   同名条目不自动选用。预检三服数据时运行
   `uv run --locked python tools/sync_game_update.py --steps text`。
-- `kibo_survey` 和 `abyss_survey` 的完整 OCR 标签取自配置表和对应语言的
+- `abyss` 的挑战、保存和续战按钮按游戏文本表核对，结算标题按画面中的英文美术字去空白并转成大写。
+  `kibo_survey` 和 `abyss_survey` 的完整 OCR 标签取自配置表和对应语言的
   `ast_staticTextKeyConfig.asset`。国服单队暂停页另取控件原文。
   试用新表时，若界面资源版本不同，同时指定 `--version` 和 `--texture-version`。
   `--write` 只同步所选区服的完整标签，短词和正则用客户端原文复核。

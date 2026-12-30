@@ -374,6 +374,38 @@
         "突破ウェーブ1/2"
       ]
     },
+    "abyss": {
+      "buff_title": [
+        "圜影の遺響"
+      ],
+      "continue_room": [
+        "続ける"
+      ],
+      "exit_challenge": [
+        "挑戦を終了"
+      ],
+      "save_exit": [
+        "保存して終了"
+      ],
+      "resume_challenge": [
+        "挑戦再開"
+      ],
+      "abandon": [
+        "挑戦放棄"
+      ],
+      "leave_without_saving": [
+        "キャンセル"
+      ],
+      "room_cleared": [
+        "QUESTCLEARED"
+      ],
+      "results": [
+        "BATTLERESULTS"
+      ],
+      "failed": [
+        "DUELDEFEAT"
+      ]
+    },
     "login": {
       "cpu_warning": [
         "お使いの端末に第13／14世代のIntel Coreプロセッサーが搭載されていることを検出しました。一部のモデルでは、ゲームの読み込み中（シェーダーのコンパイル中）にクラッシュする場合があります。マザーボードメーカーの公式サイトから、Intelのマイクロコード「0x12B」以降を含むBIOSに更新し、ゲームを再起動してください。改善しない場合は、マザーボードメーカーまたはIntelのサポートにお問い合わせください。"

@@ -373,6 +373,38 @@
         "击败敌人波次1/2"
       ]
     },
+    "abyss": {
+      "buff_title": [
+        "圜影遗响"
+      ],
+      "continue_room": [
+        "继续"
+      ],
+      "exit_challenge": [
+        "退出挑战"
+      ],
+      "save_exit": [
+        "保存并退出"
+      ],
+      "resume_challenge": [
+        "继续挑战"
+      ],
+      "abandon": [
+        "放弃挑战"
+      ],
+      "leave_without_saving": [
+        "取消"
+      ],
+      "room_cleared": [
+        "QUESTCLEARED"
+      ],
+      "results": [
+        "BATTLERESULTS"
+      ],
+      "failed": [
+        "DUELDEFEAT"
+      ]
+    },
     "login": {
       "cpu_warning": [
         "检测到你的设备使用 Intel 第 13/14 代酷睿处理器，该系列部分型号可能在游戏加载（着色器编译）阶段出现闪退。建议前往主板官网，将 BIOS 更新至包含 Intel 0x12B 及以后微码的版本，然后重启游戏。若问题仍然存在，请联系主板厂商或 Intel 售后检测。"

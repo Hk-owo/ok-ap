@@ -19,6 +19,40 @@ else:
     _LangModuleBaseT = object
 
 
+class AbyssModule(_LangModuleBaseT):
+    """abyss — OCR 语言节点（值取自 zh_CN）"""
+
+    buff_title: str
+    """遗响"""
+
+    room_cleared: str
+    """QUESTCLEARED"""
+
+    continue_room: str
+    """继续"""
+
+    results: str
+    """BATTLERESULTS"""
+
+    failed: str
+    """DUELDEFEAT"""
+
+    exit_challenge: str
+    """退出挑战"""
+
+    save_exit: str
+    """保存并退出"""
+
+    resume_challenge: str
+    """继续挑战"""
+
+    abandon: str
+    """放弃挑战"""
+
+    leave_without_saving: str
+    """取消"""
+
+
 class AbyssSurveyModule(_LangModuleBaseT):
     """abyss_survey — OCR 语言节点（值取自 zh_CN）"""
 
@@ -639,6 +673,7 @@ class SkipDialogModule(_LangModuleBaseT):
 class _LangAccessorTyped:
     """self.lang 的类型化声明（仅类型提示，运行时由 __getattr__ 动态加载）"""
 
+    abyss: AbyssModule
     abyss_survey: AbyssSurveyModule
     chiyo: ChiyoModule
     cloud_route: CloudRouteModule

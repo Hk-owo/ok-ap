@@ -40,6 +40,7 @@ LOCALES = {"cn": "zh_CN", "jp": "ja_JP", "tw": "zh_TW"}
 SURVEY_FRAGMENTS = {
     "kibo_survey": {"inactive", "leave", "level", "locked"},
     "abyss_survey": {"echo", "mode", "tide", "tier", "wave"},
+    "abyss": {"buff_title"},
 }
 
 
@@ -197,7 +198,7 @@ def game_names(cn: GameText, game: GameText):
 
 
 def survey_ocr(game: GameText):
-    """从编队、星临图志和单队塑流 IV 取样，按任务的 OCR 预处理去空白并归一化罗马数字。"""
+    """从编队、星临图志和深渊取样，按任务的 OCR 预处理去空白并归一化罗马数字。"""
     word, text, ui = game.word, game.text, game.static_text
     inactive = word("notice_formation_DefaultDisable")
     buff_id = game.index("abbys_level")[10004]["buffId"]
@@ -240,6 +241,19 @@ def survey_ocr(game: GameText):
             "tier": text("abbys_level", 10004),
             "title": text("ui_top_bar", 68, "backTxt"),
             "wave": word("dungeon_show_2").format("", 1, 2),
+        },
+        "abyss": {
+            "buff_title": word("ui_abyss_rotation_environment_buff"),
+            "continue_room": word("ui_shortcut_text_continue"),
+            "exit_challenge": word("ui_abyys_exitConfirm_title"),
+            "save_exit": word("ui_abyys_exitConfirm_save"),
+            "resume_challenge": word("ui_abyys_execution_status_continue"),
+            "abandon": word("ui_abyys_execution_status_cancel"),
+            "leave_without_saving": word("ui_abyys_exitConfirm_leave"),
+            # 三个结算标题是画面中的英文美术字，按实际 OCR 结果去空白、转大写。
+            "room_cleared": "QUEST CLEARED",
+            "results": "BATTLE RESULTS",
+            "failed": "DUEL DEFEAT",
         },
     }
 

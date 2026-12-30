@@ -1,0 +1,172 @@
+{
+  "buff_title": {
+    "zh_CN": {
+      "string": "遗响"
+    },
+    "zh_TW": {
+      "string": "遺響"
+    },
+    "en_US": {
+      "string": "Echo"
+    },
+    "ja_JP": {
+      "string": "遺響"
+    },
+    "ko_KR": {
+      "string": "잔향"
+    }
+  },
+  "room_cleared": {
+    "zh_CN": {
+      "string": "QUESTCLEARED"
+    },
+    "zh_TW": {
+      "string": "QUESTCLEARED"
+    },
+    "en_US": {
+      "string": "QUESTCLEARED"
+    },
+    "ja_JP": {
+      "string": "QUESTCLEARED"
+    },
+    "ko_KR": {
+      "string": "QUESTCLEARED"
+    }
+  },
+  "continue_room": {
+    "zh_CN": {
+      "string": "继续"
+    },
+    "zh_TW": {
+      "string": "繼續"
+    },
+    "en_US": {
+      "string": "Continue"
+    },
+    "ja_JP": {
+      "string": "続ける"
+    },
+    "ko_KR": {
+      "string": "계속"
+    }
+  },
+  "results": {
+    "zh_CN": {
+      "string": "BATTLERESULTS"
+    },
+    "zh_TW": {
+      "string": "BATTLERESULTS"
+    },
+    "en_US": {
+      "string": "BATTLERESULTS"
+    },
+    "ja_JP": {
+      "string": "BATTLERESULTS"
+    },
+    "ko_KR": {
+      "string": "BATTLERESULTS"
+    }
+  },
+  "failed": {
+    "zh_CN": {
+      "string": "DUELDEFEAT"
+    },
+    "zh_TW": {
+      "string": "DUELDEFEAT"
+    },
+    "en_US": {
+      "string": "DUELDEFEAT"
+    },
+    "ja_JP": {
+      "string": "DUELDEFEAT"
+    },
+    "ko_KR": {
+      "string": "DUELDEFEAT"
+    }
+  },
+  "exit_challenge": {
+    "zh_CN": {
+      "string": "退出挑战"
+    },
+    "zh_TW": {
+      "string": "退出挑戰"
+    },
+    "en_US": {
+      "string": "Exit Challenge"
+    },
+    "ja_JP": {
+      "string": "挑戦を終了"
+    },
+    "ko_KR": {
+      "string": "도전 종료"
+    }
+  },
+  "save_exit": {
+    "zh_CN": {
+      "string": "保存并退出"
+    },
+    "zh_TW": {
+      "string": "儲存並退出"
+    },
+    "en_US": {
+      "string": "Save and Exit"
+    },
+    "ja_JP": {
+      "string": "保存して終了"
+    },
+    "ko_KR": {
+      "string": "저장 후 종료"
+    }
+  },
+  "resume_challenge": {
+    "zh_CN": {
+      "string": "继续挑战"
+    },
+    "zh_TW": {
+      "string": "繼續挑戰"
+    },
+    "en_US": {
+      "string": "Continue Challenge"
+    },
+    "ja_JP": {
+      "string": "挑戦再開"
+    },
+    "ko_KR": {
+      "string": "도전 계속하기"
+    }
+  },
+  "abandon": {
+    "zh_CN": {
+      "string": "放弃挑战"
+    },
+    "zh_TW": {
+      "string": "放棄挑戰"
+    },
+    "en_US": {
+      "string": "Abandon Challenge"
+    },
+    "ja_JP": {
+      "string": "挑戦放棄"
+    },
+    "ko_KR": {
+      "string": "도전 포기"
+    }
+  },
+  "leave_without_saving": {
+    "zh_CN": {
+      "string": "取消"
+    },
+    "zh_TW": {
+      "string": "取消"
+    },
+    "en_US": {
+      "string": "Cancel"
+    },
+    "ja_JP": {
+      "string": "キャンセル"
+    },
+    "ko_KR": {
+      "string": "취소"
+    }
+  }
+}
