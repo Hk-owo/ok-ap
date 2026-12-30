@@ -273,12 +273,21 @@ def skill_ready(frame, key):
         return np.count_nonzero(ring[_RING_Y, _RING_X].min(axis=1) > 166) >= 23
 
     # E 没有充能环。白顶帽提取深色描边内的细笔画，读到个位数时也能与明亮的技能图案分开。
-    brightness = hud_crop(frame, *_SKILL_E_TIMER_BOX).min(axis=2)
+    icon = hud_crop(frame, *_SKILL_E_TIMER_BOX)
+    brightness = icon.min(axis=2)
     strokes = cv2.morphologyEx(brightness, cv2.MORPH_TOPHAT, _DIGIT_KERNEL)
     # 小尺寸客户区重新采样后细笔画对比度下降，保留更亮的笔画中心。
     contrast, white = (40, 175) if frame.shape[0] < 1080 else (60, 155)
-    digits = ((strokes > contrast) & (brightness > white)).astype(np.uint8)
-    return not any(
-        9 <= x <= 25 and 9 <= y <= 14 and 3 <= w <= 14 and 13 <= h <= 19
-        for x, y, w, h, _ in cv2.connectedComponentsWithStats(digits)[2][1:]
-    )
+    # 亮色技能图案穿过数字时会与笔画连成一片。第二次只取白色笔芯，
+    # 低分辨率重采样会降低亮度，此时改用通道色差排除图标。
+    for retry in (False, True):
+        mask = brightness > white
+        if retry:
+            mask = (
+                (brightness > 155) & (icon.max(axis=2) - brightness < 10) if frame.shape[0] < 1080 else brightness > 195
+            )
+        digits = ((strokes > contrast) & mask).astype(np.uint8)
+        for x, y, w, h, _ in cv2.connectedComponentsWithStats(digits)[2][1:]:
+            if 9 <= x <= 25 and 9 <= y <= 14 and 3 <= w <= 14 and 13 <= h <= 19:
+                return False
+    return True

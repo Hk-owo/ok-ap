@@ -76,6 +76,8 @@ class ChiyoTests(unittest.TestCase):
             ("Cathbelle", "LanXiangzi", "cathbelle_lanxiangzi", 1),
             ("Cathbelle", "Luruka", "cathbelle_luruka", 1),
             ("Cathbelle", "Starborn", "cathbelle_starborn", 1),
+            ("Abby", "Starborn", "abby_starborn", 1),
+            ("Starborn", "Abby", "abby_starborn", 2),
             ("Abby", "Luruka", "generic_roles", 2),
             ("Nono", "Starborn", "generic_roles", 1),
             ("Faridah", "Starborn", "generic_roles", 1),
@@ -423,6 +425,106 @@ class ChiyoTests(unittest.TestCase):
             [step.kind for step in steps[1:] if not step.condition or step.condition(self.c, cath)],
             ["normal", "char_op", "custom"],
         )
+
+    def test_single_charge_rechecks_swallowed_and_delayed_input(self) -> None:
+        self.team("Starborn", "Abby")
+        self.ready.return_value = True
+        with (
+            patch.object(self.c.task, "loop", return_value=iter((None, object(), object(), object()))),
+            patch.object(self.c, "update_state", return_value=self.b.char),
+            patch.object(
+                self.b, "cast_skill_once", side_effect=[SkillCastResult.SENT] * 2 + [SkillCastResult.CONFIRMED]
+            ) as cast,
+        ):
+            self.assertIs(self.b._cast_single_charge("e"), SkillCastResult.CONFIRMED)
+            self.assertEqual(cast.call_count, 3)
+
+        for status in ("delayed", "unavailable", "switched", "hidden", "timeout", "confirmed"):
+            with self.subTest(status=status):
+                first = SkillCastResult.CONFIRMED if status == "confirmed" else SkillCastResult.SENT
+                if status == "unavailable":
+                    first = SkillCastResult.NOT_SENT
+                self.ready.return_value = status not in ("delayed", "unavailable")
+                current = self.c.chars[1] if status == "switched" else self.b.char
+                if status == "hidden":
+                    current = None
+                frames = (None, None if status == "timeout" else object())
+                self.b._confirmed_skills.clear()
+                with (
+                    patch.object(self.c.task, "loop", return_value=iter(frames)),
+                    patch.object(self.c, "update_state", return_value=current),
+                    patch.object(self.c, "remember_skill_cooldown") as remember,
+                    patch.object(self.b, "cast_skill_once", return_value=first) as cast,
+                ):
+                    expected = SkillCastResult.CONFIRMED if status == "delayed" else first
+                    self.assertIs(self.b._cast_single_charge("e"), expected)
+                    cast.assert_called_once()
+                    if status == "delayed":
+                        remember.assert_called_once()
+                        self.assertEqual(self.b.confirmed_remaining(("e",), 10), 10)
+                    else:
+                        remember.assert_not_called()
+        self.c.slot_state(self.b.char).knocked_out = True
+        with patch.object(self.b, "cast_skill_once") as cast:
+            self.assertIs(self.b._cast_single_charge("e"), SkillCastResult.NOT_SENT)
+            cast.assert_not_called()
+
+    def test_abby_starborn_extends_only_the_current_break_window(self) -> None:
+        for partner, extend in (("Starborn", True), ("Luruka", False)):
+            with self.subTest(partner=partner):
+                self.team("Abby", partner)
+                with patch.object(self.b, "turn_elapsed", return_value=21) as elapsed:
+                    self.assertTrue(self.b.turn_timed_out())
+                    self.broken()
+                    self.assertEqual(self.s._turn_timed_out(self.b.char, self.b), not extend)
+                    elapsed.return_value = 24
+                    self.assertTrue(self.b.turn_timed_out())
+                    elapsed.return_value = 22
+                    self.c.state.boss = BossState(present=True)
+                    self.assertTrue(self.b.turn_timed_out())
+
+    def test_abby_starborn_quick_setup_and_handoff(self) -> None:
+        self.team("Starborn", "Abby")
+        star, abby = self.c.chars[1:]
+        setup = [s.name for s in self.axis.plan_for(abby) or ()]
+        self.assertIn("abby_e_gather_heavy", setup)
+        self.assertIn("abby_post_r", setup)
+        self.assertIn("abby_breath_n2_gather_heavy", setup)
+        self.assertNotIn("abby_combo_charge3_heavy", setup)
+        self.assertEqual(setup[-1], "finish_abby_rotation")
+        self.handoff(2, "role.break_done", 1)
+        steps = self.axis.plan_for(star) or ()
+        self.assertEqual([s.name for s in steps[:3]], ["starborn_e", "starborn_q", "starborn_r"])
+        self.handoff(1, "role.amplify_ready", 0)
+        self.handoff(0, self.b.ROTATION_DONE, 2)
+
+    def test_abby_starborn_resume_full_combos_when_carry_falls(self) -> None:
+        self.team("Starborn", "Abby")
+        star, abby = self.c.chars[1:]
+        self.c.slot_state(self.b.char).knocked_out = True
+        self.assertIn("normal", [s.kind for s in self.axis.plan_for(star) or ()])
+        self.assertIn("abby_combo_charge3_heavy", [s.name for s in self.axis.plan_for(abby) or ()])
+        self.c.slot_state(self.b.char).knocked_out = False
+        self.assertNotIn("normal", [s.kind for s in self.axis.plan_for(star) or ()])
+
+    def test_abby_starborn_skip_unavailable_allies_and_hold_break(self) -> None:
+        self.team("Abby", "Starborn")
+        abby, star = self.c.chars[1:]
+        self.c.slot_state(star).knocked_out = True
+        self.handoff(1, "role.break_done", 0)
+        with patch.object(abby.behavior, "_has_dragon_breath_active", return_value=True):
+            self.emit(0, self.b.ROTATION_DONE)
+            self.assertFalse(self.s.handoffs.pending)
+            self.assertEqual(self.s._stay_index, 0)
+            self.c.slot_state(abby).burst_ready = True
+            self.handoff(0, self.b.ROTATION_DONE, 1)
+        self.broken()
+        self.assertTrue(self.s.apply_pending_switch(abby))
+        self.assertEqual(self.c.state.current_index, 0)
+        self.c.slot_state(star).knocked_out = False
+        self.emit(0, self.b.ROTATION_DONE)
+        self.assertFalse(self.s.handoffs.pending)
+        self.assertEqual(self.s._stay_index, 0)
 
     def test_short_cycles(self) -> None:
         self.team("Abby", "Luruka")

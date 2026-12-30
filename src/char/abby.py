@@ -240,10 +240,9 @@ class AbbyBehavior(HeavyBreakBehavior):
         )
         return (*normal_steps, heavy_step)
 
-    def plan_actions(self) -> Sequence[ActionStep]:
+    def plan_actions(self, *, quick_swap: bool = False) -> Sequence[ActionStep]:
         self._e_casted_for_heavy = False
-        combo_hits = self._combo_hits()
-        return (
+        setup = (
             act_char(
                 "qte_heavy3",
                 uninterruptible=True,
@@ -253,7 +252,7 @@ class AbbyBehavior(HeavyBreakBehavior):
             ),
             act_skill_once(
                 "q",
-                settle=self.Q_SETTLE_TIME,
+                settle=0.23 if quick_swap else self.Q_SETTLE_TIME,
                 uninterruptible=True,
                 condition=lambda c, b: b.skill_ready("q"),
                 on_fail="skip",
@@ -283,9 +282,15 @@ class AbbyBehavior(HeavyBreakBehavior):
                 heavy_kind="gather",
                 condition=lambda c, b: not b._has_dragon_breath_active() and not b.turn_timed_out(),
             ),
+        )
+        finish = act_custom(self._finish_rotation, on_fail="skip", name="finish_abby_rotation")
+        if quick_swap:
+            return (*setup, finish)
+        return (
+            *setup,
             *self._combo_steps(
                 "abby_combo_charge3",
-                hits=combo_hits,
+                hits=self._combo_hits(),
                 heavy_kind="charge3",
                 condition=lambda c, b: not b.turn_timed_out(),
             ),
@@ -293,7 +298,7 @@ class AbbyBehavior(HeavyBreakBehavior):
                 "abby_refresh_e_gather",
                 condition=lambda c, b: b.skill_ready("e") and not b.turn_timed_out(),
             ),
-            act_custom(self._finish_rotation, on_fail="skip", name="finish_abby_rotation"),
+            finish,
         )
 
 

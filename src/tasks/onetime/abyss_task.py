@@ -4,6 +4,7 @@ import re
 import unicodedata
 
 from src.combat import Combat
+from src.combat.flash_defense import FlashDefenseSettings
 from src.combat.team_manager import TeamManager
 from src.core.base_game_task import BaseGameTask
 from src.data.page import page_login, page_main
@@ -12,6 +13,7 @@ from src.image import abyss
 from src.image.combat_hud import battle_visible, hud_crop
 from src.image.stability import changed_pixel_ratio
 from src.interaction.key import hold_key
+from src.tasks.trigger.auto_combat_task import AutoCombatTask
 
 LEVEL_TIMEOUT = 900
 
@@ -189,7 +191,12 @@ class AbyssTask(BaseGameTask):
 
     def _fight(self, level, before):
         words = self.lang.abyss
-        combat = Combat(self, auto_lock_by_default=True)
+        auto = self.get_task_by_class(AutoCombatTask)
+        combat = Combat(
+            self,
+            auto_lock_by_default=True,
+            flash_settings=auto._flash_settings if auto is not None else FlashDefenseSettings,
+        )
         deadline = self.active_time() + LEVEL_TIMEOUT
         combat.combat_end_condition = lambda: self.active_time() >= deadline
         next_input = 0

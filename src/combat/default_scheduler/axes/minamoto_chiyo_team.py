@@ -5,11 +5,13 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, cast
 
+from src.char.abby import AbbyBehavior
 from src.char.cathbelle import CathbelleBehavior
 from src.char.faridah import FaridahBehavior
 from src.char.luruka import LurukaBehavior
 from src.char.minamoto_chiyo import MinamotoChiyoBehavior
 from src.char.roles import RoleBreakBehavior
+from src.char.starborn import StarbornBehavior
 from src.combat.combat_events import InterruptKind
 
 from ..actions import ActionStep, act_char, act_custom, act_normal, act_sleep
@@ -48,6 +50,7 @@ class MinamotoChiyoTeamAxis(TeamAxis):
         assert isinstance(self._core, MinamotoChiyoBehavior)
         self._chiyo = self._core
         self._mode = self._resolve_mode()
+        self._chiyo.break_extension = 4.0 if self._mode == "abby_starborn" else 0.0
         self._phase = "cathbelle_open" if self._mode in _CATH_TEAMS else "chiyo_burst"
         self._luruka_break_r_active = False
         self._luruka_break_r_epoch: int | None = None
@@ -59,6 +62,8 @@ class MinamotoChiyoTeamAxis(TeamAxis):
         )
 
     def _resolve_mode(self) -> str:
+        if self.combat.has_char("Abby") is not None and self.combat.has_char("Starborn") is not None:
+            return "abby_starborn"
         if self.combat.has_char("Cathbelle") is not None:
             for mode, (_, support, _) in _CATH_TEAMS.items():
                 if self.combat.has_char(support) is not None:
@@ -247,6 +252,22 @@ class MinamotoChiyoTeamAxis(TeamAxis):
         return super()._ally_plan(ally)
 
     def get_htn_methods(self) -> Sequence[TaskMethod]:
+        if self._mode == "abby_starborn":
+
+            def setup(current: BaseChar, behavior: BaseBehavior) -> Sequence[ActionStep] | None:
+                if isinstance(behavior, (AbbyBehavior, StarbornBehavior)):
+                    return behavior.plan_actions(quick_swap=self._chiyo.can_take_turn())
+                return None
+
+            return (
+                TaskMethod("chiyo.as_abby", "Abby", setup),
+                TaskMethod("chiyo.as_starborn", "Starborn", setup),
+                TaskMethod(
+                    "chiyo.as_burst",
+                    "MinamotoChiyo",
+                    lambda c, b: self._chiyo.burst_rotation(spend_first=True, quick_swap=True),
+                ),
+            )
         if self._mode == "generic_roles":
             return (
                 TaskMethod(
@@ -667,9 +688,65 @@ class MinamotoChiyoTeamAxis(TeamAxis):
             return tuple(on_field_rules)
         return self._build_break_rules(prefix="chiyo", consume=consume, phase="chiyo_burst", on_field_rules=(on_field,))
 
+    def _abby_starborn_rules(self) -> tuple[AxisRule, ...]:
+        core = self._chiyo
+        abby = cast(AbbyBehavior, self._member("Abby"))
+        star = self._member("Starborn")
+
+        def refresh_abby() -> bool:
+            return abby.can_execute_role_turn() and (
+                self.combat.slot_state(abby.char).burst_ready or not abby._has_dragon_breath_active()
+            )
+
+        def refresh_star() -> bool:
+            return star.can_execute_role_turn() and star.has_useful_turn()
+
+        def stay(combat: Combat, event: CombatEvent) -> bool:
+            if not core.is_current_char or core.turn_timed_out():
+                return False
+            return combat.state.boss.broken or not (refresh_abby() or refresh_star())
+
+        done = core.ROTATION_DONE
+        return (
+            self._handoff("chiyo.as_abby_to_star", abby.DONE_EVENT, abby, star, unbroken=True, when=refresh_star),
+            self._handoff("chiyo.as_abby_to_core", abby.DONE_EVENT, abby, core, priority=35),
+            self._handoff("chiyo.as_star_to_core", star.DONE_EVENT, star, core),
+            self._handoff(
+                "chiyo.as_core_to_abby",
+                done,
+                core,
+                abby,
+                unbroken=True,
+                when=refresh_abby,
+                extra_consume=(core.DONE_EVENT,),
+            ),
+            self._handoff(
+                "chiyo.as_core_to_star",
+                done,
+                core,
+                star,
+                unbroken=True,
+                when=refresh_star,
+                priority=35,
+                extra_consume=(core.DONE_EVENT,),
+            ),
+            AxisRule(
+                name="chiyo.as_stay",
+                event=done,
+                source_index=core.index,
+                switch=False,
+                stay=True,
+                condition=stay,
+                consume_events=(done, core.DONE_EVENT),
+                priority=45,
+            ),
+        )
+
     def get_axis_rules(self) -> tuple[AxisRule, ...]:
         if self._mode in _CATH_TEAMS:
             rotation = self._cath_rules()
+        elif self._mode == "abby_starborn":
+            rotation = self._abby_starborn_rules()
         else:
             rotation = self._build_generic_role_rules(
                 prefix="chiyo",

@@ -29,6 +29,7 @@ from src.combat import (
     CombatTeamError,
     DefaultScheduler,
     NotInCombatException,
+    PreemptBlockedError,
     SkillCastResult,
     SlotState,
     SwitchPriority,
@@ -1744,6 +1745,47 @@ class TestWorkshopActions(unittest.TestCase):
 
 
 class TestCombatScheduling(unittest.TestCase):
+    def test_knocked_out_ally_is_skipped_until_confirmed_alive(self):
+        for scheduler_cls in (DefaultScheduler, CharacterPlan):
+            for index in range(3):
+                with self.subTest(scheduler=scheduler_cls, index=index):
+                    combat = make_combat()
+                    combat.task.hud = (True, (index + 1) % 3, 3)
+                    self.assertTrue(combat.in_combat())
+                    scheduler = scheduler_cls(combat)
+                    current = combat.get_current_char()
+                    target = combat.chars[index]
+                    with patch("src.combat.combat_state.read_slot_knockout", side_effect=lambda f, i: i == index):
+                        combat.update_state()
+                    combat.update_state()  # 模糊帧不能清除阵亡标志。
+                    self.assertTrue(combat.slot_state(target).knocked_out)
+                    self.assertIsNot(scheduler.choose_opener(current), target)
+                    self.assertIsNot(scheduler.choose_switch_target(current), target)
+                    self.assertIsNone(scheduler._resolve_switch_target(current, target))
+                    with patch("src.combat.combat_state.read_slot_knockout", return_value=False):
+                        combat.update_state()
+                    self.assertFalse(combat.slot_state(target).knocked_out)
+                    self.assertIs(combat.switch_to(target), target)
+
+    def test_knockout_during_lost_switch_aborts_without_restarting_combat(self):
+        combat = make_combat()
+        self.assertTrue(combat.in_combat())
+        current, target, _ = combat.chars
+        sent = combat.task.send_key = Mock()
+        after = Mock()
+        with (
+            patch(
+                "src.combat.combat_state.read_slot_knockout", side_effect=lambda f, i: i == 1 and sent.call_count >= 2
+            ),
+            self.assertRaises(PreemptBlockedError),
+        ):
+            combat.switch_to(target, after)
+        self.assertEqual(sent.call_args_list, [call("2"), call("2")])
+        self.assertIs(combat.get_current_char(), current)
+        self.assertTrue(combat.state.active)
+        self.assertEqual(combat._switching_chars, 0)
+        after.assert_not_called()
+
     def test_default_plan_loads_team_axis_and_restores_frame_action(self):
         for team in (
             ("Morwyn", "Mitty", "Starborn"),

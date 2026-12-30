@@ -49,6 +49,13 @@ class MinamotoChiyoBehavior(RoleBurstBehavior):
         super().__init__(char)
         self._e_was_ready_at_extend: bool = False
         self._broken_stays: int = 0
+        self.break_extension = 0.0
+
+    def turn_timed_out(self) -> bool:
+        # 按本次驻场的起点计时，重复破防不会叠加延长，恢复架势立即回到常规上限。
+        if self.break_extension and self.state.boss.broken and self.MAX_FIELD_DURATION > 0:
+            return self.turn_elapsed() >= self.MAX_FIELD_DURATION + self.break_extension
+        return super().turn_timed_out()
 
     def on_switch_out(self) -> None:
         self._broken_stays = 0
@@ -78,14 +85,20 @@ class MinamotoChiyoBehavior(RoleBurstBehavior):
             self.state.policy.collect_element_marks and self.state.element_marks.get("dark", 0) < 2
         )
 
-    def op_cast_r(self) -> PerformResult:
+    def op_cast_r(self, *, quick_swap: bool = False) -> PerformResult:
         if not self.skill_ready("r"):
             return PerformResult.COMPLETE
         with self.uninterruptible(InterruptKind.PREEMPT):
             started = self.task.active_time()
-            result = self.cast_skill_once("r", settle=self.BURST_CONFIRM_SETTLE)
+            result = (
+                self._cast_single_charge("r")
+                if quick_swap
+                else self.cast_skill_once("r", settle=self.BURST_CONFIRM_SETTLE)
+            )
             if result is SkillCastResult.CONFIRMED:
-                remaining = max(0.0, self.BURST_SETTLE - (self.task.active_time() - started))
+                # 短轴从可衔接窗口开始尝试 E，后续仍需核对技能是否真的进入冷却。
+                duration = 4.15 if quick_swap else self.BURST_SETTLE
+                remaining = max(0.0, duration - (self.task.active_time() - started))
                 if remaining > 0 and not self.char.wait_action(remaining):
                     return PerformResult.RETRY
                 return PerformResult.COMPLETE
@@ -216,12 +229,12 @@ class MinamotoChiyoBehavior(RoleBurstBehavior):
         steps.append(act_custom(finish, on_fail="skip", name="finish_chiyo_warmup"))
         return tuple(steps)
 
-    def _heavy(self, prefix: str, *, spend_first: bool = False) -> ActionStep:
+    def _heavy(self, prefix: str, *, spend_first: bool = False, quick_swap: bool = False) -> ActionStep:
         # 重击固定提供 3 层业火；续打补火时若已有 ≥4 层再蓄力会溢出业火，直接泄火更优。
         max_before_heavy = 4 if prefix == "refill" else (5 if spend_first else self.MAX_FIRE)
         return act_hold(
-            self.HEAVY_DURATION,
-            settle=self.HEAVY_SETTLE,
+            1.25 if quick_swap else self.HEAVY_DURATION,
+            settle=0.1 if quick_swap else self.HEAVY_SETTLE,
             condition=lambda c, b: (
                 not self.turn_timed_out()
                 and (self._fire() or 0) < max_before_heavy
@@ -234,7 +247,7 @@ class MinamotoChiyoBehavior(RoleBurstBehavior):
             tags=(TAG_ACTION_OPEN_SPEND,) if prefix == "open" else (),
         )
 
-    def op_extend_burst(self, *, double_ghost_hand_on_break: bool = True) -> None:
+    def op_extend_burst(self, *, double_ghost_hand_on_break: bool = True, quick_swap: bool = False) -> None:
         self._e_was_ready_at_extend = False
         if not self._can_continue() or not self._burst_active():
             return
@@ -242,7 +255,7 @@ class MinamotoChiyoBehavior(RoleBurstBehavior):
         ready = self.skill_ready("r", frame=self._step_frame)
         self._e_was_ready_at_extend = self.skill_ready("e", frame=self._step_frame)
         if not ready:
-            steps.append(self._heavy("refill"))
+            steps.append(self._heavy("refill", quick_swap=quick_swap))
         # 只在本次续打中共享结果。技能键已发送但未确认生效时，不花体力取消。
         e_confirmed = False
 
@@ -268,8 +281,9 @@ class MinamotoChiyoBehavior(RoleBurstBehavior):
             )
         else:
             steps.append(
-                act_skill_once(
+                self._burst_skill(
                     "e",
+                    quick_swap=quick_swap,
                     condition=lambda c, b: self._burst_active() and self._needs_e() and b.skill_ready("e"),
                     on_fail="skip",
                     name="chiyo_refill_e",
@@ -279,6 +293,7 @@ class MinamotoChiyoBehavior(RoleBurstBehavior):
             steps.append(
                 act_char(
                     "cast_r",
+                    quick_swap=quick_swap,
                     condition=lambda c, b: self._burst_active() and b.skill_ready("r"),
                     uninterruptible=True,
                     interrupt_block=InterruptKind.PREEMPT,
@@ -307,16 +322,27 @@ class MinamotoChiyoBehavior(RoleBurstBehavior):
             self.emit(self.DONE_EVENT, _ttl=4.0)
         return PerformResult.COMPLETE
 
+    def _burst_skill(self, key: str, *, quick_swap: bool, **kwargs) -> ActionStep:
+        if quick_swap:
+            return act_custom(lambda c, b: self._cast_single_charge(key).sent, **kwargs)
+        return act_skill_once(key, **kwargs)
+
     def burst_rotation(
-        self, *, reserve_r: bool = False, double_ghost_hand_on_break: bool = True, spend_first: bool = False
+        self,
+        *,
+        reserve_r: bool = False,
+        double_ghost_hand_on_break: bool = True,
+        spend_first: bool = False,
+        quick_swap: bool = False,
     ) -> tuple[ActionStep, ...]:
         # 暖机替换规则在开战时就已构建，必须等 Q 后才读取本次入场业火。
         def spend() -> bool:
             return spend_first and (self._fire() or 0) >= 5
 
         return (
-            act_skill_once(
+            self._burst_skill(
                 "q",
+                quick_swap=quick_swap,
                 condition=lambda c, b: b.skill_ready("q"),
                 on_fail="skip",
                 name="chiyo_q",
@@ -324,6 +350,7 @@ class MinamotoChiyoBehavior(RoleBurstBehavior):
             ),
             act_char(
                 "cast_r",
+                quick_swap=quick_swap,
                 condition=lambda c, b: (
                     not spend()
                     and b.skill_ready("r")
@@ -335,18 +362,20 @@ class MinamotoChiyoBehavior(RoleBurstBehavior):
                 name="chiyo_r",
                 tags=(TAG_ACTION_NO_BREAK_INSERT,),
             ),
-            act_skill_once(
+            self._burst_skill(
                 "e",
+                quick_swap=quick_swap,
                 condition=lambda c, b: not spend() and self._needs_e() and b.skill_ready("e"),
                 on_fail="skip",
                 name="chiyo_e",
                 tags=(TAG_ACTION_REFILL_E,),
             ),
-            self._heavy("open", spend_first=spend_first),
+            self._heavy("open", spend_first=spend_first, quick_swap=quick_swap),
             act_char("fire_attack", prefix="open", on_fail="skip", name="chiyo_open_a1", tags=(TAG_ACTION_OPEN_SPEND,)),
             act_char(
                 "extend_burst",
                 double_ghost_hand_on_break=double_ghost_hand_on_break,
+                quick_swap=quick_swap,
                 on_fail="skip",
                 name="chiyo_extend_burst",
             ),

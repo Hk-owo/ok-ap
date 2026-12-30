@@ -54,22 +54,22 @@ class StarbornBehavior(RoleAmplifyBehavior):
     def mark_outro_buff(self) -> None:
         self._timers.set(self._outro_key(), self.OUTRO_BUFF_DURATION)
 
-    def op_starborn_e(self) -> PerformResult:
+    def op_starborn_e(self, *, quick_swap: bool = False) -> PerformResult:
         if not self.skill_ready("e"):
             return PerformResult.COMPLETE
-        result = self.cast_skill_once("e")
+        result = self._cast_single_charge("e") if quick_swap else self.cast_skill_once("e")
         if result is SkillCastResult.CONFIRMED:
             self._timers.set(self._e_cd_key(), self.E_CD)
         if not result.sent:
             return PerformResult.RETRY
         return PerformResult.COMPLETE if self._can_continue() else PerformResult.RETRY
 
-    def op_starborn_r(self) -> PerformResult:
+    def op_starborn_r(self, *, quick_swap: bool = False) -> PerformResult:
         if not self.skill_ready("r"):
             if not self._timers.active(self._r_used_key()):
                 self._timers.set(self._r_used_key(), self.R_MISS_BACKOFF)
             return PerformResult.COMPLETE
-        result = self.cast_skill_once("r")
+        result = self._cast_single_charge("r") if quick_swap else self.cast_skill_once("r")
         if result is SkillCastResult.CONFIRMED:
             self._timers.set(self._r_used_key(), self.R_RECHECK_INTERVAL)
         elif result is SkillCastResult.SENT:
@@ -84,10 +84,21 @@ class StarbornBehavior(RoleAmplifyBehavior):
         self.mark_outro_buff()
         return PerformResult.COMPLETE
 
-    def plan_actions(self) -> Sequence[ActionStep]:
+    def plan_actions(self, *, quick_swap: bool = False) -> Sequence[ActionStep]:
+        # 辉映可由 E 直接提供，短轴优先把增益交给主输出。
+        combo = (
+            ()
+            if quick_swap
+            else (
+                act_normal(4),
+                # 解包 19900110：可取消点 55f(0.92s)，0.80 + 0.18 = 0.98s 保留适度余量。
+                act_hold(0.80, settle=0.18, uninterruptible=True),
+            )
+        )
         return (
             act_char(
                 "starborn_e",
+                quick_swap=quick_swap,
                 uninterruptible=True,
                 condition=lambda c, b: b.skill_ready("e"),
                 on_fail="skip",
@@ -100,11 +111,10 @@ class StarbornBehavior(RoleAmplifyBehavior):
                 on_fail="skip",
                 name="starborn_q",
             ),
-            act_normal(4),
-            # 解包 19900110：可取消点 55f(0.92s)，0.80 + 0.18 = 0.98s 保留适度余量。
-            act_hold(0.80, settle=0.18, uninterruptible=True),
+            *combo,
             act_char(
                 "starborn_r",
+                quick_swap=quick_swap,
                 uninterruptible=True,
                 on_fail="skip",
                 name="starborn_r",

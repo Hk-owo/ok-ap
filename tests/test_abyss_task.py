@@ -8,6 +8,7 @@ import cv2
 import numpy as np
 from onnxocr.onnx_paddleocr import ONNXPaddleOcr
 
+from src.combat.flash_defense import FlashDefenseSettings
 from src.config import config
 from src.data.page import page_main
 from src.image import abyss
@@ -276,6 +277,23 @@ class AbyssTaskTests(unittest.TestCase):
         labels[230] = "汐变圜影VI"
         labels[1395] = ""
         self.assertIsNone(task._preparation(frame))
+
+    @patch("src.tasks.onetime.abyss_task.Combat")
+    def test_inherits_flash_options_without_running_trigger(self, combat):
+        task = self.task
+        auto = Mock()
+        auto._flash_settings.return_value = FlashDefenseSettings(enabled=True, parry_enabled=False, dodge_key="alt")
+        task.get_task_by_class = Mock(side_effect=[auto, None])
+        task._room = task._buff = Mock(return_value=False)
+        task._result = Mock(return_value=(0, "exit"))
+        task._return_to_board = Mock(return_value=0)
+        task._preparation = Mock(return_value=None)
+        self.replay((0, "defeat"))
+        task._fight(4, 0)
+        self.assertEqual(combat.call_args.kwargs["flash_settings"](), auto._flash_settings.return_value)
+        auto.run.assert_not_called()
+        task._fight(4, 0)
+        self.assertFalse(combat.call_args.kwargs["flash_settings"]().enabled)
 
     @patch("src.tasks.onetime.abyss_task.Combat")
     @patch("src.tasks.onetime.abyss_task.battle_visible")

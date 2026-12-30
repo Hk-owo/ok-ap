@@ -6,6 +6,7 @@ from src.combat.combat_policy import CombatPolicy
 from src.combat.combat_timers import CombatClock, CombatTimers
 from src.image.combat_hud import BossState, read_boss_state
 from src.image.element_marks import ELEMENTS, read_element_marks
+from src.image.team_portraits import read_slot_knockout
 
 
 class CombatOutcome(StrEnum):
@@ -37,6 +38,7 @@ class SlotState:
     last_perform: float = -1.0
     last_perform_end: float = -1.0
     burst_ready: bool = False
+    knocked_out: bool = False
     _switch_cd_stamp: float | None = field(default=None, init=False, repr=False, compare=False)
 
 
@@ -82,6 +84,11 @@ class CombatState:
 
     def read_hud(self, frame) -> None:
         self.hud_visible = True
+        for index, slot in enumerate(self.slots):
+            if index == self.current_index:
+                slot.knocked_out = False
+            elif (knocked_out := read_slot_knockout(frame, index)) is not None:
+                slot.knocked_out = knocked_out
         if self.policy.collect_element_marks:
             marks = read_element_marks(frame)
             # 印记生成、消耗时的光效可短暂遮住相邻球。入战直接取值，之后逐元素确认变化。

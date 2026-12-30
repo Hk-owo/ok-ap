@@ -16,10 +16,30 @@ from src.data.char_templates import (
     load_builtin_char_portraits,
     load_builtin_char_templates,
 )
-from src.image.team_portraits import PORTRAIT_SIZE, builtin_portrait_crop, portrait_score
+from src.image.team_portraits import PORTRAIT_SIZE, builtin_portrait_crop, portrait_score, read_slot_knockout
 from tools.extract_char_portraits import MOD_ROOT, ROOT, _publish, portrait_sources
 from tools.game_assets import configure_unitypy, decode_texture2d
 from tools.game_cdn import GameResources
+
+
+class TestKnockoutBadge(unittest.TestCase):
+    def test_empty_hp_requires_the_diagonal_badge(self):
+        image = np.zeros((1080, 1920, 3), np.uint8)
+        sample = cv2.imread(str(Path(__file__).parent / "fixtures/combat/knocked_out.webp"))
+        assert sample is not None
+        image[199:455, 1678:1878] = sample
+        for width in (1280, 1600, 1920, 2560, 3840):
+            with self.subTest(width=width):
+                frame = cv2.resize(image, (width, width * 9 // 16))
+                self.assertEqual([read_slot_knockout(frame, i) for i in range(3)], [False, False, True])
+        # 生命条被遮住、仅剩灰色头像或整帧丢失均不应视为阵亡。
+        image[260:271, 1686:1697] = 0
+        image[392:427, 1775:1810] = 100
+        self.assertIsNone(read_slot_knockout(image, 0))
+        self.assertIsNone(read_slot_knockout(image, 2))
+        self.assertIsNone(read_slot_knockout(None, 0))
+        for index in (-1, 3):
+            self.assertIsNone(read_slot_knockout(image, index))
 
 
 class TestBuiltinPortraits(unittest.TestCase):

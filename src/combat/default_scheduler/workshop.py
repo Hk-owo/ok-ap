@@ -41,7 +41,7 @@ def pick_teammate(current: BaseChar, *, opening: bool = False) -> BaseChar | Non
     combat = current.combat
     candidates = []
     for char in combat.chars:
-        if char is current or (opening and char.defer_opening):
+        if char is current or combat.slot_state(char).knocked_out or (opening and char.defer_opening):
             continue
         priority = char.get_switch_priority(current_char=current)
         if priority > SwitchPriority.NO:
