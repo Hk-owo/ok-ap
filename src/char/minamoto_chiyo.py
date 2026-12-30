@@ -187,9 +187,9 @@ class MinamotoChiyoBehavior(RoleBurstBehavior):
             nonlocal e_confirmed
             if not self.skill_ready("e") or not self._needs_e():
                 return True
-            result = self.cast_skill_once("e")
-            e_confirmed = result is SkillCastResult.CONFIRMED
-            return result.sent
+            # 源千代 E 仅 1 层充能，用 cast_skill 持续重试直到确认进入冷却，避免入场星携技 2.35s 后摇吞键。
+            e_confirmed = self.cast_skill("e")
+            return e_confirmed
 
         steps = [
             act_custom(

@@ -38,12 +38,36 @@ class CathbelleBehavior(HeavyBreakBehavior):
     POISE_TIMER_PREFIX: str = "cathbelle_poise"
     POISE_DURATION: float = 12.0
     BUFF_DURATION: float = 12.0
+    PURSUIT_CAP: int = 6
 
     def __init__(self, char: BaseChar) -> None:
         super().__init__(char)
         self._last_qte_switch_time: float = -1.0
         self._e_casted_for_heavy: bool = False
         self._r_casted_for_heavy: bool = False
+        self._pursuit_stacks: int = 0
+        self._pursuit_cycle: int = 0
+
+    def pursuit_stacks(self) -> int:
+        """当前破防周期内已估算叠加的趁胜追击层数（Boss 恢复后自动归零，纯读取无副作用）。"""
+        cycle = getattr(self.combat.scheduler, "_break_cycle", 0)
+        return self._pursuit_stacks if self._pursuit_cycle == cycle else 0
+
+    def _estimated_mark_spend(self, cost: int) -> int:
+        if cost <= 0:
+            return 0
+        if not self.state.policy.collect_element_marks:
+            return cost
+        available = max(int(self.state.element_marks.get(el, 0)) for el in self.MARK_ELEMENTS)
+        return min(available, cost)
+
+    def _record_pursuit(self, amount: int) -> None:
+        cycle = getattr(self.combat.scheduler, "_break_cycle", 0)
+        if self._pursuit_cycle != cycle:
+            self._pursuit_cycle = cycle
+            self._pursuit_stacks = 0
+        if amount > 0:
+            self._pursuit_stacks = min(self.PURSUIT_CAP, self._pursuit_stacks + amount)
 
     def _would_spend_dark_below_2(self, *, cost: int = 1) -> bool:
         """优先读取调度器印记预留协议（如源千代声明保留暗印记 ≥ 2）；无调度器时回退直查。"""
@@ -114,8 +138,10 @@ class CathbelleBehavior(HeavyBreakBehavior):
         self._last_qte_switch_time = self.last_switch_in_time
         hold_time = self.HEAVY2_HOLD_TIME if duration is None else duration
         wait = self.HEAVY_SETTLE_TIME if settle is None else settle
+        spent = self._estimated_mark_spend(1)
         if not self.hold_attack(hold_time, settle=wait):
             return PerformResult.RETRY
+        self._record_pursuit(spent)
         self._complete_heavy(2)
         return PerformResult.COMPLETE
 
@@ -124,8 +150,10 @@ class CathbelleBehavior(HeavyBreakBehavior):
         self._r_casted_for_heavy = False
         if not self.skill_ready("r"):
             return PerformResult.COMPLETE
+        spent = self._estimated_mark_spend(2)
         if not self.cast_skill("r"):
             return PerformResult.COMPLETE if self._can_continue() else PerformResult.RETRY
+        self._record_pursuit(spent)
         self._r_casted_for_heavy = True
         return PerformResult.COMPLETE
 
@@ -151,8 +179,10 @@ class CathbelleBehavior(HeavyBreakBehavior):
         default_hold = self.HEAVY2_HOLD_TIME if kind == 2 else self.HEAVY3_HOLD_TIME
         hold_time = default_hold if duration is None else duration
         wait = 0.0 if switch_cancel and settle is None else (self.HEAVY_SETTLE_TIME if settle is None else settle)
+        spent = self._estimated_mark_spend(kind - 1)
         if not self.hold_attack(hold_time, settle=wait):
             return PerformResult.RETRY
+        self._record_pursuit(spent)
         if consume_e_casted:
             self._e_casted_for_heavy = False
         self._complete_heavy(kind, from_e=from_e)

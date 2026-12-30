@@ -211,3 +211,33 @@ class TestShalle(unittest.TestCase):
         combat.state.boss = BossState(present=True, broken=True)
         target = scheduler.choose_switch_target(abby)
         self.assertIs(target, shalle)
+
+    def test_can_land_boosted_spear_respects_track_timers_setting(self) -> None:
+        from dataclasses import replace
+
+        for track_timers in (True, False):
+            with self.subTest(track_timers=track_timers):
+                combat, shalle = _make_shalle_team("Shalle", "Abby", "Luruka")
+                combat.state.policy = replace(combat.state.policy, track_timers=track_timers)
+                beh = shalle.behavior
+                assert isinstance(beh, ShalleBehavior)
+                key = beh._spear_window_timer_key()
+
+                # 剩余时间充足（2.0s > 0.85 + 0.35 = 1.20s）
+                beh._timers.set(key, 2.0)
+                self.assertTrue(beh.has_spear_window())
+                self.assertTrue(beh.can_land_boosted_spear())
+                self.assertAlmostEqual(beh._timers.remaining(key), 2.0, places=2)
+
+                # 剩余时间不足以覆盖蓄力+后摇偏差（1.0s < 1.20s），但 has_spear_window 仍为 True
+                beh._timers.set(key, 1.0)
+                self.assertTrue(beh.has_spear_window())
+                self.assertFalse(beh.can_land_boosted_spear())
+                self.assertAlmostEqual(beh._timers.remaining(key), 1.0, places=2)
+
+                # 关闭战斗后 remaining 归零
+                combat.state.active = False
+                if not track_timers:
+                    self.assertEqual(beh._timers.remaining(key), 0.0)
+                    self.assertFalse(beh.has_spear_window())
+                    self.assertFalse(beh.can_land_boosted_spear())

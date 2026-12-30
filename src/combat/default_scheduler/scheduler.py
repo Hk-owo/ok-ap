@@ -44,11 +44,11 @@ class DefaultScheduler(BaseScheduler):
     # 派生方案或自定义角色默认保留整段动作；需要官方微动作的派生方案显式设为 False。
     use_character_actions: bool | None = None
     # 切人后僵直窗口内，因瞬时吞键失败（NOT_SENT）的微动作在队列头部做有上限的原地重试；
-    # 若本回合尚未成功执行任何动作（常见于入场技 1.2s~1.9s 后摇），放宽首拍重试预算。
+    # 若本回合尚未成功执行任何动作（常见于入场技 1.2s~2.35s 后摇），放宽首拍重试预算。
     POST_SWITCH_RETRY_WINDOW: float = 0.65
     POST_SWITCH_RETRY_LIMIT: int = 4
-    OPENING_STEP_RETRY_WINDOW: float = 1.65
-    OPENING_STEP_RETRY_LIMIT: int = 16
+    OPENING_STEP_RETRY_WINDOW: float = 2.20
+    OPENING_STEP_RETRY_LIMIT: int = 26
 
     def __init__(self, combat: Combat) -> None:
         super().__init__(combat)
@@ -84,6 +84,8 @@ class DefaultScheduler(BaseScheduler):
         self._turn_acted: bool = False
         self._turn_owner_index: int | None = None
         self._turn_start_time: float = -1.0
+        self._was_boss_broken: bool = False
+        self._break_cycle: int = 0
 
     @property
     def trace_sink(self) -> Callable[[dict[str, Any]], None] | None:
@@ -331,6 +333,9 @@ class DefaultScheduler(BaseScheduler):
         self.board.prune(now)
         self.effects.tick(now)
         boss = self.combat.state.boss
+        if self._was_boss_broken and not boss.broken:
+            self._break_cycle += 1
+        self._was_boss_broken = boss.broken
         self.effects.sync_while_active("state.boss_broken", boss.broken, (TAG_BOSS_BROKEN,), now)
         self.effects.sync_while_active("state.boss_fury", boss.fury, (TAG_BOSS_FURY,), now)
         self.effects.sync_while_active("state.boss_can_break", boss.can_break_shield, (TAG_BOSS_CAN_BREAK,), now)

@@ -719,3 +719,77 @@ class ChiyoTests(unittest.TestCase):
             self.assertFalse(cath._e_casted_for_heavy)
             cath.op_heavy_hold(heavy_kind=3)
             self.assertEqual(hold.call_count, 3)
+
+    def test_cathbelle_pursuit_stacks_track_and_reset_on_break_recovery(self) -> None:
+        self.team("Cathbelle", "LanXiangzi")
+        self.c.state.current_index = 1
+        cath = self.s.behavior_for(self.c.chars[1])
+        assert isinstance(cath, CathbelleBehavior)
+        self.c.state.element_marks.update(dark=5, lightning=1)
+        with (
+            patch.object(cath, "skill_ready", return_value=True),
+            patch.object(cath, "cast_skill", return_value=True),
+            patch.object(cath, "hold_attack", return_value=True),
+        ):
+            cath.op_heavy_hold(heavy_kind=2, preserve_dark=False)
+            self.assertEqual(cath.pursuit_stacks(), 1)
+            cath.op_cast_r_for_heavy()
+            self.assertEqual(cath.pursuit_stacks(), 3)
+            cath.op_heavy_hold(heavy_kind=3, preserve_dark=False)
+            self.assertEqual(cath.pursuit_stacks(), 5)
+            cath.op_heavy_hold(heavy_kind=3, preserve_dark=False)
+            self.assertEqual(cath.pursuit_stacks(), 6)
+        # 破防期间不归零，恢复后自动归零且读取无副作用。
+        self.c.state.boss = BossState(present=True, broken=True)
+        self.s._sync_state()
+        self.assertEqual(cath.pursuit_stacks(), 6)
+        self.c.state.boss = BossState(present=True, broken=False)
+        self.s._sync_state()
+        self.assertEqual(cath.pursuit_stacks(), 0)
+
+    def test_early_break_switches_to_cathbelle_for_pursuit_r_when_stacks_low(self) -> None:
+        self.team("Cathbelle", "LanXiangzi")
+        self.c.state.current_index = 2
+        self.axis._phase = "lanxiangzi_buff"
+        cath = self.s.behavior_for(self.c.chars[1])
+        assert isinstance(cath, CathbelleBehavior)
+        self.c.state.element_marks.update(dark=4, lightning=1)
+        with patch.object(cath, "skill_ready", side_effect=lambda k, frame=None: k == "r"):
+            self.broken()
+            self.assertTrue(self.s.apply_pending_switch(self.c.chars[2]))
+            self.assertEqual(self.c.state.current_index, 1)
+            self.assertEqual(self.axis._phase, "cathbelle_break_pursuit")
+            steps = self.axis.plan_for(cath.char)
+            assert steps
+            self.assertEqual(steps[0].name, "chiyo_cath_break_r")
+            self.handoff(1, "chiyo.cl_cath_break_pursuit_done", 0)
+            self.assertEqual(self.axis._phase, "chiyo_burst")
+
+    def test_early_break_skips_cathbelle_pursuit_when_stacks_sufficient(self) -> None:
+        self.team("Cathbelle", "LanXiangzi")
+        self.c.state.current_index = 2
+        self.axis._phase = "lanxiangzi_buff"
+        cath = self.s.behavior_for(self.c.chars[1])
+        assert isinstance(cath, CathbelleBehavior)
+        cath._record_pursuit(5)
+        self.c.state.element_marks.update(dark=4, lightning=1)
+        with patch.object(cath, "skill_ready", side_effect=lambda k, frame=None: k == "r"):
+            self.broken()
+            self.assertTrue(self.s.apply_pending_switch(self.c.chars[2]))
+            self.assertEqual(self.c.state.current_index, 0)
+            self.assertEqual(self.axis._phase, "chiyo_burst")
+
+    def test_generic_abby_casts_r_on_break_before_chiyo(self) -> None:
+        self.team("Abby", "Luruka")
+        self.c.state.current_index = 2
+        abby = self.s.behavior_for(self.c.chars[1])
+        with patch.object(abby, "skill_ready", side_effect=lambda k, frame=None: k == "r"):
+            self.broken()
+            self.assertTrue(self.s.apply_pending_switch(self.c.chars[2]))
+            self.assertEqual(self.c.state.current_index, 1)
+            self.assertEqual(self.axis._phase, "abby_break_pursuit")
+            steps = self.axis.plan_for(abby.char)
+            assert steps
+            self.assertEqual(steps[0].name, "chiyo_abby_break_r")
+            self.handoff(1, "chiyo.abby_break_pursuit_done", 0)
+            self.assertEqual(self.axis._phase, "chiyo_burst")

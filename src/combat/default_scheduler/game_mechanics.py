@@ -37,6 +37,14 @@ class ScopedTimers:
             return state.timers.is_active(key)
         return state.active and self.combat.task.active_time() < self._deadlines.get(key, -1.0)
 
+    def remaining(self, key: tuple) -> float:
+        state = self.combat.state
+        if state.policy.track_timers:
+            return state.timers.remaining(key)
+        if not state.active:
+            return 0.0
+        return max(0.0, self._deadlines.get(key, -1.0) - self.combat.task.active_time())
+
     def set(self, key: tuple, duration: float, *, started_at: float | None = None) -> None:
         state = self.combat.state
         now = state.clock.now

@@ -75,7 +75,7 @@ class ShalleBehavior(RoleBurstBehavior):
         if not self.has_spear_window():
             return False
         need = (self.SPEAR_HOLD_DURATION if hold_duration is None else hold_duration) + self.POST_SKILL_DELAY
-        return self.state.timers.remaining(self._spear_window_timer_key()) > need
+        return self._timers.remaining(self._spear_window_timer_key()) > need
 
     def can_chain_5a(self) -> bool:
         self._sync_entry_state()
