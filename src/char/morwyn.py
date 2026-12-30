@@ -176,7 +176,7 @@ class MorwynBehavior(RoleAssaultBehavior):
             act_char(
                 "morwyn_e_cast",
                 require_marks=require_marks,
-                interrupt_block=InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION,
+                interrupt_block=InterruptKind.PREEMPT,
                 condition=_cond,
                 on_fail=on_fail,
                 name=f"{name_prefix}_e",
