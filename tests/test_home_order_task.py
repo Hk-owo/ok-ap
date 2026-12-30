@@ -7,8 +7,10 @@ from unittest.mock import Mock, call, patch
 
 import cv2
 import numpy as np
+from ok.task.exceptions import TaskDisabledException
 
 from src.config import config
+from src.core.base_game_task import BaseGameTask
 from src.data.home_buildings import HOME_DIR, HomeBuilding
 from src.data.home_orders import (
     BACKPACK_ITEMS,
@@ -123,29 +125,91 @@ class BoardAndInventoryTests(unittest.TestCase):
                     self.assertEqual([ingredient_grade(scaled, i) for i in range(4)], list(map(int, grades)))
                     self.assertEqual(product_grade(scaled), product)
 
-    def test_backpack_retries_missed_click_only_on_a_fresh_menu_frame(self):
+    @staticmethod
+    def _backpack_task(menu, frames):
         task = Mock()
-        menu = object()
-        inventory = fixture_frame("inventory.jpg", 167, 160)
-        task.loop.return_value = [menu, menu, None, menu, inventory]
+        task.active_time.return_value = 0.0
+        timeline = iter(frames)
+
+        def capture():
+            at, frame = next(timeline)
+            task.active_time.return_value = at
+            if isinstance(frame, Exception):
+                raise frame
+            return frame
+
+        task.loop.side_effect = lambda *args, **kwargs: BaseGameTask.loop(task, *args, **kwargs)
+        task.next_frame.side_effect = capture
         task._ui_page_appear_in_frame.side_effect = lambda page, frame: frame is menu
-        task.active_time.side_effect = [0, 0.25, 0.5, 1.2, 1.45]
+        return task
+
+    def test_backpack_retries_missed_click_only_on_a_fresh_menu_frame(self):
+        menu = np.zeros((1080, 1920, 3), np.uint8)
+        inventory = fixture_frame("inventory.jpg", 167, 160)
+        task = self._backpack_task(menu, [(0, menu), (0.5, menu), (0.8, None), (1.2, menu), (1.5, inventory)])
         self.assertEqual(HomeInventory(task)._open(), 33)
         self.assertEqual([c.args for c in task.click.call_args_list], [(0.598, 0.902)] * 2)
 
     def test_backpack_does_not_click_through_an_unknown_page_or_report_zero_stock(self):
         task = Mock()
-        task.loop.return_value = [object(), None, object(), object()]
+        blank = np.zeros((1080, 1920, 3), np.uint8)
+        task.loop.return_value = [blank, None, blank, blank]
         task._ui_page_appear_in_frame.side_effect = [True, False, False]
         task.active_time.return_value = 10
-        with (
-            patch("src.home.inventory.reference_frame"),
-            patch("src.home.inventory.active_tab", return_value=None),
-            self.assertRaises(HomeReadError),
-        ):
+        with self.assertRaisesRegex(HomeReadError, "Backpack did not open"):
             HomeInventory(task).scan([300000])
         task.click.assert_called_once()
         task.send_key.assert_not_called()
+
+    def test_backpack_confirms_late_transition_without_clicking_again(self):
+        menu = np.zeros((1080, 1920, 3), np.uint8)
+        inventory = fixture_frame("inventory.jpg", 167, 160)
+        task = self._backpack_task(menu, [(4.5, menu), (5.4, menu), (5.6, None), (6.0, inventory)])
+        self.assertEqual(HomeInventory(task)._open(), 33)
+        task.click.assert_called_once_with(0.598, 0.902, after_sleep=0.25)
+
+    def test_backpack_confirmation_propagates_cancellation(self):
+        menu = np.zeros((1080, 1920, 3), np.uint8)
+        task = self._backpack_task(menu, [(4.5, menu), (5.0, None), (5.5, TaskDisabledException())])
+        with self.assertRaises(TaskDisabledException):
+            HomeInventory(task)._open()
+        task.click.assert_called_once_with(0.598, 0.902, after_sleep=0.25)
+
+    def test_backpack_takes_precedence_over_residual_menu_marker(self):
+        task = Mock()
+        task.loop.return_value = [fixture_frame("inventory.jpg", 167, 160)]
+        task.active_time.return_value = 0.0
+        task._ui_page_appear_in_frame.return_value = True
+        self.assertEqual(HomeInventory(task)._open(), 33)
+        task.click.assert_not_called()
+
+    def test_bright_highlights_outside_backpack_are_not_a_tab(self):
+        task = Mock()
+        task.loop.return_value = [np.full((1080, 1920, 3), 255, np.uint8)]
+        task.active_time.return_value = 0.0
+        task._ui_page_appear_in_frame.return_value = False
+        with self.assertRaisesRegex(HomeReadError, "Backpack did not open"):
+            HomeInventory(task)._open()
+        task.click.assert_not_called()
+
+    def test_equipment_backpack_also_finishes_opening(self):
+        frame = np.zeros((1080, 1920, 3), np.uint8)
+        frame[453:473, 179:199] = 255
+        frame[179:199, 427:447] = 255
+        task = Mock()
+        task._ui_page_appear_in_frame.return_value = False
+        task.active_time.return_value = 0.0
+        task.loop.return_value = [frame]
+        self.assertIsNone(HomeInventory(task)._open())
+        task.click.assert_not_called()
+
+    def test_backpack_timeout_does_not_click_in_the_confirmation_window(self):
+        menu = np.zeros((1080, 1920, 3), np.uint8)
+        task = self._backpack_task(menu, [(5.0, menu), (6.5, menu), (7.0, None)])
+        with self.assertRaisesRegex(HomeReadError, "Backpack did not open"):
+            HomeInventory(task)._open()
+        self.assertEqual(task.next_frame.call_count, 3)
+        task.click.assert_not_called()
 
     def test_backpack_repeated_animation_frame_is_not_a_settled_grid(self):
         final = fixture_frame("inventory.jpg", 167, 160)
@@ -860,7 +924,7 @@ class ScheduleTests(unittest.TestCase):
         animating = popup.copy()
         animating[150:650, 1040:1580] = (animating[150:650, 1040:1580].astype(np.float32) * 0.85).astype(np.uint8)
         unknown = np.zeros((1080, 1920, 3), np.uint8)
-        menu = object()
+        menu = np.zeros_like(unknown)
 
         task = Mock()
         # _open loop, _read_particles loop (swallowed click -> unknown -> retry click -> animating ->
@@ -874,6 +938,7 @@ class ScheduleTests(unittest.TestCase):
         ]
         task._ui_page_appear_in_frame.side_effect = lambda page, frame: frame is menu
         task.active_time.side_effect = [
+            0.0,  # _open click deadline
             0.0,  # _open menu >= next_click
             0.0,  # _open menu next_click update
             0.0,  # _read_particles: closed -> click #1

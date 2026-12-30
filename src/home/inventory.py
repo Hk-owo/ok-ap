@@ -61,22 +61,22 @@ class HomeInventory:
     def _open(self) -> int | None:
         if not self.task.ui_ensure(page_menu):
             raise HomeReadError("Game menu did not open")
-        # The icon appears before the menu accepts input when leaving home.
-        # Only click again if the same entry is still visible in a fresh frame.
+        # The menu can appear before it accepts input. Give a late click two
+        # more seconds to settle, without extending the window for new clicks.
+        click_deadline = self.task.active_time() + 5
         next_click = 0.0
-        for frame in self.task.loop(5, raise_if_time_out=False):
+        for frame in self.task.loop(7, raise_if_time_out=False):
             if frame is None:
                 continue
-            if self.task._ui_page_appear_in_frame(page_menu, frame):
-                if self.task.active_time() >= next_click:
-                    self.task.click(0.598, 0.902, after_sleep=0.25)
-                    next_click = self.task.active_time() + 0.75
-            else:
-                ref = reference_frame(frame)
-                if (tab := active_tab(ref)) is not None:
-                    return tab
-                if active_equip_tab(ref) is not None:
-                    return None
+            ref = reference_frame(frame)
+            if backpack_visible(ref):
+                return active_tab(ref)  # None on the equipment page.
+            if (
+                self.task._ui_page_appear_in_frame(page_menu, frame)
+                and next_click <= self.task.active_time() < click_deadline
+            ):
+                self.task.click(0.598, 0.902, after_sleep=0.25)
+                next_click = self.task.active_time() + 0.75
             self.task.sleep(0.05)
         raise HomeReadError("Backpack did not open")
 
