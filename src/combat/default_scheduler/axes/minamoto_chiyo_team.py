@@ -92,25 +92,6 @@ class MinamotoChiyoTeamAxis(TeamAxis):
         steps: list[ActionStep] = []
         if code == "ck":
             steps.append(self._skill("q", "chiyo_ck_ult_q"))
-        preserved = False
-        skipped_ult_heavy = False
-
-        def _use_preserve_heavy2(c, b) -> bool:
-            nonlocal preserved, skipped_ult_heavy
-            if b._r_casted_for_heavy and b._would_spend_dark_below_2(cost=2) and b._has_poise_active():
-                skipped_ult_heavy = True
-                return True
-            if b._should_preserve_dark_for_chiyo_heavy3():
-                if b._has_poise_active():
-                    skipped_ult_heavy = True
-                    return True
-                preserved = True
-                return True
-            return False
-
-        def _will_skip_n4_heavy(c, b) -> bool:
-            return b._should_preserve_dark_for_chiyo_heavy3() and b._has_poise_active()
-
         steps.extend(
             (
                 act_char("cast_r_for_heavy", interrupt_block=InterruptKind.ALL, on_fail="skip", name="chiyo_cath_r"),
@@ -121,33 +102,18 @@ class MinamotoChiyoTeamAxis(TeamAxis):
                 ),
                 act_normal(
                     4,
-                    condition=lambda c, b: not b._r_casted_for_heavy and not _will_skip_n4_heavy(c, b),
+                    condition=lambda c, b: not b._r_casted_for_heavy,
                     on_fail="skip",
                     name="chiyo_cath_n4",
-                ),
-                act_normal(
-                    2,
-                    condition=lambda c, b: not b._r_casted_for_heavy and _will_skip_n4_heavy(c, b),
-                    on_fail="skip",
-                    name="chiyo_cath_ult_preserve_n2",
                 ),
                 act_char(
                     "heavy_hold",
                     heavy_kind=3,
                     switch_cancel=True,
+                    preserve_dark=False,
                     interrupt_block=InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION,
-                    condition=lambda c, b: not _use_preserve_heavy2(c, b),
                     on_fail="skip",
                     name="chiyo_cath_heavy3",
-                ),
-                act_char(
-                    "heavy_hold",
-                    heavy_kind=2,
-                    switch_cancel=True,
-                    interrupt_block=InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION,
-                    condition=lambda c, b: preserved and not skipped_ult_heavy,
-                    on_fail="skip",
-                    name="chiyo_cath_heavy2_preserve",
                 ),
                 self._finish_step(f"finish_chiyo.{code}_cath_ult_done", ((f"chiyo.{code}_cath_ult_done", 8.0),)),
             )
@@ -165,30 +131,15 @@ class MinamotoChiyoTeamAxis(TeamAxis):
             if breaking
             else ((f"chiyo.{code}_cath_open_done", 8.0),)
         )
-        skipped_heavy = False
-
-        def _should_skip_heavy(c, b) -> bool:
-            nonlocal skipped_heavy
-            if b._should_skip_break_heavy_for_chiyo():
-                skipped_heavy = True
-                return True
-            return False
-
         steps.extend(
             (
                 act_char(
                     "heavy_hold",
                     heavy_kind=2,
+                    preserve_dark=False,
                     interrupt_block=InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION,
-                    condition=lambda c, b: not _should_skip_heavy(c, b),
                     on_fail="skip",
                     name=f"chiyo_cath_{stage}_heavy2",
-                ),
-                act_normal(
-                    2,
-                    condition=lambda c, b: skipped_heavy,
-                    on_fail="skip",
-                    name=f"chiyo_cath_{stage}_preserve_n2",
                 ),
                 self._finish_step(
                     f"finish_chiyo.{code}_cath_{stage}_done",

@@ -137,13 +137,14 @@ class CathbelleBehavior(HeavyBreakBehavior):
         settle: float | None = None,
         consume_e_casted: bool = False,
         switch_cancel: bool = False,
+        preserve_dark: bool = True,
     ) -> PerformResult:
         """单步长按接二型或三型重击（heavy_kind=None 时一命自动选三型；switch_cancel=True 触发后直接切人合轴）。"""
         kind = (3 if self._is_c1() else 2) if heavy_kind is None else heavy_kind
         if kind not in (2, 3):
             raise ValueError(f"Invalid cathbelle heavy_kind: {kind!r}; expected 2 or 3")
         from_e = consume_e_casted and self._e_casted_for_heavy
-        if self._has_poise_active() and self._would_spend_dark_below_2(cost=kind - 1):
+        if preserve_dark and self._has_poise_active() and self._would_spend_dark_below_2(cost=kind - 1):
             if consume_e_casted:
                 self._e_casted_for_heavy = False
             return PerformResult.COMPLETE
