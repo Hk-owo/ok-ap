@@ -739,13 +739,33 @@ class ChiyoTests(unittest.TestCase):
             self.assertEqual(cath.pursuit_stacks(), 5)
             cath.op_heavy_hold(heavy_kind=3, preserve_dark=False)
             self.assertEqual(cath.pursuit_stacks(), 6)
-        # 破防期间不归零，恢复后自动归零且读取无副作用。
+        # 破防期间暂时丢失 HUD（BossState 默认值 present=False, broken=False）不得误判为恢复归零。
         self.c.state.boss = BossState(present=True, broken=True)
         self.s._sync_state()
         self.assertEqual(cath.pursuit_stacks(), 6)
+        self.c.state.boss = BossState()
+        self.s._sync_state()
+        self.assertEqual(cath.pursuit_stacks(), 6)
+        self.c.state.boss = BossState(present=True, broken=True)
+        self.s._sync_state()
+        self.assertEqual(cath.pursuit_stacks(), 6)
+        # 确认首领在场且 broken=False 后才归零。
         self.c.state.boss = BossState(present=True, broken=False)
         self.s._sync_state()
         self.assertEqual(cath.pursuit_stacks(), 0)
+
+    def test_cathbelle_heavy_records_pursuit_even_when_settle_frame_fails(self) -> None:
+        self.team("Cathbelle", "LanXiangzi")
+        self.c.state.current_index = 1
+        cath = self.s.behavior_for(self.c.chars[1])
+        assert isinstance(cath, CathbelleBehavior)
+        self.c.state.element_marks.update(dark=4, lightning=1)
+        with (
+            patch.object(cath, "hold_attack", return_value=True),
+            patch.object(cath.char, "wait_action", return_value=False),
+        ):
+            cath.op_heavy_hold(heavy_kind=3, preserve_dark=False)
+        self.assertEqual(cath.pursuit_stacks(), 2)
 
     def test_early_break_switches_to_cathbelle_for_pursuit_r_when_stacks_low(self) -> None:
         self.team("Cathbelle", "LanXiangzi")
@@ -753,17 +773,18 @@ class ChiyoTests(unittest.TestCase):
         self.axis._phase = "lanxiangzi_buff"
         cath = self.s.behavior_for(self.c.chars[1])
         assert isinstance(cath, CathbelleBehavior)
+        self.c.slot_state(cath.char).burst_ready = True
         self.c.state.element_marks.update(dark=4, lightning=1)
-        with patch.object(cath, "skill_ready", side_effect=lambda k, frame=None: k == "r"):
-            self.broken()
-            self.assertTrue(self.s.apply_pending_switch(self.c.chars[2]))
-            self.assertEqual(self.c.state.current_index, 1)
-            self.assertEqual(self.axis._phase, "cathbelle_break_pursuit")
-            steps = self.axis.plan_for(cath.char)
-            assert steps
-            self.assertEqual(steps[0].name, "chiyo_cath_break_r")
-            self.handoff(1, "chiyo.cl_cath_break_pursuit_done", 0)
-            self.assertEqual(self.axis._phase, "chiyo_burst")
+        # 保留真实 skill_ready：后台角色不可依赖前台 HUD 读取，必须通过槽位缓存 burst_ready 触发切入。
+        self.broken()
+        self.assertTrue(self.s.apply_pending_switch(self.c.chars[2]))
+        self.assertEqual(self.c.state.current_index, 1)
+        self.assertEqual(self.axis._phase, "cathbelle_break_pursuit")
+        steps = self.axis.plan_for(cath.char)
+        assert steps
+        self.assertEqual(steps[0].name, "chiyo_cath_break_r")
+        self.handoff(1, "chiyo.cl_cath_break_pursuit_done", 0)
+        self.assertEqual(self.axis._phase, "chiyo_burst")
 
     def test_early_break_skips_cathbelle_pursuit_when_stacks_sufficient(self) -> None:
         self.team("Cathbelle", "LanXiangzi")
@@ -772,24 +793,43 @@ class ChiyoTests(unittest.TestCase):
         cath = self.s.behavior_for(self.c.chars[1])
         assert isinstance(cath, CathbelleBehavior)
         cath._record_pursuit(5)
+        self.c.slot_state(cath.char).burst_ready = True
         self.c.state.element_marks.update(dark=4, lightning=1)
-        with patch.object(cath, "skill_ready", side_effect=lambda k, frame=None: k == "r"):
+        self.broken()
+        self.assertTrue(self.s.apply_pending_switch(self.c.chars[2]))
+        self.assertEqual(self.c.state.current_index, 0)
+        self.assertEqual(self.axis._phase, "chiyo_burst")
+
+    def test_on_field_break_handoff_condition_does_not_call_frameless_skill_ready(self) -> None:
+        self.team("Cathbelle", "LanXiangzi")
+        self.c.state.current_index = 1
+        cath = self.s.behavior_for(self.c.chars[1])
+        fake_frame = object()
+        self.c.state.element_marks.update(dark=4, lightning=1)
+
+        def _strict_skill_ready(key: str, *, frame=None) -> bool:
+            self.assertIs(frame, fake_frame, "破防交接条件不得调用无帧 skill_ready 触发取帧递归")
+            return False
+
+        with (
+            patch.object(self.c.task, "frame", fake_frame, create=True),
+            patch.object(cath, "skill_ready", side_effect=_strict_skill_ready),
+        ):
             self.broken()
-            self.assertTrue(self.s.apply_pending_switch(self.c.chars[2]))
-            self.assertEqual(self.c.state.current_index, 0)
-            self.assertEqual(self.axis._phase, "chiyo_burst")
+            self.assertTrue(self.s.apply_pending_switch(self.c.chars[1]))
+        self.assertEqual(self.c.state.current_index, 0)
 
     def test_generic_abby_casts_r_on_break_before_chiyo(self) -> None:
         self.team("Abby", "Luruka")
         self.c.state.current_index = 2
         abby = self.s.behavior_for(self.c.chars[1])
-        with patch.object(abby, "skill_ready", side_effect=lambda k, frame=None: k == "r"):
-            self.broken()
-            self.assertTrue(self.s.apply_pending_switch(self.c.chars[2]))
-            self.assertEqual(self.c.state.current_index, 1)
-            self.assertEqual(self.axis._phase, "abby_break_pursuit")
-            steps = self.axis.plan_for(abby.char)
-            assert steps
-            self.assertEqual(steps[0].name, "chiyo_abby_break_r")
-            self.handoff(1, "chiyo.abby_break_pursuit_done", 0)
-            self.assertEqual(self.axis._phase, "chiyo_burst")
+        self.c.slot_state(abby.char).burst_ready = True
+        self.broken()
+        self.assertTrue(self.s.apply_pending_switch(self.c.chars[2]))
+        self.assertEqual(self.c.state.current_index, 1)
+        self.assertEqual(self.axis._phase, "abby_break_pursuit")
+        steps = self.axis.plan_for(abby.char)
+        assert steps
+        self.assertEqual(steps[0].name, "chiyo_abby_break_r")
+        self.handoff(1, "chiyo.abby_break_pursuit_done", 0)
+        self.assertEqual(self.axis._phase, "chiyo_burst")

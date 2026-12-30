@@ -355,7 +355,7 @@ class PeipeiTeamAxis(TeamAxis):
                 return True
 
             def _abby_ready_for_break_r(c) -> bool:
-                return c.state.boss.broken and breaker.is_current_char and breaker.skill_ready("r")
+                return c.state.boss.broken and breaker.is_current_char and self._cached_r_ready(c, breaker)
 
             on_field.append(
                 AxisRule(

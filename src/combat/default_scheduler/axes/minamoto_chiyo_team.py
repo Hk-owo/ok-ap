@@ -615,7 +615,7 @@ class MinamotoChiyoTeamAxis(TeamAxis):
             return (
                 c.state.boss.broken
                 and cath_beh.pursuit_stacks() < 5
-                and cath_beh.skill_ready("r")
+                and self._cached_r_ready(c, cath_beh)
                 and cath_beh._estimated_mark_spend(2) >= 2
             )
 
@@ -722,7 +722,7 @@ class MinamotoChiyoTeamAxis(TeamAxis):
                 luruka_beh is not None
                 and c.state.boss.broken
                 and luruka_beh.is_current_char
-                and luruka_beh.skill_ready("r")
+                and self._cached_r_ready(c, luruka_beh)
             )
 
         if luruka_beh is not None:
@@ -859,7 +859,7 @@ class MinamotoChiyoTeamAxis(TeamAxis):
                 )
 
             def _abby_needs_break_r(c: Combat) -> bool:
-                return c.state.boss.broken and abby_beh.skill_ready("r")
+                return c.state.boss.broken and self._cached_r_ready(c, abby_beh)
 
             def _abby_blocks_core(c: Combat) -> bool:
                 if _abby_break_r_running(c):

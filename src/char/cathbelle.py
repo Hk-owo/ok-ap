@@ -139,10 +139,12 @@ class CathbelleBehavior(HeavyBreakBehavior):
         hold_time = self.HEAVY2_HOLD_TIME if duration is None else duration
         wait = self.HEAVY_SETTLE_TIME if settle is None else settle
         spent = self._estimated_mark_spend(1)
-        if not self.hold_attack(hold_time, settle=wait):
+        if not self.hold_attack(hold_time, settle=0.0):
             return PerformResult.RETRY
         self._record_pursuit(spent)
         self._complete_heavy(2)
+        if wait > 0 and not self.char.wait_action(wait):
+            return PerformResult.RETRY
         return PerformResult.COMPLETE
 
     def op_cast_r_for_heavy(self) -> PerformResult:
@@ -180,12 +182,14 @@ class CathbelleBehavior(HeavyBreakBehavior):
         hold_time = default_hold if duration is None else duration
         wait = 0.0 if switch_cancel and settle is None else (self.HEAVY_SETTLE_TIME if settle is None else settle)
         spent = self._estimated_mark_spend(kind - 1)
-        if not self.hold_attack(hold_time, settle=wait):
+        if not self.hold_attack(hold_time, settle=0.0):
             return PerformResult.RETRY
         self._record_pursuit(spent)
         if consume_e_casted:
             self._e_casted_for_heavy = False
         self._complete_heavy(kind, from_e=from_e)
+        if wait > 0 and not self.char.wait_action(wait):
+            return PerformResult.RETRY
         return PerformResult.COMPLETE
 
     def _e_heavy_steps(self, name_prefix: str, *, condition, switch_cancel: bool = False) -> tuple[ActionStep, ...]:

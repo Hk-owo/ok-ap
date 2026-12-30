@@ -302,6 +302,15 @@ class TeamAxis(ABC):
         # 场外角色无法通过前台 HUD 直接读取 Q/E 就绪状态；保守返回 True 保留交接退路。
         return True
 
+    @staticmethod
+    def _cached_r_ready(combat: Combat, beh: BaseBehavior) -> bool:
+        """仅读取已有帧或槽位缓存的 R 就绪态，避免后台恒假或在交接复核中触发取帧递归。"""
+        if beh.is_current_char:
+            frame = getattr(combat.task, "frame", None)
+            if frame is not None:
+                return beh.skill_ready("r", frame=frame)
+        return combat.slot_state(beh.char).burst_ready
+
     def _support_available(self, char: BaseChar, namespace: str) -> bool:
         state = self.combat.state
         if not state.policy.track_timers or self.combat.slot_state(char).burst_ready:
