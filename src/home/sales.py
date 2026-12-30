@@ -104,6 +104,19 @@ class HomeSales:
         self.expected_day = expected_day
         self.opened = False
         self.last_sold: dict[int, int] = {}
+        self._confirm_retry_at = 0.0
+
+    def _handle_confirm(self, frame) -> bool:
+        """确认框始终优先。重试间隔内也不能操作弹窗下方的控件。"""
+        task = self.task
+        action = task.confirm_dialog_action(frame)
+        if action is None:
+            return False
+        if task.active_time() >= self._confirm_retry_at:
+            task.handle_confirm(frame)
+            if action != "ambiguous":
+                self._confirm_retry_at = task.active_time() + (0.5 if action == "checkbox" else 1)
+        return True
 
     @staticmethod
     def requires_increase(policies: dict[int, str]) -> frozenset[int]:
@@ -126,7 +139,7 @@ class HomeSales:
         task = self.task
         next_input = 0.0
         for frame in task.loop(12, raise_if_time_out=HomeReadError("Could not exit sales")):
-            if frame is None or task.is_loading_screen(frame):
+            if frame is None or task.is_loading_screen(frame) or self._handle_confirm(frame):
                 continue
             image = reference_frame(frame)
             if view.sale_mode(image) is None:
@@ -182,7 +195,10 @@ class HomeSales:
         account, day = self.account(), market.market_day()
         if self.expected_day is not None and self.expected_day != day:
             raise HomeReadError("Market refreshed before sale")
-        market.check_pending(account)
+        # sell_max 触及周上限时也会使用定量界面，只有调用者指定数量时才写待核对记录。
+        fixed_quantity = isinstance(requested, dict)
+        if fixed_quantity:
+            market.check_pending(account)
         if market.weekly_full(account):
             return 0
         self.open()
@@ -194,7 +210,7 @@ class HomeSales:
                 raise HomeReadError("Account changed during sale")
             market.remember_weekly_full(account, day)
             return 0
-        credited = self._submit(account, day, sale)
+        credited = self._submit(account, day, sale, fixed_quantity=fixed_quantity)
         self.last_sold = sale.items
         return credited
 
@@ -214,6 +230,9 @@ class HomeSales:
                 continue
             if day != market.market_day() or account != self.account():
                 raise HomeReadError("Day or account changed while entering sales")
+            if self._handle_confirm(frame):
+                observed = settled = None
+                continue
             image = reference_frame(frame)
             now = task.active_time()
             if view.shipping_report(image):
@@ -291,6 +310,9 @@ class HomeSales:
                 continue
             if day != market.market_day() or account != self.account():
                 raise HomeReadError("Day or account changed during sale selection")
+            if self._handle_confirm(frame):
+                settle = None
+                continue
             image = reference_frame(frame)
             mode = view.sale_mode(image)
             if mode is None:
@@ -415,16 +437,14 @@ class HomeSales:
             next_input = task.active_time() + 0.25
         raise HomeReadError(f"Could not verify sale selection for {remaining}")
 
-    def _submit(self, account: str, day: str, sale: _Sale) -> int:
-        """一次出售可能跳过确认框。任何结算迹象都会永久停止本单的提交输入。"""
+    def _submit(self, account: str, day: str, sale: _Sale, *, fixed_quantity: bool = True) -> int:
+        """逐帧核对原箱和到账金额。定量出售的所有重试共用一笔待核对记录。"""
         task = self.task
         placed, amount = sale.items, sale.amount
         used, limit = sale.weekly
         expected = used + amount
         icons = []
         submitted = False
-        confirming = False
-        settling = False
         credited_at = None
         credited_weekly = None
         next_input = 0.0
@@ -436,70 +456,70 @@ class HomeSales:
                 continue
             if day != market.market_day() or account != self.account():
                 raise HomeReadError("Day or account changed during sale")
+            if self._handle_confirm(frame):
+                credited_at = None
+                icons = []
+                continue
             image = reference_frame(frame)
             now = task.active_time()
             mode = view.sale_mode(image)
             if mode is None:
                 credited_at = None
-                if not submitted:
-                    icons = []
-                    continue
-                if task._ui_page_appear_in_frame(page_claim_popup, frame):
-                    settling = True
-                    if now >= next_input:
-                        task.handle_claim_popup(frame)
-                        next_input = task.active_time() + 0.6
-                elif not settling and (action := task.confirm_dialog_action(frame)) is not None:
-                    confirming = True
-                    if action != "ambiguous" and now >= next_input:
-                        task.handle_confirm(frame)
-                        next_input = task.active_time() + (0.5 if action == "checkbox" else 1)
+                icons = []
+                if now >= next_input and task._ui_page_appear_in_frame(page_claim_popup, frame):
+                    task.handle_claim_popup(frame)
+                    next_input = task.active_time() + 0.6
                 continue
 
             weekly = _weekly(task, image)
-            if submitted and weekly and weekly != sale.weekly:
-                # 收入和空箱可能分帧更新。出现任一结算迹象就停止提交，继续核验。
-                settling = True
-            if submitted and weekly in ((expected, limit), (min(expected, limit), limit)) and _cart(task, image, {}, 0):
-                # 收入可能先更新，再显示「获得」。关闭后仍须重新验证空箱和同一笔周收入。
+            if submitted and weekly in ((expected, limit), (min(expected, limit), limit)):
+                # 收入和空箱可能分帧刷新。弹窗或读数变化后重新计时。
+                icons = []
+                if not _cart(task, image, {}, 0):
+                    credited_at = None
+                    continue
                 if credited_at is None or credited_weekly != weekly:
                     credited_at = now
                     credited_weekly = weekly
                 elif now - credited_at >= 1.2:
                     if weekly[0] >= limit:
                         market.remember_weekly_full(account, day)
-                    market.finish_sale(account)
-                    if ctx := vars(task).get("queue_context"):
-                        ctx.pending_review = ""
+                    if fixed_quantity:
+                        market.finish_sale(account)
+                        if ctx := vars(task).get("queue_context"):
+                            ctx.pending_review = ""
                     return weekly[0] - used
                 continue
             credited_at = None
-            if settling or confirming:
-                # 弹窗已退场，原来的确认框或出售按钮再出现也不能重放。
-                settling = True
-                continue
-            if mode != sale.custom or view.quantity_open(image) or not weekly or not _cart(task, image, placed, amount):
-                settling = submitted
+            if (
+                weekly != sale.weekly
+                or mode != sale.custom
+                or view.quantity_open(image)
+                or not _cart(task, image, placed, amount)
+            ):
                 if not submitted:
                     icons = []
                 continue
-            if weekly != sale.weekly:
-                raise HomeReadError("Weekly income changed during sale")
             if not icons:
                 icons = view.cart_icons(image, len(placed))
                 if not view.verify_icons(icons, placed):
                     raise HomeReadError("Ambiguous items in the shipping box")
                 continue
             if not view.unchanged_icons(image, icons):
-                raise HomeReadError("Goods changed during sale")
-            if now >= next_input:
-                if not submitted:
+                icons = []
+                continue
+            if now < next_input:
+                continue
+            if not submitted:
+                if fixed_quantity:
                     market.begin_sale(account, placed, amount, weekly_before=used)
                     if ctx := vars(task).get("queue_context"):
                         ctx.pending_review = task.tr("出售结果待核对")
-                    submitted = True
-                task.click(1582 / 1920, 875 / 1080)
-                next_input = task.active_time() + 1
+                else:
+                    task.logger.info(f"Submitting sell_max: items={placed}, amount={amount}, weekly_before={used}")
+                submitted = True
+            task.click(1582 / 1920, 875 / 1080)
+            next_input = task.active_time() + 1
         raise HomeReadError(
             "Could not verify sale proceeds" if submitted else "Could not verify sale before submission"
         )
