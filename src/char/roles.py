@@ -23,7 +23,7 @@ def _ready_skills(keys: str) -> tuple[ActionStep, ...]:
     """按顺序展开，执行到每一步时才检查对应技能。"""
     return tuple(
         act_skill(
-            key, interrupt_block=InterruptKind.PREEMPT, condition=lambda c, b, k=key: b.skill_ready(k), on_fail="skip"
+            key, interrupt_block=InterruptKind.ALL, condition=lambda c, b, k=key: b.skill_ready(k), on_fail="skip"
         )
         for key in keys
     )
@@ -63,7 +63,7 @@ class RoleEndowBehavior(BaseBehavior):
         return act_custom(mark, on_fail="skip", name="mark_endow_buff")
 
     def _endow_heavy_step(self) -> ActionStep:
-        return act_hold(0.6, settle=0.25, interrupt_block=InterruptKind.PREEMPT)
+        return act_hold(0.6, settle=0.25, interrupt_block=InterruptKind.ALL)
 
     def plan_actions(self) -> Sequence[ActionStep] | None:
         return (
@@ -121,7 +121,7 @@ class RoleAmplifyBehavior(BaseBehavior):
         return (
             *_ready_skills("eq"),
             act_normal(4),
-            act_hold(0.85, settle=0.25, interrupt_block=InterruptKind.PREEMPT),
+            act_hold(0.85, settle=0.25, interrupt_block=InterruptKind.ALL),
             *_ready_skills("r"),
             self._amplify_buff_step(("e", "q", "r")),
             act_custom(self._emit_done, on_fail="skip", name="emit_amplify_ready"),
@@ -157,7 +157,7 @@ class RoleBreakBehavior(BaseBehavior):
         return (
             *_ready_skills("eq"),
             act_normal(3),
-            act_hold(0.8, settle=0.25, interrupt_block=InterruptKind.PREEMPT),
+            act_hold(0.8, settle=0.25, interrupt_block=InterruptKind.ALL),
             *_ready_skills("r"),
             act_custom(self._emit_done, on_fail="skip", name="emit_break_done"),
         )
@@ -206,7 +206,7 @@ class RoleBurstBehavior(RoleDPSBehavior):
         return (
             *_ready_skills("qre"),
             act_normal(4),
-            act_hold(0.75, settle=0.25, interrupt_block=InterruptKind.PREEMPT),
+            act_hold(0.75, settle=0.25, interrupt_block=InterruptKind.ALL),
             act_normal(4),
             act_custom(self._emit_done, on_fail="skip", name="emit_dps_done"),
         )
@@ -243,7 +243,7 @@ class RoleAssaultBehavior(RoleDPSBehavior):
             act_char(
                 "assault_opener",
                 condition=lambda c, b: b.turn_elapsed() < 1.5,
-                interrupt_block=InterruptKind.PREEMPT,
+                interrupt_block=InterruptKind.ALL,
                 on_fail="retry",
                 name="assault_opener",
             ),
@@ -316,7 +316,7 @@ class RoleAssaultBehavior(RoleDPSBehavior):
         frame = self._step_frame
         for key, timer_key in skill_keys.items():
             if frame is not None and not self.timers.is_active(timer_key) and self.skill_ready(key, frame=frame):
-                with self.uninterruptible(InterruptKind.PREEMPT):
+                with self.uninterruptible(InterruptKind.ALL):
                     self.cast_skill(key)
                 self.timers.set(timer_key, self.SKILL_CHECK_INTERVAL)
                 if not self._can_continue():
@@ -332,7 +332,7 @@ class RoleAssaultBehavior(RoleDPSBehavior):
             return PerformResult.COMPLETE
 
         if not self.timers.is_active(heavy_key):
-            with self.uninterruptible(InterruptKind.PREEMPT):
+            with self.uninterruptible(InterruptKind.ALL):
                 ok = self.hold_attack(self.HEAVY_DOWN_TIME)
             if not ok:
                 return PerformResult.RETRY

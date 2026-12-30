@@ -95,24 +95,24 @@ class StarbornBehavior(RoleAmplifyBehavior):
         return (
             act_char(
                 "starborn_e",
-                interrupt_block=InterruptKind.PREEMPT,
+                interrupt_block=InterruptKind.ALL,
                 condition=lambda c, b: b.skill_ready("e"),
                 on_fail="skip",
                 name="starborn_e",
             ),
             act_skill(
                 "q",
-                interrupt_block=InterruptKind.PREEMPT,
+                interrupt_block=InterruptKind.ALL,
                 condition=lambda c, b: b.skill_ready("q"),
                 on_fail="skip",
                 name="starborn_q",
             ),
             act_normal(4),
             # 解包 19900110：可取消点 55f(0.92s)，0.80 + 0.18 = 0.98s 保留适度余量。
-            act_hold(0.80, settle=0.18, interrupt_block=InterruptKind.PREEMPT),
+            act_hold(0.80, settle=0.18, interrupt_block=InterruptKind.ALL),
             act_char(
                 "starborn_r",
-                interrupt_block=InterruptKind.PREEMPT,
+                interrupt_block=InterruptKind.ALL,
                 on_fail="skip",
                 name="starborn_r",
             ),

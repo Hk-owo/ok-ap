@@ -119,7 +119,7 @@ class LurukaBehavior(RoleEndowBehavior):
         return self._last_e_cast_at >= 0 and 0.0 <= self._now() - self._last_e_cast_at <= self.E_ACCEL_WINDOW
 
     @staticmethod
-    def spirit_step(name: str, *, interrupt_block: InterruptKind = InterruptKind.PREEMPT) -> ActionStep:
+    def spirit_step(name: str, *, interrupt_block: InterruptKind = InterruptKind.ALL) -> ActionStep:
         return act_char(
             "cast_wisdom_spirits",
             max_casts=1,
@@ -133,7 +133,7 @@ class LurukaBehavior(RoleEndowBehavior):
     def half_heavy_step(name: str) -> ActionStep:
         return act_char(
             "half_heavy",
-            interrupt_block=InterruptKind.PREEMPT,
+            interrupt_block=InterruptKind.ALL,
             condition=lambda c, b: not b._should_skip_heavy(),
             on_fail="skip",
             name=name,
@@ -154,7 +154,7 @@ class LurukaBehavior(RoleEndowBehavior):
         skip_if_active = bool(meta.get("luruka_skip_active_shred", "luruka_heavy_mode" not in meta))
         return act_char(
             f"{heavy_mode}_heavy",
-            interrupt_block=InterruptKind.PREEMPT,
+            interrupt_block=InterruptKind.ALL,
             condition=(lambda c, b: not b._should_skip_heavy()) if skip_if_active else None,
             on_fail="skip",
             name=f"luruka_{heavy_mode}_heavy",
@@ -168,7 +168,7 @@ class LurukaBehavior(RoleEndowBehavior):
             cls.half_heavy_step(f"{prefix}_heavy"),
             act_char(
                 "luruka_r",
-                interrupt_block=InterruptKind.PREEMPT,
+                interrupt_block=InterruptKind.ALL,
                 on_fail="skip",
                 name=f"{prefix}_r",
             ),

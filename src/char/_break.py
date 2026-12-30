@@ -129,7 +129,7 @@ class HeavyBreakBehavior(MarkedBreakBehavior):
                     ),
                     act_char(
                         self.PARRY_HEAVY_OP,
-                        interrupt_block=InterruptKind.PREEMPT,
+                        interrupt_block=InterruptKind.ALL,
                         on_fail="skip",
                         name=f"{self.PARRY_PREFIX}_parry_heavy3",
                         tags=(TAG_ACTION_PARRY_COUNTER,),

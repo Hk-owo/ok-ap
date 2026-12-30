@@ -79,7 +79,7 @@ class RubyTeamAxis(TeamAxis):
                 self._skill("q", "ruby_faridah_q", require_ready=True),
                 act_char(
                     "cast_burst",
-                    interrupt_block=InterruptKind.PREEMPT,
+                    interrupt_block=InterruptKind.ALL,
                     condition=lambda c2, b2: b2._should_cast_r_before_e(),
                     on_fail="skip",
                     name="ruby_faridah_pre_r",
@@ -90,7 +90,7 @@ class RubyTeamAxis(TeamAxis):
                 ),
                 act_char(
                     "cast_burst",
-                    interrupt_block=InterruptKind.PREEMPT,
+                    interrupt_block=InterruptKind.ALL,
                     condition=lambda c2, b2: b2.skill_ready("r"),
                     on_fail="skip",
                     name="ruby_faridah_post_r",

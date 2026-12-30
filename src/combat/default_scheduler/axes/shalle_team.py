@@ -93,7 +93,7 @@ class ShalleTeamAxis(TeamAxis):
         return (
             act_char(
                 "qte_heavy3",
-                interrupt_block=InterruptKind.PREEMPT,
+                interrupt_block=InterruptKind.ALL,
                 condition=lambda c2, b2: not c2.state.boss.broken and b2._should_qte_heavy3(),
                 on_fail="skip",
                 name="shalle_al_abby_consume_z",
@@ -123,7 +123,7 @@ class ShalleTeamAxis(TeamAxis):
         if include_r:
             steps.append(
                 act_char(
-                    "luruka_r", interrupt_block=InterruptKind.PREEMPT, on_fail="skip", name=f"shalle_al_luruka_{kind}_r"
+                    "luruka_r", interrupt_block=InterruptKind.ALL, on_fail="skip", name=f"shalle_al_luruka_{kind}_r"
                 )
             )
             acted = acted or behavior.skill_ready("r")

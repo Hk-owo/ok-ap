@@ -110,9 +110,7 @@ class MinamotoChiyoTeamAxis(TeamAxis):
 
         steps.extend(
             (
-                act_char(
-                    "cast_r_for_heavy", interrupt_block=InterruptKind.PREEMPT, on_fail="skip", name="chiyo_cath_r"
-                ),
+                act_char("cast_r_for_heavy", interrupt_block=InterruptKind.ALL, on_fail="skip", name="chiyo_cath_r"),
                 act_sleep(
                     CathbelleBehavior.ULT_AXE_LAND_DELAY,
                     condition=lambda c, b: b._r_casted_for_heavy,
@@ -123,7 +121,7 @@ class MinamotoChiyoTeamAxis(TeamAxis):
                     "heavy_hold",
                     heavy_kind=3,
                     switch_cancel=True,
-                    interrupt_block=InterruptKind.PREEMPT,
+                    interrupt_block=InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION,
                     condition=lambda c, b: not _use_preserve_heavy2(c, b),
                     on_fail="skip",
                     name="chiyo_cath_heavy3",
@@ -132,7 +130,7 @@ class MinamotoChiyoTeamAxis(TeamAxis):
                     "heavy_hold",
                     heavy_kind=2,
                     switch_cancel=True,
-                    interrupt_block=InterruptKind.PREEMPT,
+                    interrupt_block=InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION,
                     condition=lambda c, b: preserved and not skipped_ult_heavy,
                     on_fail="skip",
                     name="chiyo_cath_heavy2_preserve",
@@ -167,7 +165,7 @@ class MinamotoChiyoTeamAxis(TeamAxis):
                 act_char(
                     "heavy_hold",
                     heavy_kind=2,
-                    interrupt_block=InterruptKind.PREEMPT,
+                    interrupt_block=InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION,
                     condition=lambda c, b: not _should_skip_heavy(c, b),
                     on_fail="skip",
                     name=f"chiyo_cath_{stage}_heavy2",
