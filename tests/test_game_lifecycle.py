@@ -753,7 +753,8 @@ class HomeHibernationIntegrationTests(unittest.TestCase):
         events = []
         daily.incubate.run = lambda *args, **kwargs: events.append("hatch")
 
-        def fake_home_prepare(issued=None):
+        def fake_home_prepare(*, issued, recover_farm):
+            self.assertEqual(recover_farm, daily._recover_farm)
             events.append("home_prepare")
             self.terminal.add_request(350000, 1)
             return True

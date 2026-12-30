@@ -1120,6 +1120,137 @@ class FarmHutOperationTest(unittest.TestCase):
         self.assertEqual(self.task.long_press_drag.call_count, 2)
         self.task.click.assert_not_called()
 
+    def test_deposit_retargets_after_another_seed_takes_the_empty_slot(self):
+        # 310007 已入仓，拖入 310006 期间 310037 占用了第九格（#464）。
+        prior = (310036, 311910, 311909, 310017, 310016, 310002, 310001, 310007)
+        card = hut.SeedCard(310006, 1138)
+        initial = Screen(tuple(SeedStack(k, 1) for k in prior), (card,), card_counts={310006: 257})
+        extra = Screen((*initial.stored, SeedStack(310037, 1)), (card,), card_counts={310006: 257})
+        stale = Screen((*extra.stored, SeedStack(310006, 257)), (card,), card_counts={310006: 257})
+        done = Screen(stale.stored)
+        self.sequence(initial, extra, extra, extra, extra, stale, stale, stale, done)
+        current, count = self.hut._deposit(card, slots(*prior), 0, 257)
+        self.assertEqual(current, slots(*prior, 310037, 310006))
+        self.assertEqual(count, 257)
+        start = (1138 / 1920, 953 / 1080)
+        retry = call(start, (1036 / 1920, 612 / 1080))
+        self.assertEqual(
+            self.task.long_press_drag.call_args_list, [call(start, (880 / 1920, 612 / 1080)), retry, retry]
+        )
+        self.task.click.assert_not_called()
+
+    def test_adjust_daily_cleans_up_unplanned_seeds_arriving_before_drag_and_on_confirmation(self):
+        self.inventory.scan.return_value = {310006: 257, 310007: 10, 310011: 3}
+        self.hut.read_slots = Mock(return_value=slots(self.wheat))
+        corn = SeedStack(310006, 257)
+        cards = (hut.SeedCard(310006, 356), self.other)
+        ready = Screen((self.wheat,), cards, card_counts={310006: 257})
+        extra = Screen((self.wheat, self.pie), cards, card_counts={310006: 257})
+        one = Screen((*extra.stored, corn), (self.other,))
+        both = Screen((*one.stored, self.corn, SeedStack(310037, 1)))
+        one_left = Screen(both.stored[:-1])
+        done = Screen((self.wheat, corn, self.corn))
+        self.sequence(ready, ready, extra, extra, one, one, one, one, both, both, one_left, one_left, done, done, done)
+        self.hut.adjust_daily({WHEAT: 1, CORN: 1})
+        self.inventory.scan.assert_called_once()
+        self.hut.read_slots.assert_called_once()
+        self.assertEqual(
+            self.task.long_press_drag.call_args_list,
+            [
+                call((356 / 1920, 953 / 1080), (880 / 1920, 451 / 1080)),
+                call((512 / 1920, 953 / 1080), (1036 / 1920, 451 / 1080)),
+            ],
+        )
+        self.assertEqual(self.task.click.call_args_list, [call(1145 / 1920, 413 / 1080), call(677 / 1920, 413 / 1080)])
+
+    def test_deposit_frees_last_slot_and_relocates_card_after_unplanned_arrival(self):
+        prior = tuple(SeedStack(i, 2) for i in range(310011, 310022))
+        stock = SeedStock(slots(*prior), (self.wheat, self.corn))
+        ready = Screen(prior, (self.card,))
+        full = Screen((*prior, self.pie), (self.card,))
+        freed = Screen(prior, (hut.SeedCard(310003, 512),))
+        done = Screen((*prior, self.wheat))
+        self.sequence(ready, ready, full, full, full, freed, freed, done, done, done)
+        result = self.hut.ensure([*stock.stored, 310003], exact=True, stock=stock)
+        self.assertEqual(result.slots, done.stored)
+        self.task.click.assert_called_once_with(1301 / 1920, 574 / 1080)
+        self.task.long_press_drag.assert_called_once_with((512 / 1920, 953 / 1080), (1348 / 1920, 612 / 1080))
+
+    def test_delayed_deposit_can_fill_last_slot_as_soon_as_it_is_freed(self):
+        prior = tuple(SeedStack(i, 2) for i in range(310011, 310022))
+        stock = SeedStock(slots(*prior), (self.wheat, self.corn))
+        ready = Screen(prior, (self.card,))
+        full = Screen((*prior, self.pie), (self.card,))
+        done = Screen((*prior, self.wheat))
+        # 腾位点击连续被吞，最后减号生效与先前拖拽的结果在同一帧可见。
+        self.sequence(ready, ready, ready, full, full, full, full, full, full, done, done, done)
+        result = self.hut.ensure([*stock.stored, 310003], exact=True, stock=stock)
+        self.assertEqual(result.slots, done.stored)
+        self.task.long_press_drag.assert_called_once()
+        self.assertEqual(self.task.click.call_args_list, [call(1301 / 1920, 574 / 1080)] * 3)
+
+    def test_next_deposit_already_in_storage_requires_its_own_count(self):
+        stock = SeedStock(slots(), (self.wheat, self.corn, self.pie))
+        ready = Screen(cards=(self.card, self.other))
+        for amount in (1, self.corn.count):
+            with self.subTest(amount=amount):
+                self.task.reset_mock()
+                end = Screen((self.wheat, SeedStack(310007, amount)), (hut.SeedCard(311909, 356),), end=True)
+                self.sequence(ready, ready, ready, end, end, end, end, end)
+                if amount == 1:
+                    with self.assertRaises(HomeReadError):
+                        self.hut.ensure([310003, 310007], exact=True, stock=stock)
+                else:
+                    result = self.hut.ensure([310003, 310007], exact=True, stock=stock)
+                    self.assertEqual(result, SeedStock(slots(self.wheat, self.corn), (self.pie,)))
+                self.task.long_press_drag.assert_called_once()
+                self.task.click.assert_not_called()
+                self.task.scroll_relative.assert_not_called()
+
+    def test_empty_bar_with_unreadable_count_rechecks_without_another_drag(self):
+        stock = SeedStock(slots(), (self.wheat, self.corn, self.pie))
+        ready = Screen(cards=(self.card, self.other))
+        done = Screen((self.wheat, self.corn))
+        self.ocr.side_effect = [["12"], ["12"], [""], ["10"]]
+        self.sequence(ready, ready, ready, done, done, done, done, done, done)
+        result = self.hut.ensure([310003, 310007], exact=True, stock=stock)
+        self.assertEqual(result, SeedStock(slots(*done.stored), (self.pie,)))
+        self.task.long_press_drag.assert_called_once()
+        self.task.click.assert_not_called()
+        self.task.scroll_relative.assert_not_called()
+
+    def test_cleanup_rechecks_a_slot_reoccupied_by_another_unplanned_seed(self):
+        stock = SeedStock(slots(), (self.wheat, SeedStack(310011, 2)))
+        ready = Screen(cards=(self.card,))
+        added = Screen((self.wheat, self.corn))
+        replaced = Screen((self.wheat, self.pie))
+        done = Screen((self.wheat,))
+        self.sequence(ready, ready, ready, added, added, replaced, None, "other", replaced, replaced, done, done, done)
+        result = self.hut.ensure([310003], exact=True, stock=stock)
+        self.assertEqual(result.slots, slots(self.wheat))
+        self.assertEqual(self.task.click.call_args_list, [call(677 / 1920, 413 / 1080)] * 2)
+        self.task.long_press_drag.assert_called_once()
+
+    def test_reappearing_target_stack_uses_its_new_count(self):
+        stock = SeedStock(slots(SeedStack(310011, 2)), (self.wheat, self.corn, self.pie))
+        ready = Screen((SeedStack(310011, 2),), (self.card,))
+        one = Screen((self.wheat,), (self.other,))
+        both = Screen((self.wheat, self.corn, SeedStack(310011, 1)))
+        self.sequence(ready, ready, ready, one, one, one, one, both, both, both)
+        result = self.hut.ensure([310003, 310007, 310011], exact=True, stock=stock)
+        self.assertEqual(result.slots, slots(*both.stored))
+        self.assertEqual(self.task.long_press_drag.call_count, 2)
+        self.task.click.assert_not_called()
+
+    def test_another_seed_is_not_evidence_of_a_successful_deposit(self):
+        initial = Screen(cards=(self.card,))
+        missing = Screen((self.pie,))
+        self.sequence(initial, missing, None, "other", missing, missing, missing)
+        with self.assertRaisesRegex(HomeReadError, "Could not deposit seed 310003"):
+            self.hut._deposit(self.card, slots(), 0, 12)
+        self.task.long_press_drag.assert_called_once()
+        self.task.click.assert_not_called()
+
     def test_deposit_and_find_cards_continue_when_harvest_keeps_deposited_card_in_bar(self):
         # 存入玉米后，玉米因实时收获仍留在下方横栏（数量由 10 降至 1），且上方已种掉 1 颗；
         # _deposit 与 _find_cards 不得因玉米未从横栏消失而卡死，应继续存入金麦。
@@ -1215,6 +1346,26 @@ class FarmHutOperationTest(unittest.TestCase):
         self.assertEqual(count, 12)
         self.task.long_press_drag.assert_called_once_with((356 / 1920, 953 / 1080), (724 / 1920, 451 / 1080))
 
+    def test_full_refill_already_merged_while_other_seeds_keep_button_enabled(self):
+        rest = tuple(SeedStack(k, 2) for k in range(310011, 310022))
+        stock = SeedStock((*rest, SeedStack(310006, 1)), (SeedStack(310006, 1071), self.corn))
+        done = Screen((*rest, SeedStack(310006, 1072)), (self.other,), end=True)
+        self.sequence(done, done, done, done, done)
+        result = self.hut.ensure(stock.stored, exact=True, stock=stock)
+        self.assertEqual(result, SeedStock(done.stored, (self.corn,)))
+        self.task.click.assert_not_called()
+        self.task.long_press_drag.assert_not_called()
+
+    def test_refill_checks_remaining_cards_when_only_one_target_arrived_early(self):
+        stock = SeedStock(slots(self.wheat, self.corn), (self.wheat, self.corn))
+        arrived = Screen((SeedStack(310003, 24), self.corn), (self.other,), end=True)
+        done = Screen((SeedStack(310003, 24), SeedStack(310007, 20)), enabled=False)
+        self.sequence(arrived, arrived, arrived, arrived, done, done, done, done, done)
+        result = self.hut.ensure(stock.stored, exact=True, stock=stock)
+        self.assertEqual(result, SeedStock(slots(*done.stored), ()))
+        self.task.click.assert_not_called()
+        self.task.long_press_drag.assert_called_once_with((512 / 1920, 953 / 1080), (724 / 1920, 451 / 1080))
+
     def test_refill_tolerates_planting_before_swallowed_click_and_harvest_drift(self):
         rest = tuple(SeedStack(i, 5) for i in range(310011, 310021))
         stock = SeedStock((self.wheat, self.corn, *rest), (self.wheat, self.corn, self.pie))
@@ -1270,6 +1421,64 @@ class FarmHutOperationTest(unittest.TestCase):
             [call(0.884, 0.896), call(833 / 1920, 413 / 1080)],
         )
 
+    def test_refill_rechecks_after_unplanned_arrivals_before_and_between_clicks(self):
+        stock = SeedStock(slots(self.wheat), (self.wheat,))
+        extra = Screen((self.wheat, self.pie))
+        more = Screen((*extra.stored, self.corn))
+        merged = SeedStack(310003, 24)
+        added = Screen((merged, self.pie, self.corn))
+        one = Screen((merged, self.pie))
+        done = Screen((merged,))
+        self.sequence(
+            extra,
+            None,
+            "loading",
+            extra,
+            extra,
+            more,
+            "other",
+            more,
+            more,
+            more,
+            more,
+            added,
+            added,
+            one,
+            one,
+            done,
+            done,
+        )
+        result = self.hut.ensure([310003], exact=True, stock=stock)
+        self.assertEqual(result.slots, slots(merged))
+        self.assertEqual(
+            self.task.click.call_args_list,
+            [call(0.884, 0.896)] * 3 + [call(833 / 1920, 413 / 1080), call(677 / 1920, 413 / 1080)],
+        )
+        self.task.long_press_drag.assert_not_called()
+
+    def test_refill_falls_back_if_an_arrival_occupies_the_only_free_slot(self):
+        prior = tuple(SeedStack(k, 2) for k in range(310011, 310022))
+        stock = SeedStock(slots(*prior), (self.wheat,))
+        full = Screen((*prior, self.pie), (self.card,))
+        ready = Screen(prior, (self.card,))
+        done = Screen((*prior, self.wheat))
+        self.sequence(full, full, full, full, full, full, ready, ready, done, done, done)
+        result = self.hut.ensure([*stock.stored, 310003], exact=True, stock=stock)
+        self.assertEqual(result.slots, done.stored)
+        self.task.click.assert_called_once_with(1301 / 1920, 574 / 1080)
+        self.task.long_press_drag.assert_called_once()
+
+    def test_full_refill_can_confirm_despite_an_unrelated_replacement(self):
+        prior = (self.wheat, *(SeedStack(k, 2) for k in range(310011, 310022)))
+        done = Screen((SeedStack(310003, 23), *prior[1:-1], self.pie))
+        self.sequence(Screen(prior), done)
+        current, counts = self.hut._refill(
+            tuple(s.item_id for s in prior), {310003: 12}, {310003: 12}, require_full=True
+        )
+        self.assertEqual(current, tuple(s.item_id for s in done.stored))
+        self.assertEqual(counts, {310003: 23})
+        self.task.click.assert_called_once_with(0.884, 0.896)
+
     def test_refill_full_merge_falls_back_to_drag_when_slot_depleted_before_click(self):
         # 满仓合并计划在点击一键添加前因种植空出一格，不能点击一键添加以免带入无关种子，应回退到单堆拖入。
         rest = tuple(SeedStack(i, 2) for i in range(310011, 310021))
@@ -1300,6 +1509,52 @@ class FarmHutOperationTest(unittest.TestCase):
         current = self.hut._withdraw(slots(310003, 310007, 311909), 310003)
         self.assertEqual(current, slots(311909))
         self.task.click.assert_called_once_with(521 / 1920, 413 / 1080)
+
+    def test_withdraw_handles_arrivals_before_and_after_the_click(self):
+        initial = Screen((self.wheat, self.corn))
+        shifted = Screen((self.corn, self.pie))
+        done = Screen((self.pie, SeedStack(310037, 1)))
+        self.sequence(initial, shifted, "other", shifted, shifted, shifted, shifted, done, done)
+        current = self.hut._withdraw(slots(310003, 310007), 310007)
+        self.assertEqual(current, slots(311909, 310037))
+        self.assertEqual(
+            self.task.click.call_args_list, [call(677 / 1920, 413 / 1080)] + [call(521 / 1920, 413 / 1080)] * 2
+        )
+        self.task.click.reset_mock()
+        self.sequence(done, done)
+        self.assertEqual(self.hut._withdraw(slots(310007, 311909), 310007), current)
+        self.task.click.assert_not_called()
+
+    def test_withdraw_rejects_reordered_known_stacks_even_with_an_arrival(self):
+        wrong = Screen((self.corn, self.wheat, self.pie))
+        self.sequence(wrong, wrong, None, "loading", wrong, wrong)
+        with self.assertRaises(HomeReadError):
+            self.hut._withdraw(slots(310003, 310007), 310003)
+        self.task.click.assert_not_called()
+
+    def test_sort_only_removes_a_stable_new_seed_then_rechecks_the_order(self):
+        stock = SeedStock(slots(self.corn, self.wheat), ())
+        extra = Screen((self.corn, self.wheat, self.pie))
+        cleaned = Screen((self.corn, self.wheat))
+        done = Screen((self.wheat, self.corn))
+        self.sequence(extra, "loading", extra, extra, extra, extra, cleaned, cleaned, done, done)
+        result = self.hut.ensure([310003, 310007], exact=True, stock=stock)
+        self.assertEqual(result.slots, slots(*done.stored))
+        self.assertEqual(self.task.click.call_args_list, [call(833 / 1920, 413 / 1080)] * 2)
+        self.task.long_press_drag.assert_called_once_with((724 / 1920, 451 / 1080), (568 / 1920, 451 / 1080))
+
+    def test_intermediate_swap_preserves_new_seed_until_final_cleanup(self):
+        initial = Screen((self.pie, self.wheat, self.corn, SeedStack(310011, 4)))
+        stock = SeedStock(slots(*initial.stored), ())
+        extra = SeedStack(310037, 1)
+        swapped = Screen((initial.stored[-1], self.wheat, self.corn, self.pie, extra))
+        one = Screen(swapped.stored[:-1])
+        done = Screen(one.stored[:-1])
+        self.sequence(initial, initial, swapped, swapped, swapped, one, one, done, done, done)
+        result = self.hut.ensure([310011, 310003, 310007], exact=True, stock=stock)
+        self.assertEqual(result.slots, slots(*done.stored))
+        self.assertEqual(self.task.click.call_args_list, [call(1145 / 1920, 413 / 1080), call(989 / 1920, 413 / 1080)])
+        self.task.long_press_drag.assert_called_once()
 
     def test_order_slots_adapts_when_stack_depletes_during_reordering(self):
         # 排序期间玉米耗尽消失，稳定确认后按剩余种子的相对顺序完成排序并返回准确快照。
