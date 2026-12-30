@@ -225,16 +225,16 @@ class LurukaBehavior(RoleEndowBehavior):
         return (
             act_skill_once(
                 "q",
-                interrupt_block=InterruptKind.ALL,
+                interrupt_block=InterruptKind.PREEMPT,
                 condition=lambda c, b: b.skill_ready("q"),
                 on_fail="skip",
                 name="luruka_q",
             ),
-            self.spirit_step("luruka_e"),
+            self.spirit_step("luruka_e", interrupt_block=InterruptKind.PREEMPT),
             self._endow_heavy_step(),
             act_char(
                 "luruka_r",
-                interrupt_block=InterruptKind.ALL,
+                interrupt_block=InterruptKind.PREEMPT,
                 on_fail="skip",
                 name="luruka_r",
             ),

@@ -71,28 +71,28 @@ class MetsaBehavior(RoleEndowBehavior):
         return (
             act_char(
                 "metsa_r",
-                interrupt_block=InterruptKind.ALL,
+                interrupt_block=InterruptKind.PREEMPT,
                 condition=lambda c, b: b.skill_ready("r"),
                 on_fail="skip",
                 name="metsa_r",
             ),
             act_skill_once(
                 "q",
-                interrupt_block=InterruptKind.ALL,
+                interrupt_block=InterruptKind.PREEMPT,
                 condition=lambda c, b: b.skill_ready("q"),
                 on_fail="skip",
                 name="metsa_q",
             ),
             act_char(
                 "metsa_e",
-                interrupt_block=InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION,
+                interrupt_block=InterruptKind.PREEMPT,
                 condition=lambda c, b: b.skill_ready("e"),
                 on_fail="skip",
                 name="metsa_e",
             ),
             act_char(
                 "metsa_heavy",
-                interrupt_block=InterruptKind.ALL,
+                interrupt_block=InterruptKind.PREEMPT,
                 condition=lambda c, b: not b.has_shred_active(),
                 on_fail="retry",
                 name="metsa_heavy",

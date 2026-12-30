@@ -99,7 +99,7 @@ class PeipeiBehavior(RoleBurstBehavior):
         heavies = tuple(
             act_char(
                 "heavy",
-                interrupt_block=InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION,
+                interrupt_block=InterruptKind.PREEMPT,
                 condition=lambda c, b: (
                     c.state.boss.broken and self.has_earth_light_marks(c, 2) and b._has_enhanced_window()
                 ),
@@ -111,7 +111,7 @@ class PeipeiBehavior(RoleBurstBehavior):
         return (
             act_custom(
                 self._cast_r_and_mark_window,
-                interrupt_block=InterruptKind.ALL,
+                interrupt_block=InterruptKind.PREEMPT,
                 condition=can_cast_r,
                 on_fail="skip",
                 name="peipei_r",
@@ -128,21 +128,21 @@ class PeipeiBehavior(RoleBurstBehavior):
         steps: list[ActionStep] = [
             act_skill_once(
                 "q",
-                interrupt_block=InterruptKind.ALL,
+                interrupt_block=InterruptKind.PREEMPT,
                 condition=lambda c, b: b.skill_ready("q"),
                 on_fail="skip",
                 name="peipei_q",
             ),
             act_custom(
                 self._cast_e_and_mark_window,
-                interrupt_block=InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION,
+                interrupt_block=InterruptKind.PREEMPT,
                 condition=lambda c, b: b.skill_ready("e"),
                 on_fail="skip",
                 name="peipei_e",
             ),
             act_custom(
                 self._cast_r_and_mark_window,
-                interrupt_block=InterruptKind.ALL,
+                interrupt_block=InterruptKind.PREEMPT,
                 condition=lambda c, b: (
                     b.skill_ready("r")
                     and (c.state.boss.broken or not b._has_enhanced_window() or not self.has_earth_light_marks(c, 2))
@@ -160,7 +160,7 @@ class PeipeiBehavior(RoleBurstBehavior):
         def heavy(name: str) -> ActionStep:
             return act_char(
                 "heavy",
-                interrupt_block=InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION,
+                interrupt_block=InterruptKind.PREEMPT,
                 condition=has_window,
                 on_fail="skip",
                 name=name,

@@ -70,6 +70,13 @@ class ShalleBehavior(RoleBurstBehavior):
     def has_spear_window(self) -> bool:
         return self._timers.active(self._spear_window_timer_key())
 
+    def can_land_boosted_spear(self, hold_duration: float | None = None) -> bool:
+        """检查投枪强化窗口剩余时间是否足够覆盖本次蓄力命中（预留技能后摇计时偏差）。"""
+        if not self.has_spear_window():
+            return False
+        need = (self.SPEAR_HOLD_DURATION if hold_duration is None else hold_duration) + self.POST_SKILL_DELAY
+        return self.state.timers.remaining(self._spear_window_timer_key()) > need
+
     def can_chain_5a(self) -> bool:
         self._sync_entry_state()
         return self._can_chain_5a
@@ -188,7 +195,7 @@ def _burst_core_steps(prefix: str) -> tuple[ActionStep, ...]:
     return (
         act_skill_once(
             "q",
-            interrupt_block=InterruptKind.ALL,
+            interrupt_block=InterruptKind.PREEMPT,
             condition=lambda c, b: b.skill_ready("q"),
             on_fail="skip",
             name=f"{prefix}_q",
@@ -196,37 +203,41 @@ def _burst_core_steps(prefix: str) -> tuple[ActionStep, ...]:
         act_char(
             "throw_spear",
             require_courage=True,
-            interrupt_block=InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION,
-            condition=lambda c, b: b.has_courage() and (b.skill_ready("e") or b.skill_ready("r")),
+            interrupt_block=InterruptKind.PREEMPT,
+            condition=lambda c, b: (
+                b.has_courage() and b.can_land_boosted_spear() and (b.skill_ready("e") or b.skill_ready("r"))
+            ),
             on_fail="skip",
             name=f"{prefix}_pre_spear",
         ),
         act_char(
             "cast_e",
-            interrupt_block=InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION,
-            condition=lambda c, b: b.skill_ready("e") and not b.has_courage(),
+            interrupt_block=InterruptKind.PREEMPT,
+            condition=lambda c, b: b.skill_ready("e") and (not b.has_courage() or not b.can_land_boosted_spear()),
             on_fail="skip",
             name=f"{prefix}_e",
         ),
         act_char(
             "throw_spear",
             require_courage=True,
-            interrupt_block=InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION,
-            condition=lambda c, b: b.has_courage(),
+            interrupt_block=InterruptKind.PREEMPT,
+            condition=lambda c, b: (
+                b.has_courage() and (b.can_land_boosted_spear() or not (b.skill_ready("e") or b.skill_ready("r")))
+            ),
             on_fail="skip",
             name=f"{prefix}_spear_1",
         ),
         act_char(
             "cast_r",
-            interrupt_block=InterruptKind.ALL,
-            condition=lambda c, b: b.skill_ready("r") and not b.has_courage(),
+            interrupt_block=InterruptKind.PREEMPT,
+            condition=lambda c, b: b.skill_ready("r") and (not b.has_courage() or not b.can_land_boosted_spear()),
             on_fail="skip",
             name=f"{prefix}_r",
         ),
         act_char(
             "throw_spear",
             require_courage=True,
-            interrupt_block=InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION,
+            interrupt_block=InterruptKind.PREEMPT,
             condition=lambda c, b: b.has_courage(),
             on_fail="skip",
             name=f"{prefix}_spear_2",
@@ -241,7 +252,7 @@ def _burst_core_steps(prefix: str) -> tuple[ActionStep, ...]:
         act_char(
             "throw_spear",
             require_courage=True,
-            interrupt_block=InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION,
+            interrupt_block=InterruptKind.PREEMPT,
             condition=lambda c, b: b.has_courage(),
             on_fail="skip",
             name=f"{prefix}_spear_3",
@@ -254,7 +265,7 @@ def refill_steps() -> tuple[ActionStep, ...]:
     return (
         act_skill_once(
             "q",
-            interrupt_block=InterruptKind.ALL,
+            interrupt_block=InterruptKind.PREEMPT,
             condition=lambda c, b: b.skill_ready("q"),
             on_fail="skip",
             name="shalle_al_warmup_q",
@@ -263,7 +274,7 @@ def refill_steps() -> tuple[ActionStep, ...]:
         act_char(
             "throw_spear",
             require_courage=True,
-            interrupt_block=InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION,
+            interrupt_block=InterruptKind.PREEMPT,
             condition=lambda c, b: b.has_courage() and (b.skill_ready("e") or b.has_spear_window()),
             on_fail="skip",
             name="shalle_al_warmup_pre_spear",
@@ -271,7 +282,7 @@ def refill_steps() -> tuple[ActionStep, ...]:
         ),
         act_char(
             "cast_e",
-            interrupt_block=InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION,
+            interrupt_block=InterruptKind.PREEMPT,
             condition=lambda c, b: b.skill_ready("e") and not b.has_courage(),
             on_fail="skip",
             name="shalle_al_warmup_e",
@@ -280,7 +291,7 @@ def refill_steps() -> tuple[ActionStep, ...]:
         act_char(
             "throw_spear",
             require_courage=True,
-            interrupt_block=InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION,
+            interrupt_block=InterruptKind.PREEMPT,
             condition=lambda c, b: b.has_courage() and b.has_spear_window(),
             on_fail="skip",
             name="shalle_al_warmup_spear",

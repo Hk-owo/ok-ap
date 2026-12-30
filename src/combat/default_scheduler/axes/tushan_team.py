@@ -126,14 +126,14 @@ class TushanXiaoyuTeamAxis(TeamAxis):
                     self._skill("q", "starborn_q", hold_cast=True),
                     act_char(
                         "starborn_e",
-                        interrupt_block=InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION,
+                        interrupt_block=InterruptKind.PREEMPT,
                         condition=lambda c2, b2: b2.skill_ready("e"),
                         on_fail="skip",
                         name="starborn_e",
                     ),
                     act_char(
                         "starborn_r",
-                        interrupt_block=InterruptKind.ALL,
+                        interrupt_block=InterruptKind.PREEMPT,
                         condition=lambda c2, b2: b2.skill_ready("r"),
                         on_fail="skip",
                         name="starborn_r",

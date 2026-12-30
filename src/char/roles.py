@@ -292,6 +292,7 @@ class RoleAssaultBehavior(RoleDPSBehavior):
     def op_assault_init(self) -> PerformResult:
         if not self.state.policy.track_timers or self.FIELD_DURATION - self.turn_elapsed() <= 0:
             return PerformResult.COMPLETE
+        self._assault_combo_step = 0
         attack_key = ("action", self.index, "attack_cd")
         heavy_key = ("action", self.index, "heavy_cd")
         self.timers.cancel(attack_key)
@@ -318,6 +319,7 @@ class RoleAssaultBehavior(RoleDPSBehavior):
             if frame is not None and not self.timers.is_active(timer_key) and self.skill_ready(key, frame=frame):
                 with self.uninterruptible(InterruptKind.ALL):
                     self.cast_skill(key)
+                self._assault_combo_step = 0
                 self.timers.set(timer_key, self.SKILL_CHECK_INTERVAL)
                 if not self._can_continue():
                     return PerformResult.RETRY
@@ -336,10 +338,16 @@ class RoleAssaultBehavior(RoleDPSBehavior):
                 ok = self.hold_attack(self.HEAVY_DOWN_TIME)
             if not ok:
                 return PerformResult.RETRY
+            self._assault_combo_step = 0
             self.timers.set(heavy_key, self.HEAVY_CYCLE_INTERVAL)
-        elif not self.normal_attack(interval=0):
-            return PerformResult.RETRY
-        self.timers.set(attack_key, self.ATTACK_STEP_INTERVAL)
+            next_interval = self.ATTACK_STEP_INTERVAL
+        else:
+            if not self.normal_attack(interval=0):
+                return PerformResult.RETRY
+            step = getattr(self, "_assault_combo_step", 0)
+            next_interval = self.char.attack_interval_for(step)
+            self._assault_combo_step = step + 1
+        self.timers.set(attack_key, next_interval)
         self._enqueue_assault_tick_if_remaining()
         return PerformResult.COMPLETE
 

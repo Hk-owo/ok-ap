@@ -198,7 +198,7 @@ class MorwynBehavior(RoleAssaultBehavior):
             return (
                 act_skill_once(
                     "q",
-                    interrupt_block=InterruptKind.ALL,
+                    interrupt_block=InterruptKind.PREEMPT,
                     condition=lambda c, b: b.skill_ready("q"),
                     on_fail="skip",
                     name="morwyn_q_burst",
@@ -212,7 +212,7 @@ class MorwynBehavior(RoleAssaultBehavior):
                 ),
                 act_char(
                     "morwyn_r_cast",
-                    interrupt_block=InterruptKind.ALL,
+                    interrupt_block=InterruptKind.PREEMPT,
                     on_fail="skip",
                     name="morwyn_burst_r",
                 ),
@@ -234,7 +234,7 @@ class MorwynBehavior(RoleAssaultBehavior):
         return (
             act_skill_once(
                 "q",
-                interrupt_block=InterruptKind.ALL,
+                interrupt_block=InterruptKind.PREEMPT,
                 condition=lambda c, b: b.skill_ready("q"),
                 on_fail="skip",
                 name="morwyn_q_sustain",

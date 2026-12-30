@@ -124,7 +124,7 @@ class MittyBehavior(RoleAmplifyBehavior):
             steps.append(
                 act_char(
                     "mitty_e",
-                    interrupt_block=InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION,
+                    interrupt_block=InterruptKind.PREEMPT,
                     condition=lambda c, b: b.skill_ready("e"),
                     on_fail="skip",
                     name=f"{prefix}_e",
@@ -134,7 +134,7 @@ class MittyBehavior(RoleAmplifyBehavior):
             (
                 act_skill_once(
                     "q",
-                    interrupt_block=InterruptKind.ALL,
+                    interrupt_block=InterruptKind.PREEMPT,
                     condition=lambda c, b: b.skill_ready("q"),
                     on_fail="skip",
                     name=f"{prefix}_q",
@@ -142,14 +142,14 @@ class MittyBehavior(RoleAmplifyBehavior):
                 # 已有蓄电且 R 就绪时先重击消耗蓄电，避免 R 覆盖已有蓄电；随后 R 补充新蓄电。
                 act_char(
                     "mitty_hold",
-                    interrupt_block=InterruptKind.ALL,
+                    interrupt_block=InterruptKind.PREEMPT,
                     condition=lambda c, b: b.has_charged() and b.needs_heavy(),
                     on_fail="skip",
                     name=f"{prefix}_pre_hold",
                 ),
                 act_char(
                     "mitty_r",
-                    interrupt_block=InterruptKind.ALL,
+                    interrupt_block=InterruptKind.PREEMPT,
                     condition=lambda c, b: b.skill_ready("r"),
                     on_fail="skip",
                     name=f"{prefix}_r",
@@ -162,7 +162,7 @@ class MittyBehavior(RoleAmplifyBehavior):
                 # 若此前无蓄电而刚开出 R（获得蓄电），或追猎未叠满，再打满蓄重击。
                 act_char(
                     "mitty_hold",
-                    interrupt_block=InterruptKind.ALL,
+                    interrupt_block=InterruptKind.PREEMPT,
                     condition=lambda c, b: b.needs_heavy(),
                     on_fail="skip",
                     name=f"{prefix}_post_hold",

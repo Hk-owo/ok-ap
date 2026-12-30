@@ -264,11 +264,10 @@ class TeamAxis(ABC):
                 if cond is None
                 else (lambda c, b, _k=key, _f=cond: b.skill_ready(_k) and _f(c, b))
             )
-        block = InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION if key == "e" else InterruptKind.ALL
         if hold_cast:
             return act_skill(
                 key,
-                interrupt_block=block,
+                interrupt_block=InterruptKind.PREEMPT,
                 condition=cond,
                 on_fail=on_fail,
                 name=name,
@@ -276,7 +275,7 @@ class TeamAxis(ABC):
         return act_skill_once(
             key,
             settle=settle,
-            interrupt_block=block,
+            interrupt_block=InterruptKind.PREEMPT,
             condition=cond,
             on_fail=on_fail,
             name=name,

@@ -120,7 +120,7 @@ class RubyBehavior(RoleAssaultBehavior):
             ),
             act_char(
                 "ruby_heavy",
-                interrupt_block=InterruptKind.ALL,
+                interrupt_block=InterruptKind.PREEMPT,
                 condition=lambda c, b: (
                     _cond(c, b)
                     and b._mag_allow_heavy
@@ -188,21 +188,21 @@ class RubyBehavior(RoleAssaultBehavior):
             return (
                 act_skill_once(
                     "q",
-                    interrupt_block=InterruptKind.ALL,
+                    interrupt_block=InterruptKind.PREEMPT,
                     condition=lambda c, b: b.skill_ready("q"),
                     on_fail="skip",
                     name="ruby_q_broken",
                 ),
                 act_char(
                     "ruby_heavy",
-                    interrupt_block=InterruptKind.ALL,
+                    interrupt_block=InterruptKind.PREEMPT,
                     condition=lambda c, b: b._should_prepare_fire_for_r(),
                     on_fail="skip",
                     name="ruby_pre_r_heavy_broken",
                 ),
                 act_char(
                     "ruby_burst",
-                    interrupt_block=InterruptKind.ALL,
+                    interrupt_block=InterruptKind.PREEMPT,
                     on_fail="skip",
                     name="ruby_burst_broken",
                 ),
@@ -219,7 +219,7 @@ class RubyBehavior(RoleAssaultBehavior):
         return (
             act_skill_once(
                 "q",
-                interrupt_block=InterruptKind.ALL,
+                interrupt_block=InterruptKind.PREEMPT,
                 condition=lambda c, b: b.skill_ready("q"),
                 on_fail="skip",
                 name="ruby_q",
@@ -227,14 +227,14 @@ class RubyBehavior(RoleAssaultBehavior):
             *self._magazine_steps("ruby_pre_mag", allow_heavy=True, prioritize_burst=True),
             act_char(
                 "ruby_heavy",
-                interrupt_block=InterruptKind.ALL,
+                interrupt_block=InterruptKind.PREEMPT,
                 condition=lambda c, b: b._should_burst_after_magazine() and b._should_prepare_fire_for_r(),
                 on_fail="skip",
                 name="ruby_pre_r_heavy",
             ),
             act_char(
                 "ruby_burst",
-                interrupt_block=InterruptKind.ALL,
+                interrupt_block=InterruptKind.PREEMPT,
                 condition=lambda c, b: b._should_burst_after_magazine(),
                 on_fail="skip",
                 name="ruby_burst",
