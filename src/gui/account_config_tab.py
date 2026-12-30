@@ -46,7 +46,6 @@ class AccountConfigTab(CustomTab):
 
     def __init__(self):
         super().__init__()
-        self._loaded_once = False
         self._building = False
 
         self.overrides_data: AccountOverridesStore = {
@@ -82,10 +81,7 @@ class AccountConfigTab(CustomTab):
 
     def showEvent(self, event):
         super().showEvent(event)
-        if not self._loaded_once and self.executor is not None:
-            self._loaded_once = True
-            self.refresh_from_source()
-        elif self.executor is not None:
+        if self.executor is not None:
             self.sync_from_source()
 
     # ---------- UI ----------
@@ -194,9 +190,6 @@ class AccountConfigTab(CustomTab):
             self.render_task_editor()
         finally:
             self._building = False
-
-    def refresh_from_source(self):
-        self.sync_from_source()
 
     def _collect_tasks(self):
         if self.executor is None:

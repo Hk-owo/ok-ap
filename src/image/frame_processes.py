@@ -9,6 +9,24 @@ def uid_rect(width: int, height: int) -> tuple[int, int, int, int]:
     return int(x1 * width), height - h, w, h
 
 
+def clamp_box(box, frame_width: int, frame_height: int) -> tuple[int, int, int, int]:
+    """把 Box 裁剪到帧内，返回 (x, y, width, height)。"""
+    x = max(0, min(int(box.x), max(0, frame_width - 1)))
+    y = max(0, min(int(box.y), max(0, frame_height - 1)))
+    width = max(0, min(int(box.width), frame_width - x))
+    height = max(0, min(int(box.height), frame_height - y))
+    return x, y, width, height
+
+
+def to_bgr(roi: np.ndarray) -> np.ndarray:
+    """统一成 3 通道 BGR，兼容灰度 / BGRA 输入。"""
+    if roi.ndim == 2:
+        return cv2.cvtColor(roi, cv2.COLOR_GRAY2BGR)
+    if roi.shape[2] == 4:
+        return cv2.cvtColor(roi, cv2.COLOR_BGRA2BGR)
+    return roi
+
+
 def local_contrast_map(frame: np.ndarray) -> np.ndarray:
     """取 3×3 邻域内各颜色通道的最大极差，得到单通道花纹轮廓图。"""
     gradient = cv2.morphologyEx(frame[:, :, :3], cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8))

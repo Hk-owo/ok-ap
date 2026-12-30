@@ -60,6 +60,8 @@ import cv2
 import numpy as np
 from ok import Box
 
+from src.image.frame_processes import clamp_box, to_bgr
+
 #: 星结瞄准区，按 1920x1080 画面实测。
 STAR_LINK_ROI = (0.4724, 0.4426, 0.5365, 0.5611)
 
@@ -283,7 +285,7 @@ class GlowTargetDetector:
             return GlowDetection(False, failed="empty_input")
 
         frame_height, frame_width = frame.shape[:2]
-        x, y, width, height = self._clamp_box(box, frame_width, frame_height)
+        x, y, width, height = clamp_box(box, frame_width, frame_height)
         if width <= 0 or height <= 0:
             return GlowDetection(False, failed="empty_roi")
 
@@ -291,7 +293,7 @@ class GlowTargetDetector:
         if roi.size == 0:
             return GlowDetection(False, failed="empty_roi")
 
-        hsv = cv2.cvtColor(self._to_bgr(roi), cv2.COLOR_BGR2HSV)
+        hsv = cv2.cvtColor(to_bgr(roi), cv2.COLOR_BGR2HSV)
         masks = {color: self._mask(hsv, color) for color in self.colors}
         if not masks:
             return GlowDetection(False, failed="no_color")
@@ -479,21 +481,3 @@ class GlowTargetDetector:
         """把贴合度与颜色纯度折算成 0.5~1.0 的置信度，仅用于展示 / 排序。"""
         fitness = max(0.0, 1.0 - residual_ratio / 0.12)
         return round(0.5 + 0.5 * min(1.0, fitness) * min(1.0, color_ratio), 4)
-
-    @staticmethod
-    def _clamp_box(box, frame_width: int, frame_height: int) -> tuple[int, int, int, int]:
-        """把 Box 裁剪到帧内，返回 (x, y, width, height)。"""
-        x = max(0, min(int(box.x), max(0, frame_width - 1)))
-        y = max(0, min(int(box.y), max(0, frame_height - 1)))
-        width = max(0, min(int(box.width), frame_width - x))
-        height = max(0, min(int(box.height), frame_height - y))
-        return x, y, width, height
-
-    @staticmethod
-    def _to_bgr(roi: np.ndarray) -> np.ndarray:
-        """统一成 3 通道 BGR，兼容灰度 / BGRA 输入。"""
-        if roi.ndim == 2:
-            return cv2.cvtColor(roi, cv2.COLOR_GRAY2BGR)
-        if roi.shape[2] == 4:
-            return cv2.cvtColor(roi, cv2.COLOR_BGRA2BGR)
-        return roi
