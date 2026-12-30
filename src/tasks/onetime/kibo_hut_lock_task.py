@@ -122,9 +122,9 @@ _GRADE_BOXES = {
 _LOCK_BOX = (642, 58, 664, 79)
 _LOCK_CLICK = (653, 70)
 # 奇波名字栏：详情面板顶部深色圆角条（名字 + 铅笔图标 + 等级数字）。
-# 实机 x[1265,1500) y[140,187) 换算 800x450 基准约 (527,58,625,78)。
-# 右边界特意停在等级数字前，只读名字；det=False 单行识别结果如"星彩雷灵仔"。
-_NAME_BOX = (527, 58, 625, 78)
+# 1080p 时在 x=1464 截止。等级右对齐，多位数字会向左延伸，截到一半
+# 会使同一只奇波在前后帧读出不同的名字，导致锁定前复核失败。
+_NAME_BOX = (527, 58, 610, 78)
 # 奇特图标行：详情面板顶部"等级+数值"右侧，闪光(金)/异色(淡紫兔)/星彩(蓝紫圆)
 # 三个图标从固定起点紧凑排列（有几个就排几个）。普通奇波该区域为纯背景色，
 # 无任何彩色像素；有任一奇特图标时出现高饱和彩色像素。实机校准：
@@ -208,6 +208,7 @@ _SELECT_CARD_TOP = 50
 _SELECT_CARD_BOTTOM = 5
 _SELECT_CARD_CYAN_MIN = 0.12
 _SELECT_CARD_LIGHT_MIN = 0.15
+_SELECT_CARD_GLOW_MIN = 0.02
 # 筛选面板类型按钮选中态：实机选中按钮灰度<110 占比≈0.275，未选中=0.000。
 _FILTER_BTN_DARK_MIN = 0.10
 # 类型按钮 OCR box 向四周扩展的基准像素，让裁剪覆盖整个按钮（含深色背景）。
@@ -394,19 +395,26 @@ def name_matches(ocr_name: str, targets: list[str]) -> bool:
 
 def lock_state(pixels: np.ndarray | None) -> bool | None:
     """只认锁图标的金色填充或灰白色笔画。背景、遮挡和微弱金色均不可操作。"""
-    if pixels is None or not pixels.size or pixels.ndim != 3 or pixels.shape[2] < 3:
+    if pixels is None or pixels.ndim != 3 or pixels.shape[2] < 3 or min(pixels.shape[:2]) < 8:
         return None
     h, sat, value = cv2.split(cv2.cvtColor(pixels, cv2.COLOR_BGR2HSV))
+    height, width = value.shape
+    # 锁身和锁梁位于按钮中央。按整框统计时，缩放后的金锁可能只占 5%。
+    center = np.s_[height // 4 : 3 * height // 4, width // 4 : 3 * width // 4]
     gold = (h >= 8) & (h <= 35) & (sat > 80) & (value > 180)
-    if gold.mean() > 0.06:
-        return True
-    if gold.any():
+    locked = bool(gold.any())
+    if locked:
+        strokes = gold[center]
+    else:
+        # 半透明灰锁和底板在亮背景上都可能高于 125。横向顶帽提取比两侧底板
+        # 更亮的笔画。金锁切换时露出的纯白底板不算灰锁。
+        kernel = np.ones((1, 2 * (width // 3) + 1), np.uint8)
+        contrast = cv2.morphologyEx(value, cv2.MORPH_TOPHAT, kernel)
+        strokes = ((sat < 65) & (value > 125) & (value < 245) & (contrast >= 25))[center]
+    # 同时检查面积和横纵覆盖范围，避免把零星金色或遮挡边缘当作完整图标。
+    if strokes.mean() < 0.18 or strokes.any(axis=1).mean() < 0.55 or strokes.any(axis=0).mean() < 0.35:
         return None
-    # 灰色开锁图标需要同时呈现前景与背景，不能用“没找到金色”推断。
-    gray = (sat < 65) & (value > 125)
-    if 0.04 < gray.mean() < 0.96 and np.ptp(value) >= 40:
-        return False
-    return None
+    return locked
 
 
 def locked_from_pixels(pixels: np.ndarray | None) -> bool:
@@ -525,9 +533,14 @@ def selected_card_from_pixels(pixels: np.ndarray | None) -> bool:
     hue, sat, value = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
     cyan = (hue >= 75) & (hue <= 105) & (sat >= 25) & (value >= 150)
     light = (value >= 220) & (sat <= 60)
-    # 选中帧实测 cyan≈0.18-0.38、light≈0.25-0.43；未选中 cyan≈0-0.05。
-    # 两个条件同时满足，避免蓝色立绘/高饱和草地单方面误判。
-    return float(cyan.mean()) >= _SELECT_CARD_CYAN_MIN and float(light.mean()) >= _SELECT_CARD_LIGHT_MIN
+    # 浅青色场景在未选中时也可能有 25% 的青色和 74% 的亮色。底座附近的
+    # 选中光效蓝、绿通道都亮，单看 HSV 的最大通道会把偏绿的背景也算进去。
+    glow = cyan & light & (pixels[:, :, 0] >= 225) & (pixels[:, :, 1] >= 225)
+    return (
+        float(cyan.mean()) >= _SELECT_CARD_CYAN_MIN
+        and float(light.mean()) >= _SELECT_CARD_LIGHT_MIN
+        and float(glow.mean()) >= _SELECT_CARD_GLOW_MIN
+    )
 
 
 def filter_type_selected_from_pixels(pixels: np.ndarray | None) -> bool:
@@ -844,13 +857,8 @@ class KiboHutLockTask(BaseGameTask):
             for m in self.lang.kibo_hut.matchers_for_all_locales(key)
         )
 
-    def _read_grade_info(self, frame) -> tuple[dict[str, str] | None, dict[str, tuple[str, str]]]:
-        """一次 OCR 同时产出等级与原始文本，避免对同一帧重复识别六维。
-
-        旧代码先用 ``_read_grades`` 读等级、再用 ``_read_grade_details`` 读原始
-        文本，同一帧的六个框被 OCR 两遍（每只奇波至少 12 次识别），是"重复扫
-        六维、耗时久"的直接原因。
-        """
+    def _read_grade_info(self, frame) -> tuple[dict[str, str], dict[str, tuple[str, str]]]:
+        """每项只识别一次。保留可读的等级，允许单项达标时上锁。"""
         grades: dict[str, str] = {}
         details: dict[str, tuple[str, str]] = {}
         scale = frame.shape[1] / 800
@@ -862,14 +870,12 @@ class KiboHutLockTask(BaseGameTask):
             if grade:
                 grades[stat] = grade
                 details[stat] = (grade, raw)
-        if len(grades) != len(STAT_KEYS):
-            return None, details
         return grades, details
 
     def _read_grades(self, frame) -> dict[str, str] | None:
         """只取等级字典，供启动检测等场景使用。"""
         grades, _details = self._read_grade_info(frame)
-        return grades
+        return grades if len(grades) == len(STAT_KEYS) else None
 
     def _page_text(self, frame) -> str:
         """读取标题行文本。det=False（单行）避免把锁定图标单独识别成数字。"""
@@ -939,8 +945,8 @@ class KiboHutLockTask(BaseGameTask):
     def _is_locked(self, frame) -> bool | None:
         return lock_state(self._box(_LOCK_BOX).crop_frame(frame))
 
-    def _set_locked(self, target: bool, guard: Callable[[np.ndarray], bool]) -> bool:
-        """守卫每帧复核同一格和保护条件。只在明确的相反锁态下切换。"""
+    def _set_locked(self, target: bool, guard: Callable[[np.ndarray], bool | None]) -> bool:
+        """每帧复核同一格和保护条件。守卫返回 None 时仅允许在已点击后继续取帧。"""
         if not target and not self.ALLOW_UNLOCK:
             return False
         sent = False
@@ -948,7 +954,10 @@ class KiboHutLockTask(BaseGameTask):
         for frame in self.loop(5, raise_if_time_out=False):
             if frame is None or self.is_loading_screen(frame):
                 continue
-            if not guard(frame):
+            allowed = guard(frame)
+            if allowed is None and sent:
+                continue
+            if not allowed:
                 return False
             state = self._is_locked(frame)
             if state is None:
@@ -960,6 +969,7 @@ class KiboHutLockTask(BaseGameTask):
                 accepted = self.click_relative(x / 800, y / 450)
                 sent |= accepted is not False
                 next_click = self.active_time() + 1.0
+        self.log_warning(self.tr("未能确认当前奇波的锁定状态，请手动核对。"))
         return False
 
     def _is_rare(self, frame) -> bool | None:
@@ -1044,16 +1054,17 @@ class KiboHutLockTask(BaseGameTask):
         frame, grades, details = result
         self.log_info(f"奇波[{column},{row}] 判定等级={details}")
 
-        def decide(current, values, name: str) -> bool | None:
-            rare = self._is_rare(current)
+        def decide(rare: bool | None, values, name: str) -> bool | None:
             if rare or name_matches(name, name_targets or []):
                 return True
-            if values is None:
+            if not values:
                 return None
             if matches_requirement(values, requirement):
                 return True
+            # 上锁只需一项达标，解锁必须在当前帧读全六项，写入前也要复核。
             if (
-                rare is None
+                len(values) != len(STAT_KEYS)
+                or rare is None
                 or not unlock_enabled
                 or not normalize_name(name)
                 or name_matches(name, never_unlock_targets or [])
@@ -1075,18 +1086,22 @@ class KiboHutLockTask(BaseGameTask):
                 grades, _ = self._read_grade_info(frame)
                 if normalize_name(name) or self._is_rare(frame):
                     break
-        target = decide(frame, grades, name)
+        target = decide(self._is_rare(frame), grades, name)
         if target is None:
             return SLOT_UNCHANGED
 
-        def same_target(current) -> bool:
+        def same_target(current) -> bool | None:
             if not self._selected(current, slot):
                 return False
             current_name = self._read_name(current)
             if normalize_name(name) != normalize_name(current_name):
                 return False
+            # 解锁动画可能短暂遮住奇特标记。等标记恢复后再复核六项和锁态。
+            rare = self._is_rare(current)
+            if not target and rare is None:
+                return None
             values, _ = self._read_grade_info(current)
-            return decide(current, values, current_name) == target
+            return decide(rare, values, current_name) == target
 
         changed = self._set_locked(target, same_target)
         return slot_action(changed, SLOT_LOCKED if target else SLOT_UNLOCKED)
@@ -1702,6 +1717,13 @@ class KiboHutLockTask(BaseGameTask):
                 break
         if start is None:
             raise WaitFailedException(self.tr("未检测到奇波小屋界面，请先打开该界面。"))
+        if start > max_page:
+            self.log_info(
+                self.tr("当前在第 {start} 页，已超过设定的第 {end} 页，未扫描。请切换小屋或调大扫描页数。").format(
+                    start=start, end=max_page
+                )
+            )
+            return
 
         locked = 0
         unlocked = 0
