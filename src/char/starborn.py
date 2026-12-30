@@ -95,7 +95,7 @@ class StarbornBehavior(RoleAmplifyBehavior):
         return (
             act_char(
                 "starborn_e",
-                interrupt_block=InterruptKind.ALL,
+                interrupt_block=InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION,
                 condition=lambda c, b: b.skill_ready("e"),
                 on_fail="skip",
                 name="starborn_e",
@@ -128,3 +128,4 @@ __all__ = ["StarbornBehavior"]
 class Starborn(BaseChar):
     behavior_cls = StarbornBehavior
     display_name = "星临者"
+    ATTACK_STEP_INTERVALS = (0.46, 0.66, 0.78, 0.51, 0.41)

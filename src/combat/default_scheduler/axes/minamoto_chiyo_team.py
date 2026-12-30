@@ -108,6 +108,9 @@ class MinamotoChiyoTeamAxis(TeamAxis):
                 return True
             return False
 
+        def _will_skip_n4_heavy(c, b) -> bool:
+            return b._should_preserve_dark_for_chiyo_heavy3() and b._has_poise_active()
+
         steps.extend(
             (
                 act_char("cast_r_for_heavy", interrupt_block=InterruptKind.ALL, on_fail="skip", name="chiyo_cath_r"),
@@ -116,7 +119,18 @@ class MinamotoChiyoTeamAxis(TeamAxis):
                     condition=lambda c, b: b._r_casted_for_heavy,
                     name="chiyo_axe_land",
                 ),
-                act_normal(4, condition=lambda c, b: not b._r_casted_for_heavy, on_fail="skip", name="chiyo_cath_n4"),
+                act_normal(
+                    4,
+                    condition=lambda c, b: not b._r_casted_for_heavy and not _will_skip_n4_heavy(c, b),
+                    on_fail="skip",
+                    name="chiyo_cath_n4",
+                ),
+                act_normal(
+                    2,
+                    condition=lambda c, b: not b._r_casted_for_heavy and _will_skip_n4_heavy(c, b),
+                    on_fail="skip",
+                    name="chiyo_cath_ult_preserve_n2",
+                ),
                 act_char(
                     "heavy_hold",
                     heavy_kind=3,

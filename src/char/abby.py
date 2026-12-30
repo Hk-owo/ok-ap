@@ -199,7 +199,7 @@ class AbbyBehavior(HeavyBreakBehavior):
             act_custom(_reset_e_casted, on_fail="skip", name=f"{name_prefix}_reset"),
             act_char(
                 "cast_e_for_heavy",
-                interrupt_block=InterruptKind.ALL,
+                interrupt_block=InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION,
                 condition=condition,
                 on_fail="skip",
                 name=f"{name_prefix}_e",
@@ -207,7 +207,7 @@ class AbbyBehavior(HeavyBreakBehavior):
             act_char(
                 "gather_heavy_hold",
                 require_e_casted=True,
-                interrupt_block=InterruptKind.ALL,
+                interrupt_block=InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION,
                 condition=lambda c, b: b._e_casted_for_heavy,
                 on_fail="retry",
                 name=f"{name_prefix}_heavy",
@@ -234,7 +234,7 @@ class AbbyBehavior(HeavyBreakBehavior):
         heavy_op = "gather_heavy_hold" if heavy_kind == "gather" else "charge3_heavy_hold"
         heavy_step = act_char(
             heavy_op,
-            interrupt_block=InterruptKind.ALL,
+            interrupt_block=InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION,
             condition=_cond,
             on_fail="retry",
             name=f"{name_prefix}_heavy",
@@ -247,7 +247,7 @@ class AbbyBehavior(HeavyBreakBehavior):
         return (
             act_char(
                 "qte_heavy3",
-                interrupt_block=InterruptKind.ALL,
+                interrupt_block=InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION,
                 condition=lambda c, b: b._should_qte_heavy3(),
                 on_fail="retry",
                 name="abby_qte_heavy3",
@@ -301,6 +301,7 @@ class AbbyBehavior(HeavyBreakBehavior):
 class Abby(RoleBreak):
     behavior_cls = AbbyBehavior
     display_name = "阿比"
+    ATTACK_STEP_INTERVALS = (0.46, 0.3, 0.3, 0.5, 0.68)
     preempt_on_parry = True
     defer_opening = True
     QTE_ENTRY_WINDOW = AbbyBehavior.QTE_ENTRY_WINDOW

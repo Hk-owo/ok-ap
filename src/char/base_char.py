@@ -52,6 +52,8 @@ class BaseChar:
     defer_opening = False
     ATTACK_DOWN_TIME = 0.045
     ATTACK_INTERVAL = 0.28
+    # 按解包普攻各段时长（扣除 0.12s 预输入余量）排列的每段点击间隔；为空时回退 ATTACK_INTERVAL。
+    ATTACK_STEP_INTERVALS: tuple[float, ...] = ()
 
     def __init__(
         self,
@@ -217,24 +219,39 @@ class BaseChar:
         self.cast_skill("q")
         return burst_cast
 
+    def attack_interval_for(self, segment: int) -> float:
+        """返回第 segment 段（0 起始）普攻的推荐点击间隔。"""
+        if self.ATTACK_STEP_INTERVALS:
+            return self.ATTACK_STEP_INTERVALS[segment % len(self.ATTACK_STEP_INTERVALS)]
+        return self.ATTACK_INTERVAL
+
     def normal_attack(self, count: int = 1, *, interval: float | None = None, down_time: float | None = None) -> bool:
         """按角色的攻击间隔发出指定段数，并等完末段的衔接窗口。"""
-        interval = self.ATTACK_INTERVAL if interval is None else interval
         down_time = self.ATTACK_DOWN_TIME if down_time is None else down_time
-        if not isinstance(count, int) or count < 0 or any(t < 0 or not isfinite(t) for t in (interval, down_time)):
+        if (
+            not isinstance(count, int)
+            or count < 0
+            or (interval is not None and (interval < 0 or not isfinite(interval)))
+            or down_time < 0
+            or not isfinite(down_time)
+        ):
             raise ValueError("Expected a nonnegative attack count and finite nonnegative timings")
         if not count:
             return True
+        step_intervals = [self.attack_interval_for(i) if interval is None else interval for i in range(count)]
+        total_budget = sum(iv + down_time for iv in step_intervals) + 2.0
         next_attack = self.task.active_time()
-        for _ in self.action_frames(count * (interval + down_time) + 2.0):
+        sent = 0
+        for _ in self.action_frames(total_budget):
             if self.task.active_time() < next_attack:
                 continue
             if self.task.click(down_time=down_time) is False:
                 continue
-            count -= 1
-            if not count:
-                return not interval or self.wait_action(interval)
-            next_attack = self.task.active_time() + interval
+            step_iv = step_intervals[sent]
+            sent += 1
+            if sent >= count:
+                return not step_iv or self.wait_action(step_iv)
+            next_attack = self.task.active_time() + step_iv
         return False
 
     def hold_attack(

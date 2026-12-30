@@ -93,7 +93,7 @@ class ShalleTeamAxis(TeamAxis):
         return (
             act_char(
                 "qte_heavy3",
-                interrupt_block=InterruptKind.ALL,
+                interrupt_block=InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION,
                 condition=lambda c2, b2: not c2.state.boss.broken and b2._should_qte_heavy3(),
                 on_fail="skip",
                 name="shalle_al_abby_consume_z",

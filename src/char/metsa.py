@@ -71,28 +71,28 @@ class MetsaBehavior(RoleEndowBehavior):
         return (
             act_char(
                 "metsa_r",
-                interrupt_block=InterruptKind.PREEMPT,
+                interrupt_block=InterruptKind.ALL,
                 condition=lambda c, b: b.skill_ready("r"),
                 on_fail="skip",
                 name="metsa_r",
             ),
             act_skill_once(
                 "q",
-                interrupt_block=InterruptKind.PREEMPT,
+                interrupt_block=InterruptKind.ALL,
                 condition=lambda c, b: b.skill_ready("q"),
                 on_fail="skip",
                 name="metsa_q",
             ),
             act_char(
                 "metsa_e",
-                interrupt_block=InterruptKind.PREEMPT,
+                interrupt_block=InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION,
                 condition=lambda c, b: b.skill_ready("e"),
                 on_fail="skip",
                 name="metsa_e",
             ),
             act_char(
                 "metsa_heavy",
-                interrupt_block=InterruptKind.PREEMPT,
+                interrupt_block=InterruptKind.ALL,
                 condition=lambda c, b: not b.has_shred_active(),
                 on_fail="retry",
                 name="metsa_heavy",
@@ -115,6 +115,7 @@ class MetsaBehavior(RoleEndowBehavior):
 class Metsa(BaseChar):
     behavior_cls = MetsaBehavior
     display_name = "米砂"
+    ATTACK_STEP_INTERVALS = (0.46, 0.22, 0.78, 0.78)
     HEAVY_DOWN_TIME = MetsaBehavior.HEAVY_DOWN_TIME
     HEAVY_SETTLE_TIME = MetsaBehavior.HEAVY_SETTLE
     BUFF_DURATION = MetsaBehavior.BUFF_DURATION

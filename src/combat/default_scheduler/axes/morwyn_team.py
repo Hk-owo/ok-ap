@@ -136,7 +136,7 @@ class MorwynTeamAxis(TeamAxis):
                     lambda c, b: (
                         act_char(
                             "mitty_e",
-                            interrupt_block=InterruptKind.PREEMPT,
+                            interrupt_block=InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION,
                             on_fail="skip",
                             name="morwyn_qs_mitty_e",
                         ),
@@ -193,14 +193,14 @@ class MorwynTeamAxis(TeamAxis):
                         self._skill("q", "morwyn_qs_starborn_q", require_ready=True),
                         act_char(
                             "starborn_e",
-                            interrupt_block=InterruptKind.PREEMPT,
+                            interrupt_block=InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION,
                             condition=lambda c2, b2: b2.skill_ready("e"),
                             on_fail="skip",
                             name="morwyn_qs_starborn_e",
                         ),
                         act_char(
                             "starborn_r",
-                            interrupt_block=InterruptKind.PREEMPT,
+                            interrupt_block=InterruptKind.ALL,
                             condition=lambda c2, b2: b2.skill_ready("r"),
                             on_fail="skip",
                             name="morwyn_qs_starborn_r",

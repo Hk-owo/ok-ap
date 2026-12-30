@@ -63,7 +63,7 @@ class TushanXiaoyuBehavior(RoleAssaultBehavior):
         return (
             act_skill(
                 "e",
-                interrupt_block=InterruptKind.PREEMPT,
+                interrupt_block=InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION,
                 condition=lambda c, b: b.skill_ready("e"),
                 on_fail="skip",
                 name="xiaoyu_charge_e",
@@ -71,7 +71,7 @@ class TushanXiaoyuBehavior(RoleAssaultBehavior):
             act_hold(
                 0.65,
                 settle=0.15,
-                interrupt_block=InterruptKind.PREEMPT,
+                interrupt_block=InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION,
                 condition=lambda c, b: not b._has_recent_burst() and b.state.element_marks.get("wind", 0) > 0,
                 on_fail="skip",
                 name="xiaoyu_e_special_heavy",
@@ -87,21 +87,21 @@ class TushanXiaoyuBehavior(RoleAssaultBehavior):
                 act_hold(
                     0.65,
                     settle=0.15,
-                    interrupt_block=InterruptKind.PREEMPT,
+                    interrupt_block=InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION,
                     condition=lambda c, b: b._should_steal_heavy(),
                     on_fail="skip",
                     name="xiaoyu_steal_heavy",
                 ),
                 act_skill(
                     "q",
-                    interrupt_block=InterruptKind.PREEMPT,
+                    interrupt_block=InterruptKind.ALL,
                     condition=lambda c, b: b.skill_ready("q"),
                     on_fail="skip",
                     name="xiaoyu_qibo",
                 ),
                 act_char(
                     "xiaoyu_burst",
-                    interrupt_block=InterruptKind.PREEMPT,
+                    interrupt_block=InterruptKind.ALL,
                     on_fail="skip",
                     name="xiaoyu_burst",
                 ),
@@ -113,7 +113,7 @@ class TushanXiaoyuBehavior(RoleAssaultBehavior):
                 ),
                 act_skill(
                     "e",
-                    interrupt_block=InterruptKind.PREEMPT,
+                    interrupt_block=InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION,
                     condition=lambda c, b: b.skill_ready("e"),
                     on_fail="skip",
                     name="xiaoyu_e",
@@ -125,7 +125,7 @@ class TushanXiaoyuBehavior(RoleAssaultBehavior):
         return (
             act_skill(
                 "q",
-                interrupt_block=InterruptKind.PREEMPT,
+                interrupt_block=InterruptKind.ALL,
                 condition=lambda c, b: b.skill_ready("q"),
                 on_fail="skip",
                 name="xiaoyu_qibo",
@@ -133,7 +133,7 @@ class TushanXiaoyuBehavior(RoleAssaultBehavior):
             *self._charge_steps(),
             act_skill(
                 "e",
-                interrupt_block=InterruptKind.PREEMPT,
+                interrupt_block=InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION,
                 condition=lambda c, b: b.skill_ready("e"),
                 on_fail="skip",
                 name="xiaoyu_e",
@@ -203,8 +203,9 @@ class TushanXiaoyuBehavior(RoleAssaultBehavior):
                     ),
                 ),
             )
-            if self.cast_skill("r"):
-                self._burst_until = self._now() + 6.0
+            with self.uninterruptible(InterruptKind.ALL):
+                if self.cast_skill("r"):
+                    self._burst_until = self._now() + 6.0
             return PerformResult.COMPLETE
 
         do_heavy = now >= next_attack and charging and now >= next_heavy
@@ -304,5 +305,6 @@ class TushanXiaoyuBehavior(RoleAssaultBehavior):
 class TushanXiaoyu(RoleAssault):
     behavior_cls = TushanXiaoyuBehavior
     display_name = "涂山小玉"
+    ATTACK_STEP_INTERVALS = (0.22, 0.22, 0.22, 0.22, 0.5)
     defer_opening = True
     BOND_DURATION = TushanXiaoyuBehavior.BOND_DURATION

@@ -129,7 +129,7 @@ class HeavyBreakBehavior(MarkedBreakBehavior):
                     ),
                     act_char(
                         self.PARRY_HEAVY_OP,
-                        interrupt_block=InterruptKind.ALL,
+                        interrupt_block=InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION,
                         on_fail="skip",
                         name=f"{self.PARRY_PREFIX}_parry_heavy3",
                         tags=(TAG_ACTION_PARRY_COUNTER,),
@@ -143,6 +143,11 @@ class HeavyBreakBehavior(MarkedBreakBehavior):
 
     def _normal_combo_steps(self, name_prefix: str, hits: int, condition) -> tuple[ActionStep, ...]:
         return tuple(
-            act_normal(1, interval=self.char.ATTACK_INTERVAL, condition=condition, name=f"{name_prefix}_a{idx}")
+            act_normal(
+                1,
+                interval=self.char.attack_interval_for(idx - 1),
+                condition=condition,
+                name=f"{name_prefix}_a{idx}",
+            )
             for idx in range(1, hits + 1)
         )

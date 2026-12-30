@@ -176,7 +176,7 @@ class MorwynBehavior(RoleAssaultBehavior):
             act_char(
                 "morwyn_e_cast",
                 require_marks=require_marks,
-                interrupt_block=InterruptKind.PREEMPT,
+                interrupt_block=InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION,
                 condition=_cond,
                 on_fail=on_fail,
                 name=f"{name_prefix}_e",
@@ -198,7 +198,7 @@ class MorwynBehavior(RoleAssaultBehavior):
             return (
                 act_skill_once(
                     "q",
-                    interrupt_block=InterruptKind.PREEMPT,
+                    interrupt_block=InterruptKind.ALL,
                     condition=lambda c, b: b.skill_ready("q"),
                     on_fail="skip",
                     name="morwyn_q_burst",
@@ -212,7 +212,7 @@ class MorwynBehavior(RoleAssaultBehavior):
                 ),
                 act_char(
                     "morwyn_r_cast",
-                    interrupt_block=InterruptKind.PREEMPT,
+                    interrupt_block=InterruptKind.ALL,
                     on_fail="skip",
                     name="morwyn_burst_r",
                 ),
@@ -234,7 +234,7 @@ class MorwynBehavior(RoleAssaultBehavior):
         return (
             act_skill_once(
                 "q",
-                interrupt_block=InterruptKind.PREEMPT,
+                interrupt_block=InterruptKind.ALL,
                 condition=lambda c, b: b.skill_ready("q"),
                 on_fail="skip",
                 name="morwyn_q_sustain",
@@ -371,4 +371,5 @@ def quickswap_burst_steps(
 class Morwyn(RoleAssault):
     behavior_cls = MorwynBehavior
     display_name = "末音"
+    ATTACK_STEP_INTERVALS = (0.36, 0.65, 0.78, 0.78, 0.78)
     defer_opening = True

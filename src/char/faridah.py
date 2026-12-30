@@ -195,7 +195,7 @@ class FaridahBehavior(MarkedBreakBehavior):
         if not self.skill_ready("e"):
             return PerformResult.COMPLETE
         pre_e_marks = self._usable_marks()
-        with self.uninterruptible(InterruptKind.ALL):
+        with self.uninterruptible(InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION):
             if not self.cast_skill("e"):
                 return PerformResult.COMPLETE if self._can_continue() else PerformResult.RETRY
         self._mark_brand()
@@ -395,5 +395,6 @@ class FaridahBehavior(MarkedBreakBehavior):
 class Faridah(RoleBreak):
     behavior_cls = FaridahBehavior
     display_name = "法兰塔"
+    ATTACK_STEP_INTERVALS = (0.63, 0.22, 0.63, 0.63, 0.4)
     preempt_on_parry = True
     defer_opening = True

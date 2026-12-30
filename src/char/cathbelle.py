@@ -166,7 +166,7 @@ class CathbelleBehavior(HeavyBreakBehavior):
             act_custom(_reset_e_casted, on_fail="skip", name=f"{name_prefix}_reset"),
             act_char(
                 "cast_e_for_heavy",
-                interrupt_block=InterruptKind.ALL,
+                interrupt_block=InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION,
                 condition=condition,
                 on_fail="skip",
                 name=f"{name_prefix}_e",
@@ -285,5 +285,6 @@ class CathbelleBehavior(HeavyBreakBehavior):
 class Cathbelle(RoleBreak):
     behavior_cls = CathbelleBehavior
     display_name = "姬瑟贝露"
+    ATTACK_STEP_INTERVALS = (0.22, 0.76, 0.78, 0.48, 0.78)
     preempt_on_parry = True
     defer_opening = True

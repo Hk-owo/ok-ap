@@ -194,7 +194,7 @@ class MinamotoChiyoBehavior(RoleBurstBehavior):
         steps = [
             act_custom(
                 warmup_e,
-                interrupt_block=InterruptKind.PREEMPT,
+                interrupt_block=InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION,
                 on_fail="skip",
                 name="chiyo_warmup_e",
             )
@@ -226,7 +226,7 @@ class MinamotoChiyoBehavior(RoleBurstBehavior):
                 and (self._fire() or 0) < max_before_heavy
                 and (prefix == "open" or c.state.boss.broken)
             ),
-            interrupt_block=InterruptKind.PREEMPT,
+            interrupt_block=InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION,
             on_fail="skip",
             name=f"chiyo_{prefix}_heavy",
             tags=(TAG_ACTION_OPEN_SPEND,) if prefix == "open" else (),
@@ -278,7 +278,7 @@ class MinamotoChiyoBehavior(RoleBurstBehavior):
                 act_char(
                     "cast_r",
                     condition=lambda c, b: self._burst_active() and b.skill_ready("r"),
-                    interrupt_block=InterruptKind.PREEMPT,
+                    interrupt_block=InterruptKind.ALL,
                     on_fail="skip",
                     name="chiyo_refill_r",
                     tags=(TAG_ACTION_NO_BREAK_INSERT,),
@@ -314,6 +314,7 @@ class MinamotoChiyoBehavior(RoleBurstBehavior):
         return (
             act_skill_once(
                 "q",
+                interrupt_block=InterruptKind.ALL,
                 condition=lambda c, b: b.skill_ready("q"),
                 on_fail="skip",
                 name="chiyo_q",
@@ -326,13 +327,14 @@ class MinamotoChiyoBehavior(RoleBurstBehavior):
                     and b.skill_ready("r")
                     and (not reserve_r or c.state.boss.broken or not c.state.boss.present)
                 ),
-                interrupt_block=InterruptKind.PREEMPT,
+                interrupt_block=InterruptKind.ALL,
                 on_fail="skip",
                 name="chiyo_r",
                 tags=(TAG_ACTION_NO_BREAK_INSERT,),
             ),
             act_skill_once(
                 "e",
+                interrupt_block=InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION,
                 condition=lambda c, b: not spend() and self._needs_e() and b.skill_ready("e"),
                 on_fail="skip",
                 name="chiyo_e",
@@ -372,6 +374,7 @@ class MinamotoChiyoBehavior(RoleBurstBehavior):
 class MinamotoChiyo(RoleBurst):
     behavior_cls = MinamotoChiyoBehavior
     display_name = "源千代"
+    ATTACK_STEP_INTERVALS = (0.22, 0.78, 0.41, 0.78, 0.78)
     defer_opening = True
     MAX_FIRE = MinamotoChiyoBehavior.MAX_FIRE
     FIRE_READ_GRACE = MinamotoChiyoBehavior.FIRE_READ_GRACE

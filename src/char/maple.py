@@ -87,34 +87,34 @@ class MapleBehavior(RoleAmplifyBehavior):
         return (
             act_char(
                 "maple_r",
-                interrupt_block=InterruptKind.PREEMPT,
+                interrupt_block=InterruptKind.ALL,
                 on_fail="skip",
                 name="maple_r",
             ),
             act_char(
                 "maple_heavy",
-                interrupt_block=InterruptKind.PREEMPT,
+                interrupt_block=InterruptKind.ALL,
                 condition=lambda c, b: not b.has_cat() and b.skill_ready("e"),
                 on_fail="skip",
                 name="maple_heavy",
             ),
             act_skill_once(
                 "q",
-                interrupt_block=InterruptKind.PREEMPT,
+                interrupt_block=InterruptKind.ALL,
                 condition=lambda c, b: b.skill_ready("q"),
                 on_fail="skip",
                 name="maple_q",
             ),
             act_char(
                 "maple_e1",
-                interrupt_block=InterruptKind.PREEMPT,
+                interrupt_block=InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION,
                 condition=lambda c, b: b.skill_ready("e") and not b.has_e2_window(),
                 on_fail="skip",
                 name="maple_e1",
             ),
             act_char(
                 "maple_e2",
-                interrupt_block=InterruptKind.PREEMPT,
+                interrupt_block=InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION,
                 condition=lambda c, b: b.has_e2_window() and b.skill_ready("e"),
                 on_fail="skip",
                 name="maple_e2",
@@ -139,6 +139,7 @@ class MapleBehavior(RoleAmplifyBehavior):
 class Maple(BaseChar):
     behavior_cls = MapleBehavior
     display_name = "枫糖"
+    ATTACK_STEP_INTERVALS = (0.22, 0.78, 0.22, 0.22, 0.22)
 
     def get_switch_priority(self, current_char: BaseChar | None = None) -> int:
         if self.state.timers.is_active(("char", self.index, "maple_e2")):

@@ -119,7 +119,9 @@ class LurukaBehavior(RoleEndowBehavior):
         return self._last_e_cast_at >= 0 and 0.0 <= self._now() - self._last_e_cast_at <= self.E_ACCEL_WINDOW
 
     @staticmethod
-    def spirit_step(name: str, *, interrupt_block: InterruptKind = InterruptKind.ALL) -> ActionStep:
+    def spirit_step(
+        name: str, *, interrupt_block: InterruptKind = InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION
+    ) -> ActionStep:
         return act_char(
             "cast_wisdom_spirits",
             max_casts=1,
@@ -223,16 +225,16 @@ class LurukaBehavior(RoleEndowBehavior):
         return (
             act_skill_once(
                 "q",
-                interrupt_block=InterruptKind.PREEMPT,
+                interrupt_block=InterruptKind.ALL,
                 condition=lambda c, b: b.skill_ready("q"),
                 on_fail="skip",
                 name="luruka_q",
             ),
-            self.spirit_step("luruka_e", interrupt_block=InterruptKind.PREEMPT),
+            self.spirit_step("luruka_e"),
             self._endow_heavy_step(),
             act_char(
                 "luruka_r",
-                interrupt_block=InterruptKind.PREEMPT,
+                interrupt_block=InterruptKind.ALL,
                 on_fail="skip",
                 name="luruka_r",
             ),
@@ -244,6 +246,7 @@ class LurukaBehavior(RoleEndowBehavior):
 class Luruka(BaseChar):
     behavior_cls = LurukaBehavior
     display_name = "璐璐卡"
+    ATTACK_STEP_INTERVALS = (0.43, 0.22, 0.66)
     HALF_HEAVY_DURATION = LurukaBehavior.HALF_HEAVY_DURATION
     FULL_HEAVY_DURATION = LurukaBehavior.FULL_HEAVY_DURATION
     HEAVY_SETTLE = LurukaBehavior.HEAVY_SETTLE
