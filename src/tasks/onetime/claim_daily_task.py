@@ -229,7 +229,8 @@ class ClaimDailyTask(BaseGameTask):
                     continue
                 if stable_since is None:
                     stable_since = now
-                elif now - stable_since >= (1 if opened else 2):
+                # The detail dialog can open seconds after the card click. Leaving early strands it on screen.
+                elif now - stable_since >= (1 if claimed else 5 if opened else 2):
                     return
                 continue
             stable_since = None
