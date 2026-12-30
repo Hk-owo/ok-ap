@@ -270,7 +270,7 @@ def skill_ready(frame, key):
         # 能量满时整圈发白光；积蓄中的蓝色弧线和冷却数字都不会点亮整圈。
         x = 1840 if key == "r" else 1644
         ring = hud_crop(frame, x - 40, 946, x + 41, 1027)
-        return np.count_nonzero(ring[_RING_Y, _RING_X].min(axis=1) > 166) >= 23
+        return bool(np.count_nonzero(ring[_RING_Y, _RING_X].min(axis=1) > 166) >= 23)
 
     # E 没有充能环。白顶帽提取深色描边内的细笔画，读到个位数时也能与明亮的技能图案分开。
     brightness = hud_crop(frame, *_SKILL_E_TIMER_BOX).min(axis=2)

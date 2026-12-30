@@ -313,6 +313,27 @@ class TestCombatEventInterfaces(unittest.TestCase):
                         beh.op_starborn_e()
                 self.assertTrue(combat.state.timers.is_active(key))
 
+    def test_skill_state_and_skill_ready_normalize_numpy_bool(self):
+        import numpy as np
+
+        combat = make_combat(slots=(TeamSlot(char_name="Starborn"), TeamSlot(), TeamSlot()))
+        self.assertTrue(combat.in_combat())
+        char = combat.chars[0]
+
+        with (
+            patch.object(char, "action_frames", return_value=iter((object(), object()))),
+            patch("src.char.base_char.skill_ready", return_value=np.bool_(True)),
+        ):
+            self.assertIs(char.skill_state("r"), True)
+            self.assertIs(char.skill_ready("r"), True)
+
+        with (
+            patch.object(char, "action_frames", return_value=iter((object(), object()))),
+            patch("src.char.base_char.skill_ready", return_value=np.bool_(False)),
+        ):
+            self.assertIs(char.skill_state("r"), False)
+            self.assertIs(char.skill_ready("r"), False)
+
     def test_system_exceptions_still_abort_inside_uninterruptible(self):
         for exc_cls, setup in (
             (NotInCombatException, lambda combat: setattr(combat.task, "battle_visible", False)),

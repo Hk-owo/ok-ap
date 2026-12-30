@@ -166,14 +166,14 @@ class BaseChar:
                 and self.combat.chars[index] is self
             ):
                 return None
-            return skill_ready(frame, key)
+            return bool(skill_ready(frame, key))
         for frame in self.action_frames(1.0):
-            return None if frame is None else skill_ready(frame, key)
+            return None if frame is None else bool(skill_ready(frame, key))
         return None
 
     def skill_ready(self, key: str, *, frame=None) -> bool:
         """查询 R/E/Q。传入现有画面时只读取该帧，不会推进全队的识别状态。"""
-        return self.skill_state(key, frame=frame) is True
+        return bool(self.skill_state(key, frame=frame))
 
     def cast_skill_once(self, key: str, *, settle: float = 0.35) -> SkillCastResult:
         """后端明确拒绝时重新检查角色。充能未熄灭时只报告已发送，避免多耗一层。"""
