@@ -127,7 +127,63 @@ class EventStage:
     cost: int
 
 
-class CommissionDailyTask(BaseGameTask):
+class CommissionTask(BaseGameTask):
+    """每日委托、活动与周本共用的体力读取和脚本战斗。"""
+
+    def _read_power(self, frame, bounds) -> int | None:
+        boxes = self.ocr(box=self.box_of_screen(*bounds), frame=frame)
+        text = "".join(box.name for box in boxes)
+        if match := re.fullmatch(r"\s*(\d+)\s*[/／]\s*\d+\s*", text):
+            return int(match[1])
+        # OCR 偶尔把「/300」读成「1300」。缺少明确分隔符时，只接受常规体力范围。
+        if match := re.fullmatch(r"\s*(\d{1,3})/300", restore_ocr_slash(text, 300)):
+            power = int(match[1])
+            return power if power <= 300 else None
+        return None
+
+    def _game_auto_combat_enabled(self, frame) -> bool | None:
+        if self.find_one(FeatureList.auto_combat_setting, frame=frame):
+            return True
+        if self.find_one(FeatureList.auto_combat_check, frame=frame):
+            return False
+        return None
+
+    def _commission_combat(self):
+        return Combat(self)
+
+    def _fight_commission(self, objective_bounds=COMMISSION_OBJECTIVE_BOX, *, failed=None):
+        combat = self._commission_combat()
+        time_out = 480
+        deadline = self.active_time() + time_out
+        combat.combat_end_condition = lambda: self.active_time() >= deadline
+        objective_box = self.box_of_screen(*objective_bounds)
+        investigate = self.lang.commission.matchers_for_all_locales("investigate_objective")
+        reward = self.lang.commission.matchers_for_all_locales("reward_objective")
+        next_toggle = 0.0
+        for frame in self.loop(time_out):
+            if frame is None or self.is_loading_screen(frame):
+                continue
+            enabled = self._game_auto_combat_enabled(frame)
+            if enabled is None:
+                if failed is not None and failed(frame):
+                    return False
+                continue
+            if enabled:
+                if self.active_time() >= next_toggle:
+                    self.send_key("f1")
+                    next_toggle = self.active_time() + self.once_sleep_time
+                continue
+            if combat.combat_once(raise_if_not_found=False):
+                # 换波和演出也可能短暂脱战，下一帧再核对委托目标。
+                continue
+            objective = self.ocr(box=objective_box, frame=frame)
+            if find_boxes_by_name(objective, reward):
+                return True
+            if find_boxes_by_name(objective, investigate):
+                self.send_key("w", down_time=0.6)
+
+
+class CommissionDailyTask(CommissionTask):
     """委托每日任务：消耗体力反复刷选定的每日委托。
 
     独立运行；也可由 ``DailyFeature`` 包装后接入一键日常（日常不继承本类）。
@@ -231,17 +287,6 @@ class CommissionDailyTask(BaseGameTask):
         names = [name for key in keys for name in self.lang.commission.matchers_for_all_locales(key)]
         return bool(names and self.ocr(match=names, box=box, frame=frame))
 
-    def _read_power(self, frame, bounds) -> int | None:
-        boxes = self.ocr(box=self.box_of_screen(*bounds), frame=frame)
-        text = "".join(box.name for box in boxes)
-        if match := re.fullmatch(r"\s*(\d+)\s*[/／]\s*\d+\s*", text):
-            return int(match[1])
-        # OCR 偶尔把「/300」读成「1300」。缺少明确分隔符时，只接受常规体力范围。
-        if match := re.fullmatch(r"\s*(\d{1,3})/300", restore_ocr_slash(text, 300)):
-            power = int(match[1])
-            return power if power <= 300 else None
-        return None
-
     def _get_power(self):
         for frame in self.loop(3, raise_if_time_out=CannotFindException("Failed to get power.")):
             if frame is not None and (power := self._read_power(frame, BOARD_POWER_BOX)) is not None:
@@ -285,40 +330,6 @@ class CommissionDailyTask(BaseGameTask):
             self.log_info(f"Commission reward: {power} power, {target} x {cost}")
             return claim
         return None
-
-    def _game_auto_combat_enabled(self, frame) -> bool | None:
-        if self.find_one(FeatureList.auto_combat_setting, frame=frame):
-            return True
-        if self.find_one(FeatureList.auto_combat_check, frame=frame):
-            return False
-        return None
-
-    def _fight_commission(self, objective_bounds=COMMISSION_OBJECTIVE_BOX):
-        combat = Combat(self)
-        time_out = 480
-        deadline = self.active_time() + time_out
-        combat.combat_end_condition = lambda: self.active_time() >= deadline
-        objective_box = self.box_of_screen(*objective_bounds)
-        investigate = self.lang.commission.matchers_for_all_locales("investigate_objective")
-        reward = self.lang.commission.matchers_for_all_locales("reward_objective")
-        for frame in self.loop(time_out):
-            if frame is None or self.is_loading_screen(frame):
-                continue
-            enabled = self._game_auto_combat_enabled(frame)
-            if enabled is None:
-                continue
-            if enabled:
-                self.send_key("f1")
-                self.sleep(self.once_sleep_time)
-                continue
-            if combat.combat_once(raise_if_not_found=False):
-                # 换波和演出也可能短暂脱战，下一帧再核对委托目标。
-                continue
-            objective = self.ocr(box=objective_box, frame=frame)
-            if find_boxes_by_name(objective, reward):
-                return
-            if find_boxes_by_name(objective, investigate):
-                self.send_key("w", down_time=0.6)
 
     def _event_challenge(self, frame, names):
         button = self.find_button(

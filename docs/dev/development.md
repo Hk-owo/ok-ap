@@ -1063,7 +1063,7 @@ ok-script 维护安装根目录的 `configs/`（任务参数和界面设置）�
 
 在触发任务里启用「自动战斗」后，手动进入战斗即可接管。实机可从 F4 的「日常委托」选择「结晶萃取」或「首领挑战」，进入单人挑战，再走到调查点。
 
-自动战斗、委托每日和刷闪通过 `Combat(self)`
+自动战斗、委托每日、自动周本和刷闪通过 `Combat(self)`
 或对应子类按「战斗方案」优先级列表选择方案。
 检测到入战且队伍 HUD 就绪时，从上到下依次将当前队伍与列表中各方案的要求匹配，
 首个命中的方案立即生效并跳过后续方案；均不匹配时由末尾固定的内置调度器（`META`）兜底，本场调度和收尾共用同一份实现。
@@ -2101,6 +2101,20 @@ OCR 数据在 `assets/lang/commission.json`，下拉菜单的本地化名称在 
   [Game8 日服选关截图](https://img.game8.jp/13279998/6dcb93730b4c3103ded4366ade9ba055.webp/original)
 
 [jp-client]: https://github.com/KiboTL/text/blob/e2f4a7b7e076693e7c54ddc0cec5a2b29aaac31e/official/table/dungeon_material.jsonl
+
+### 往厄残影与周本队列
+
+`tools/sync_game_text.py --write` 按解包表 `dungeon_weekly.sortId` 排序，
+用 `dungeongroup` 合并各档难度。
+同一周本的名称和体力消耗必须一致。三服按分组、顺序和消耗核对，生成
+`assets/data/weekly.json`、`assets/lang/weekly.json`、菜单译名及 OCR 样本。
+新增分组后还需运行 `uv run --locked python tools/gen_lang_stubs.py`。
+
+`CommissionWeeklyTask` 和 `CommissionDailyTask` 共用体力识别及脚本战斗。
+周本只领取一份奖励。队列按位置保存分组 ID，允许重复，`next` 标记下次挑战的条目。
+开托管或手动领取前，`pending` 记录开箱前的周次数。看到对应周本的宝箱奖励结算或确认周次数减少一次后，
+将下一项和清除待核对标记的结果一起写入任务配置。回到列表核对次数后才可再次挑战。
+结果不明时由用户核对后重选起点。战败只选「退出挑战」，保留本次位置。
 
 ## 测试
 

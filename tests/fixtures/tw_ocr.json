@@ -126,6 +126,38 @@
         "打開寶箱，領取任務獎勵"
       ]
     },
+    "weekly": {
+      "title": [
+        "往厄殘影"
+      ],
+      "region": [
+        "地區委託"
+      ],
+      "solo": [
+        "單人挑戰"
+      ],
+      "start": [
+        "開始委託"
+      ],
+      "claim": [
+        "領取結算"
+      ],
+      "rewards": [
+        "寶箱獎勵"
+      ],
+      "failed": [
+        "CHALLENGEFAILED"
+      ],
+      "boss_1": [
+        "暗焰獸"
+      ],
+      "boss_2": [
+        "雙翼之舞"
+      ],
+      "boss_3": [
+        "災隕者"
+      ]
+    },
     "example": {
       "confirm_button": [
         "確認"

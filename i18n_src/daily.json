@@ -1,13 +1,31 @@
 {
+  "{boss}挑战失败，下次仍挑战该周本。": {
+    "zh_TW": "{boss}挑戰失敗，下次仍挑戰該週本。",
+    "en_US": "Defeated by {boss}. The next run will retry this boss.",
+    "ja_JP": "{boss}の挑戦に失敗しました。次回も同じボスに挑戦します。",
+    "ko_KR": "{boss} 도전에 실패했습니다. 다음에도 같은 보스에 도전합니다."
+  },
   "一键日常": {
     "zh_TW": "一鍵日常",
     "ja_JP": "デイリー一括実行"
+  },
+  "下次挑战": {
+    "zh_TW": "下次挑戰",
+    "en_US": "Next challenge",
+    "ja_JP": "次の挑戦",
+    "ko_KR": "다음 도전"
   },
   "中断时的任务:": {
     "zh_TW": "中斷時的任務:",
     "en_US": "Task at interruption:",
     "ja_JP": "中断時のタスク:",
     "ko_KR": "중단 시 작업:"
+  },
+  "从委托进入往厄残影，沿用游戏内的难度和队伍。请先解锁自动战斗。领取奖励后轮到下一项，挑战失败时保留当前项。": {
+    "zh_TW": "從委託進入往厄殘影，沿用遊戲內的難度和隊伍。請先解鎖自動戰鬥。領取獎勵後輪到下一項，挑戰失敗時保留目前項目。",
+    "en_US": "Opens weekly bosses from Commissions using the difficulty and team set in the game. Unlock auto battle first. Claiming a reward advances the queue. A defeat keeps the current boss next.",
+    "ja_JP": "依頼から災厄の残影を開き、ゲーム内の難易度と小隊で挑戦します。先にオート戦闘を解放してください。報酬を受け取ると次に進み、失敗時は次回も同じボスに挑戦します。",
+    "ko_KR": "의뢰에서 게임에 설정한 난이도와 파티로 주간 보스에 도전합니다. 먼저 자동 전투를 해제하세요. 보상을 받으면 다음 순서로 넘어가며 실패하면 다음에도 같은 보스에 도전합니다."
   },
   "任务结束后将执行情况写入 {folder}": {
     "zh_TW": "任務結束後會將執行結果寫入 {folder}",
@@ -27,6 +45,18 @@
     "ja_JP": "オフの場合はスクリプトで戦闘し、クリア後にゲーム内の自動戦闘をオンにして報酬を受け取ります。",
     "ko_KR": "이 옵션을 끄면 스크립트가 전투를 진행하고, 클리어 후 게임 내 자동 전투를 켜서 보상을 수령합니다."
   },
+  "周本队列": {
+    "zh_TW": "週本佇列",
+    "en_US": "Weekly boss queue",
+    "ja_JP": "週次ボスの順番",
+    "ko_KR": "주간 보스 대기열"
+  },
+  "周本队列为空。": {
+    "zh_TW": "週本佇列為空。",
+    "en_US": "The weekly boss queue is empty.",
+    "ja_JP": "週次ボスが登録されていません。",
+    "ko_KR": "주간 보스 대기열이 비어 있습니다."
+  },
   "已中止": {
     "zh_TW": "已中止",
     "en_US": "Stopped",
@@ -44,6 +74,12 @@
     "en_US": "Stopped tasks",
     "ja_JP": "中止したタスク一覧",
     "ko_KR": "중단된 작업 목록"
+  },
+  "已领取{boss}的周本奖励。": {
+    "zh_TW": "已領取{boss}的週本獎勵。",
+    "en_US": "Claimed the weekly reward for {boss}.",
+    "ja_JP": "{boss}の週次報酬を受け取りました。",
+    "ko_KR": "{boss} 주간 보상을 받았습니다."
   },
   "当前中止的任务": {
     "zh_TW": "目前中止的任務",
@@ -85,11 +121,23 @@
     "ja_JP": "不明",
     "ko_KR": "알 수 없음"
   },
+  "未能核实周本结算或剩余次数，已停止挑战。": {
+    "zh_TW": "未能核實週本結算或剩餘次數，已停止挑戰。",
+    "en_US": "Stopped because the weekly reward or remaining attempts could not be verified.",
+    "ja_JP": "週次ボスの報酬または残り回数を確認できなかったため、挑戦を停止しました。",
+    "ko_KR": "주간 보스 보상 또는 남은 횟수를 확인할 수 없어 도전을 중단했습니다."
+  },
   "未能确认活动入口、关卡或体力，已停止委托。": {
     "zh_TW": "無法確認活動入口、關卡或體力，已停止委託。",
     "en_US": "Commission stopped. Could not confirm the event, stage, or stamina.",
     "ja_JP": "イベントの入口、ステージ、またはスタミナを確認できなかったため、依頼を停止しました。",
     "ko_KR": "이벤트 입구, 스테이지 또는 스태미나를 확인할 수 없어 의뢰를 중지했습니다."
+  },
+  "本周次数或体力不足，已停止挑战。": {
+    "zh_TW": "本週次數或體力不足，已停止挑戰。",
+    "en_US": "Stopped because there are no weekly claims left or stamina is too low.",
+    "ja_JP": "今週の残り回数またはスタミナが不足しているため、挑戦を終了しました。",
+    "ko_KR": "이번 주 남은 횟수 또는 체력이 부족해 도전을 중단했습니다."
   },
   "每个账号执行一轮，最后按需等待制作和出售完成。": {
     "zh_TW": "每個帳號執行一輪，最後視需要等待製作和出售完成。",
@@ -109,6 +157,12 @@
     "ja_JP": "イベント依頼ではゲーム内で選択中のステージに挑戦します。事前に星3でクリアしてください。",
     "ko_KR": "이벤트 의뢰는 게임에서 현재 선택한 스테이지에 도전합니다. 먼저 별 3개로 클리어하세요."
   },
+  "添加周本": {
+    "zh_TW": "新增週本",
+    "en_US": "Add boss",
+    "ja_JP": "ボスを追加",
+    "ko_KR": "보스 추가"
+  },
   "清单任务总数: {total} | 成功: {success} | 失败: {failed} | 已中止: {aborted} | 跳过: {skipped} | 未处理: {pending}": {
     "zh_TW": "清單任務總數: {total} | 成功: {success} | 失敗: {failed} | 已中止: {aborted} | 略過: {skipped} | 未處理: {pending}",
     "en_US": "Planned tasks: {total} | Succeeded: {success} | Failed: {failed} | Stopped: {aborted} | Skipped: {skipped} | Unprocessed: {pending}",
@@ -123,6 +177,12 @@
     "zh_TW": "產生彙總檔案",
     "ja_JP": "レポートを作成"
   },
+  "自动周本": {
+    "zh_TW": "自動週本",
+    "en_US": "Weekly Bosses",
+    "ja_JP": "週次ボス自動挑戦",
+    "ko_KR": "주간 보스 자동 도전"
+  },
   "自动打开汇总文件": {
     "zh_TW": "自動開啟彙總檔案",
     "ja_JP": "レポートを自動で開く"
@@ -132,6 +192,12 @@
     "en_US": "Unlock auto-battle for this stage first. When the chest dialog appears, the script selects the highest reward multiplier your current stamina allows, up to 3×.",
     "ja_JP": "先にこのステージの自動戦闘を解放してください。宝箱の受け取り画面では、現在のスタミナで選べる最大倍率（最大3倍）で報酬を受け取ります。",
     "ko_KR": "먼저 해당 스테이지의 자동 전투를 해금하세요. 보물 상자 창이 나타나면 현재 스태미나로 받을 수 있는 가장 높은 배율(최대 3배)로 보상을 받습니다."
+  },
+  "请核对上次领奖结果，再点选下次挑战的周本。": {
+    "zh_TW": "請核對上次領獎結果，再點選下次挑戰的週本。",
+    "en_US": "Check whether the last reward was claimed, then select the next boss.",
+    "ja_JP": "前回の報酬の受け取り状況を確認してから、次に挑戦するボスを選択してください。",
+    "ko_KR": "이전 보상 수령 여부를 확인한 후 다음에 도전할 보스를 선택하세요."
   },
   "选择委托": {
     "zh_TW": "選擇委託",

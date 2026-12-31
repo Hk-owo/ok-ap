@@ -206,6 +206,7 @@ config: AppConfig = {
         ["src.tasks.onetime.home_incubate_task", "HomeIncubateTask"],
         ["src.tasks.onetime.shiny_treasure_task", "ShinyTreasureTask"],
         ["src.tasks.onetime.commission_daily_task", "CommissionDailyTask"],
+        ["src.tasks.onetime.commission_weekly_task", "CommissionWeeklyTask"],
         ["src.tasks.onetime.abyss_task", "AbyssTask"],
         ["src.tasks.onetime.kibo_skill_task", "KiboSkillTask"],
         ["src.tasks.onetime.gift_task", "GiftTask"],

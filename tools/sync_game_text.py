@@ -17,6 +17,7 @@ if __package__ in (None, ""):
 from src.core.i18n import (
     I18N_OUT_DIR,
     I18N_SRC_DIR,
+    SUPPORTED_LOCALES,
     compile_all,
     ensure_mo_compiled,
     load_catalogs,
@@ -117,6 +118,31 @@ def add_name(names, source, target):
         raise ValueError(f"同一 msgid 存在不同译名：{source} → {names[source]} / {target}")
 
 
+def weekly_bosses(game: GameText):
+    """按卡片顺序合并难度。任务沿用游戏当前难度，各档名称和消耗须一致。"""
+    groups = {}
+    for row in sorted(game.index("dungeon_weekly").values(), key=lambda r: r["sortId"]):
+        group = row["dungeongroup"]
+        kind, item, cost = map(int, row["stamina"].split("#"))
+        boss = {"group": group, "name": game.text("dungeon_weekly", row["id"]), "cost": cost}
+        if (kind, item) != (10, 3) or cost <= 0 or groups.setdefault(group, boss) != boss:
+            raise ValueError(f"周本分组 {group} 的名称或体力消耗需要复核")
+    if not groups or len({boss["name"] for boss in groups.values()}) != len(groups):
+        raise ValueError("周本列表为空或名称重复")
+    return groups
+
+
+def sync_weekly(cn: GameText, game: GameText, *, write: bool):
+    path = ROOT / "assets/data/weekly.json"
+    bosses = list(weekly_bosses(cn).values())
+    if [(r["group"], r["cost"]) for r in bosses] != [(r["group"], r["cost"]) for r in weekly_bosses(game).values()]:
+        raise ValueError(f"{game.server} 周本顺序或体力消耗与国服不符")
+    if write:
+        path.write_text(json.dumps(bosses, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+    if not path.exists() or json.loads(path.read_bytes()) != bosses:
+        raise ValueError("周本列表有变，请用 --write 更新")
+
+
 def game_names(cn: GameText, game: GameText):
     """只选项目使用的名称字段，避免用剧情或无关按钮的同名词覆盖应用文案。"""
     names = {}
@@ -184,6 +210,9 @@ def game_names(cn: GameText, game: GameText):
         add_name(stages, source, game.text("dungeon_material", key))
     for source, name in stages.items():
         add_name(names, source, name)
+    weekly = weekly_bosses(game)
+    for group, boss in weekly_bosses(cn).items():
+        add_name(names, boss["name"], weekly[group]["name"])
     # 旧版台服可能尚无 game_events[10001]，三个区服均已有活动页标题。
     pair("ui_top_bar", 2, "backTxt", expected="活动")
     pair("ui_top_bar", 121, "backTxt", expected="祖灵战歌")
@@ -358,6 +387,17 @@ def ocr_examples(game: GameText, stages, maps):
             "investigate_objective": [word("dungeon_show_110").format("", 0, 1)],
             "reward_objective": [word("dungeon_show_27")],
         },
+        "weekly": {
+            "title": [text("ui_top_bar", 97, "backTxt")],
+            "region": [text("dungeon_entrust_toggle", 1)],
+            "solo": [text("ui_top_bar", 101, "backTxt")],
+            "start": [word("dungeon_entrust_startbutton")],
+            "claim": [word("dungeon_entrust_stamina_get")],
+            "rewards": [game.static_text["26C3F332"]],
+            # 周本失败页使用统一的英文美术字，不显示 words 表里的本地化提示。
+            "failed": ["CHALLENGEFAILED"],
+            **{f"boss_{group}": [boss["name"]] for group, boss in weekly_bosses(game).items()},
+        },
         "example": {"confirm_button": [word("common_window_1")], "cancel_button": [word("common_window_2")]},
         "home_order": {
             "praise_compass": [text("common_item", 1830001)],
@@ -478,19 +518,24 @@ def generated_survey_string(module, key, node):
 
 
 def check_ocr(examples, locale, *, exclusions=None, write_labels=False):
-    """逐项读取指定语言。所有规则通过后才写地图名称和调查界面的完整标签。"""
+    """逐项读取指定语言。所有规则通过后才写地图名称、周本和调查界面的完整标签。"""
     updates = {}
     for module, entries in examples.items():
-        labels = json.loads((LANG / f"{module}.json").read_text(encoding="utf-8"))
-        if module == "map_names" and labels.keys() != entries.keys():
-            raise ValueError(f"地图 OCR 键与地图目录不符：{labels.keys() ^ entries.keys()}")
+        path = LANG / f"{module}.json"
+        if module == "weekly" and write_labels:
+            old = json.loads(path.read_bytes()) if path.exists() else {}
+            labels = {key: old.get(key, {loc: {"string": ""} for loc in SUPPORTED_LOCALES}) for key in entries}
+        else:
+            labels = json.loads(path.read_bytes())
+        if module in ("map_names", "weekly") and labels.keys() != entries.keys():
+            raise ValueError(f"{module} OCR 键与目录不符：{labels.keys() ^ entries.keys()}")
         for key, samples in entries.items():
             node = labels[key][locale]
             if not samples:
                 raise ValueError(f"{locale} OCR {module}.{key} 缺少样本")
-            if write_labels and (module == "map_names" or generated_survey_string(module, key, node)):
+            if write_labels and (module in ("map_names", "weekly") or generated_survey_string(module, key, node)):
                 if set(node) != {"string"}:
-                    raise ValueError(f"地图名称 {key} 不是纯文本")
+                    raise ValueError(f"OCR {module}.{key} 不是纯文本")
                 (node["string"],) = samples
                 updates[module] = labels
             matcher = build_matcher(node)
@@ -626,7 +671,9 @@ def main(argv=None):
     parser.add_argument("--version", help="试用指定区服的配置表版本")
     parser.add_argument("--texture-version", help="静态界面文本所在的 default_package 版本，与 --version 一起指定")
     parser.add_argument(
-        "--write", action="store_true", help="更新 UI 翻译、地图名称、奇波图鉴、调查标签和 OCR 样本，保留手写匹配规则"
+        "--write",
+        action="store_true",
+        help="更新 UI 翻译、地图名称、周本列表、奇波图鉴、调查标签和 OCR 样本，保留手写匹配规则",
     )
     args = parser.parse_args(argv)
     if args.version and not args.server:
@@ -640,6 +687,7 @@ def main(argv=None):
     cn = load("cn") if args.server == "cn" else GameText(GameResources("cn", cache=args.cache))
     for server in [args.server] if args.server else LOCALES:
         game = cn if server == "cn" else load(server)
+        sync_weekly(cn, game, write=args.write)
         sync_text(cn, game, write=args.write)
         sync_survey(game, write=args.write)
         sync_kibo_evolutions(game, write=args.write)

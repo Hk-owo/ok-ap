@@ -125,6 +125,38 @@
         "打开宝箱，领取任务奖励"
       ]
     },
+    "weekly": {
+      "title": [
+        "往厄残影"
+      ],
+      "region": [
+        "地区委托"
+      ],
+      "solo": [
+        "单人挑战"
+      ],
+      "start": [
+        "开始委托"
+      ],
+      "claim": [
+        "领取结算"
+      ],
+      "rewards": [
+        "宝箱奖励"
+      ],
+      "failed": [
+        "CHALLENGEFAILED"
+      ],
+      "boss_1": [
+        "暗焰兽"
+      ],
+      "boss_2": [
+        "双翼之舞"
+      ],
+      "boss_3": [
+        "灾陨者"
+      ]
+    },
     "example": {
       "confirm_button": [
         "确认"
