@@ -207,6 +207,8 @@ config: AppConfig = {
         ["src.tasks.onetime.shiny_treasure_task", "ShinyTreasureTask"],
         ["src.tasks.onetime.commission_daily_task", "CommissionDailyTask"],
         ["src.tasks.onetime.commission_weekly_task", "CommissionWeeklyTask"],
+        ["src.tasks.onetime.crisis_raid_task", "CrisisRaidTask"],
+        ["src.tasks.onetime.crisis_raid_score_task", "CrisisRaidScoreTask"],
         ["src.tasks.onetime.abyss_task", "AbyssTask"],
         ["src.tasks.onetime.kibo_skill_task", "KiboSkillTask"],
         ["src.tasks.onetime.gift_task", "GiftTask"],

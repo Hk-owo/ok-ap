@@ -16,6 +16,7 @@ from src.account.context import AccountScope
 from src.tasks.daily.daily_feature import DailyFeature
 from src.tasks.onetime.claim_daily_task import ClaimDailyTask
 from src.tasks.onetime.commission_daily_task import CommissionDailyTask
+from src.tasks.onetime.crisis_raid_task import CrisisRaidTask
 from src.tasks.onetime.daily_task import DailyTask
 from src.tasks.onetime.gift_task import GiftTask
 from src.tasks.onetime.home_daily_task import HomeDailyTask
@@ -163,7 +164,15 @@ class TestNewSubTaskParams(unittest.TestCase):
 
     def test_sub_task_config_name_matches_class_name(self):
         # 「账号配置」页的覆盖按任务类名存储，_sub_task_cfg 的查询名必须与之一致
-        for cls in (HomeDailyTask, ClaimDailyTask, CommissionDailyTask, GiftTask, HomeIncubateTask, HomeInventoryTask):
+        for cls in (
+            HomeDailyTask,
+            ClaimDailyTask,
+            CommissionDailyTask,
+            CrisisRaidTask,
+            GiftTask,
+            HomeIncubateTask,
+            HomeInventoryTask,
+        ):
             self.assertEqual(cls.sub_task_config_name, cls.__name__)
 
     def test_daily_appends_optional_home_tasks_and_respects_account_settings(self):
@@ -176,9 +185,11 @@ class TestNewSubTaskParams(unittest.TestCase):
         executor.onetime_tasks = [daily, home, incubation, inventory, production]
         keys = [key for key, _ in daily.build_task_plan()]
         self.assertEqual(
-            keys, ["家园每日", "孵化奇波", "委托每日", "自动送礼", "每日收菜", "更新背包库存", "等待制作出售"]
+            keys,
+            ["家园每日", "孵化奇波", "委托每日", "危机讨伐", "自动送礼", "每日收菜", "更新背包库存", "等待制作出售"],
         )
         self.assertEqual([k for k in daily.default_config if k in keys], keys)
+        self.assertFalse(daily.default_config["危机讨伐"])
         self.assertFalse(daily.default_config["自动送礼"])
         self.assertTrue(daily.default_config["等待制作出售"])
         self.assertNotIn("一键家园订单", daily.default_config)
@@ -220,7 +231,7 @@ class TestNewSubTaskParams(unittest.TestCase):
         assert daily.daily_runner is not None
         self.assertEqual(
             daily.daily_runner.final_summary["per_round"][0]["success"],
-            [k for k in keys if k not in ("委托每日", "自动送礼")],
+            [k for k in keys if k not in ("委托每日", "危机讨伐", "自动送礼")],
         )
         self.assertFalse(home.config["家园订单"])
 

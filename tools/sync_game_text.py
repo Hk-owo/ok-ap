@@ -37,6 +37,7 @@ from tools.game_cdn import CACHE, GameResources, package_language
 ROOT = Path(__file__).resolve().parents[1]
 LANG = ROOT / "assets/lang"
 LOCALES = {"cn": "zh_CN", "jp": "ja_JP", "tw": "zh_TW"}
+COMMISSION_LABELS = {"weekly", "crisis_raid"}
 # 这些区域只截取句子或关卡名的一部分。保留短词，用解包的完整文本复核。
 SURVEY_FRAGMENTS = {
     "kibo_survey": {"inactive", "leave", "level", "locked"},
@@ -143,6 +144,65 @@ def sync_weekly(cn: GameText, game: GameText, *, write: bool):
         raise ValueError("周本列表有变，请用 --write 更新")
 
 
+def crisis_raids(game: GameText):
+    """惊喜触发表是随机池。读取委托主表，并用副本宝箱核对地图和消耗。"""
+    info = "dungeon_crisiscrusade_info"
+    levels = {row["difficulty"]: int(game.text(info, key, "recommendlv")) for key, row in game.index(info).items()}
+    chests = {row["worldFilter"]: row for row in game.index("stamina_chest_drop").values()}
+    checkpoints = {}
+    stages = {}
+    table = "dungeon_crisiscrusade"
+    for row in sorted(game.index(table).values(), key=lambda r: (r["difficulty"], -r["difftype"], r["sortId"])):
+        key, difficulty, kind = row["id"], row["difficulty"], row["difftype"]
+        currency, cost = map(int, row["stamina"].split("|"))
+        chest = chests.get(f"4|{row['dungeonId']}")
+        if (
+            currency != {1: 411, 2: 412}.get(kind)
+            or cost <= 0
+            or levels.get(difficulty) != row["level"]
+            or not chest
+            or chest["need"] != f"10#{currency}#{cost}"
+        ):
+            raise ValueError(f"{game.server} 危机讨伐 {key} 的类型、等级或钥石消耗需要复核")
+        map_id = chest["worldmapcityid"]
+        if map_id not in checkpoints:
+            points = game.index(f"worldmap_{map_id}").values()
+            checkpoints[map_id] = sum(p["spawnerId"] == 6021401 for p in points)
+            if not checkpoints[map_id]:
+                raise ValueError(f"{game.server} 危机讨伐地图 {map_id} 缺少调查点")
+        stages[key] = {
+            "id": key,
+            "difficulty": difficulty,
+            "level": row["level"],
+            "map_id": map_id,
+            "checkpoints": checkpoints[map_id],
+            "surprise": kind == 2,
+            "cost": cost,
+            "name": game.text(table, key).strip(),
+        }
+    names = {(r["difficulty"], r["name"]) for r in stages.values()}
+    pools = {(r["difficulty"], r["surprise"]) for r in stages.values()}
+    if not stages or len(names) != len(stages) or pools != {(d, s) for d in levels for s in (True, False)}:
+        raise ValueError(f"{game.server} 危机讨伐缺少关卡或同难度名称重复")
+    return stages
+
+
+def sync_crisis_raids(cn: GameText, game: GameText, *, write: bool):
+    path = ROOT / "assets/data/crisis_raid.json"
+    stages = list(crisis_raids(cn).values())
+
+    def structure(rows):
+        return [{k: v for k, v in row.items() if k != "name"} for row in rows]
+
+    if structure(stages) != structure(crisis_raids(game).values()):
+        raise ValueError(f"{game.server} 危机讨伐等级、关卡或消耗与国服不符")
+    if write:
+        lines = [f"  {json.dumps(row, ensure_ascii=False)}" for row in stages]
+        path.write_text("[\n" + ",\n".join(lines) + "\n]\n", encoding="utf-8", newline="\n")
+    if not path.exists() or json.loads(path.read_bytes()) != stages:
+        raise ValueError("危机讨伐列表有变，请用 --write 更新")
+
+
 def game_names(cn: GameText, game: GameText):
     """只选项目使用的名称字段，避免用剧情或无关按钮的同名词覆盖应用文案。"""
     names = {}
@@ -213,6 +273,10 @@ def game_names(cn: GameText, game: GameText):
     weekly = weekly_bosses(game)
     for group, boss in weekly_bosses(cn).items():
         add_name(names, boss["name"], weekly[group]["name"])
+    pair("dungeon_entrust_type", 10, expected="危机讨伐")
+    raids = crisis_raids(game)
+    for key, raid in crisis_raids(cn).items():
+        add_name(names, raid["name"], raids[key]["name"])
     # 旧版台服可能尚无 game_events[10001]，三个区服均已有活动页标题。
     pair("ui_top_bar", 2, "backTxt", expected="活动")
     pair("ui_top_bar", 121, "backTxt", expected="祖灵战歌")
@@ -398,6 +462,20 @@ def ocr_examples(game: GameText, stages, maps):
             "failed": ["CHALLENGEFAILED"],
             **{f"boss_{group}": [boss["name"]] for group, boss in weekly_bosses(game).items()},
         },
+        "crisis_raid": {
+            "title": [text("dungeon_entrust_type", 10)],
+            "chest": [word("ui_stamina_chest_01")],
+            "statistics": [word("MultiTeam_PageMultiSettlement_1001")],
+            "mvp": ["MVP"],
+            "target": [word("Cell_cellAbbysLevelConditionInfo_1001")],
+            "enemies": [word("dungeon_show_5")],
+            "waves": [word("dungeon_show_2").split("{")[0].strip()],
+            "interact": [word("ui_novicetask_getreward")],
+            "exit": [word("dungeon_show_113")],
+            "exit_prompt": [word("notice_fightTeam_01")],
+            "confirm": [word("common_window_1")],
+            **{f"stage_{key}": [raid["name"]] for key, raid in crisis_raids(game).items()},
+        },
         "example": {"confirm_button": [word("common_window_1")], "cancel_button": [word("common_window_2")]},
         "home_order": {
             "praise_compass": [text("common_item", 1830001)],
@@ -518,22 +596,24 @@ def generated_survey_string(module, key, node):
 
 
 def check_ocr(examples, locale, *, exclusions=None, write_labels=False):
-    """逐项读取指定语言。所有规则通过后才写地图名称、周本和调查界面的完整标签。"""
+    """逐项读取指定语言。所有规则通过后才写地图、周本、危机讨伐和调查的完整标签。"""
     updates = {}
     for module, entries in examples.items():
         path = LANG / f"{module}.json"
-        if module == "weekly" and write_labels:
+        if module in COMMISSION_LABELS and write_labels:
             old = json.loads(path.read_bytes()) if path.exists() else {}
             labels = {key: old.get(key, {loc: {"string": ""} for loc in SUPPORTED_LOCALES}) for key in entries}
         else:
             labels = json.loads(path.read_bytes())
-        if module in ("map_names", "weekly") and labels.keys() != entries.keys():
+        if (module == "map_names" or module in COMMISSION_LABELS) and labels.keys() != entries.keys():
             raise ValueError(f"{module} OCR 键与目录不符：{labels.keys() ^ entries.keys()}")
         for key, samples in entries.items():
             node = labels[key][locale]
             if not samples:
                 raise ValueError(f"{locale} OCR {module}.{key} 缺少样本")
-            if write_labels and (module in ("map_names", "weekly") or generated_survey_string(module, key, node)):
+            if write_labels and (
+                module == "map_names" or module in COMMISSION_LABELS or generated_survey_string(module, key, node)
+            ):
                 if set(node) != {"string"}:
                     raise ValueError(f"OCR {module}.{key} 不是纯文本")
                 (node["string"],) = samples
@@ -546,7 +626,7 @@ def check_ocr(examples, locale, *, exclusions=None, write_labels=False):
                 if _matches(matcher, sample, module, key):
                     raise ValueError(f"OCR {module}.{key} 误匹配 {locale} 原文 {sample!r}")
     for module, labels in updates.items():
-        if module == "map_names":
+        if module in ("map_names", "crisis_raid"):
             lines = [f'    "{key}": {json.dumps(node, ensure_ascii=False)}' for key, node in labels.items()]
             content = "{\n" + ",\n".join(lines) + "\n}\n"
         else:
@@ -673,7 +753,7 @@ def main(argv=None):
     parser.add_argument(
         "--write",
         action="store_true",
-        help="更新 UI 翻译、地图名称、周本列表、奇波图鉴、调查标签和 OCR 样本，保留手写匹配规则",
+        help="更新 UI 翻译、地图名称、周本与危机讨伐列表、奇波图鉴、调查标签和 OCR 样本，保留手写匹配规则",
     )
     args = parser.parse_args(argv)
     if args.version and not args.server:
@@ -688,6 +768,7 @@ def main(argv=None):
     for server in [args.server] if args.server else LOCALES:
         game = cn if server == "cn" else load(server)
         sync_weekly(cn, game, write=args.write)
+        sync_crisis_raids(cn, game, write=args.write)
         sync_text(cn, game, write=args.write)
         sync_survey(game, write=args.write)
         sync_kibo_evolutions(game, write=args.write)

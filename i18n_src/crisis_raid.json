@@ -1,0 +1,140 @@
+{
+  "「{stage}」对应的钥石不足。": {
+    "zh_TW": "「{stage}」對應的鑰石不足。",
+    "en_US": "Not enough keystones for {stage}.",
+    "ja_JP": "「{stage}」に必要な鍵石が足りません。",
+    "ko_KR": "「{stage}」에 필요한 열쇠석이 부족합니다."
+  },
+  "「{stage}」挑战失败，已停止危机讨伐。": {
+    "zh_TW": "「{stage}」挑戰失敗，已停止危機討伐。",
+    "en_US": "Defeated in {stage}. Crisis Raid stopped.",
+    "ja_JP": "「{stage}」の挑戦に失敗したため、危機討伐を終了しました。",
+    "ko_KR": "「{stage}」 도전에 실패해 위기 토벌을 중단했습니다."
+  },
+  "「{stage}」最高评分为 {grade}，未达到 {target}，继续下一关。": {
+    "zh_TW": "「{stage}」最高評分為 {grade}，未達到 {target}，繼續下一關。",
+    "en_US": "The best grade for {stage} is {grade}, below the target of {target}. Moving to the next stage.",
+    "ja_JP": "「{stage}」の最高評価は {grade} で、目標の {target} に届きませんでした。次のステージに進みます。",
+    "ko_KR": "「{stage}」의 최고 평가는 {grade}입니다. 목표 {target}에 미달하여 다음 스테이지로 넘어갑니다."
+  },
+  "「{stage}」返回讨伐列表超时。": {
+    "zh_TW": "「{stage}」返回討伐列表逾時。",
+    "en_US": "Timed out returning to the raid list from {stage}.",
+    "ja_JP": "「{stage}」から討伐一覧に戻る際にタイムアウトしました。",
+    "ko_KR": "「{stage}」에서 토벌 목록으로 돌아가는 중 시간이 초과되었습니다."
+  },
+  "刷危机讨伐评分": {
+    "zh_TW": "提升危機討伐評分",
+    "en_US": "Improve Crisis Raid grades",
+    "ja_JP": "危機討伐の評価上げ",
+    "ko_KR": "위기 토벌 평가 올리기"
+  },
+  "刷评分期间钥石余额发生变化，请核对后再运行。": {
+    "zh_TW": "提升評分時鑰石數量發生變化，請核對後再執行。",
+    "en_US": "The keystone balance changed during a grade run. Check it before running again.",
+    "ja_JP": "評価上げ中に鍵石の残数が変わりました。残数を確認してから再実行してください。",
+    "ko_KR": "평가를 올리는 중 열쇠석 수량이 변경되었습니다. 확인 후 다시 실행해 주세요."
+  },
+  "副本调查点与地图数据不符。": {
+    "zh_TW": "副本調查點與地圖資料不符。",
+    "en_US": "The investigation points do not match the stage map.",
+    "ja_JP": "調査地点がマップデータと一致しません。",
+    "ko_KR": "조사 지점이 지도 데이터와 일치하지 않습니다."
+  },
+  "副本配置已失效，请重新选择讨伐目标。": {
+    "zh_TW": "副本設定已失效，請重新選擇討伐目標。",
+    "en_US": "The saved stages are no longer valid. Select your raid targets again.",
+    "ja_JP": "保存したステージが無効です。討伐対象を選び直してください。",
+    "ko_KR": "저장된 던전 설정이 유효하지 않습니다. 토벌 대상을 다시 선택하세요."
+  },
+  "危机讨伐等级": {
+    "zh_TW": "危機討伐等級",
+    "en_US": "Crisis Raid difficulty",
+    "ja_JP": "危機討伐の難易度",
+    "ko_KR": "위기 토벌 난이도"
+  },
+  "常驻副本": {
+    "zh_TW": "常駐副本",
+    "en_US": "Permanent stage",
+    "ja_JP": "常設ステージ",
+    "ko_KR": "상시 던전"
+  },
+  "当前副本": {
+    "zh_TW": "目前關卡",
+    "en_US": "Current stage",
+    "ja_JP": "現在のステージ",
+    "ko_KR": "현재 스테이지"
+  },
+  "惊喜副本": {
+    "zh_TW": "驚喜副本",
+    "en_US": "Surprise stage",
+    "ja_JP": "サプライズステージ",
+    "ko_KR": "깜짝 던전"
+  },
+  "惊喜副本「{stage}」未出现，已跳过。": {
+    "zh_TW": "驚喜副本「{stage}」未出現，已跳過。",
+    "en_US": "Skipped the unavailable surprise stage {stage}.",
+    "ja_JP": "サプライズステージ「{stage}」が出現していないためスキップしました。",
+    "ko_KR": "깜짝 던전 「{stage}」이 열리지 않아 건너뛰었습니다."
+  },
+  "按等级从低到高挑战未达标的副本，不领取宝箱。若首战前未解锁自动战斗，三星通关后评分仍未达标，则用自动战斗赶路再挑战一次。": {
+    "zh_TW": "依難度由低至高挑戰未達標的關卡，不領取寶箱。若首次挑戰前尚未解鎖自動戰鬥，三星通關後評分仍未達標，則使用自動戰鬥趕路，再挑戰一次。",
+    "en_US": "Challenge stages below the target grade in ascending difficulty without claiming chests. If auto-battle was locked before the first attempt and a three-star clear still falls short of the target grade, retry once using auto-battle for travel.",
+    "ja_JP": "難易度の低い順に目標評価に届いていないステージに挑戦します。宝箱は受け取りません。初回挑戦前に自動戦闘が未解放で、星3でクリアしても目標評価に届かなかった場合、移動に自動戦闘を使ってもう一度だけ挑戦します。",
+    "ko_KR": "낮은 난이도부터 목표 평가에 미달한 스테이지에 도전하며 보물 상자는 수령하지 않습니다. 첫 도전 전에 자동 전투가 잠겨 있었고 별 3개로 클리어해도 목표 평가에 미달하면 이동에 자동 전투를 사용해 한 번 더 도전합니다."
+  },
+  "无法核对「{stage}」的最新评分。": {
+    "zh_TW": "無法確認「{stage}」的最新評分。",
+    "en_US": "Could not verify the latest grade for {stage}.",
+    "ja_JP": "「{stage}」の最新評価を確認できませんでした。",
+    "ko_KR": "「{stage}」의 최신 평가를 확인할 수 없습니다."
+  },
+  "未检测到自动战斗，取消补打。": {
+    "zh_TW": "未偵測到自動戰鬥，取消再次挑戰。",
+    "en_US": "Auto-battle is unavailable. Skipping the retry.",
+    "ja_JP": "自動戦闘が見つからないため、再挑戦を中止します。",
+    "ko_KR": "자동 전투를 감지하지 못해 재도전을 취소합니다."
+  },
+  "未选择危机讨伐等级，已跳过。": {
+    "zh_TW": "未選擇危機討伐難度，已略過。",
+    "en_US": "No Crisis Raid difficulties selected. Skipping this task.",
+    "ja_JP": "危機討伐の難易度が選択されていないため、スキップします。",
+    "ko_KR": "위기 토벌 난이도를 선택하지 않아 건너뜁니다."
+  },
+  "未通关": {
+    "zh_TW": "未通關",
+    "en_US": "Uncleared",
+    "ja_JP": "未クリア",
+    "ko_KR": "미클리어"
+  },
+  "目标评分": {
+    "zh_TW": "目標評分",
+    "en_US": "Target grade",
+    "ja_JP": "目標評価",
+    "ko_KR": "목표 평가"
+  },
+  "讨伐目标": {
+    "zh_TW": "討伐目標",
+    "en_US": "Raid targets",
+    "ja_JP": "討伐対象",
+    "ko_KR": "토벌 대상"
+  },
+  "请先配置好单人队伍。先刷所选惊喜副本，未出现时跳过，再刷常驻副本。出现开箱弹窗时，按剩余钥石选择可领取的最高倍数，最多 3 倍。对应钥石不足时结束该副本，挑战失败时停止任务。": {
+    "zh_TW": "請先設定好單人隊伍。先刷所選驚喜副本，未出現時跳過，再刷常駐副本。出現開箱視窗時，依剩餘鑰石選擇可領取的最高倍數，最多 3 倍。對應鑰石不足時結束該副本，挑戰失敗時停止任務。",
+    "en_US": "Set up your solo team first. Run the selected surprise stage if available, then the permanent stage. When the chest dialog appears, the script selects the highest reward multiplier your remaining keystones allow, up to 3×. Each stage ends when you run out of the required keystones. A defeat ends the task.",
+    "ja_JP": "事前にソロ用の編成を設定してください。選んだサプライズステージがあれば先に周回し、次に常設ステージを周回します。宝箱の受け取り画面では、残りの鍵石で選べる最大倍率（最大3倍）で報酬を受け取ります。対応する鍵石が足りなくなるとそのステージの周回を終了し、挑戦に失敗するとタスクを終了します。",
+    "ko_KR": "먼저 솔로 파티를 편성하세요. 선택한 깜짝 던전이 열려 있으면 먼저 돌고 이어서 상시 던전을 돕니다. 보물 상자 창이 나타나면 남은 열쇠석으로 받을 수 있는 가장 높은 배율(최대 3배)로 보상을 받습니다. 해당 열쇠석이 부족하면 그 던전의 반복을 종료하고, 도전에 실패하면 작업을 종료합니다."
+  },
+  "请重新选择目标评分和危机讨伐等级。": {
+    "zh_TW": "請重新選擇目標評分和危機討伐難度。",
+    "en_US": "Select the target grade and Crisis Raid difficulties again.",
+    "ja_JP": "目標評価と危機討伐の難易度を選び直してください。",
+    "ko_KR": "목표 평가와 위기 토벌 난이도를 다시 선택해 주세요."
+  },
+  "调查点距离长时间没有缩短，已停止移动。": {
+    "zh_TW": "調查點距離長時間沒有縮短，已停止移動。",
+    "en_US": "Movement stopped after making no progress toward the marker.",
+    "ja_JP": "長時間目標に近づけなかったため移動を停止しました。",
+    "ko_KR": "오랫동안 목표 지점에 가까워지지 않아 이동을 중단했습니다."
+  }
+}

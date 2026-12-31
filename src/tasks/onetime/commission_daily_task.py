@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 from typing import ClassVar
 
@@ -12,6 +13,7 @@ from src.core.detector.ocr_detector import OcrDetector, restore_ocr_slash
 from src.data.feature_list import FeatureList
 from src.data.page import (
     Page,
+    page_commission,
     page_commission_daily_boss,
     page_commission_daily_equipment,
     page_commission_daily_material,
@@ -66,6 +68,7 @@ COMMISSION_COSTS = {
 }
 
 # 卡片名称随卡面高低错落，详情标题的高度也随界面布局变化。
+HEADER = (14, 4, 440, 92)
 COMMISSION_LABEL_BOX = (0.082, 0.52, 0.645, 0.743)
 COMMISSION_TITLE_BOX = (0.681, 0.219, 0.981, 0.320)
 # 副本内左上角的当前目标，下面另列的三星条件在战斗期间也会显示。
@@ -128,7 +131,72 @@ class EventStage:
 
 
 class CommissionTask(BaseGameTask):
-    """每日委托、活动与周本共用的体力读取和脚本战斗。"""
+    """委托共用的页面识别、战斗和宝箱交互。"""
+
+    def _boxes(self, frame, bounds):
+        left, top, right, bottom = bounds
+        box = self.box_of_screen(left / 1920, top / 1080, right / 1920, bottom / 1080)
+        return self.ocr(frame=frame, box=box, threshold=0.73)
+
+    def _text(self, frame, bounds):
+        value = "".join(b.name for b in self._boxes(frame, bounds))
+        return "".join(unicodedata.normalize("NFKC", value).split())
+
+    def _label(self, frame, bounds, key, *, module=None):
+        names = (module or self.lang.weekly).matchers_for_all_locales(key)
+        hits = find_boxes_by_name(self._boxes(frame, bounds), names)
+        return hits[0] if len(hits) == 1 else None
+
+    def _on_commission(self, frame):
+        return self._ui_page_appear_in_frame(page_commission, frame) or bool(
+            find_boxes_by_name(
+                self._boxes(frame, HEADER), self.lang.abyss_survey.matchers_for_all_locales("commission")
+            )
+        )
+
+    def _failed(self, frame):
+        # 两个单词之间有装饰环，OCR 有时会多读一个右括号。
+        title = re.sub("[^A-Z]", "", self._text(frame, (602, 219, 1330, 400)).upper())
+        return title in self.lang.weekly.matchers_for_all_locales("failed")
+
+    def _chest_action(self, frame, claim, cost, *, power=None, max_multiplier=3):
+        """每帧只决定一次点击。展开、选倍数、确认领取分别使用新帧。"""
+        if power is None:
+            power = self._read_power(frame, CHEST_POWER_BOX)
+        if power is None or power < cost:
+            return None
+        target = min(max_multiplier, power // cost)
+        boxes = self.ocr(box=self.box_of_screen(*CHEST_REWARD_BOX), frame=frame)
+        amounts = []
+        options = {}
+        selector = None
+        for box in boxes:
+            digits = re.findall(r"\d+", box.name)
+            if len(digits) != 1:
+                continue
+            value = int(digits[0])
+            x, y = box.center()
+            if y < self.height * 0.40:
+                if x > self.width * 0.55 and 1 <= value <= 3:
+                    selector = (value, box)
+                else:
+                    amounts.append(value)
+            # 菜单按 1、2、3 倍从上到下排列。核对行位置，排除奖励图标上的数字。
+            elif x > self.width * 0.55 and 1 <= value <= 3 and abs(y / self.height - (0.382 + value * 0.041)) < 0.018:
+                options[value] = box
+
+        if selector is None:
+            return None
+        current, button = selector
+        if options:
+            return options.get(target)
+        if current != target:
+            return button
+        # 切换后等新帧中的倍数和实际消耗都更新，避免按旧值结算。
+        if amounts == [target * cost]:
+            self.log_info(f"Commission reward: {power} power, {target} x {cost}")
+            return claim
+        return None
 
     def _read_power(self, frame, bounds) -> int | None:
         boxes = self.ocr(box=self.box_of_screen(*bounds), frame=frame)
@@ -181,6 +249,35 @@ class CommissionTask(BaseGameTask):
                 return True
             if find_boxes_by_name(objective, investigate):
                 self.send_key("w", down_time=0.6)
+
+    def _board_open(self, frame):
+        raise NotImplementedError
+
+    def _leave(self, *, abort_stage=None, stop_at_board=False):
+        next_input = 0.0
+        for frame in self.loop(90):
+            if frame is None or self.is_loading_screen(frame):
+                continue
+            if self._ui_page_appear_in_frame(page_main, frame):
+                return
+            if self.active_time() < next_input:
+                continue
+            if self._failed(frame):
+                exits = self.lang.abyss.matchers_for_all_locales("exit_challenge")
+                exits += self.lang.crisis_raid.matchers_for_all_locales("exit")
+                buttons = find_boxes_by_name(self._boxes(frame, (550, 740, 954, 856)), exits)
+                if len(buttons) != 1:
+                    continue
+                self.click(buttons[0])
+            elif self._board_open(frame):
+                if stop_at_board:
+                    return
+                self.send_key("esc")
+            elif self._on_commission(frame):
+                self.send_key("esc")
+            elif not abort_stage or not abort_stage(frame):
+                continue
+            next_input = self.active_time() + 1.2
 
 
 class CommissionDailyTask(CommissionTask):
@@ -291,45 +388,6 @@ class CommissionDailyTask(CommissionTask):
         for frame in self.loop(3, raise_if_time_out=CannotFindException("Failed to get power.")):
             if frame is not None and (power := self._read_power(frame, BOARD_POWER_BOX)) is not None:
                 return power
-
-    def _chest_action(self, frame, claim, cost, *, power=None):
-        """每帧只决定一次点击。展开、选倍数、确认领取分别使用新帧。"""
-        if power is None:
-            power = self._read_power(frame, CHEST_POWER_BOX)
-        if power is None or power < cost:
-            return None
-        target = min(3, power // cost)
-        boxes = self.ocr(box=self.box_of_screen(*CHEST_REWARD_BOX), frame=frame)
-        amounts = []
-        options = {}
-        selector = None
-        for box in boxes:
-            digits = re.findall(r"\d+", box.name)
-            if len(digits) != 1:
-                continue
-            value = int(digits[0])
-            x, y = box.center()
-            if y < self.height * 0.40:
-                if x > self.width * 0.55 and 1 <= value <= 3:
-                    selector = (value, box)
-                else:
-                    amounts.append(value)
-            # 菜单按 1、2、3 倍从上到下排列。核对行位置，排除奖励图标上的数字。
-            elif x > self.width * 0.55 and 1 <= value <= 3 and abs(y / self.height - (0.382 + value * 0.041)) < 0.018:
-                options[value] = box
-
-        if selector is None:
-            return None
-        current, button = selector
-        if options:
-            return options.get(target)
-        if current != target:
-            return button
-        # 切换后等新帧中的倍数和实际消耗都更新，避免按旧值结算。
-        if amounts == [target * cost]:
-            self.log_info(f"Commission reward: {power} power, {target} x {cost}")
-            return claim
-        return None
 
     def _event_challenge(self, frame, names):
         button = self.find_button(

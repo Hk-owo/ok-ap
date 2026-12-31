@@ -182,8 +182,9 @@ class FrameworkOverrideMixin(TaskMixinBase):
 
     def send_key_up(self, key, after_sleep=0):
         key = self.validate_key(key)
-        self.executor.reset_scene()
+        # reset_scene 默认先检查取消/暂停。松键必须先完成，否则中止跑图时会一直按着方向键。
         release_held_input(self.executor.interaction, key)
+        self.executor.reset_scene(check_enabled=False)
         if after_sleep > 0:
             self.sleep(after_sleep)
         return True

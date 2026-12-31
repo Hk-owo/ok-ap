@@ -204,6 +204,19 @@ class SyncGameUpdateTests(unittest.TestCase):
             self.assertIn("abyss_survey.tier", error)
             self.assertEqual(json.loads(path.read_bytes()), labels)
 
+    def test_raid_preflight_allows_stage_updates_only_when_writing_text(self):
+        labels = {"stage_old": {"zh_CN": {"string": "下架副本"}}, "title": {"zh_CN": {"string": "旧标题"}}}
+        samples = {"crisis_raid": {"stage_10101": ["新副本"], "title": ["危机讨伐"]}}
+        with tempfile.TemporaryDirectory() as tmp, patch.object(tool.sync_game_text, "LANG", Path(tmp)):
+            path = Path(tmp) / "crisis_raid.json"
+            path.write_text(json.dumps(labels), encoding="utf-8")
+            self.assertTrue(tool._collect_ocr_errors(samples, {}, "zh_CN"))
+            self.assertEqual(tool._collect_ocr_errors(samples, {}, "zh_CN", write_text=True), [])
+            self.assertEqual(json.loads(path.read_bytes()), labels)
+            labels["title"]["zh_CN"] = {"pattern": ".*"}
+            path.write_text(json.dumps(labels), encoding="utf-8")
+            self.assertTrue(tool._collect_ocr_errors(samples, {}, "zh_CN", write_text=True))
+
     def test_main_blocks_write_when_ocr_preflight_fails(self):
         failed = [
             tool.ServerPreflight(

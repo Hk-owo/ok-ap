@@ -9,11 +9,15 @@ from typing import Any
 from unittest.mock import Mock, patch
 
 from ok.task.exceptions import TaskDisabledException
+from ok.util.config import Config
 
+from src.account import store
 from src.account.context import AccountScope
+from src.data.crisis_raid import RAIDS, RaidPlan
 from src.home.scheduler import CommitConflictError
 from src.home.terminal import HomeTerminal
 from src.tasks.home_production import ProductionJob
+from src.tasks.onetime.crisis_raid_task import PLAN_KEY, CrisisRaidTask, KeyStock
 from src.tasks.onetime.daily_task import DailyTask
 from src.tasks.onetime.home_daily_task import HomeDailyTask
 from src.tasks.onetime.home_inventory_task import HomeInventoryTask, HomeProductionTask
@@ -85,6 +89,103 @@ class DailyQueueTests(unittest.TestCase):
         self.assertEqual(report["failed"], ["自动送礼"])
         self.assertIn("每日收菜", report["all"])
 
+    def _enable_raid(self):
+        self.daily.config.update({"家园每日": False, "孵化奇波": False, "危机讨伐": True, "等待制作出售": False})
+        raid = CrisisRaidTask(self.executor, self.app)
+        self.executor.onetime_tasks.append(raid)
+        raid.config = Config("raid", raid.default_config, folder=str(self.root))
+        raid.log_info = raid.info_set = raid.info_add = Mock()
+        raid.loop = Mock(side_effect=lambda *args, **kwargs: iter(range(3)))
+        raid._prepare = Mock(side_effect=[KeyStock(1, 1), None, KeyStock(0, 1), None])
+        raid._start = Mock(side_effect=lambda stage, stock: self.events.append(stage.id))
+        raid._route = Mock(return_value=True)
+        raid._settle = Mock(return_value=True)
+        raid._leave = Mock()
+        return raid
+
+    def test_raid_runs_without_commission_and_skips_absent_surprise(self):
+        raid = self._enable_raid()
+        self.daily.config["委托每日"] = False
+        plan = RaidPlan(6, 30601, 10604)
+        raid.config[PLAN_KEY] = plan.dump()
+        raid._prepare.side_effect = [None, KeyStock(3, 1), None]
+        self.daily.run()
+        self.assertEqual(self.events, [plan.regular, "claim"])
+        raid._settle.assert_called_once_with(RAIDS[plan.regular], KeyStock(3, 1))
+        self.assertEqual(self.summary["per_round"][0]["success"], ["危机讨伐", "每日收菜"])
+        self.assertEqual(RaidPlan.load(raid.config[PLAN_KEY]), plan)
+
+    def test_daily_raid_does_not_overwrite_an_edited_target_or_claim(self):
+        raid = self._enable_raid()
+        settings = raid.config
+        changed = RaidPlan.default(2)
+
+        def edit_during_raid(stage):
+            settings[PLAN_KEY] = changed.dump()
+            return True
+
+        raid._route.side_effect = edit_during_raid
+        with self.assertRaisesRegex(RuntimeError, "任务参数已变化"):
+            self.daily.run()
+        self.assertEqual(RaidPlan.load(raid.config[PLAN_KEY]), changed)
+        raid._settle.assert_not_called()
+
+    def test_raid_defeat_is_reported_and_daily_continues_only_after_exit(self):
+        raid = self._enable_raid()
+        raid._settle.return_value = False
+        raid._leave.side_effect = lambda **kwargs: self.events.append("exit")
+        self.daily.run()
+        plan = RaidPlan.default(6)
+        self.assertEqual(self.events, ["commission", plan.surprise, "exit", "claim"])
+        self.assertEqual(self.summary["per_round"][0]["failed"], ["危机讨伐"])
+        self.assertIn(RAIDS[plan.surprise].name, self.summary["failure_details"][""]["危机讨伐"])
+        self.assertEqual(RaidPlan.load(raid.config[PLAN_KEY]), plan)
+
+    def test_raid_exit_timeout_stops_daily(self):
+        raid = self._enable_raid()
+        raid._route.return_value = False
+        raid._leave.side_effect = TimeoutError("exit")
+        with self.assertRaisesRegex(RuntimeError, "挑战失败"):
+            self.daily.run()
+        self.assertEqual(self.events, ["commission", RaidPlan.default(6).surprise])
+        raid._settle.assert_not_called()
+
+    def test_daily_raid_restarts_from_current_stock_after_timeout(self):
+        raid = self._enable_raid()
+        plan = RaidPlan.default(3)
+        raid.config[PLAN_KEY] = plan.dump()
+        raid._settle.side_effect = [TimeoutError("exit"), True]
+        with self.assertRaisesRegex(TimeoutError, "exit"):
+            self.daily.run()
+        self.assertEqual(self.summary["per_round"][0]["failed"], ["危机讨伐"])
+        self.assertEqual(self.events, ["commission", plan.surprise])
+        raid.config = Config("raid", raid.default_config, folder=str(self.root))
+        self.assertEqual(raid.config[PLAN_KEY], plan.dump())
+        self.daily.run()
+        self.assertEqual(self.events, ["commission", plan.surprise, "commission", plan.regular, "claim"])
+        self.assertEqual(raid._start.call_count, 2)
+
+    def test_daily_raid_uses_the_accounts_legacy_selection_without_writing_it(self):
+        raid = self._enable_raid()
+        self.daily.config["危机讨伐"] = False
+        self.enterContext(patch.object(store, "_STORE_PATH", str(self.root / "accounts.json")))
+        self.enterContext(patch.object(store, "_LEGACY_STORE_PATH", str(self.root / "old.json")))
+        self.enterContext(patch.object(store, "_CACHE_MTIME", store._UNSET))
+        self.enterContext(patch.object(store, "_CACHE_DATA", store._new_store()))
+        plan = RaidPlan.default(4)
+        store.set_account_task_overrides("alice", "DailyTask", {"危机讨伐": True})
+        legacy = [{**plan.dump()[0], "pending": plan.regular, "before": 1}]
+        store.set_account_task_overrides("alice", "CrisisRaidTask", {PLAN_KEY: legacy})
+        with patch.object(store, "save_overrides") as save, self.daily.use_account(AccountScope.load("alice")):
+            self.daily.run()
+        save.assert_not_called()
+        self.assertEqual(self.events, ["commission", plan.surprise, plan.regular, "claim"])
+        self.assertFalse(self.daily.config["危机讨伐"])
+        self.assertEqual(RaidPlan.load(raid.config[PLAN_KEY]), RaidPlan.default(6))
+        self.assertEqual(RaidPlan.load(AccountScope.load("bob").config_for(raid)[PLAN_KEY]), RaidPlan.default(6))
+        alice = AccountScope.load("alice")
+        self.assertEqual(alice.config_for(raid)[PLAN_KEY], legacy)
+
     def test_production_starts_last_and_finished_tasks_never_repeat(self):
         scans = []
 
@@ -108,6 +209,7 @@ class DailyQueueTests(unittest.TestCase):
             self.summary["per_round"][0]["success"], ["家园每日", "孵化奇波", "委托每日", "每日收菜", "等待制作出售"]
         )
         self.assertIn("自动送礼", self.summary["per_round"][0]["skipped"])
+        self.assertIn("危机讨伐", self.summary["per_round"][0]["skipped"])
         self.claim.assert_called_once()
         self.manual.assert_not_called()
         self.assertFalse((self.root / "timing.json").exists())
@@ -130,7 +232,8 @@ class DailyQueueTests(unittest.TestCase):
         self.assertEqual(self.home._orders.call_count, 1)
 
     def test_inventory_supplies_latest_scan_without_duplicate_orders(self):
-        self.daily.config.update({"自动送礼": True, "更新背包库存": True})
+        self.daily.config.update({"危机讨伐": True, "自动送礼": True, "更新背包库存": True})
+        self.daily.crisis_raid.run = lambda: self.events.append("raid")
         self.daily.gift.run = lambda: self.events.append("gift")
 
         def refresh(task, terminal, issued, scanned):
@@ -142,7 +245,7 @@ class DailyQueueTests(unittest.TestCase):
         self.advance.side_effect = [("waiting", 102), ("done", None)]
         with patch("src.tasks.onetime.home_inventory_task.update_inventory", side_effect=refresh) as update:
             self.daily.run()
-        self.assertEqual(self.events, ["order", "hatch", "commission", "gift", "claim", "inventory"])
+        self.assertEqual(self.events, ["order", "hatch", "commission", "raid", "gift", "claim", "inventory"])
         update.assert_called_once()
         self.assertEqual(self.now, 102)
         self.assertEqual(len({id(c.args[1]) for c in self.advance.call_args_list}), 1)

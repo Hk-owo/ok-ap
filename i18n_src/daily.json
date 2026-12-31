@@ -99,6 +99,12 @@
     "ja_JP": "デイリー報酬受け取りを実行：メール、サプライズボックス、デイリー/ウィークリー活躍度、月間カード",
     "ko_KR": "일일 보상 수령 실행: 우편, 서프라이즈 상자, 일일/주간 활동도, 월간 카드"
   },
+  "按「危机讨伐」页的设置，先刷惊喜副本，再刷常驻副本，消耗对应钥石领取奖励。": {
+    "zh_TW": "依「危機討伐」頁的設定，先刷驚喜副本，再刷常駐副本，消耗對應鑰石領取獎勵。",
+    "en_US": "Use the Crisis Raid settings to run the surprise stage first, then the permanent stage. Each reward costs the corresponding keystone.",
+    "ja_JP": "「危機討伐」の設定に従ってサプライズステージ、常設ステージの順に周回し、対応する鍵石を消費して報酬を受け取ります。",
+    "ko_KR": "위기 토벌 설정에 따라 깜짝 던전과 상시 던전을 차례로 돌고 해당 열쇠석을 소모해 보상을 받습니다."
+  },
   "按「自动送礼」页的名单、次数上限和喜好设置送礼。": {
     "zh_TW": "依「自動送禮」頁的名單、次數上限和喜好設定送禮。",
     "en_US": "Use the recipient list, gift limits and preference settings from Auto Gifting.",

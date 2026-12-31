@@ -26,10 +26,13 @@ from src.config import config
 from src.core import game_window
 from src.core.base_game_task import BaseGameTask
 from src.core.base_mixin.map_mixin import WaypointLockedError
+from src.data.crisis_raid import RaidPlan
 from src.data.game_map import map_catalog
 from src.gui.account_config_tab import AccountConfigTab, InMemoryConfig
 from src.patches import task_config_lock_patch
 from src.tasks.onetime.commission_daily_task import CommissionDailyTask
+from src.tasks.onetime.crisis_raid_task import PLAN_KEY, CrisisRaidTask
+from src.tasks.onetime.daily_task import DailyTask
 from src.tasks.test.test_teleport_task import TestTeleportTask
 from src.tasks.trigger.auto_minigame_task import AutoMinigameTask
 from src.tasks.trigger.auto_pickup_task import AutoPickupTask
@@ -416,6 +419,47 @@ class TestFrameworkIntegration(unittest.TestCase):
                 field = next(row for row in json.loads(json.dumps(fields)) if row["key"] == key)
                 self.assertEqual(field["kind"], kind)
                 self.assertEqual(field["options"], task.config_type[key].get("options"))
+
+    def test_daily_form_inserts_raid_after_commission_for_existing_configs(self):
+        app = QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
+        with TemporaryDirectory() as folder, patch.object(og, "app", SimpleNamespace(tr=str)):
+            task = DailyTask(Mock(), og.app)
+            previous = {**task.default_config, "委托每日": True, "自动送礼": True}
+            previous.pop("危机讨伐")
+            Config("daily", previous, folder=folder)
+            task.config = Config("daily", task.default_config, folder=folder)
+            form = config_form.ConfigForm(
+                task, task.config, task.default_config, task.config_description, task.config_type
+            )
+            index = form.config_keys.index("委托每日")
+            self.assertEqual(form.config_keys[index : index + 3], ["委托每日", "危机讨伐", "自动送礼"])
+            self.assertNotIn("刷危机讨伐评分", form.config_keys)
+            switch = form.config_widget_by_key["危机讨伐"].switch_button
+            self.assertFalse(switch.isChecked())
+            switch.click()
+            self.assertEqual(dict(Config("daily", task.default_config, folder=folder)), {**previous, "危机讨伐": True})
+            form.deleteLater()
+            app.sendPostedEvents(form, QEvent.Type.DeferredDelete)
+
+    def test_legacy_raid_targets_can_be_edited_directly_in_account_form(self):
+        app = QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
+        with patch.object(og, "app", SimpleNamespace(tr=str)):
+            task = CrisisRaidTask(Mock(), og.app)
+            plan = RaidPlan(6, 30601, 10604)
+            legacy = [{**plan.dump()[0], "pending": 10604, "before": 9}]
+            values = InMemoryConfig({PLAN_KEY: legacy}, task.default_config)
+            option = ConfigOption(task.name, config_description=task.config_description, config_type=task.config_type)
+            form = ConfigSection(values, option)
+            editor = form.config_widget_by_key[PLAN_KEY]
+            self.assertTrue(editor.difficulty.isEnabled())
+            self.assertEqual(editor.surprise.currentData(), plan.surprise)
+            self.assertEqual(editor.regular.currentData(), plan.regular)
+            self.assertFalse(editor.warning.text())
+            editor.difficulty.setCurrentIndex(editor.difficulty.findData(3))
+            self.assertEqual(values[PLAN_KEY], RaidPlan.default(3).dump())
+            self.assertEqual(RaidPlan.load(task.default_config[PLAN_KEY]), RaidPlan.default(6))
+            form.deleteLater()
+            app.sendPostedEvents(form, QEvent.Type.DeferredDelete)
 
     def test_grouped_commissions_in_native_settings_form(self):
         app = QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
