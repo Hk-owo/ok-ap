@@ -9,7 +9,7 @@ import cv2
 from src.core.detector.ocr_detector import OcrPoll
 from src.data.home_tabs import Order
 from src.data.page import page_home_order
-from src.home.reading import HomeReadError, clean, ratio, recognize, zero_owned_totals
+from src.home.reading import HomeReadError, clean, ratio, recognize, unmet_order_totals
 from src.image.home_items import reference_frame
 from src.image.home_order_board import OrderMatchError, board_row
 from src.interaction.cloud_game import cloud_scroll_budget
@@ -234,7 +234,7 @@ class OrderBoard:
     def _read_order(frame, card, text) -> Order:
         amount = ratio(text)
         if amount is None:
-            totals = zero_owned_totals(text)
+            totals = unmet_order_totals(text)
             if not totals:
                 raise OrderMatchError("unreadable quantity")
             ready = False

@@ -28,7 +28,7 @@ from src.home.inventory import COMPASS_NAMES, PARTICLE_DISMISS_POS, HomeInventor
 from src.home.orders.board import BoardScan, OrderBoard
 from src.home.planner import plan, preview_request
 from src.home.production import ProductionPanel
-from src.home.reading import HomeReadError, ratio, zero_owned_totals
+from src.home.reading import HomeReadError, ratio, unmet_order_totals
 from src.home.scheduler import select_orders
 from src.home.workshop import Workshop
 from src.image.home_inventory import (
@@ -559,6 +559,7 @@ class BoardAndInventoryTests(unittest.TestCase):
             (Order(351000, 280), "?"),
             (Order(351000, 280), "0/280"),
             (Order(351000, 280), "01280"),
+            (Order(351000, 280), "2801280"),
             (Order(313002, 280), "280/280"),
         ):
             task = Mock()
@@ -693,7 +694,23 @@ class BoardAndInventoryTests(unittest.TestCase):
 
 
 class OrderQuantityTests(unittest.TestCase):
-    def test_zero_owned_candidates_do_not_change_normal_ratios(self):
+    def test_misread_slash_with_stock_keeps_both_souvenir_orders(self):
+        frame = fixture_frame("second_row.jpg", 618, 79)
+        _, gold, _, _ = board_row(frame)
+        board = OrderBoard(Mock())
+        board._read_count = Mock(return_value=2)
+        board._row = Mock(return_value=(frame, [gold, gold]))
+        with patch("src.home.orders.board.recognize", return_value=["7160", "7160"]):
+            self.assertEqual(board.scan(), BoardScan([Order(1200019, 60), Order(1200019, 60)], 0))
+        board.task.click.assert_not_called()
+
+    def test_misread_slash_with_stock_on_other_products(self):
+        frame = fixture_frame("ja_second_row.webp", 618, 430)
+        with patch("src.home.orders.board.recognize", return_value=["1123", "1051280"]):
+            orders = list(OrderBoard(Mock())._orders(frame, board_row(frame)))
+        self.assertEqual(orders, [Order(1200005, 23), Order(351000, 280)])
+
+    def test_unmet_order_candidates_do_not_change_normal_ratios(self):
         for text, expected in (
             ("0/60", ("0", 60)),
             ("１２／６０", ("12", 60)),
@@ -702,9 +719,9 @@ class OrderQuantityTests(unittest.TestCase):
         ):
             with self.subTest(text=text):
                 self.assertEqual(ratio(text), expected)
-                self.assertEqual(zero_owned_totals(text), ())
+                self.assertEqual(unmet_order_totals(text), ())
 
-    def test_only_zero_owned_strips_allow_a_missing_or_misread_slash(self):
+    def test_missing_or_misread_slash_only_produces_unmet_totals(self):
         for text, expected in (
             ("060", (60,)),
             ("0800", (800,)),
@@ -715,29 +732,40 @@ class OrderQuantityTests(unittest.TestCase):
             ("0I60", (60,)),
             ("0l60", (60,)),
             ("0|60", (60,)),
+            ("７ １６０", (60, 160)),
+            ("1I60", (60,)),
+            ("12l60", (60,)),
+            ("59|60", (60,)),
+            ("715", (15,)),
+            ("1115", (15, 115)),
+            ("60I60", ()),
+            ("61l60", ()),
         ):
             with self.subTest(text=text):
                 self.assertIsNone(ratio(text))
-                self.assertEqual(zero_owned_totals(text), expected)
-        for text in ("", "0", "000", "0060", "160", "1I60", "0/0", "0/", "/60", "0/abc", "0I060", "0||60"):
+                self.assertEqual(unmet_order_totals(text), expected)
+        for text in ("", "0", "000", "0060", "160", "760", "0/0", "0/", "/60", "0/abc", "0I060", "0||60"):
             with self.subTest(text=text):
-                self.assertEqual(zero_owned_totals(text), ())
+                self.assertEqual(unmet_order_totals(text), ())
 
     def test_missing_slash_uses_tier_and_real_icons_only_on_unmet_cards(self):
         frame = fixture_frame("second_row.jpg", 618, 79)
         _, gold, purple, _ = board_row(frame)
         board = OrderBoard(Mock())
-        with patch("src.home.orders.board.recognize", return_value=["0160", "0160"]):
-            self.assertEqual(
-                list(board._orders(frame, [gold, replace(purple, ready=False)])),
-                [Order(1200019, 60), Order(351000, 160)],
-            )
+        for label in ("0160", "7160"):
+            with self.subTest(label=label), patch("src.home.orders.board.recognize", return_value=[label, label]):
+                self.assertEqual(
+                    list(board._orders(frame, [gold, replace(purple, ready=False)])),
+                    [Order(1200019, 60), Order(351000, 160)],
+                )
         with patch("src.home.orders.board.recognize", return_value=["015"]):
             self.assertEqual(list(board._orders(frame, [gold])), [Order(1200019, 15)])
         for card, label, reason in (
             (purple, "0160", "ready"),
+            (purple, "7160", "ready"),
             (purple, "0/160", "ready"),
             (gold, "60/60", "ready"),
+            (gold, "60160", "demand"),
             (gold, "160", "quantity"),
             (gold, "1.5K/60", "non-integer"),
             (gold, "0/160", "demand"),
@@ -775,7 +803,7 @@ class OrderQuantityTests(unittest.TestCase):
         board = OrderBoard(Mock())
         icon = BACKPACK_ITEMS[1200017].icon
         with patch("src.image.home_order_board.item_score", side_effect=lambda area, path: float(path == icon)):
-            for text, expected in (("015", 15), ("05", 5), ("0/5", 5), ("0/15", 15)):
+            for text, expected in (("015", 15), ("315", 15), ("3I5", 5), ("05", 5), ("0/5", 5), ("0/15", 15)):
                 with self.subTest(text=text), patch("src.home.orders.board.recognize", return_value=[text]):
                     self.assertEqual(list(board._orders(frame, [card])), [Order(1200017, expected)])
             self.assertEqual(card.match_order(frame, (15, 5)), Order(1200017, 15))

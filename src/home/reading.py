@@ -28,15 +28,24 @@ def ratio(text):
     return None
 
 
-def zero_owned_totals(text: str) -> tuple[int, ...]:
-    """库存条的斜杠可能漏读或被读成 1、I、l、|。0160 必须保留 60 和 160 两种解释。"""
+def unmet_order_totals(text: str) -> tuple[int, ...]:
+    """还原缺料订单库存条的需求量。7160 可能是 7/60，也可能是 7/160。"""
     text = clean(text)
     totals = []
-    if match := re.fullmatch(r"0[1Il|]([1-9][0-9]{0,3})", text):
-        totals.append(int(match[1]))
-    if match := re.fullmatch(r"0([1-9][0-9]{0,3})", text):
-        totals.append(int(match[1]))
-    return tuple(totals)
+    for i, char in enumerate(text[1:], start=1):
+        owned = text[:i]
+        if not re.fullmatch(r"0|[1-9][0-9]{0,3}", owned):
+            break
+        candidates = []
+        if char in "1Il|":
+            candidates.append(text[i + 1 :])
+        # 库存为 0 时分界明确。否则只在疑似斜杠的 1 处保留它作为需求首位的读法。
+        if owned == "0" or char == "1":
+            candidates.append(text[i:])
+        for total in candidates:
+            if re.fullmatch(r"[1-9][0-9]{0,3}", total) and int(owned) < int(total):
+                totals.append(int(total))
+    return tuple(dict.fromkeys(totals))
 
 
 def recognize(task, strips):
