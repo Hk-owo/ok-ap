@@ -1,16 +1,18 @@
-"""家园孵化和种子小铺共用的左侧「危机讨伐」通知识别。"""
+"""家园操作共用的左侧「危机讨伐」通知识别。"""
 
 from ok import Box
 
 from src.image.button_detector import ButtonDetector, ButtonThresholds
 
-# 浅色倒计时条不随通知头像和语言变化。限制字带宽高比和密度，排除蛋和种子图标。
+# 半透明倒计时条叠在背包分类栏上时，部分底色亮度只有 204。
+# 数字集中在中央一行，排除活动页跨出上下边缘的文字和物品图标。
 _NOTICE_TIMER = ButtonDetector(
     ButtonThresholds.for_light_button(
         text_upper=(180, 100, 180),
-        backdrop_lower=(0, 0, 205),
+        backdrop_lower=(0, 0, 195),
         min_backdrop_ratio=0.78,
         center_x_range=(0.05, 0.95),
+        min_center_ratio=0.80,
         min_band_aspect=3,
         max_band_density=0.65,
     )
