@@ -138,7 +138,7 @@ class Metsa(BaseChar):
         if not self.skill_ready("r"):
             return True
         behavior = self.behavior
-        with self.combat.uninterruptible(InterruptKind.SWITCH):
+        with self.combat.uninterruptible(InterruptKind.PREEMPT):
             result = behavior.execute_char_op("metsa_r", {})
         if result is PerformResult.RETRY or not getattr(behavior, "_last_r_casted", False):
             return False
@@ -154,7 +154,7 @@ class Metsa(BaseChar):
         settle: float | None = None,
     ) -> bool:
         """长按重击：大范围聚怪、将场上蓝/绿球拉到身边吃满被动增伤，并直接挂上减防。"""
-        with self.combat.uninterruptible(InterruptKind.SWITCH):
+        with self.combat.uninterruptible(InterruptKind.PREEMPT):
             if (
                 self.behavior.execute_char_op("metsa_heavy", {"duration": duration, "settle": settle})
                 is PerformResult.RETRY
