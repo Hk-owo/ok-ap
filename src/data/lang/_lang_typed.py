@@ -19,6 +19,40 @@ else:
     _LangModuleBaseT = object
 
 
+class AbyssModule(_LangModuleBaseT):
+    """abyss — OCR 语言节点（值取自 zh_CN）"""
+
+    buff_title: str
+    """遗响"""
+
+    room_cleared: str
+    """QUESTCLEARED"""
+
+    continue_room: str
+    """继续"""
+
+    results: str
+    """BATTLERESULTS"""
+
+    failed: str
+    """DUELDEFEAT"""
+
+    exit_challenge: str
+    """退出挑战"""
+
+    save_exit: str
+    """保存并退出"""
+
+    resume_challenge: str
+    """继续挑战"""
+
+    abandon: str
+    """放弃挑战"""
+
+    leave_without_saving: str
+    """取消"""
+
+
 class AbyssSurveyModule(_LangModuleBaseT):
     """abyss_survey — OCR 语言节点（值取自 zh_CN）"""
 
@@ -636,9 +670,44 @@ class SkipDialogModule(_LangModuleBaseT):
     """跳过.{0,6}剧情"""
 
 
+class WeeklyModule(_LangModuleBaseT):
+    """weekly — OCR 语言节点（值取自 zh_CN）"""
+
+    title: str
+    """往厄残影"""
+
+    region: str
+    """地区委托"""
+
+    solo: str
+    """单人挑战"""
+
+    start: str
+    """开始委托"""
+
+    claim: str
+    """领取结算"""
+
+    rewards: str
+    """宝箱奖励"""
+
+    failed: str
+    """CHALLENGEFAILED"""
+
+    boss_1: str
+    """暗焰兽"""
+
+    boss_2: str
+    """双翼之舞"""
+
+    boss_3: str
+    """灾陨者"""
+
+
 class _LangAccessorTyped:
     """self.lang 的类型化声明（仅类型提示，运行时由 __getattr__ 动态加载）"""
 
+    abyss: AbyssModule
     abyss_survey: AbyssSurveyModule
     chiyo: ChiyoModule
     cloud_route: CloudRouteModule
@@ -656,3 +725,4 @@ class _LangAccessorTyped:
     navigation: NavigationModule
     resource_gathering: ResourceGatheringModule
     skip_dialog: SkipDialogModule
+    weekly: WeeklyModule

@@ -42,6 +42,8 @@ import cv2
 import numpy as np
 from ok import Box
 
+from src.image.frame_processes import clamp_box, to_bgr
+
 #: HSV 三元组 (H, S, V)
 HSV = tuple[int, int, int]
 
@@ -173,7 +175,7 @@ class TreasureBandDetector:
             return []
 
         frame_height, frame_width = frame.shape[:2]
-        x, y, width, height = self._clamp_box(box, frame_width, frame_height)
+        x, y, width, height = clamp_box(box, frame_width, frame_height)
         if width <= 0 or height <= 0:
             return []
 
@@ -263,7 +265,7 @@ class TreasureBandDetector:
         """
         if frame is None or box is None:
             return 0.0
-        x, y, width, height = self._clamp_box(box, frame.shape[1], frame.shape[0])
+        x, y, width, height = clamp_box(box, frame.shape[1], frame.shape[0])
         if width <= 0 or height <= 0:
             return 0.0
         mask = self._mask(frame[y : y + height, x : x + width])
@@ -307,7 +309,7 @@ class TreasureBandDetector:
     def _mask(self, roi: np.ndarray) -> np.ndarray:
         """HSV inRange + 开运算去噪。"""
         t = self.thresholds
-        hsv = cv2.cvtColor(self._to_bgr(roi), cv2.COLOR_BGR2HSV)
+        hsv = cv2.cvtColor(to_bgr(roi), cv2.COLOR_BGR2HSV)
         mask = cv2.inRange(hsv, np.array(t.lower, np.uint8), np.array(t.upper, np.uint8))
         size = max(1, int(t.morph_kernel))
         if size <= 1:
@@ -327,21 +329,3 @@ class TreasureBandDetector:
         aspect_score = min(1.0, aspect / 4.0)
         height_score = min(1.0, height / 80.0)
         return round(0.5 + 0.5 * (aspect_score + height_score) / 2, 4)
-
-    @staticmethod
-    def _clamp_box(box, frame_width: int, frame_height: int) -> tuple[int, int, int, int]:
-        """把 Box 裁剪到帧内，返回 (x, y, width, height)。"""
-        x = max(0, min(int(box.x), max(0, frame_width - 1)))
-        y = max(0, min(int(box.y), max(0, frame_height - 1)))
-        width = max(0, min(int(box.width), frame_width - x))
-        height = max(0, min(int(box.height), frame_height - y))
-        return x, y, width, height
-
-    @staticmethod
-    def _to_bgr(roi: np.ndarray) -> np.ndarray:
-        """统一成 3 通道 BGR，兼容灰度 / BGRA 输入。"""
-        if roi.ndim == 2:
-            return cv2.cvtColor(roi, cv2.COLOR_GRAY2BGR)
-        if roi.shape[2] == 4:
-            return cv2.cvtColor(roi, cv2.COLOR_BGRA2BGR)
-        return roi

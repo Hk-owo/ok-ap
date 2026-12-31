@@ -18,6 +18,10 @@ _RADIUS = np.hypot(_Y, _X)
 _BADGE_RIM = (_RADIUS >= 10) & (_RADIUS <= 12)
 _BADGE_INSIDE = (_RADIUS >= 6) & (_RADIUS <= 9)
 _BADGE_DIGIT = _RADIUS < 6
+_DIAMOND = abs(_X) + abs(_Y)
+_KO_EDGE = (_DIAMOND >= 11) & (_DIAMOND <= 13)
+_KO_SLASH = (_DIAMOND < 10) & (abs(_X + _Y) <= 1)
+_KO_INSIDE = (_DIAMOND < 10) & (abs(_X + _Y) >= 4)
 
 
 def _slot_crop(frame: np.ndarray, index: int, left: int, top: int, size: int) -> np.ndarray:
@@ -51,6 +55,24 @@ def read_team_hud(frame: np.ndarray | None) -> tuple[float, ...]:
         digit = float(np.percentile(badge[_BADGE_DIGIT], 95) - background)
         contrasts.append(digit if rim > 20 and digit > 25 else 0.0)
     return tuple(contrasts)
+
+
+def read_slot_knockout(frame: np.ndarray | None, index: int) -> bool | None:
+    """白色生命条确认存活。空条还需头像上的灰色斜杠菱形，遮挡时保留上次判定。"""
+    if not valid_frame(frame) or not 0 <= index < SLOT_COUNT:
+        return None
+    bar = _slot_crop(frame, index, 1686, 260, 11)[4:6, :6].min(axis=2)
+    if bar.mean() >= 200:
+        return False
+    if bar.max() >= 160:
+        return None
+    icon = _slot_crop(frame, index, 1775, 222, 35)
+    edge = icon[_KO_EDGE]
+    if not 75 <= edge.mean() <= 120 or edge.std() > 16:
+        return None
+    if min(edge.mean(), icon[_KO_SLASH].mean()) - icon[_KO_INSIDE].mean() >= 13:
+        return True
+    return None
 
 
 def read_switch_hud(frame: np.ndarray) -> tuple[int | None, tuple[int, ...]]:

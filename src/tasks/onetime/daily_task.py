@@ -1,11 +1,15 @@
 """一键日常的任务清单、账号配置和汇总报告入口。"""
 
+from ok import TaskDisabledException
+
 from src.core.base_game_task import BaseGameTask
 from src.core.config_migration import migrate_home_daily
 from src.core.trigger_suspension import suspend_trigger_tasks
 from src.core.user_data import REPORTS_DIR
+from src.data.page import page_main
 from src.home.hatch import HatchClaimFailed
 from src.icons import Icons
+from src.image.home_inventory import backpack_visible
 from src.tasks.daily.account_mixin import AccountMixin
 from src.tasks.daily.daily_feature import DailyFeature
 from src.tasks.daily.daily_summary import create_task_summary_report, open_local_path_with_default_app
@@ -114,6 +118,25 @@ class DailyTask(AccountMixin, BaseGameTask):
             self.ensure_main(time_out=30)
             return False
 
+    def _recover_farm(self, error: Exception) -> None:
+        """保留现场，只沿已识别的退出路径返回，不代替失败的操作确认弹窗。"""
+        assert self.daily_runner is not None
+        self.screenshot("DailyTask_FarmHutFailed")
+        self.daily_runner.set_task_failure(f"{self.tr('调整耕作小屋')} ({error})", screenshot_taken=True)
+
+        def close_panel(task, frame):
+            if close := task.find_panel_close_button(frame):
+                task.click(close)
+            elif backpack_visible(frame):
+                task.send_key("esc")
+            else:
+                return False
+            return True
+
+        ctx = vars(self).get("queue_context")
+        if not self.ui_goto(page_main, time_out=30, on_unknown=ctx.recover_page if ctx else close_panel):
+            raise TaskDisabledException()
+
     def _run_home_step(self, feature):
         assert self.daily_runner is not None
         runner = self.daily_runner
@@ -124,7 +147,7 @@ class DailyTask(AccountMixin, BaseGameTask):
             return feature.run(scanned=runner.home_scanned, **options)
         if feature is self.home_inventory:
             return feature.run(issued=runner.home_issued, scanned=runner.home_scanned, **options)
-        return feature.run(issued=runner.home_issued, **options)
+        return feature.run(issued=runner.home_issued, recover_farm=self._recover_farm, **options)
 
     def build_task_plan(self):
         """声明日常任务执行清单。

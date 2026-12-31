@@ -57,6 +57,8 @@ CONFIRM_REMEMBER_CHECKED_THRESHOLD = 0.65
 CONFIRM_REMEMBER_UNCHECKED_THRESHOLD = 0.78
 CONFIRM_REMEMBER_SCORE_MARGIN = 0.10
 
+RAID_NOTICE_MAX_EXTENSION = 90
+
 type ConfirmDialogAction = Literal["checkbox", "confirm", "ambiguous"]
 type TaskConfigValue = bool | int | float | str | list[str] | list[dict[str, int]] | None
 
@@ -742,7 +744,7 @@ class BaseGameTask(AccountOverrideMixin, RuntimeMixin, UIMixin, MapMixin, Framew
             (frame, blocked)。通知遮挡或取帧跨过期限时，当前帧仅供核验，禁止点击。
         """
         deadline = self.active_time() + time_out
-        for frame in self.loop(time_out + 90, raise_if_time_out=False):
+        for frame in self.loop(time_out + RAID_NOTICE_MAX_EXTENSION, raise_if_time_out=False):
             if self.active_time() >= deadline:
                 yield frame, True
                 return

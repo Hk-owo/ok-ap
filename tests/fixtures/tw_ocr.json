@@ -126,6 +126,38 @@
         "打開寶箱，領取任務獎勵"
       ]
     },
+    "weekly": {
+      "title": [
+        "往厄殘影"
+      ],
+      "region": [
+        "地區委託"
+      ],
+      "solo": [
+        "單人挑戰"
+      ],
+      "start": [
+        "開始委託"
+      ],
+      "claim": [
+        "領取結算"
+      ],
+      "rewards": [
+        "寶箱獎勵"
+      ],
+      "failed": [
+        "CHALLENGEFAILED"
+      ],
+      "boss_1": [
+        "暗焰獸"
+      ],
+      "boss_2": [
+        "雙翼之舞"
+      ],
+      "boss_3": [
+        "災隕者"
+      ]
+    },
     "example": {
       "confirm_button": [
         "確認"
@@ -372,6 +404,38 @@
       ],
       "wave": [
         "擊敗敵人波次1/2"
+      ]
+    },
+    "abyss": {
+      "buff_title": [
+        "圜影遺響"
+      ],
+      "continue_room": [
+        "繼續"
+      ],
+      "exit_challenge": [
+        "退出挑戰"
+      ],
+      "save_exit": [
+        "儲存並退出"
+      ],
+      "resume_challenge": [
+        "繼續挑戰"
+      ],
+      "abandon": [
+        "放棄挑戰"
+      ],
+      "leave_without_saving": [
+        "取消"
+      ],
+      "room_cleared": [
+        "QUESTCLEARED"
+      ],
+      "results": [
+        "BATTLERESULTS"
+      ],
+      "failed": [
+        "DUELDEFEAT"
       ]
     },
     "login": {

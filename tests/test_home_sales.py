@@ -346,10 +346,24 @@ class HomeSalesTests(_Storage):
         no_label[857:907, 875:1053] = 0
         button_only = _layer(self.unknown, "report_button", 738, 846)
         legend_only = _layer(self.unknown, "report_legend", 431, 362)
-        self.replay(button_only, legend_only, no_label, self.prompt, None, self.unknown)
+        self.replay(button_only, legend_only, no_label, None, self.unknown)
         with self.assertRaises(HomeReadError):
             self.sales.open()
         self.assertFalse(self.inputs)
+
+    def test_confirm_dialog_takes_priority_during_entry_selection_and_exit(self):
+        self.replay(self.prompt, self.prompt_checked, self.empty, self.empty)
+        self.sales.open()
+        self.replay(self.empty, self.prompt_checked, self.empty, self.empty, self.panel, self.one)
+        self.assertEqual(self.sales._prepare({9002901: 1}), self.single)
+        self.replay(self.prompt_checked, self.empty, self.board)
+        self.sales.leave()
+        confirm = FeatureList.confirm_button_2.value
+        self.assertEqual(
+            self.inputs,
+            [FeatureList.dialog_remember_uncheck.value, confirm, confirm, (855, 322), (1515, 732), confirm],
+        )
+        self.task.send_key.assert_called_once_with("esc")
 
     def test_auto_journal_cached_even_on_open_only_and_close_retried(self):
         self.replay(
@@ -391,7 +405,7 @@ class HomeSalesTests(_Storage):
         self.assertIsNone(market.cached_event("jp:"))
         self.assertEqual(self.inputs[-1], (93, 814))
 
-    def test_invalid_requests_empty_and_pending_do_not_open(self):
+    def test_invalid_requests_empty_and_pending_fixed_sale_do_not_open(self):
         self.assertEqual(self.sales.sell({}), 0)
         self.assertEqual(self.sales.sell_max([]), 0)
         self.assertEqual(self.sales.price_increases([]), {})
@@ -413,11 +427,12 @@ class HomeSalesTests(_Storage):
         market.begin_sale("jp:", {9002901: 1}, 25, weekly_before=0)
         with self.assertRaises(HomeReadError):
             self.sales.sell({9002901: 1})
-        with self.assertRaises(HomeReadError):
-            self.sales.sell_max([9002901])
         self.task.loop.assert_not_called()
 
     def test_sell_max_relocates_after_reorder_and_submits_actual_quantities(self):
+        market.begin_sale("jp:", {9002901: 1}, 25, weekly_before=0)
+        pending = self.pending.read_bytes()
+        self.task.queue_context = Mock(pending_review="other")
         # 第一格整堆放入后，原第二格的爆谷移动到了第一格。
         self.replay(
             self.journal,
@@ -441,12 +456,9 @@ class HomeSalesTests(_Storage):
             self.maximum,
             self.maximum,
         )
-        with (
-            patch("src.home.sales._weekly", side_effect=[(0, 10000000)] * 4 + [(12180, 10000000)] * 3),
-            patch.object(market, "begin_sale", wraps=market.begin_sale) as begin,
-        ):
+        with patch("src.home.sales._weekly", side_effect=[(0, 10000000)] * 4 + [(12180, 10000000)] * 3):
             self.assertEqual(self.sales.sell_max(iter([9002901, 9000301, 9002901])), 12180)
-        begin.assert_called_once_with("jp:", {9002901: 485, 9000301: 1}, 12180, weekly_before=0)
+        self.assertEqual(self.sales.last_sold, {9002901: 485, 9000301: 1})
         self.assertEqual(
             self.inputs,
             [
@@ -454,13 +466,64 @@ class HomeSalesTests(_Storage):
                 (855, 322),
                 (855, 322),
                 (1582, 875),
+                FeatureList.dialog_remember_uncheck.value,  # 确认框不受出售按钮冷却影响。
                 FeatureList.dialog_remember_uncheck.value,
                 FeatureList.confirm_button_2.value,
             ],
         )
         self.task.send_key.assert_not_called()
         self.assertEqual(market.cached_event("jp:"), MARKET_EVENTS[20001])
-        market.check_pending("jp:")
+        self.assertEqual(self.pending.read_bytes(), pending)
+        self.assertEqual(self.task.queue_context.pending_review, "other")
+
+    def test_sell_max_retries_verified_cart_after_missed_readings_and_a_dropped_submit(self):
+        missing_weekly = self.max_first.copy()
+        missing_weekly[1005:1039, 1500:1843] = 0
+        missing_total = self.max_first.copy()
+        missing_total[180:234, 1531:1782] = 0
+        self.replay(
+            *[self.max_start] * 4,
+            *[self.max_first] * 3,
+            missing_weekly,
+            self.max_first,
+            missing_total,
+            self.max_pair,  # 多出其他货品时不能点击。
+            self.max_first,
+            self.maximum,  # 确认框出现前货箱先清空。
+            None,
+            self.unknown,
+            self.prompt,
+            self.prompt_checked,
+            self.claim,
+            self.max_first,
+            self.done,
+            self.done,
+            self.done,
+        )
+
+        def weekly(task, image):
+            return (12125, 10_000_000) if np.shares_memory(image, self.done) else _weekly(task, image)
+
+        with patch("src.home.sales._weekly", side_effect=weekly):
+            self.assertEqual(self.sales.sell_max([9002901]), 12125)
+        self.assertEqual(
+            self.inputs,
+            [(855, 322)]
+            + [(1582, 875)] * 3
+            + [FeatureList.dialog_remember_uncheck.value, FeatureList.confirm_button_2.value],
+        )
+        self.assertEqual(self.sales.last_sold, {9002901: 485})
+        self.assertFalse(self.pending.exists())
+
+    def test_sell_max_timeout_leaves_no_pending_sale_or_queue_block(self):
+        self.task.queue_context = Mock(pending_review="")
+        self.replay(*[self.max_start] * 4, *[self.max_first] * 3, self.maximum, self.unknown, self.maximum)
+        with self.assertRaisesRegex(HomeReadError, "Could not verify sale proceeds"):
+            self.sales.sell_max([9002901])
+        self.assertEqual(self.inputs, [(855, 322), (1582, 875)])
+        self.assertEqual(self.sales.last_sold, {})
+        self.assertFalse(self.pending.exists())
+        self.assertEqual(self.task.queue_context.pending_review, "")
 
     def test_max_switches_to_custom_and_only_caches_confirmed_weekly_credit(self):
         limit = 10_000_000
@@ -490,15 +553,11 @@ class HomeSalesTests(_Storage):
             self.done,
             self.done,
         )
-        with (
-            patch("src.home.sales._weekly", side_effect=weekly),
-            patch.object(market, "begin_sale", wraps=market.begin_sale) as begin,
-        ):
+        with patch("src.home.sales._weekly", side_effect=weekly):
             self.assertEqual(self.sales.sell_max([9002901]), 298)
         self.assertEqual(self.sales.last_sold, {9002901: 12})
         self.assertEqual(self.inputs, [(1197, 220)] * 2 + [(855, 322), (1516, 663)] + [(1515, 732)] * 2 + [(1582, 875)])
-        begin.assert_called_once_with("jp:", {9002901: 12}, 300, weekly_before=before)
-        market.check_pending("jp:")
+        self.assertFalse(self.pending.exists())
         self.assertTrue(market.weekly_full("jp:"))
         self.task.loop.reset_mock()
         self.assertEqual(self.sales.sell_max([9002901]), 0)
@@ -556,7 +615,7 @@ class HomeSalesTests(_Storage):
         ):
             self.sales._submit("jp:", self.day(), _Sale({9002901: 1}, 25, before, True))
         self.assertFalse(market.weekly_full("jp:"))
-        self.assertEqual(self.inputs, [(1582, 875)])
+        self.assertEqual(self.inputs, [(1582, 875)] * 2)
         with self.assertRaises(HomeReadError):
             market.check_pending("jp:")
 
@@ -670,7 +729,7 @@ class HomeSalesTests(_Storage):
         self.task.click.assert_called_once_with(1582 / 1920, 875 / 1080)
         self.assertEqual(json.loads(self.pending.read_bytes())["jp:"]["weekly_before"], 0)
 
-    def test_end_to_end_sale_stops_retrying_after_credit_before_claim(self):
+    def test_end_to_end_sale_rechecks_cart_after_credit_and_claim(self):
         self.replay(
             self.empty,
             self.empty,
@@ -700,23 +759,95 @@ class HomeSalesTests(_Storage):
             self.inputs,
             [(855, 322), (1515, 732)]
             + [(1582, 875)] * 2
-            + [FeatureList.dialog_remember_uncheck.value]
+            + [FeatureList.dialog_remember_uncheck.value] * 2
             + [FeatureList.confirm_button_2.value] * 2,
         )
         self.assertEqual(self.task.handle_claim_popup.call_count, 2)
         market.check_pending("jp:")
 
-    def test_no_confirm_option_and_no_replay_on_changed_cart(self):
+    def test_fixed_sale_retries_original_cart_and_delayed_prompt_with_one_pending_record(self):
+        unreadable = self.one.copy()
+        unreadable[1005:1039, 1500:1843] = 0
+        for case, transition in (("empty", self.empty), ("unreadable weekly", unreadable)):
+            with self.subTest(case=case):
+                self.inputs.clear()
+                self.replay(
+                    self.one,
+                    self.one,
+                    transition,
+                    None,
+                    self.unknown,
+                    self.one,
+                    self.one,
+                    *[self.prompt] * 3,
+                    *[self.prompt_checked] * 5,
+                    self.done,
+                    self.done,
+                    self.done,
+                )
+                with patch.object(market, "begin_sale", wraps=market.begin_sale) as begin:
+                    self.assertEqual(self.sales._submit("jp:", self.day(), self.single), 25)
+                begin.assert_called_once_with("jp:", self.single.items, 25, weekly_before=0)
+                self.assertEqual(
+                    self.inputs,
+                    [(1582, 875)] * 2
+                    + [FeatureList.dialog_remember_uncheck.value] * 3
+                    + [FeatureList.confirm_button_2.value] * 3,
+                )
+                market.check_pending("jp:")
+
+    def test_confirmation_before_submit_and_after_claim_or_credit_in_both_modes(self):
+        # 弹窗动画中仍可能看清底层的出售模式和货箱。
+        overlay = _layer(self.one, "prompt", 518, 450)
+        self.assertTrue(view.sale_mode(overlay))
+        for fixed, (case, transition) in product((True, False), (("claim", self.claim), ("credit", self.done))):
+            with self.subTest(fixed=fixed, case=case):
+                self.inputs.clear()
+                self.replay(
+                    overlay,
+                    self.prompt_checked,
+                    self.one,
+                    self.one,
+                    self.empty,
+                    transition,
+                    self.prompt,
+                    self.prompt_checked,
+                    self.done,
+                    self.done,
+                    self.done,
+                )
+                with patch.object(self.task, "handle_confirm", wraps=self.task.handle_confirm) as handle:
+                    self.assertEqual(self.sales._submit("jp:", self.day(), self.single, fixed_quantity=fixed), 25)
+                self.assertEqual(handle.call_count, 4)
+                actions = [FeatureList.dialog_remember_uncheck.value, FeatureList.confirm_button_2.value]
+                self.assertEqual(self.inputs, [*actions, (1582, 875), *actions])
+                market.check_pending("jp:")
+
+    def test_no_confirm_option_and_late_confirmation_with_a_changed_cart(self):
         self.replay(self.one, self.one, self.claim, self.claim, self.done, self.done, self.done)
         self.sales._submit("jp:", self.day(), self.single)
         market.check_pending("jp:")
         self.inputs.clear()
-        self.replay(self.one, self.one, self.twelve, self.unknown, self.one, self.prompt)
+        self.replay(self.one, self.one, self.twelve, self.unknown, self.twelve, self.prompt, self.prompt_checked)
         with self.assertRaises(HomeReadError):
             self.sales._submit("jp:", self.day(), self.single)
-        self.assertEqual(self.inputs, [(1582, 875)])
+        self.assertEqual(
+            self.inputs, [(1582, 875), FeatureList.dialog_remember_uncheck.value, FeatureList.confirm_button_2.value]
+        )
         with self.assertRaises(HomeReadError):
             market.check_pending("jp:")
+
+    def test_ambiguous_confirmation_never_clicks_the_cart_underneath(self):
+        self.replay(self.one, self.one, self.one)
+        with (
+            patch.object(self.task, "_resolve_confirm_target", return_value=("ambiguous", None)),
+            patch.object(self.task, "handle_confirm", wraps=self.task.handle_confirm) as handle,
+            self.assertRaisesRegex(HomeReadError, "before submission"),
+        ):
+            self.sales._submit("jp:", self.day(), self.single)
+        self.assertEqual(handle.call_count, 3)
+        self.assertFalse(self.inputs)
+        self.assertFalse(self.pending.exists())
 
     def test_weekly_limit_and_input_exception(self):
         self.replay(self.one, self.one)

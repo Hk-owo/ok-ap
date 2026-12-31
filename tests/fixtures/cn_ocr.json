@@ -125,6 +125,38 @@
         "打开宝箱，领取任务奖励"
       ]
     },
+    "weekly": {
+      "title": [
+        "往厄残影"
+      ],
+      "region": [
+        "地区委托"
+      ],
+      "solo": [
+        "单人挑战"
+      ],
+      "start": [
+        "开始委托"
+      ],
+      "claim": [
+        "领取结算"
+      ],
+      "rewards": [
+        "宝箱奖励"
+      ],
+      "failed": [
+        "CHALLENGEFAILED"
+      ],
+      "boss_1": [
+        "暗焰兽"
+      ],
+      "boss_2": [
+        "双翼之舞"
+      ],
+      "boss_3": [
+        "灾陨者"
+      ]
+    },
     "example": {
       "confirm_button": [
         "确认"
@@ -371,6 +403,38 @@
       ],
       "wave": [
         "击败敌人波次1/2"
+      ]
+    },
+    "abyss": {
+      "buff_title": [
+        "圜影遗响"
+      ],
+      "continue_room": [
+        "继续"
+      ],
+      "exit_challenge": [
+        "退出挑战"
+      ],
+      "save_exit": [
+        "保存并退出"
+      ],
+      "resume_challenge": [
+        "继续挑战"
+      ],
+      "abandon": [
+        "放弃挑战"
+      ],
+      "leave_without_saving": [
+        "取消"
+      ],
+      "room_cleared": [
+        "QUESTCLEARED"
+      ],
+      "results": [
+        "BATTLERESULTS"
+      ],
+      "failed": [
+        "DUELDEFEAT"
       ]
     },
     "login": {

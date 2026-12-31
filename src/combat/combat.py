@@ -917,6 +917,8 @@ class Combat:
                     continue
                 if abort_on_unexpected_switch and current is not None and observed is not current:
                     return observed
+                if self.slot_state(target).knocked_out:
+                    raise PreemptBlockedError(f"Cannot switch to knocked-out {target.name}")
                 if target.wait_switch():
                     self.sleep(self.switch_poll_interval)
                     continue

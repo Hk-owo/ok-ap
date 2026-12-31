@@ -1,6 +1,8 @@
 """奇波管理任务的纯逻辑与配置回归测试。"""
 
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import cv2
@@ -154,6 +156,14 @@ class TestRequirement(unittest.TestCase):
         self.assertFalse(matches_requirement({}, {}))
 
 
+def _bright_lock_icon(locked: bool, size=(70, 67)) -> np.ndarray:
+    """1080p 小屋实机锁按钮。未锁时框内 98.8% 的像素都符合旧灰色阈值。"""
+    path = Path(__file__).parent / "fixtures/kibo" / ("hut_locked.png" if locked else "hut_unlocked.png")
+    pixels = cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_COLOR)
+    assert pixels is not None, path
+    return cv2.resize(pixels, size)
+
+
 class TestLockIcon(unittest.TestCase):
     @staticmethod
     def _pixels(color, size=(24, 24)):
@@ -170,6 +180,26 @@ class TestLockIcon(unittest.TestCase):
 
     def test_unexpected_shape_is_unlocked(self):
         self.assertFalse(locked_from_pixels(np.zeros((10, 10), dtype=np.uint8)))
+
+    def test_lock_on_light_backdrop_at_different_resolutions(self):
+        for size in ((54, 51), (70, 67), (106, 101)):
+            for state in (False, True):
+                with self.subTest(size=size, state=state):
+                    self.assertIs(lock_state(_bright_lock_icon(state, size)), state)
+
+    def test_partial_gold_and_occlusions_are_not_unlocked(self):
+        partial = _bright_lock_icon(False)
+        partial[32:38, 24:28] = (53, 191, 255)
+        plate = self._pixels((196, 207, 203), size=(67, 70))
+        for color in ((154, 155, 151), (255, 255, 255)):
+            cv2.circle(plate, (32, 34), 20, color, -1)
+            self.assertIsNone(lock_state(plate))
+        edge = self._pixels((205, 205, 205))
+        edge[:, :5] = 70
+        stripe = self._pixels((150, 150, 150))
+        stripe[10:12, :] = 215
+        for pixels in (partial, edge, stripe):
+            self.assertIsNone(lock_state(pixels))
 
 
 class TestSetLocked(unittest.TestCase):
@@ -217,7 +247,32 @@ class TestSetLocked(unittest.TestCase):
         self.click.assert_called_once()
 
     def test_unknown_frame_after_unlock_does_not_confirm(self):
+        self.task.log_warning = mock.Mock()
         self.assertFalse(self.toggle(False, [self.locked, self.blank, None]))
+        self.click.assert_called_once()
+        self.task.log_warning.assert_called_once()
+
+    def test_unlock_animation_temporarily_obscures_rare_icon(self):
+        # 实机解锁时灰锁先出现，奇特标记区域稍后才恢复。遮挡帧不能确认或重发。
+        task = self.task
+        grades = dict.fromkeys(STAT_KEYS, "C")
+        task._wait_detail = mock.Mock(return_value=(self.locked, grades, {}))
+        task._selected = mock.Mock(return_value=True)
+        task._read_name = mock.Mock(return_value="岩甲蜥")
+        task._read_grade_info = mock.Mock(return_value=(grades, {}))
+        task._is_rare = mock.Mock(side_effect=[False, False, None, None, False])
+        task.loop = mock.Mock(return_value=[self.locked, self.locked, self.unlocked, self.unlocked])
+        action = task._scan_slot(67, 133, {"生命": "SSS"}, 0.35, unlock_enabled=True, page=1)
+        self.assertEqual(action, SLOT_UNLOCKED)
+        self.assertEqual(task._is_rare.call_count, 5)
+        self.click.assert_called_once()
+
+    def test_uncertain_guard_cannot_authorize_or_confirm_unlock(self):
+        self.assertFalse(self.toggle(False, [self.locked], lambda _: None))
+        self.click.assert_not_called()
+        guard = mock.Mock(side_effect=[True, None, False, True])
+        self.assertFalse(self.toggle(False, [self.locked, self.unlocked, self.unlocked, self.unlocked], guard))
+        self.assertEqual(guard.call_count, 3)
         self.click.assert_called_once()
 
     def test_changed_target_after_click_does_not_confirm(self):
@@ -231,6 +286,40 @@ class TestSetLocked(unittest.TestCase):
         self.click.side_effect = [False, True, True]
         self.assertTrue(self.toggle(True, [self.unlocked] * 5 + [self.locked]))
         self.assertEqual(self.click.call_count, 3)
+
+    def test_lock_with_missing_stats_and_bright_button_at_1440p(self):
+        # #463 第 5 页：攻击、防御漏读，破韧值和暴击率均已达到 S。
+        task = self.task
+        task.executor.method.width = 2560
+        task.executor.method.height = 1440
+        frame = np.full((1440, 2560, 3), 200, np.uint8)
+        frame[340:470, 580:755] = (235, 235, 200)  # 第 2 行第 3 格高亮
+        frame[478:510, 628:730] = 65
+        frame[483:504, 650:675] = 250
+        frame[185:252, 2054:2124] = _bright_lock_icon(False)
+        locked = frame.copy()
+        locked[185:252, 2054:2124] = _bright_lock_icon(True)
+        task._read_page = mock.Mock(return_value=5)
+        task._read_name = mock.Mock(return_value="普通甲")
+        task.log_info = mock.Mock()
+        grades = ["B2,684", "", "", "S224", "S49.7%", "C52"]
+        task.ocr = mock.Mock(side_effect=[[SimpleNamespace(name=g)] if g else [] for g in grades] * 3)
+        task.loop = mock.Mock(side_effect=[iter([frame, frame]), iter([frame, locked])])
+        action = task._scan_slot(208, 133, dict.fromkeys(STAT_KEYS, "S"), 0.35, page=5)
+        self.assertEqual(action, SLOT_LOCKED)
+        self.click.assert_called_once_with(653 / 800, 70 / 450)
+
+    def test_partial_grades_on_write_frame_block_unlock(self):
+        task = self.task
+        task._wait_detail = mock.Mock(return_value=(self.locked, dict.fromkeys(STAT_KEYS, "C"), {}))
+        task._selected = mock.Mock(return_value=True)
+        task._read_name = mock.Mock(return_value="普通甲")
+        task._is_rare = mock.Mock(return_value=False)
+        task._read_grade_info = mock.Mock(return_value=(dict.fromkeys(STAT_KEYS[:-1], "C"), {}))
+        task.loop = mock.Mock(return_value=[self.locked])
+        action = task._scan_slot(208, 133, {"超限强度": "S"}, 0.35, unlock_enabled=True, page=5)
+        self.assertEqual(action, SLOT_UNCHANGED)
+        self.click.assert_not_called()
 
     def test_selected_card_disappears_before_protective_lock(self):
         self.task._wait_detail = mock.Mock(return_value=(self.unlocked, None, {}))
@@ -510,6 +599,26 @@ class TestRunStartup(unittest.TestCase):
             self.task.run()
         self.assertEqual(scan.call_count, len((67, 137, 208, 278, 348, 419)) * len((59, 133, 208, 282, 356)))
 
+    def test_start_past_last_page_explains_empty_range(self):
+        task = self.task
+        task.tr = lambda message: message
+        task.config_str = mock.Mock(side_effect=lambda k, d="": "S" if k in STAT_KEYS else d)
+        task.config_int = mock.Mock(side_effect=lambda k, d=0: 2 if k == "扫描页数" else d)
+        task.config_float = mock.Mock(return_value=0.35)
+        task._try_enter_hut = mock.Mock(return_value=True)
+        task.loop = mock.Mock(return_value=[self.frame])
+        task._read_page = mock.Mock(return_value=5)
+        task.log_info = mock.Mock()
+        task._scan_slot = mock.Mock()
+        task._goto_next_page = mock.Mock()
+        task.run()
+        task._scan_slot.assert_not_called()
+        task._goto_next_page.assert_not_called()
+        message = task.log_info.call_args.args[0]
+        self.assertIn("第 5 页", message)
+        self.assertIn("第 2 页", message)
+        self.assertIn("未扫描", message)
+
 
 class TestAttributeCounter(unittest.TestCase):
     """审查回归：上锁与解锁必须分别统计，不能都算作「已锁定」。"""
@@ -764,6 +873,14 @@ class TestScanSlot(unittest.TestCase):
             self.task._scan_slot(100, 100, dict.fromkeys(STAT_KEYS, "S"), 0.35, unlock_enabled=True, page=1)
         set_locked.assert_not_called()
 
+    def test_incomplete_grades_cannot_authorize_unlock(self):
+        grades = dict.fromkeys(STAT_KEYS[:-1], "C")
+        self.task._wait_detail = mock.Mock(return_value=self._result(grades))
+        self.task._is_rare = mock.Mock(return_value=False)
+        self.task._set_locked = mock.Mock()
+        self.task._scan_slot(208, 133, {"超限强度": "S"}, 0.35, unlock_enabled=True, page=5)
+        self.task._set_locked.assert_not_called()
+
     def test_read_grade_info_ocr_called_once_per_box(self):
         """回归：一次 _read_grade_info 对六个框各 OCR 一次，不再读两遍。"""
 
@@ -791,6 +908,21 @@ class TestScanSlot(unittest.TestCase):
 
 class TestNameParsing(unittest.TestCase):
     """名字解析：中文/英文逗号分隔、繁简归一、英文大小写、前缀子串匹配。"""
+
+    def test_name_crop_excludes_level_digits(self):
+        # 等级 27 的首位被截断时，相邻帧曾分别读到“岩甲蜥2”和“岩甲蜥27”。
+        task = KiboHutLockTask(mock.MagicMock(), mock.MagicMock())
+        task.executor.method.width = 1920
+        task.executor.method.height = 1080
+        task.executor.device_manager.supported_ratio = 16 / 9
+        task.ocr = mock.Mock(return_value=[])
+        frame = np.zeros((1080, 1920, 3), np.uint8)
+        frame[160, 1305:1440] = 128  # 名字
+        frame[160, 1478:1500] = 255  # 等级
+        task._read_name(frame)
+        crop = task.ocr.call_args.kwargs["box"].crop_frame(frame)
+        self.assertEqual(np.count_nonzero(crop[:, :, 0] == 128), 135)
+        self.assertFalse(np.any(crop == 255))
 
     def test_split_by_both_commas(self):
         self.assertEqual(

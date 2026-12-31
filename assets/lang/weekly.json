@@ -1,0 +1,172 @@
+{
+  "title": {
+    "zh_CN": {
+      "string": "往厄残影"
+    },
+    "zh_TW": {
+      "string": "往厄殘影"
+    },
+    "en_US": {
+      "string": ""
+    },
+    "ja_JP": {
+      "string": "災厄の残影"
+    },
+    "ko_KR": {
+      "string": ""
+    }
+  },
+  "region": {
+    "zh_CN": {
+      "string": "地区委托"
+    },
+    "zh_TW": {
+      "string": "地區委託"
+    },
+    "en_US": {
+      "string": ""
+    },
+    "ja_JP": {
+      "string": "エリアクエスト"
+    },
+    "ko_KR": {
+      "string": ""
+    }
+  },
+  "solo": {
+    "zh_CN": {
+      "string": "单人挑战"
+    },
+    "zh_TW": {
+      "string": "單人挑戰"
+    },
+    "en_US": {
+      "string": ""
+    },
+    "ja_JP": {
+      "string": "シングル挑戦"
+    },
+    "ko_KR": {
+      "string": ""
+    }
+  },
+  "start": {
+    "zh_CN": {
+      "string": "开始委托"
+    },
+    "zh_TW": {
+      "string": "開始委託"
+    },
+    "en_US": {
+      "string": ""
+    },
+    "ja_JP": {
+      "string": "依頼を開始"
+    },
+    "ko_KR": {
+      "string": ""
+    }
+  },
+  "claim": {
+    "zh_CN": {
+      "string": "领取结算"
+    },
+    "zh_TW": {
+      "string": "領取結算"
+    },
+    "en_US": {
+      "string": ""
+    },
+    "ja_JP": {
+      "string": "報酬受取"
+    },
+    "ko_KR": {
+      "string": ""
+    }
+  },
+  "rewards": {
+    "zh_CN": {
+      "string": "宝箱奖励"
+    },
+    "zh_TW": {
+      "string": "寶箱獎勵"
+    },
+    "en_US": {
+      "string": ""
+    },
+    "ja_JP": {
+      "string": "宝箱の報酬"
+    },
+    "ko_KR": {
+      "string": ""
+    }
+  },
+  "failed": {
+    "zh_CN": {
+      "string": "CHALLENGEFAILED"
+    },
+    "zh_TW": {
+      "string": "CHALLENGEFAILED"
+    },
+    "en_US": {
+      "string": "CHALLENGEFAILED"
+    },
+    "ja_JP": {
+      "string": "CHALLENGEFAILED"
+    },
+    "ko_KR": {
+      "string": "CHALLENGEFAILED"
+    }
+  },
+  "boss_1": {
+    "zh_CN": {
+      "string": "暗焰兽"
+    },
+    "zh_TW": {
+      "string": "暗焰獸"
+    },
+    "en_US": {
+      "string": ""
+    },
+    "ja_JP": {
+      "string": "シャドウブレイズ"
+    },
+    "ko_KR": {
+      "string": ""
+    }
+  },
+  "boss_2": {
+    "zh_CN": {
+      "string": "双翼之舞"
+    },
+    "zh_TW": {
+      "string": "雙翼之舞"
+    },
+    "en_US": {
+      "string": ""
+    },
+    "ja_JP": {
+      "string": "双翼の舞"
+    },
+    "ko_KR": {
+      "string": ""
+    }
+  },
+  "boss_3": {
+    "zh_CN": {
+      "string": "灾陨者"
+    },
+    "zh_TW": {
+      "string": "災隕者"
+    },
+    "en_US": {
+      "string": ""
+    },
+    "ja_JP": {
+      "string": "ルダリス"
+    },
+    "ko_KR": {
+      "string": ""
+    }
+  }
+}

@@ -1,14 +1,19 @@
 """家园每日。收菜后按配置顺序执行，所有制作共用同一账号的终端。"""
 
 import time
+from collections.abc import Callable
 from copy import deepcopy
+
+from ok import WaitFailedException
 
 from src.core.base_game_task import BaseGameTask
 from src.core.config_migration import HOME_WAIT_KEYS, legacy_sale_minutes, migrate_home_daily, migrate_home_options
 from src.data.home_orders import output_ids
+from src.data.page import PageNotFoundError
 from src.home.farm_hut import FarmHut
 from src.home.harvest import claim_home
 from src.home.orders.board import OrderBoard
+from src.home.reading import HomeReadError
 from src.home.scheduler import (
     OrderSelectionTimeout,
     craftable_bound,
@@ -94,7 +99,9 @@ class HomeDailyTask(BaseGameTask):
                 sale = settings.policy if any(k in settings.sale_items for k in output_ids(item)) else None
                 terminal.add_request(item, quantity, owner=owner, sale=sale, revision=snapshot["revision"])
 
-    def prepare(self, *, issued=None, settings=None, terminal=None):
+    def prepare(
+        self, *, issued=None, settings=None, terminal=None, recover_farm: Callable[[Exception], None] | None = None
+    ):
         """只登记请求。独立运行和一键日常都不在这里启动制作。"""
         settings = settings or HomeSettings.read(self.config)
         terminal = task_terminal(self, terminal) if settings.orders or settings.crafts else None
@@ -102,15 +109,23 @@ class HomeDailyTask(BaseGameTask):
         claim_home(self)
         if settings.limits:
             SeedShop(self).buy(settings.limits)
+        completed = True
         if settings.ratios:
-            FarmHut(self).adjust_daily(settings.ratios)
+            try:
+                FarmHut(self).adjust_daily(settings.ratios)
+            except (HomeReadError, PageNotFoundError, WaitFailedException, TimeoutError) as exc:
+                # 仅一键日常提供归位策略。归位失败继续抛出，成功则保留失败记录并从订单接着执行。
+                if recover_farm is None:
+                    raise
+                recover_farm(exc)
+                completed = False
         if terminal is not None:
             scanned = set()
             if settings.orders:
                 self._orders(settings, terminal, issued if issued is not None else set(), scanned, collected_at)
             if settings.crafts:
                 self._crafts(settings, terminal, scanned, collected_at)
-        return True
+        return completed
 
     def run(self):
         settings = HomeSettings.read(self.config)

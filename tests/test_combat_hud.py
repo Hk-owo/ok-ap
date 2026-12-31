@@ -103,6 +103,13 @@ class TestCombatHud(unittest.TestCase):
                     resized = cv2.resize(frame, size)
                     self.assertEqual(tuple(skill_ready(resized, key) for key in keys), expected)
 
+    def test_cooldown_digits_crossing_bright_skill_art(self):
+        # 亮线穿过个位倒计时，前后各保留就绪样本，避免把技能图案识别成数字。
+        for index, frame in enumerate(hud_frames("e_countdown.webp", 13, 1702, 948)):
+            for size in [(1280, 720), (1920, 1080), (2560, 1440)]:
+                with self.subTest(index=index, size=size):
+                    self.assertEqual(skill_ready(cv2.resize(frame, size), "e"), index in (0, 1, 12))
+
     def test_partially_filled_fan_and_bonded_fan(self):
         for index, frame in enumerate(hud_frames("fan_states.png", 4, 1100, 650)):
             for size in [(1280, 720), (1920, 1080), (2560, 1440)]:

@@ -46,7 +46,6 @@ class AccountConfigTab(CustomTab):
 
     def __init__(self):
         super().__init__()
-        self._loaded_once = False
         self._building = False
 
         self.overrides_data: AccountOverridesStore = {
@@ -82,10 +81,7 @@ class AccountConfigTab(CustomTab):
 
     def showEvent(self, event):
         super().showEvent(event)
-        if not self._loaded_once and self.executor is not None:
-            self._loaded_once = True
-            self.refresh_from_source()
-        elif self.executor is not None:
+        if self.executor is not None:
             self.sync_from_source()
 
     # ---------- UI ----------
@@ -194,9 +190,6 @@ class AccountConfigTab(CustomTab):
             self.render_task_editor()
         finally:
             self._building = False
-
-    def refresh_from_source(self):
-        self.sync_from_source()
 
     def _collect_tasks(self):
         if self.executor is None:
@@ -317,9 +310,14 @@ class AccountConfigTab(CustomTab):
     def _editor_card_key(self, account_key: str, task_class: str) -> str:
         return f"{account_key}::{task_class}"
 
+    def _discard_editor_card(self, key: str):
+        card = self._editor_cards.pop(key, None)
+        if card is not None:
+            card.deleteLater()
+
     def _evict_editor_cache(self):
         while len(self._editor_cards) > _EDITOR_CARD_CACHE_MAX:
-            self._editor_cards.popitem(last=False)
+            self._discard_editor_card(next(iter(self._editor_cards)))
 
     def _build_virtual_config(self, task, account_key: str, account_name: str):
         accounts = self.overrides_data.get("accounts") or {}
@@ -367,8 +365,7 @@ class AccountConfigTab(CustomTab):
         if cache_key in self._editor_cards:
             card = self._editor_cards[cache_key]
             if card.config == card.config.initial and card.config != virtual_config:
-                self._editor_cards.pop(cache_key)
-                card.deleteLater()
+                self._discard_editor_card(cache_key)
         if cache_key in self._editor_cards:
             card = self._editor_cards[cache_key]
             self._editor_cards.move_to_end(cache_key)
@@ -491,7 +488,7 @@ class AccountConfigTab(CustomTab):
             return self.overrides_data
 
         self.overrides_data = update_overrides(clear_task)
-        self._editor_cards.pop(self._editor_card_key(account_key, task_class), None)
+        self._discard_editor_card(self._editor_card_key(account_key, task_class))
         self.render_task_editor()
         self._set_status(
             self.tr("已清空：{account} / {task} 覆盖").format(
@@ -514,7 +511,7 @@ class AccountConfigTab(CustomTab):
         self.overrides_data = update_overrides(clear_account)
         keys_to_remove = [k for k in self._editor_cards if k.startswith(f"{account_key}::")]
         for k in keys_to_remove:
-            self._editor_cards.pop(k, None)
+            self._discard_editor_card(k)
         self.render_task_editor()
         self._set_status(
             self.tr("已清空账号全部覆盖：{account}").format(account=self.current_account_name or account_key)

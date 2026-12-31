@@ -41,6 +41,7 @@ Python 模块文件统一用 `snake_case.py`，`tests/` 中的测试文件用 `t
 | `src/image/world_level.py` | 区域地图左上角世界等级胶囊、星脉难度切换页及锁定状态（环匹配与锁孔连通域）的单帧识别 |
 | `src/data/map_images.py` | 下载社区彩色地图、检查地形对齐并缓存，供巡游编辑器、报告和工坊封面使用 |
 | `src/image/combat_hud.py`、`src/image/element_marks.py` | 战斗与技能 HUD、首领架势状态、全队元素印记计数 |
+| `src/image/abyss.py` | 汐变圜影关卡列表的横向定位、锁定状态及列表、准备和结算画面的星数识别 |
 | `src/data/char_templates.py` | 内置角色头像加载、本机头像与绑定索引 |
 | `src/interaction/` | 窗口与键鼠：`GameInteraction`、`CloudInteraction`、`GameChildSessionInteraction`、`child_session_agent`（子会话独立 Agent 入口：单 STA 线程 WGC 捕获、无边框 1080p 窗口贴合、前台保活与 `SendInput` 相对鼠标）、`ChildSessionLogonGuard`（子会话登录防护：Run/RunOnce 策略、StartupApproved 启动目录与 Run/Run32、UWP 启动项、含隐藏项的登录/会话切换计划任务以及 MuMu/UU 远程服务暂避与崩溃恢复）、`Mouse`、`ScreenPosition`。各输入后端与自动冲刺共用 `key_mapping.py`，任务传入原始键名，由发送端映射一次 |
 | `src/image/` | 图像算法：`rotated_template`（旋转模板匹配）、`stability`（图像指纹）、`frame_processes`、`hsv_config`、`button_detector`（固定 Box 按钮检测，无 OCR）、`glow_target_detector`（可射击光圈，HSV+圆弧拟合）、`treasure_band_detector`（开锁颜色带，HSV+连通域）、`rhythm_detector`（音游音符及长条头尾）、`jenga_detector`（祖赞卡之梯的悬挂图腾与塔顶）、`kibo_pair_detector` 和 `kibo_pair_solver`（奇波好伙伴的棋盘识别和配对规划） |
@@ -78,7 +79,7 @@ Python 模块文件统一用 `snake_case.py`，`tests/` 中的测试文件用 `t
 | `src/image/home_forge.py` | 锻造铺套装竖卡、左对齐难度胶囊、4 格原料与红字及数量控件防呆的单帧识别 |
 | `src/image/home_inventory.py`、`src/image/home_order_board.py` | 背包常规分类与装备 5 部位子页签、按部位全量装备两阶段粗筛与双掩码精验、重叠行去重，以及订单行与卡片的单帧识别 |
 | `src/image/home_hatch.py` | 孵化桩的蛋格位置、特殊标志、右页资质标签、队列占用状态和滚动条 |
-| `src/image/raid_notice.py` | 识别左侧「危机讨伐」通知的倒计时，供孵化桩和种子小铺共用 |
+| `src/image/raid_notice.py` | 识别左侧「危机讨伐」通知的倒计时，供背包、建筑管理、孵化桩和种子小铺共用 |
 | `src/data/lang/` | `assets/lang/*.json` 的读取器 |
 | `ok_templates/` | 内置模板页截取的完整游戏画面和源标注 `coco_annotations.json` |
 | `assets/templates/` | 随应用发布的拆分模板，每个 PNG 保存一个标注区域 |
@@ -467,6 +468,8 @@ uv run --locked python -m unittest discover -s tests -p "test_home*.py"
   背包物品复用同版本配方、锻造和矿场预览图标，其余物品图标补充到 `items/`。
   更新数据时运行家园订单回归，检查所有中高级需求的产物和图标。
 - 一次性任务和家园终端的「更新背包库存」共用 `HomeInventoryTask`，一键收集后扫描背包，核对入包量并应用补货规则。两个入口都只登记补货请求。
+- 左侧「危机讨伐」通知会遮住背包分类和部分物品。扫描时跳过遮挡帧，等通知消失后重新核对页签和网格。
+  入口和翻页的计时扣除遮挡时间，单次等待最多延长 90 秒。超时仍无法核实库存时，本次扫描失败。
 - `HomeInventory(task).scan()` 从菜单打开背包，返回以常规物品 ID 为键的 `Counter`，不会访问「装备」分类。
   未持有的物品查得 0。默认扫描配方、订单、家园出售涉及的可入包物品，以及材料和食材分类（含种子）。
   传入 ID 集合时只访问相关分类，只对命中格子的数量做批量识别。
@@ -1062,7 +1065,7 @@ ok-script 维护安装根目录的 `configs/`（任务参数和界面设置）�
 
 在触发任务里启用「自动战斗」后，手动进入战斗即可接管。实机可从 F4 的「日常委托」选择「结晶萃取」或「首领挑战」，进入单人挑战，再走到调查点。
 
-自动战斗、委托每日和刷闪通过 `Combat(self)`
+自动战斗、委托每日、自动周本和刷闪通过 `Combat(self)`
 或对应子类按「战斗方案」优先级列表选择方案。
 检测到入战且队伍 HUD 就绪时，从上到下依次将当前队伍与列表中各方案的要求匹配，
 首个命中的方案立即生效并跳过后续方案；均不匹配时由末尾固定的内置调度器（`META`）兜底，本场调度和收尾共用同一份实现。
@@ -2031,7 +2034,8 @@ uv run --locked python -m unittest discover -s tests -p test_game_text.py
   调查任务按 OCR 语言读取图鉴，用完整编号关联各服名称，保留以国服名称保存的调查进度。
   同名条目不自动选用。预检三服数据时运行
   `uv run --locked python tools/sync_game_update.py --steps text`。
-- `kibo_survey` 和 `abyss_survey` 的完整 OCR 标签取自配置表和对应语言的
+- `abyss` 的挑战、保存和续战按钮按游戏文本表核对，结算标题按画面中的英文美术字去空白并转成大写。
+  `kibo_survey` 和 `abyss_survey` 的完整 OCR 标签取自配置表和对应语言的
   `ast_staticTextKeyConfig.asset`。国服单队暂停页另取控件原文。
   试用新表时，若界面资源版本不同，同时指定 `--version` 和 `--texture-version`。
   `--write` 只同步所选区服的完整标签，短词和正则用客户端原文复核。
@@ -2099,6 +2103,20 @@ OCR 数据在 `assets/lang/commission.json`，下拉菜单的本地化名称在 
   [Game8 日服选关截图](https://img.game8.jp/13279998/6dcb93730b4c3103ded4366ade9ba055.webp/original)
 
 [jp-client]: https://github.com/KiboTL/text/blob/e2f4a7b7e076693e7c54ddc0cec5a2b29aaac31e/official/table/dungeon_material.jsonl
+
+### 往厄残影与周本队列
+
+`tools/sync_game_text.py --write` 按解包表 `dungeon_weekly.sortId` 排序，
+用 `dungeongroup` 合并各档难度。
+同一周本的名称和体力消耗必须一致。三服按分组、顺序和消耗核对，生成
+`assets/data/weekly.json`、`assets/lang/weekly.json`、菜单译名及 OCR 样本。
+新增分组后还需运行 `uv run --locked python tools/gen_lang_stubs.py`。
+
+`CommissionWeeklyTask` 和 `CommissionDailyTask` 共用体力识别及脚本战斗。
+周本只领取一份奖励。队列按位置保存分组 ID，允许重复，`next` 标记下次挑战的条目。
+开托管或手动领取前，`pending` 记录开箱前的周次数。看到对应周本的宝箱奖励结算或确认周次数减少一次后，
+将下一项和清除待核对标记的结果一起写入任务配置。回到列表核对次数后才可再次挑战。
+结果不明时由用户核对后重选起点。战败只选「退出挑战」，保留本次位置。
 
 ## 测试
 

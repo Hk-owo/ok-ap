@@ -1,0 +1,38 @@
+{
+  "当期深渊已全部三星通关。": {
+    "zh_TW": "當期深淵已全部三星通關。",
+    "en_US": "All Abyss stages this season have three stars.",
+    "ja_JP": "今期の深淵の全ステージを星3でクリアしました。",
+    "ko_KR": "이번 시즌 심연의 모든 스테이지에서 별 3개를 획득했습니다."
+  },
+  "当期深渊第{level}关尚未解锁。": {
+    "zh_TW": "當期深淵第{level}關尚未解鎖。",
+    "en_US": "Stage {level} of this season’s Abyss is still locked.",
+    "ja_JP": "今期の深淵のステージ{level}はまだ解放されていません。",
+    "ko_KR": "이번 시즌 심연의 {level}스테이지가 아직 잠겨 있습니다."
+  },
+  "当期深渊第{level}关未获三星，已停止挑战。": {
+    "zh_TW": "當期深淵第{level}關未獲三星，已停止挑戰。",
+    "en_US": "Stopped at Abyss stage {level} because the run earned fewer than three stars.",
+    "ja_JP": "今期の深淵のステージ{level}で星3を獲得できなかったため、挑戦を停止しました。",
+    "ko_KR": "이번 시즌 심연의 {level}스테이지에서 별 3개를 획득하지 못해 도전을 중단했습니다."
+  },
+  "深渊挑战长时间没有进展，请检查游戏画面。": {
+    "zh_TW": "深淵挑戰長時間沒有進展，請檢查遊戲畫面。",
+    "en_US": "The Abyss challenge has stalled. Check the game screen.",
+    "ja_JP": "深淵の挑戦が進んでいません。ゲーム画面を確認してください。",
+    "ko_KR": "심연 도전이 진행되지 않습니다. 게임 화면을 확인하세요."
+  },
+  "自动深渊": {
+    "zh_TW": "自動深淵",
+    "en_US": "Auto Abyss",
+    "ja_JP": "深淵自動攻略",
+    "ko_KR": "자동 심연"
+  },
+  "请先通关常驻深渊并配好队伍和被动。按顺序挑战当期未满三星的关卡，未获三星时停止。": {
+    "zh_TW": "請先通關常駐深淵並配好隊伍和被動。依序挑戰當期未滿三星的關卡，未獲三星時停止。",
+    "en_US": "Clear the permanent Abyss stages and set up your teams and passives first. Plays this season’s stages in order, skipping three-star clears and stopping if a run earns fewer than three stars.",
+    "ja_JP": "常設の深淵をクリアし、編成とパッシブを設定しておいてください。今期の星3未達成のステージに順番に挑戦し、星3を獲得できなかった時点で停止します。",
+    "ko_KR": "먼저 상시 심연을 클리어하고 파티와 패시브를 설정하세요. 이번 시즌에 별 3개를 달성하지 못한 스테이지에 순서대로 도전하며, 별 3개를 획득하지 못하면 멈춥니다."
+  }
+}

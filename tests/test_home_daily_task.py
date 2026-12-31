@@ -12,6 +12,7 @@ from src.data.feature_list import FeatureList
 from src.data.home_seeds import SHOP_SEEDS, SeedKind
 from src.data.page import (
     Page,
+    PageNotFoundError,
     page_home,
     page_home_buildings,
     page_home_farm_hut,
@@ -19,11 +20,13 @@ from src.data.page import (
     page_home_seed_storage,
     page_home_shiny_treasure,
     page_main,
+    page_menu,
 )
 from src.home.farm_hut import FarmHut
 from src.home.harvest import claim_home
 from src.home.hatch import HatchClaimFailed
 from src.home.incubate import HatchIncubator, HatchPlacementFailed
+from src.home.reading import HomeReadError
 from src.tasks.daily.home_config import HomeSettings
 from src.tasks.onetime.daily_task import DailyTask
 from src.tasks.onetime.home_daily_task import HomeDailyTask
@@ -258,6 +261,126 @@ class TestHomeDailyFlow(unittest.TestCase):
         daily.screenshot = self.steps.screenshot
         daily.log_info = Mock()
         return daily
+
+    def _daily_with_farm(self):
+        daily = self._daily_with_followup()
+        daily.config["家园每日"] = True
+        self.home.config["调整耕作小屋"] = True
+        self.steps.farm.side_effect = HomeReadError("Could not deposit seed 310006")
+        return daily
+
+    def test_farm_failure_resumes_orders_crafts_and_daily_only_after_reaching_main(self):
+        daily = self._daily_with_farm()
+        self.home.config.update({"自动买种子": True, "家园订单": True, "制作": True})
+        self.home._orders = self.steps.orders
+        self.home._crafts = self.steps.crafts
+        daily.ui_goto = self.steps.recover
+        self.steps.recover.return_value = True
+        with patch("src.tasks.onetime.home_daily_task.task_terminal", return_value=Mock()):
+            daily.run()
+        self.assertEqual(
+            [c[0] for c in self.steps.mock_calls],
+            [
+                "ensure_main",
+                "claim",
+                "buy",
+                "farm",
+                "screenshot",
+                "recover",
+                "orders",
+                "crafts",
+                "ensure_main",
+                "hatch",
+                "ensure_main",
+                "followup",
+            ],
+        )
+        self.steps.screenshot.assert_called_once_with("DailyTask_FarmHutFailed")
+        self.assertEqual(self.steps.recover.call_args.args, (page_main,))
+        summary = daily.daily_runner.final_summary
+        self.assertEqual(summary["status"], "部分失败")
+        self.assertIn("Could not deposit seed 310006", summary["failure_details"][""]["家园每日"])
+        self.assertEqual(summary["per_round"][0]["failed"], ["家园每日"])
+        self.assertEqual(summary["per_round"][0]["success"], ["孵化奇波", "每日收菜"])
+
+    def test_farm_recovery_retries_only_recognized_exits_and_waits_for_main(self):
+        daily = self._daily_with_farm()
+        daily._logged_in = True
+        self.executor.exit_event.is_set.return_value = False
+        daily.is_task_disabled = Mock(return_value=False)
+        daily.sleep = Mock()
+        daily._handle_bond_level_up = Mock(return_value=False)
+        daily._ui_route_page = lambda destination, frame: frame if isinstance(frame, Page) else None
+        daily.is_loading_screen = lambda frame: isinstance(frame, str) and frame == "loading"
+        daily.handle_confirm = Mock()
+        daily.find_confirm_button = Mock(return_value=None)
+        daily.find_panel_close_button = Mock(return_value=None)
+        daily.send_key = self.steps.key
+        now = 0.0
+        daily.active_time = lambda: now
+        unknown = np.zeros((1080, 1920, 3), np.uint8)
+
+        def screens(*args, **kwargs):
+            nonlocal now
+            for frame in (
+                page_home_seed_storage,
+                None,
+                "loading",
+                unknown,
+                unknown,
+                page_home_seed_storage,
+                page_home_seed_storage,
+                page_home_farm_hut,
+                page_home,
+                page_menu,
+                *([page_main] * 4),
+            ):
+                now += 0.6
+                if frame is page_main:
+                    self.steps.hatch.assert_not_called()
+                yield frame
+
+        daily.loop = screens
+        daily.run()
+        self.assertEqual([c.args[0] for c in self.steps.key.call_args_list], ["esc"] * 6)
+        daily.handle_confirm.assert_not_called()
+        self.steps.hatch.assert_called_once()
+        self.steps.followup.assert_called_once()
+
+    def test_failed_farm_recovery_stops_orders_and_followups(self):
+        for error in (WaitFailedException("归位超时"), PageNotFoundError("未知页面"), False):
+            with self.subTest(error=error):
+                self.steps.reset_mock()
+                daily = self._daily_with_farm()
+                daily.ui_goto = Mock(side_effect=[error])
+                self.home.config["家园订单"] = True
+                self.home._orders = self.steps.orders
+                expected = TaskDisabledException if error is False else type(error)
+                with (
+                    patch("src.tasks.onetime.home_daily_task.task_terminal", return_value=Mock()),
+                    self.assertRaises(expected),
+                ):
+                    daily.run()
+                self.steps.orders.assert_not_called()
+                self.steps.hatch.assert_not_called()
+                self.steps.followup.assert_not_called()
+
+    def test_only_expected_farm_errors_in_one_click_daily_can_recover(self):
+        daily = self._daily_with_farm()
+        daily.ui_goto = Mock(return_value=True)
+        with self.assertRaises(HomeReadError):
+            self.home.run()
+        for error in (TaskDisabledException(), ValueError("bad config"), RuntimeError("unexpected")):
+            with self.subTest(error=type(error)):
+                self.steps.farm.side_effect = error
+                with self.assertRaises(type(error)):
+                    daily.run()
+        self.home.config["自动买种子"] = True
+        self.steps.buy.side_effect = HomeReadError("种子购买未确认")
+        with self.assertRaisesRegex(HomeReadError, "种子购买未确认"):
+            daily.run()
+        daily.ui_goto.assert_not_called()
+        self.steps.followup.assert_not_called()
 
     def test_hatch_failure_records_screenshot_then_recovers_and_continues_daily(self):
         daily = self._daily_with_followup()

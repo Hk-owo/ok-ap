@@ -214,6 +214,14 @@ class TestSelectedCardPixels(unittest.TestCase):
         img[8:32, 20:40] = (230, 150, 40)  # 高饱和蓝立绘，cyan 单条件会命中
         self.assertFalse(selected_card_from_pixels(img))
 
+    def test_cyan_backdrop_beside_unselected_card(self):
+        # #463 小屋第二行第二格：左侧青色背景和亮色草地同时存在，但没有选中光效。
+        img = np.full((40, 60, 3), (216, 223, 220), np.uint8)
+        img[:, :15] = (220, 230, 190)
+        self.assertFalse(selected_card_from_pixels(img))
+        img[30:, :15] = (240, 245, 200)
+        self.assertTrue(selected_card_from_pixels(img))
+
     def test_none_and_wrong_shape_are_safe(self):
         self.assertFalse(selected_card_from_pixels(None))
         self.assertFalse(selected_card_from_pixels(np.zeros((10, 10), dtype=np.uint8)))

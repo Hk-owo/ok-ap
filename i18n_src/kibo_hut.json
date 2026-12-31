@@ -248,6 +248,12 @@
     "ja_JP": "異彩と星彩",
     "ko_KR": "이색 및 성색"
   },
+  "当前在第 {start} 页，已超过设定的第 {end} 页，未扫描。请切换小屋或调大扫描页数。": {
+    "zh_TW": "目前在第 {start} 頁，已超過設定的第 {end} 頁，未掃描。請切換小屋或調大掃描頁數。",
+    "en_US": "No pages scanned. The current page ({start}) is past the last page set for scanning ({end}). Switch huts or increase Scan Pages.",
+    "ja_JP": "現在のページ（{start}）が設定した最終ページ（{end}）を超えているため、スキャンしませんでした。小屋を切り替えるか、スキャンページ数を増やしてください。",
+    "ko_KR": "현재 페이지({start})가 설정한 마지막 페이지({end})를 넘어 스캔하지 않았습니다. 키보 집을 바꾸거나 스캔 페이지 수를 늘려 주세요."
+  },
   "待核对进化": {
     "zh_TW": "待核對進化",
     "en_US": "Evolution awaiting verification",
@@ -319,6 +325,12 @@
     "en_US": "Could not verify the evolution dialog. Stopping the scan.",
     "ja_JP": "進化の確認画面を確認できないため、スキャンを中止します。",
     "ko_KR": "진화 확인 창을 인식할 수 없어 스캔을 중지합니다."
+  },
+  "未能确认当前奇波的锁定状态，请手动核对。": {
+    "zh_TW": "未能確認目前奇波的鎖定狀態，請手動核對。",
+    "en_US": "Could not confirm whether the selected Kibo is locked. Please check manually.",
+    "ja_JP": "選択中のキボのロック状態を確認できませんでした。手動で確認してください。",
+    "ko_KR": "선택한 키보의 잠금 상태를 확인하지 못했습니다. 직접 확인해 주세요."
   },
   "未能确认筛选类型为 {name}，跳过该类型以避免误解锁。": {
     "zh_TW": "未能確認篩選類型為 {name}，跳過該類型以避免誤解鎖。",

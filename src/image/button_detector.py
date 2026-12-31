@@ -58,6 +58,8 @@ import cv2
 import numpy as np
 from ok import Box
 
+from src.image.frame_processes import clamp_box, to_bgr
+
 #: HSV 三元组 (H, S, V)
 HSV = tuple[int, int, int]
 #: 一对 HSV 三元组：((h_min, s_min, v_min), (h_max, s_max, v_max))
@@ -344,7 +346,7 @@ class ButtonDetector:
             return ButtonDetection(False, failed="empty_input")
 
         frame_height, frame_width = frame.shape[:2]
-        x, y, width, height = self._clamp_box(box, frame_width, frame_height)
+        x, y, width, height = clamp_box(box, frame_width, frame_height)
         if width < t.min_roi_size or height < t.min_roi_size:
             return ButtonDetection(
                 False,
@@ -356,7 +358,7 @@ class ButtonDetector:
         if roi.size == 0:
             return ButtonDetection(False, failed="empty_roi")
 
-        hsv = cv2.cvtColor(self._to_bgr(roi), cv2.COLOR_BGR2HSV)
+        hsv = cv2.cvtColor(to_bgr(roi), cv2.COLOR_BGR2HSV)
         text_mask = self._text_mask(hsv)
         text_mask = self._close(text_mask, width, height)
 
@@ -516,24 +518,6 @@ class ButtonDetector:
         return round(0.5 + 0.5 * score, 4)
 
     # ── 工具 ─────────────────────────────────────────────────
-
-    @staticmethod
-    def _clamp_box(box, frame_width: int, frame_height: int) -> tuple[int, int, int, int]:
-        """把 Box 裁剪到帧内，返回 (x, y, width, height)。"""
-        x = max(0, min(int(box.x), max(0, frame_width - 1)))
-        y = max(0, min(int(box.y), max(0, frame_height - 1)))
-        width = max(0, min(int(box.width), frame_width - x))
-        height = max(0, min(int(box.height), frame_height - y))
-        return x, y, width, height
-
-    @staticmethod
-    def _to_bgr(roi: np.ndarray) -> np.ndarray:
-        """统一成 3 通道 BGR，兼容灰度 / BGRA 输入。"""
-        if roi.ndim == 2:
-            return cv2.cvtColor(roi, cv2.COLOR_GRAY2BGR)
-        if roi.shape[2] == 4:
-            return cv2.cvtColor(roi, cv2.COLOR_BGRA2BGR)
-        return roi
 
     @staticmethod
     def _odd(value: float, minimum: int) -> int:

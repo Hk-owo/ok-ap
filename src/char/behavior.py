@@ -295,7 +295,7 @@ class BaseBehavior:
         """确认已切换到其他角色后清理本次驻场状态。"""
 
     def can_take_turn(self) -> bool:
-        return True
+        return not self.combat.slot_state(self.char).knocked_out
 
     def should_defer_skill_turn(self) -> bool:
         return False
@@ -418,6 +418,35 @@ class BaseBehavior:
         result = self.char.cast_skill_once(key, settle=settle)
         if result is SkillCastResult.CONFIRMED:
             self._confirmed_skills[key] = self.clock.now
+        return result
+
+    def _cast_single_charge(self, key: str) -> SkillCastResult:
+        """入场和星决演出会吞后续输入。只在同一角色的单次充能技能仍亮时补发。"""
+        if not self._can_continue() or not self.can_take_turn() or self.turn_timed_out():
+            return SkillCastResult.NOT_SENT
+        result = self.cast_skill_once(key, settle=0.23)
+        if result is SkillCastResult.CONFIRMED:
+            return result
+        for frame in self.task.loop(time_out=1.0, raise_if_time_out=False):
+            if frame is None:
+                continue
+            if self.combat.update_state(frame) is not self.char or not self._can_continue() or self.turn_timed_out():
+                break
+            if not self.can_take_turn():
+                break
+            if not self.skill_ready(key, frame=frame):
+                # 冷却可能在上次动作的确认窗口之后才出现。沿用同角色、同画面的确认条件。
+                if result.sent:
+                    self._confirmed_skills[key] = self.clock.now
+                    if key == "e":
+                        self.combat.remember_skill_cooldown(self.char, frame=frame)
+                    return SkillCastResult.CONFIRMED
+                break
+            attempt = self.cast_skill_once(key, settle=0.23)
+            if attempt is SkillCastResult.CONFIRMED:
+                return attempt
+            if attempt.sent:
+                result = attempt
         return result
 
     def confirmed_remaining(self, keys: tuple[str, ...], duration: float) -> float:

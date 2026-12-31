@@ -191,6 +191,12 @@
     "ja_JP": "育成素材",
     "ko_KR": "육성 재료"
   },
+  "冷香蜡烛": {
+    "zh_TW": "冷香蠟燭",
+    "en_US": "Cool Aroma Candle",
+    "ja_JP": "冷香キャンドル",
+    "ko_KR": "향초"
+  },
   "出售": {
     "zh_TW": "出售",
     "en_US": "Sell",
@@ -569,6 +575,12 @@
     "ja_JP": "手動",
     "ko_KR": "수동"
   },
+  "手捧花束": {
+    "zh_TW": "手捧花束",
+    "en_US": "Handheld Bouquet",
+    "ja_JP": "ブーケ",
+    "ko_KR": "꽃다발"
+  },
   "按实际入包数量完成请求。制作时会消耗家园订单所列物品并交单。": {
     "zh_TW": "依實際入包數量完成請求。製作時會消耗家園訂單所列物品並交單。",
     "en_US": "Progress counts items received in the backpack. Crafting also consumes the items listed in home orders and submits them.",
@@ -827,6 +839,12 @@
     "ja_JP": "依頼元",
     "ko_KR": "출처"
   },
+  "桌上游戏组合": {
+    "zh_TW": "桌上遊戲組合",
+    "en_US": "Tabletop Game Set",
+    "ja_JP": "卓上ゲームセット",
+    "ko_KR": "보드게임 세트"
+  },
   "正在执行生产计划…": {
     "zh_TW": "正在執行生產計劃…",
     "en_US": "Carrying out the crafting plan…",
@@ -862,6 +880,12 @@
     "en_US": "Each visit queues up to 4 slots as space permits; only items received in the backpack count toward the request.",
     "ja_JP": "1回の訪問で空き枠に応じて最大4回まで予約され、バッグに入った装備だけが依頼に反映されます。",
     "ko_KR": "방문마다 빈 슬롯에 맞춰 최대 4회까지 예약되며, 가방에 들어온 장비만 요청에 반영됩니다."
+  },
+  "水晶饰品套装": {
+    "zh_TW": "水晶飾品套裝",
+    "en_US": "Crystal Accessory Set",
+    "ja_JP": "水晶の装飾セット",
+    "ko_KR": "수정 장신구 세트"
   },
   "汇总背包中各星级的产物，按「库存 ÷ 比例」由缺到足轮选最多 12 格种子（更缺且数量不少于当前项的优先入选），再按更缺、同种数量多、同量高星排序配置。": {
     "zh_TW": "加總背包中各星級的產物，依「庫存 ÷ 比例」由缺到足輪選最多 12 格種子（更缺且數量不少於目前項的優先入選），再依更缺、同種數量多、同量高星排序配置。",
@@ -899,17 +923,35 @@
     "ja_JP": "ゲーム内の操作は反映されましたが、台帳が変更されました。在庫と製作依頼を確認してから続行してください。",
     "ko_KR": "게임 내 작업이 반영되었지만 장부가 변경되었습니다. 재고와 제작 요청을 확인한 후 계속하세요."
   },
+  "满盛果篮": {
+    "zh_TW": "滿盛水果籃",
+    "en_US": "Brimming Fruit Basket",
+    "ja_JP": "山盛り果物かご",
+    "ko_KR": "과일 바구니"
+  },
   "点击失败，已停止购买。": {
     "zh_TW": "點擊失敗，已停止購買。",
     "en_US": "Click failed. Purchasing stopped.",
     "ja_JP": "クリックに失敗したため、購入を停止しました。",
     "ko_KR": "클릭에 실패하여 구매를 중단했습니다."
   },
+  "烤肉饭兑换券": {
+    "zh_TW": "烤肉飯兌換券",
+    "en_US": "Grilled Meat Rice Voucher",
+    "ja_JP": "炙り肉丼の引換券",
+    "ko_KR": "고기덮밥 교환권"
+  },
   "物品": {
     "zh_TW": "物品",
     "en_US": "Item",
     "ja_JP": "アイテム",
     "ko_KR": "아이템"
+  },
+  "特制花草茶": {
+    "zh_TW": "特製花草茶",
+    "en_US": "Special Herbal Tea",
+    "ja_JP": "特製ハーブティー",
+    "ko_KR": "특제 허브차"
   },
   "生产数量": {
     "zh_TW": "生產數量",
@@ -946,6 +988,12 @@
     "en_US": "White",
     "ja_JP": "白色",
     "ko_KR": "흰색"
+  },
+  "皮革手帐本": {
+    "zh_TW": "皮革手帳本",
+    "en_US": "Leather Journal",
+    "ja_JP": "皮革の手帳",
+    "ko_KR": "가죽 수첩"
   },
   "目前仅支持收取": {
     "zh_TW": "目前僅支援收取。",
@@ -1011,6 +1059,12 @@
     "ja_JP": "紫武器",
     "ko_KR": "보라색 무기"
   },
+  "红宝虫手帕": {
+    "zh_TW": "紅寶蟲手帕",
+    "en_US": "Rubybug Handkerchief",
+    "ja_JP": "ルビッツのハンカチ",
+    "ko_KR": "루비벌레 손수건"
+  },
   "终端": {
     "zh_TW": "終端",
     "en_US": "Terminal",
@@ -1068,6 +1122,12 @@
     "en_US": "Auto-restock",
     "ja_JP": "自動補充",
     "ko_KR": "자동 보충"
+  },
+  "苗鸡玩偶": {
+    "zh_TW": "苗雞玩偶",
+    "en_US": "Sprout Chick Plushie",
+    "ja_JP": "キャベッコのぬいぐるみ",
+    "ko_KR": "병아리 인형"
   },
   "药剂": {
     "zh_TW": "藥劑",
@@ -1182,6 +1242,30 @@
     "en_US": "Farm hut",
     "ja_JP": "耕作小屋の調整",
     "ko_KR": "경작 오두막 설정"
+  },
+  "购买奇波养成": {
+    "zh_TW": "購買奇波養成",
+    "en_US": "Buy Kibo Growth Items",
+    "ja_JP": "キボ育成素材を購入",
+    "ko_KR": "키보 육성 상품 구매"
+  },
+  "购买幻彩星结卡": {
+    "zh_TW": "購買幻彩星結卡",
+    "en_US": "Buy Rainbow Starlink Cards",
+    "ja_JP": "虹色の星結カードを購入",
+    "ko_KR": "무지개 스타링크 카드 구매"
+  },
+  "购买礼物": {
+    "zh_TW": "購買禮物",
+    "en_US": "Buy Gifts",
+    "ja_JP": "ギフトを購入",
+    "ko_KR": "선물 구매"
+  },
+  "购买角色养成": {
+    "zh_TW": "購買角色養成",
+    "en_US": "Buy Character Growth Items",
+    "ja_JP": "キャラ育成素材を購入",
+    "ko_KR": "캐릭터 육성 상품 구매"
   },
   "距离下次回访超过设定时间时关闭游戏，到点后重新拉起游戏继续执行。": {
     "zh_TW": "距離下次回訪超過設定時間時關閉遊戲，到點後重新啟動遊戲繼續執行。",

@@ -126,6 +126,38 @@
         "宝箱を開けて、クエスト報酬を受け取る"
       ]
     },
+    "weekly": {
+      "title": [
+        "災厄の残影"
+      ],
+      "region": [
+        "エリアクエスト"
+      ],
+      "solo": [
+        "シングル挑戦"
+      ],
+      "start": [
+        "依頼を開始"
+      ],
+      "claim": [
+        "報酬受取"
+      ],
+      "rewards": [
+        "宝箱の報酬"
+      ],
+      "failed": [
+        "CHALLENGEFAILED"
+      ],
+      "boss_1": [
+        "シャドウブレイズ"
+      ],
+      "boss_2": [
+        "双翼の舞"
+      ],
+      "boss_3": [
+        "ルダリス"
+      ]
+    },
     "example": {
       "confirm_button": [
         "確認"
@@ -372,6 +404,38 @@
       ],
       "wave": [
         "突破ウェーブ1/2"
+      ]
+    },
+    "abyss": {
+      "buff_title": [
+        "圜影の遺響"
+      ],
+      "continue_room": [
+        "続ける"
+      ],
+      "exit_challenge": [
+        "挑戦を終了"
+      ],
+      "save_exit": [
+        "保存して終了"
+      ],
+      "resume_challenge": [
+        "挑戦再開"
+      ],
+      "abandon": [
+        "挑戦放棄"
+      ],
+      "leave_without_saving": [
+        "キャンセル"
+      ],
+      "room_cleared": [
+        "QUESTCLEARED"
+      ],
+      "results": [
+        "BATTLERESULTS"
+      ],
+      "failed": [
+        "DUELDEFEAT"
       ]
     },
     "login": {

@@ -192,7 +192,8 @@ class TestNewSubTaskParams(unittest.TestCase):
         seen = []
         daily.claim_daily.run = Mock(side_effect=lambda: seen.append("claim"))
 
-        def issue_rule(*, issued):
+        def issue_rule(*, issued, recover_farm):
+            self.assertEqual(recover_farm, daily._recover_farm)
             self.assertEqual(issued, set())
             issued.add(350000)
             seen.append(("home", home.config["家园订单"]))
