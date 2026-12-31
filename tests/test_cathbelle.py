@@ -72,16 +72,16 @@ class TestCathbelle(unittest.TestCase):
         self.assertEqual(
             actions,
             [
-                "hold:0.85",
+                "hold:2.05",
                 "q",
                 "e",
-                "hold:0.85",
+                "hold:2.05",
                 "r",
-                "hold:0.9",
+                "hold:2.05",
                 *(["normal:1"] * 4),
-                "hold:0.9",
+                "hold:2.05",
                 "e",
-                "hold:0.85",
+                "hold:2.05",
             ],
         )
 
@@ -102,7 +102,7 @@ class TestCathbelle(unittest.TestCase):
         ):
             cath.perform()
 
-        self.assertEqual(actions, [*(["normal:1"] * 2), "hold:0.85", *(["normal:1"] * 4), "hold:0.9"])
+        self.assertEqual(actions, [*(["normal:1"] * 2), "hold:2.05", *(["normal:1"] * 4), "hold:2.05"])
 
     def test_c1_e_chains_into_heavy3_and_skips_extra_n2_heavy2_when_no_qte(self):
         combat = make_combat()
@@ -124,7 +124,7 @@ class TestCathbelle(unittest.TestCase):
         ):
             cath.perform()
 
-        self.assertEqual(actions, ["e", "hold:0.9", *(["normal:1"] * 4), "hold:0.9"])
+        self.assertEqual(actions, ["e", "hold:2.05", *(["normal:1"] * 4), "hold:2.05"])
 
     def test_fallback_poise_expires_and_invalidates_across_combats_when_track_timers_disabled(self):
         combat = make_rotation_combat(Cathbelle)
@@ -180,7 +180,7 @@ class TestCathbelle(unittest.TestCase):
                 cath.perform()
             cath.perform()
 
-        self.assertEqual(actions, [*(["normal:1"] * 2), "hold:0.85", "normal:1", "hold:0.9"])
+        self.assertEqual(actions, [*(["normal:1"] * 2), "hold:2.05", "normal:1", "hold:2.05"])
 
     def test_cathbelle_team_opener_and_broken_priority(self):
         combat = make_combat()
@@ -224,6 +224,148 @@ class TestCathbelle(unittest.TestCase):
         cath3 = combat3.require_char(Cathbelle)
         combat3.state.boss = BossState(present=True, broken=True)
         self.assertEqual(cath3.get_switch_priority(), SwitchPriority.NO)
+
+    def test_heavy_defers_break_shield_until_heavy_finishes_on_field(self):
+        combat = make_combat()
+        combat.task.hud = (True, 0, 2)
+        combat.team_manager.observe = Mock(
+            return_value=(
+                TeamSlot(char_name="Cathbelle", similarity=1.0),
+                TeamSlot(char_name="MinamotoChiyo", similarity=1.0),
+            )
+        )
+        self.assertTrue(combat.in_combat())
+        scheduler = DefaultScheduler(combat)
+        combat._scheduler = scheduler
+        combat.state.set_policy(scheduler.policy)
+        cath = combat.require_char(Cathbelle)
+        cath_beh = scheduler.behavior_for(cath)
+        assert isinstance(cath_beh, CathbelleBehavior)
+        combat.state.boss = BossState(present=True, can_break_shield=True)
+
+        # 重击蓄力中不能按 F 破防
+        saw_deferred_during_hold = []
+
+        def fake_hold(duration, settle=0.0):
+            saw_deferred_during_hold.append(scheduler.try_break_shield())
+            combat.task.now += duration
+            combat.update_state()
+            return True
+
+        with (
+            patch(
+                "src.combat.combat_state.read_boss_state",
+                return_value=BossState(present=True, can_break_shield=True),
+            ),
+            patch.object(cath, "hold_attack", side_effect=fake_hold),
+        ):
+            cath_beh.op_heavy_hold(heavy_kind=3, switch_cancel=True)
+
+            self.assertEqual(saw_deferred_during_hold, [False])
+            self.assertEqual(combat.task.sent_keys, [])
+            # 刚松手进入脱手砸地收招窗口：仍在场时不能按 F 破防
+            self.assertTrue(cath_beh.defer_break_shield())
+            self.assertFalse(scheduler.try_break_shield())
+            self.assertEqual(combat.task.sent_keys, [])
+
+            # 等重击砸地收招完成后，恢复允许在场按 F 破防
+            combat.task.now += cath_beh.HEAVY_BREAK_DEFER_TIME + 0.05
+            combat.update_state()
+            self.assertFalse(cath_beh.defer_break_shield())
+            self.assertTrue(scheduler.try_break_shield())
+            self.assertEqual(combat.task.sent_keys, ["f"])
+
+    def test_heavy_defers_break_shield_until_switch_out_then_ally_breaks(self):
+        combat = make_combat()
+        combat.task.hud = (True, 0, 2)
+        combat.team_manager.observe = Mock(
+            return_value=(
+                TeamSlot(char_name="Cathbelle", similarity=1.0),
+                TeamSlot(char_name="MinamotoChiyo", similarity=1.0),
+            )
+        )
+        self.assertTrue(combat.in_combat())
+        scheduler = DefaultScheduler(combat)
+        combat._scheduler = scheduler
+        combat.state.set_policy(scheduler.policy)
+        cath = combat.require_char(Cathbelle)
+        chiyo = combat.chars[1]
+        cath_beh = scheduler.behavior_for(cath)
+        assert isinstance(cath_beh, CathbelleBehavior)
+
+        with patch.object(cath, "hold_attack", return_value=True):
+            cath_beh.op_heavy_hold(heavy_kind=3, switch_cancel=True)
+
+        # 重击刚松手且 Boss 出现可破防提示：切人前不能按 F，切到队友后再按 F
+        events: list[tuple[int, str]] = []
+        orig_send = combat.task.send_key
+
+        def track_send(key, *args, **kwargs):
+            events.append((combat.state.current_index, key))
+            orig_send(key, *args, **kwargs)
+            if key == "2":
+                combat.task.hud = (True, 1, 2)
+            elif key == "f":
+                combat.state.boss = BossState(present=True, can_break_shield=False, broken=True)
+
+        combat.task.send_key = track_send
+        with patch(
+            "src.combat.combat_state.read_boss_state",
+            side_effect=lambda _frame: (
+                BossState(present=True, can_break_shield=False, broken=True)
+                if any(k == "f" for _, k in events)
+                else BossState(present=True, can_break_shield=True)
+            ),
+        ):
+            switched = combat.switch_to(chiyo)
+
+        self.assertIs(switched, chiyo)
+        # 先在姬瑟贝露(0)在场时切 2，切到源千代(1)后才按 f
+        self.assertEqual(events, [(0, "2"), (1, "f")])
+
+    def test_cast_e_and_r_for_heavy_settle_measured_from_actual_cast_press(self):
+        combat = make_combat()
+        combat.task.hud = (True, 0, 2)
+        combat.team_manager.observe = Mock(
+            return_value=(
+                TeamSlot(char_name="Cathbelle", similarity=1.0),
+                TeamSlot(char_name="MinamotoChiyo", similarity=1.0),
+            )
+        )
+        self.assertTrue(combat.in_combat())
+        scheduler = DefaultScheduler(combat)
+        cath = combat.require_char(Cathbelle)
+        cath_beh = scheduler.behavior_for(cath)
+        assert isinstance(cath_beh, CathbelleBehavior)
+
+        # 模拟入场僵直吞键 1.5s 后才真正发出 E，E 确认瞬间仅过 0.05s，仍须等满 E_CANCEL_SETTLE - 0.05
+        waits: list[float] = []
+
+        def fake_cast_e(_key):
+            combat.task.now += 1.50
+            cath._last_cast_press_time = combat.task.now
+            combat.task.now += 0.05
+            return True
+
+        with (
+            patch.object(cath, "skill_ready", return_value=True),
+            patch.object(cath, "cast_skill", side_effect=fake_cast_e),
+            patch.object(cath, "wait_action", side_effect=lambda sec: waits.append(sec) or True),
+        ):
+            cath_beh.op_cast_e_for_heavy()
+
+        self.assertEqual(len(waits), 1)
+        self.assertAlmostEqual(waits[0], cath_beh.E_CANCEL_SETTLE - 0.05, places=3)
+
+        # switch_cancel=True 放手后仍保留短暂落手确认窗口，避免 16ms 内切人打断重击进入脱手砸地
+        switch_waits: list[float] = []
+        with (
+            patch.object(cath, "hold_attack", return_value=True),
+            patch.object(cath, "wait_action", side_effect=lambda sec: switch_waits.append(sec) or True),
+        ):
+            cath_beh.op_heavy_hold(heavy_kind=3, switch_cancel=True)
+
+        self.assertEqual(switch_waits, [cath_beh.HEAVY_SWITCH_CANCEL_SETTLE])
 
 
 if __name__ == "__main__":

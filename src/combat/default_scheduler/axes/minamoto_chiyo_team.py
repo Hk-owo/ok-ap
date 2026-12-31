@@ -153,6 +153,20 @@ class MinamotoChiyoTeamAxis(TeamAxis):
                     condition=lambda c, b: b._r_casted_for_heavy,
                     name="chiyo_axe_land",
                 ),
+                act_custom(
+                    lambda c, b: (
+                        b.char.wait_action(max(0.0, CathbelleBehavior.ENTRY_CANCEL_SETTLE - b.turn_elapsed()))
+                        if b.entry_triggered_this_turn() and b.turn_elapsed() < CathbelleBehavior.ENTRY_CANCEL_SETTLE
+                        else True
+                    ),
+                    condition=lambda c, b: (
+                        not b._r_casted_for_heavy
+                        and b.entry_triggered_this_turn()
+                        and b.turn_elapsed() < CathbelleBehavior.ENTRY_CANCEL_SETTLE
+                    ),
+                    on_fail="skip",
+                    name="chiyo_cath_entry_settle",
+                ),
                 act_normal(
                     4,
                     condition=lambda c, b: not b._r_casted_for_heavy,
@@ -176,7 +190,15 @@ class MinamotoChiyoTeamAxis(TeamAxis):
     def _plan_cathbelle_open_or_break(self, code: str) -> tuple[ActionStep, ...]:
         breaking = self._phase == "cathbelle_break"
         stage = "break" if breaking else "open"
-        steps: list[ActionStep] = [self._skill("e", f"chiyo_cath_{stage}_e", require_ready=True)]
+        steps: list[ActionStep] = [
+            act_char(
+                "cast_e_for_heavy",
+                interrupt_block=InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION,
+                condition=lambda c, b: b.skill_ready("e"),
+                on_fail="skip",
+                name=f"chiyo_cath_{stage}_e",
+            )
+        ]
         if breaking and code != "ck":
             steps.append(self._skill("q", "chiyo_cath_break_q", require_ready=True))
         events: tuple[tuple[str, float], ...] = (

@@ -67,6 +67,7 @@ class BaseChar:
         self.char_name = char_name or self.__class__.__name__
         self.confidence = float(confidence)
         self.logger = Logger.get_logger(self.name)
+        self._last_cast_press_time: float = -1.0
 
     @property
     def task(self) -> BaseGameTask:
@@ -207,7 +208,10 @@ class BaseChar:
         last_press = None
         for frame in self.action_frames(5.0):
             if not self.skill_ready(key, frame=frame):
-                return last_press is not None
+                if last_press is not None:
+                    self._last_cast_press_time = last_press
+                    return True
+                return False
             now = self.task.active_time()
             if (last_press is None or now - last_press >= 0.22) and self.task.send_key(key) is not False:
                 last_press = now

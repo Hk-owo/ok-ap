@@ -117,6 +117,10 @@ class BaseBehavior:
         """破防瞬间是否在场持有高价值破防尾拍（如易伤/星决 R），可暂缓默认破防抢占。"""
         return False
 
+    def defer_break_shield(self) -> bool:
+        """在场角色正处于不可被 F 破防打断的重击/收招窗口时返回 True，等完成或切人后再破防。"""
+        return False
+
     @property
     def is_current_char(self) -> bool:
         return self.combat.get_current_char() is self.char

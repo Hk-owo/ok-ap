@@ -433,6 +433,13 @@ class DefaultScheduler(BaseScheduler):
         except PreemptBlockedError:
             self.combat.sleep(0.05)
 
+    def try_break_shield(self) -> bool:
+        if not self._character_actions:
+            current = self.combat.get_current_char()
+            if current is not None and self.behavior_for(current).defer_break_shield():
+                return False
+        return super().try_break_shield()
+
     # ---- 主循环与逐拍执行 ----
 
     def _on_frame(self) -> bool:

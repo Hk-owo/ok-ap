@@ -27,15 +27,25 @@ class CathbelleBehavior(HeavyBreakBehavior):
     PARRY_HEAVY_OP = "heavy_hold"
     PARRY_HEAVY_PARAMS = {"heavy_kind": 3}
 
-    HEAVY2_HOLD_TIME: float = 0.85
-    HEAVY3_HOLD_TIME: float = 0.90
+    # 解包 11200110: holdTriggerTime=0.25s；重击二(branch 1/2)满蓄触发 1.65s(共 1.90s)，
+    # 重击三(branch 3/4)满蓄触发 1.62s(共 1.87s)。留约 0.15s~0.18s 余量，避免提前松手不耗印记。
+    # 满蓄脱手砸地(branch 0)最后一段命中在 1.40s~1.42s、可取消帧在 1.60s，
+    # 扣除蓄力余量后在场暂缓按 F 破防 1.50s，避免打断重击；切人后立即解除。
+    HEAVY2_HOLD_TIME: float = 2.05
+    HEAVY3_HOLD_TIME: float = 2.05
+    HEAVY_BREAK_DEFER_TIME: float = 1.50
     HEAVY_SETTLE_TIME: float = 0.25
+    HEAVY_SWITCH_CANCEL_SETTLE: float = 0.30
+    ENTRY_CANCEL_SETTLE: float = 1.75
+    E_CANCEL_SETTLE: float = 1.20
+    R_CANCEL_SETTLE: float = 4.45
     Q_SETTLE_TIME: float = 0.35
     ULT_AXE_LAND_DELAY: float = 0.35
     PARRY_SETTLE_TIME: float = 0.08
     QTE_ENTRY_WINDOW: float = 2.0
 
     POISE_TIMER_PREFIX: str = "cathbelle_poise"
+    HEAVY_BREAK_DEFER_PREFIX: str = "cathbelle_heavy_break_defer"
     POISE_DURATION: float = 12.0
     BUFF_DURATION: float = 12.0
     PURSUIT_CAP: int = 6
@@ -45,6 +55,7 @@ class CathbelleBehavior(HeavyBreakBehavior):
         self._last_qte_switch_time: float = -1.0
         self._e_casted_for_heavy: bool = False
         self._r_casted_for_heavy: bool = False
+        self._heavy_in_progress: bool = False
         self._pursuit_stacks: int = 0
         self._pursuit_cycle: int = 0
 
@@ -110,6 +121,31 @@ class CathbelleBehavior(HeavyBreakBehavior):
     def _has_poise_active(self) -> bool:
         return self._timers.active(self._poise_timer_key())
 
+    def _heavy_break_defer_timer_key(self) -> tuple[str, int, str]:
+        return ("char", self.index, self.HEAVY_BREAK_DEFER_PREFIX)
+
+    def _mark_heavy_break_defer(self) -> None:
+        self._timers.set(self._heavy_break_defer_timer_key(), self.HEAVY_BREAK_DEFER_TIME)
+
+    def defer_break_shield(self) -> bool:
+        """重击蓄力与脱手砸地收招期间暂缓在场按 F 破防，避免打断重击；完成或切人后解除。"""
+        return self._heavy_in_progress or self._timers.active(self._heavy_break_defer_timer_key())
+
+    def on_switch_out(self) -> None:
+        super().on_switch_out()
+        self._heavy_in_progress = False
+        self._timers.cancel(self._heavy_break_defer_timer_key())
+
+    def _run_heavy_hold(self, hold_time: float) -> bool:
+        self._heavy_in_progress = True
+        try:
+            ok = self.hold_attack(hold_time, settle=0.0)
+        finally:
+            self._heavy_in_progress = False
+        if ok:
+            self._mark_heavy_break_defer()
+        return ok
+
     def _should_qte_heavy2(self) -> bool:
         switch_in = self.last_switch_in_time
         return (
@@ -139,7 +175,7 @@ class CathbelleBehavior(HeavyBreakBehavior):
         hold_time = self.HEAVY2_HOLD_TIME if duration is None else duration
         wait = self.HEAVY_SETTLE_TIME if settle is None else settle
         spent = self._estimated_mark_spend(1)
-        if not self.hold_attack(hold_time, settle=0.0):
+        if not self._run_heavy_hold(hold_time):
             return PerformResult.RETRY
         self._record_pursuit(spent)
         self._complete_heavy(2)
@@ -147,16 +183,40 @@ class CathbelleBehavior(HeavyBreakBehavior):
             return PerformResult.RETRY
         return PerformResult.COMPLETE
 
+    def _cast_started_at(self, fallback: float) -> float:
+        cast_at = getattr(self.char, "_last_cast_press_time", -1.0)
+        return cast_at if cast_at >= fallback else fallback
+
+    def op_cast_e_for_heavy(self) -> PerformResult:
+        """施放 E 并从实际发键起等到 E 取消帧（1.12s）结束，避免后续重击二在 E 演出期间按下左键被吞。"""
+        self._e_casted_for_heavy = False
+        if not self.skill_ready("e"):
+            return PerformResult.COMPLETE
+        started = self.task.active_time()
+        if not self.cast_skill("e"):
+            return PerformResult.COMPLETE if self._can_continue() else PerformResult.RETRY
+        self._e_casted_for_heavy = True
+        cast_at = self._cast_started_at(started)
+        remaining = max(0.0, self.E_CANCEL_SETTLE - (self.task.active_time() - cast_at))
+        if remaining > 0 and not self.char.wait_action(remaining):
+            return PerformResult.RETRY
+        return PerformResult.COMPLETE
+
     def op_cast_r_for_heavy(self) -> PerformResult:
-        """施放 R 并记录状态，供后续落地等待与三型重击步衔接。"""
+        """施放 R 并从实际发键起等到大招输入屏蔽（4.42s）结束，供后续落地等待与三型重击步衔接。"""
         self._r_casted_for_heavy = False
         if not self.skill_ready("r"):
             return PerformResult.COMPLETE
+        started = self.task.active_time()
         spent = self._estimated_mark_spend(2)
         if not self.cast_skill("r"):
             return PerformResult.COMPLETE if self._can_continue() else PerformResult.RETRY
         self._record_pursuit(spent)
         self._r_casted_for_heavy = True
+        cast_at = self._cast_started_at(started)
+        remaining = max(0.0, self.R_CANCEL_SETTLE - (self.task.active_time() - cast_at))
+        if remaining > 0 and not self.char.wait_action(remaining):
+            return PerformResult.RETRY
         return PerformResult.COMPLETE
 
     def op_heavy_hold(
@@ -180,9 +240,13 @@ class CathbelleBehavior(HeavyBreakBehavior):
             return PerformResult.COMPLETE
         default_hold = self.HEAVY2_HOLD_TIME if kind == 2 else self.HEAVY3_HOLD_TIME
         hold_time = default_hold if duration is None else duration
-        wait = 0.0 if switch_cancel and settle is None else (self.HEAVY_SETTLE_TIME if settle is None else settle)
+        wait = (
+            self.HEAVY_SWITCH_CANCEL_SETTLE
+            if switch_cancel and settle is None
+            else (self.HEAVY_SETTLE_TIME if settle is None else settle)
+        )
         spent = self._estimated_mark_spend(kind - 1)
-        if not self.hold_attack(hold_time, settle=0.0):
+        if not self._run_heavy_hold(hold_time):
             return PerformResult.RETRY
         self._record_pursuit(spent)
         if consume_e_casted:
@@ -320,6 +384,6 @@ class CathbelleBehavior(HeavyBreakBehavior):
 class Cathbelle(RoleBreak):
     behavior_cls = CathbelleBehavior
     display_name = "姬瑟贝露"
-    ATTACK_STEP_INTERVALS = (0.22, 0.76, 0.78, 0.48, 0.78)
+    ATTACK_STEP_INTERVALS = (0.22, 0.76, 0.78, 0.78, 0.78)
     preempt_on_parry = True
     defer_opening = True
