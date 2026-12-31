@@ -74,9 +74,11 @@ class HomeIncubateTests(unittest.TestCase):
         self.task.loop = Mock(side_effect=lambda *args, **kwargs: stream)
         self.task.loop_with_raid_notice = self.replay_raid_notice
 
-    def replay_tracked(self, *frames):
+    def replay_tracked(self, *frames, times=None):
         position = [-1]
         clicked = []
+        if times is not None:
+            self.task.active_time = lambda: times[position[0]]
 
         def stream(*args, **kwargs):
             for index, frame in enumerate(frames):
@@ -209,12 +211,26 @@ class HomeIncubateTests(unittest.TestCase):
         egg = visible_eggs(self.queued)[3]
         unreadable = self.queued.copy()
         unreadable[870:945, 1250:1700] = 0
-        self.task.active_time = Mock(return_value=0)
         clicked = self.replay_tracked(
-            unreadable, self.queued, self.queued, None, np.zeros_like(self.ready), unreadable, self.ready
+            unreadable,
+            self.queued,
+            self.queued,
+            None,
+            np.zeros_like(self.ready),
+            unreadable,
+            self.ready,
+            times=(0, 0.25, 0.27, 0.29, 0.35, 0.5, 0.75),
         )
         self.assertTrue(self.inc._preview(egg, 4))
         self.assertEqual(clicked, [(1, 967 / 1920)])
+
+    def test_preview_reads_button_once_per_interval_and_immediately_after_selection(self):
+        egg = visible_eggs(self.queued)[3]
+        clicked = self.replay_tracked(*[self.queued] * 11, self.ready, times=[i / 50 for i in range(12)])
+        with patch.object(self.inc, "_hatchable", wraps=self.inc._hatchable) as read:
+            self.assertTrue(self.inc._preview(egg, 4))
+        self.assertEqual(read.call_count, 3)
+        self.assertEqual(clicked, [(0, 967 / 1920)])
 
     def test_missing_target_or_changed_queue_does_not_replay_old_click(self):
         egg = visible_eggs(self.queued)[3]

@@ -8,6 +8,7 @@ import cv2
 from cv2.typing import MatLike
 
 from src.core.base_game_task import RAID_NOTICE_MAX_EXTENSION
+from src.core.detector.ocr_detector import OcrPoll
 from src.data.home_orders import BACKPACK_ITEMS, PARTICLE_IDS, PARTICLE_TAB
 from src.data.home_tabs import TabKey, bag_tab_items, equip_tab_items
 from src.data.page import page_menu
@@ -225,6 +226,7 @@ class HomeInventory:
         )
 
     def _inspect(self, cell, tab):
+        poll = OcrPoll()
         for frame in self._frames(4):
             if frame is None:
                 continue
@@ -239,6 +241,8 @@ class HomeInventory:
                 continue
             if not current.selected(image):
                 self.task.click(current.x / 1920, (current.y + 47) / 1080, after_sleep=0.35)
+                continue
+            if not poll.due(self.task.active_time()):
                 continue
             key = cell.items[0]
             if len(cell.items) > 1:

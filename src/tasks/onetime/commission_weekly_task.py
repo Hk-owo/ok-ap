@@ -7,6 +7,7 @@ from ok import find_boxes_by_name
 
 from src.combat import Combat
 from src.combat.flash_defense import FlashDefenseSettings
+from src.core.detector.ocr_detector import OcrPoll
 from src.data.page import page_login, page_main
 from src.data.weekly import WeeklyBoss, WeeklyQueue
 from src.gui.weekly_queue_editor import WeeklyQueueEditor
@@ -78,6 +79,7 @@ class CommissionWeeklyTask(CommissionTask):
         previous = selected = None
         next_input = since = 0.0
         started = False
+        poll = OcrPoll()
         for frame in self.loop(120):
             if frame is None or self.is_loading_screen(frame):
                 previous = None
@@ -85,7 +87,7 @@ class CommissionWeeklyTask(CommissionTask):
             if started and self._game_auto_combat_enabled(frame) is not None:
                 return selected
             now = self.active_time()
-            if now < next_input:
+            if now < next_input or not poll.due(now):
                 continue
             if self._board_open(frame):
                 current = self._resources(frame)
@@ -172,12 +174,16 @@ class CommissionWeeklyTask(CommissionTask):
         submitted = None
         auto = settled = changed = pending = False
         next_input = 0.0
+        poll = OcrPoll(0.5)
         reward = self.lang.commission.matchers_for_all_locales("reward_objective")
         for frame in self.loop(180, raise_if_time_out=False):
             if frame is None:
                 continue
             if self.is_loading_screen(frame):
                 changed |= submitted is not None
+                poll.reset()
+                continue
+            if not poll.due(self.active_time()):
                 continue
             if pending:
                 if button := self._result_button(frame, boss):
@@ -188,6 +194,7 @@ class CommissionWeeklyTask(CommissionTask):
                     if self.active_time() >= next_input:
                         self.click(button)
                         next_input = self.active_time() + 1.2
+                        poll.reset()
                     continue
                 if self._board_open(frame):
                     after = self._resources(frame)
@@ -221,11 +228,13 @@ class CommissionWeeklyTask(CommissionTask):
             if enabled is None:
                 self.click(button)
                 next_input = self.active_time() + 2.0
+                poll.reset()
             elif enabled:
                 auto = True
             else:
                 self.send_key("f1")
                 next_input = self.active_time() + 1.5
+                poll.reset()
         raise TimeoutError(self.tr("未能核实周本结算或剩余次数，已停止挑战。"))
 
     def run(self):

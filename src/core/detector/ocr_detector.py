@@ -23,6 +23,23 @@ PICK_TOPMOST = "topmost"
 PICK_STRATEGIES = (PICK_FIRST, PICK_MAX_CONF, PICK_CENTER, PICK_LEFTMOST, PICK_TOPMOST)
 
 
+class OcrPoll:
+    """每个截图循环独立计时。到点才对当前帧做整组识别，不复用上一帧的文字或坐标。"""
+
+    def __init__(self, interval: float = 0.25):
+        self.interval = interval
+        self._next_at = 0.0
+
+    def due(self, now: float) -> bool:
+        if now < self._next_at:
+            return False
+        self._next_at = now + self.interval
+        return True
+
+    def reset(self) -> None:
+        self._next_at = 0.0
+
+
 def restore_ocr_slash(text: str, denominator: int) -> str:
     """按已知分母修正 OCR 误读的斜杠。
 

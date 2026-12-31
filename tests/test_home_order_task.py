@@ -638,6 +638,26 @@ class BoardAndInventoryTests(unittest.TestCase):
             self.assertEqual(board._submit(card, 2, None), (True, None))
             self.assertEqual(task.click.call_count, expected)
 
+    def test_order_replacement_between_count_reads_still_ends_retries(self):
+        frame = fixture_frame("ready_cards.jpg", 625, 430)
+        card = board_row(frame)[0]
+        replacement = frame.copy()
+        materials = card.materials(replacement)
+        materials[:] = 255 - materials
+        task = Mock()
+        board = OrderBoard(task)
+
+        def frames():
+            for now, image in ((0, frame), (0.02, frame), (0.04, replacement), (0.06, frame), (1.6, frame), (2, frame)):
+                task.active_time.return_value = now
+                yield image
+
+        task.loop.return_value = frames()
+        board._count = Mock(side_effect=[2, 2, 2, 1])
+        self.assertEqual(board._submit(card, 2, None), (True, None))
+        self.assertEqual(board._count.call_count, 4)
+        task.click.assert_called_once_with(*card.button)
+
     def test_a_stuck_wheel_cannot_duplicate_four_orders(self):
         task = Mock()
         image = fixture_frame("mixed_board.jpg", 618, 79)

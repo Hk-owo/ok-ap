@@ -118,7 +118,7 @@ class ProductionVisitCase(QueueFixture):
         host._map_hud = lambda frame: frame == "hud"
         host.is_loading_screen = lambda frame: frame == "loading"
         host.confirm_dialog_action = lambda frame: "confirm" if frame.endswith("_home") or frame == "other" else None
-        host._map_text = lambda frame, key, region: frame == key or frame == "both_home"
+        host._map_labels = lambda frame, region, *keys: tuple(frame == key or frame == "both_home" for key in keys)
         host.handle_confirm = lambda frame: self.actions.append(frame) or True
         host.ui_goto = Mock(side_effect=lambda page, **kw: self.actions.append(page) or True)
         host._load(Plan(threshold=10))

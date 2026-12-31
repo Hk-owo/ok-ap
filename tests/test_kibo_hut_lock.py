@@ -303,7 +303,7 @@ class TestSetLocked(unittest.TestCase):
         task._read_name = mock.Mock(return_value="普通甲")
         task.log_info = mock.Mock()
         grades = ["B2,684", "", "", "S224", "S49.7%", "C52"]
-        task.ocr = mock.Mock(side_effect=[[SimpleNamespace(name=g)] if g else [] for g in grades] * 3)
+        task.ocr_batch = mock.Mock(return_value=[SimpleNamespace(name=g) if g else None for g in grades])
         task.loop = mock.Mock(side_effect=[iter([frame, frame]), iter([frame, locked])])
         action = task._scan_slot(208, 133, dict.fromkeys(STAT_KEYS, "S"), 0.35, page=5)
         self.assertEqual(action, SLOT_LOCKED)
@@ -339,15 +339,25 @@ class TestGotoNextPage(unittest.TestCase):
 
     def test_stops_when_target_page_reached(self):
         pages = [2, 2, 3]
+        now = 0.0
+
+        def frames():
+            nonlocal now
+            for timestamp in (0, 0.01, 0.05, 0.1, 0.2, 0.3):
+                now = timestamp
+                yield self.frame
+
         with (
             mock.patch.object(self.task, "next_frame", return_value=self.frame),
-            mock.patch.object(self.task, "_read_page", side_effect=pages),
+            mock.patch.object(self.task, "_read_page", side_effect=pages) as read,
             mock.patch.object(self.task, "is_loading_screen", return_value=False),
-            mock.patch.object(self.task, "active_time", return_value=0),
-            mock.patch.object(self.task, "loop", return_value=[self.frame] * 3),
+            mock.patch.object(self.task, "active_time", side_effect=lambda: now),
+            mock.patch.object(self.task, "loop", return_value=frames()),
             mock.patch.object(self.task, "send_key") as send_key,
         ):
             self.assertTrue(self.task._goto_next_page(3))
+            self.assertEqual(now, 0.3)
+            self.assertEqual(read.call_count, 3)
         self.assertEqual(send_key.call_count, 1)
 
     def test_returns_false_when_page_jumps_past_target(self):
@@ -881,25 +891,22 @@ class TestScanSlot(unittest.TestCase):
         self.task._scan_slot(208, 133, {"超限强度": "S"}, 0.35, unlock_enabled=True, page=5)
         self.task._set_locked.assert_not_called()
 
-    def test_read_grade_info_ocr_called_once_per_box(self):
-        """回归：一次 _read_grade_info 对六个框各 OCR 一次，不再读两遍。"""
+    def test_read_grade_info_recognizes_all_six_boxes_in_one_batch(self):
 
         def fake_box(_coords):
             box = mock.MagicMock()
             box.crop_frame.return_value = np.zeros((10, 10, 3), dtype=np.uint8)
             return box
 
-        def fake_ocr(**_kwargs):
-            item = mock.MagicMock()
-            item.name = "C123"
-            return [item]
-
+        results = [SimpleNamespace(name="C123") for _ in STAT_KEYS]
         with (
             mock.patch.object(self.task, "_box", side_effect=fake_box),
-            mock.patch.object(self.task, "ocr", side_effect=fake_ocr) as ocr,
+            mock.patch.object(self.task, "ocr_batch", return_value=results) as ocr,
         ):
             grades, details = self.task._read_grade_info(self.frame)
-        self.assertEqual(ocr.call_count, len(STAT_KEYS))
+        ocr.assert_called_once()
+        self.assertEqual(len(ocr.call_args.args[0]), len(STAT_KEYS))
+        self.assertIs(ocr.call_args.kwargs["frame"], self.frame)
         self.assertIsNotNone(grades)
         assert grades is not None
         self.assertEqual(len(grades), len(STAT_KEYS))

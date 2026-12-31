@@ -171,6 +171,14 @@ class RaidScreenTests(unittest.TestCase):
         self.task = make_task()
         self.task.executor.ocr_lib.return_value = self.ocr
 
+    def test_phase_reads_heading_and_objective_together(self):
+        heading = Box(32, 86, 120, 23, name="挑战目标＋")
+        objective = Box(32, 124, 160, 24, name="击败当前敌人 0/1")
+        self.task.ocr = Mock(side_effect=[[heading, objective], [objective]])
+        self.assertEqual(self.task._phase("battle"), "fight")
+        self.assertIsNone(self.task._phase("other"))
+        self.assertEqual([c.kwargs["frame"] for c in self.task.ocr.call_args_list], ["battle", "other"])
+
     def test_difficulty_rows_resolve_first_roman_numeral_on_resized_screens(self):
         for width in (1280, 1600, 1920, 2560):
             with self.subTest(width=width):
@@ -374,7 +382,6 @@ class RaidInteractionTests(unittest.TestCase):
         task.click_relative = Mock()
         task._phase = lambda f: "travel" if f in ("travel", "auto", "enabled") else None
         task._failed = lambda f: f == "failure"
-        task._objective = lambda f: f == "auto"
         task._game_auto_combat_enabled = lambda f: {"auto": False, "enabled": True}.get(f)
         task._claim = lambda f, r, s: {
             "selector": ("open", False),
@@ -486,19 +493,59 @@ class RaidInteractionTests(unittest.TestCase):
     def test_auto_battle_and_hidden_hud_are_paced_until_a_new_frame_shows_failure(self):
         task = self.task
         task._phase = Mock(side_effect=lambda f: "fight" if f in ("auto", "enabled") else None)
-        sequence(task, "auto", "auto", "enabled", "unknown", None, "loading", "enabled", "failure", interval=0.1)
+        task._failed = Mock(wraps=task._failed)
+        sequence(
+            task,
+            "auto",
+            *["auto"] * 4,
+            *["enabled"] * 8,
+            "unknown",
+            None,
+            "loading",
+            *["enabled"] * 8,
+            "failure",
+            interval=0.125,
+        )
         self.assertFalse(task._settle(SURPRISE, self.before))
         task.send_key.assert_called_once_with("f1")
         task.click.assert_not_called()
-        self.assertEqual(task.sleep.call_args_list, [call(0.5)] * 4)
+        self.assertEqual(
+            task._failed.call_args_list,
+            [call("auto"), call("auto"), call("enabled"), call("unknown"), call("enabled"), call("failure")],
+        )
+        self.assertEqual(task._phase.call_count, 5)
 
     def test_auto_polling_does_not_delay_the_first_frame_after_claim(self):
         task = self.task
-        sequence(task, "enabled", "claim", "unknown", "claim", "result", "board")
+        task._result = Mock(wraps=task._result)
+        task._claim = Mock(wraps=task._claim)
+        sequence(task, *["enabled"] * 8, "claim", "unknown", *["claim"] * 15, "result", "board", interval=0.125)
         self.assertTrue(task._settle(SURPRISE, self.before))
-        task.sleep.assert_called_once_with(0.5)
+        self.assertEqual([c.args[0] for c in task._claim.call_args_list], ["claim", "unknown"])
+        self.assertEqual(task._result.call_count, 6)
         self.assertEqual(task.click.call_args_list, [call("pay"), call("exit")])
         task.send_key.assert_not_called()
+
+    def test_unknown_frames_do_not_repeat_the_phase_ocr(self):
+        task = self.task
+        task._game_auto_combat_enabled = Mock(return_value=True)
+        task._phase = Mock(return_value=None)
+        task._failed = Mock(wraps=task._failed)
+        sequence(task, *["unknown"] * 32, "board", interval=0.0625)
+        self.assertTrue(task._settle(SURPRISE, self.before))
+        self.assertEqual(task._failed.call_count, 5)
+        self.assertEqual(task._phase.call_count, 4)
+        task.send_key.assert_not_called()
+        task.click.assert_not_called()
+
+    def test_route_samples_new_frames_while_stage_is_unknown(self):
+        task = self.task
+        task.get_task_by_class = Mock(return_value=None)
+        task._phase = Mock(wraps=task._phase)
+        sequence(task, *["unknown"] * 16, "auto", interval=0.0625)
+        with patch("src.tasks.onetime.crisis_raid_task.Combat"):
+            self.assertTrue(task._route(SURPRISE))
+        self.assertEqual(task._phase.call_args_list, [call("unknown")] * 4 + [call("auto")])
 
     def test_return_to_board_ends_settlement_without_checking_balances_or_starting_auto(self):
         task = self.task

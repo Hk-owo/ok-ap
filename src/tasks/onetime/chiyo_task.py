@@ -3,11 +3,13 @@ from __future__ import annotations
 import re
 
 import cv2
+from ok import find_boxes_by_name
 
 from src.combat import Combat
 from src.combat.meta import META
 from src.combat.team_manager import TeamManager
 from src.core.base_game_task import BaseGameTask
+from src.core.detector.ocr_detector import OcrPoll
 from src.data.feature_list import FeatureList
 from src.data.page import page_main
 from src.icons import Icons
@@ -71,6 +73,7 @@ class ChiyoTask(BaseGameTask):
         last = None
         next_input = 0.0
         changed = self.active_time()
+        poll = OcrPoll(0.2)
         for frame in self.loop(time_out=7200):
             if frame is None or self.is_loading_screen(frame):
                 if self.stage == "hub":
@@ -78,6 +81,8 @@ class ChiyoTask(BaseGameTask):
                 continue
             now = self.active_time()
             if now < next_input and not self.purchase:
+                continue
+            if not self.fighting and not self.purchase and not poll.due(now):
                 continue
             decision = self._step(frame)
             # 提交后的冷却期也要核对扣款，但不能提前补点。
@@ -97,6 +102,7 @@ class ChiyoTask(BaseGameTask):
                 raise TimeoutError(self.tr("源千代活动画面未能确认，已停止操作。"))
             if not decision:
                 continue
+            poll.reset()
             label, (x, y) = decision
             if label not in ("activity", "event"):
                 self.in_event = True
@@ -203,9 +209,10 @@ class ChiyoTask(BaseGameTask):
             if box := self.find_one(FeatureList.skip_dialog, frame=frame):
                 return "story", self._center(box)
             if ui.confirm_dialog(view):
-                if self._read(frame, (223, 201, 582, 239), "skip_scene"):
+                prompt = self._read(frame, (223, 201, 582, 239))
+                if find_boxes_by_name(prompt, self.lang.chiyo.matchers_for_all_locales("skip_scene")):
                     return "skip", (521, 276)
-                if self._read(frame, (223, 201, 582, 239), "leave_map"):
+                if find_boxes_by_name(prompt, self.lang.chiyo.matchers_for_all_locales("leave_map")):
                     return "continue_map", (393, 276)
         if self.pending_reward:
             return self._lobby(frame, view)
@@ -580,13 +587,14 @@ class ChiyoTask(BaseGameTask):
         return self.ocr(box=area, frame=frame, match=match)
 
     def _navigate(self, frame, view):
-        if (
-            ui.confirm_dialog(view)
-            and self._read(frame, (220, 199, 584, 241), "event")
-            and self._read(frame, (220, 199, 584, 241), "quest_prompt")
-        ):
-            self.opening = True
-            return "go_to_quest", (521, 276)
+        if ui.confirm_dialog(view):
+            prompt = self._read(frame, (220, 199, 584, 241))
+            if all(
+                find_boxes_by_name(prompt, self.lang.chiyo.matchers_for_all_locales(key))
+                for key in ("event", "quest_prompt")
+            ):
+                self.opening = True
+                return "go_to_quest", (521, 276)
         if ui.count(view[9:29, 766:789]) > 22 and self._read(frame, (35, 6, 155, 35), "activity_menu"):
             # 排除图标。标题可能被 OCR 拆成两段，只接受同一行的结果。
             rows = [self._center(box)[1] for box in self._read(frame, (35, 54, 193, 411), "event")]

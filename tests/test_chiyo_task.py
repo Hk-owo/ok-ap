@@ -1015,7 +1015,7 @@ class TestChiyoActions(unittest.TestCase):
         task._progress_reset()
         task.fighting = task.opening = task.in_event = False
         samples = json.loads((Path(__file__).parent / "fixtures/cn_ocr.json").read_text(encoding="utf-8"))
-        task.ocr.side_effect = lambda *, match, **_: [Mock()] if any(re.search(m, text) for m in match) else []
+        task.ocr.side_effect = lambda **_: [SimpleNamespace(name=text)]
         frame = read("restart")
         self.assertTrue(ui.confirm_dialog(frame))
         for text in samples["exclusions"]["chiyo"]["quest_prompt"]:
@@ -1023,7 +1023,9 @@ class TestChiyoActions(unittest.TestCase):
                 self.assertIsNone(task._navigate(frame, frame))
                 self.assertFalse(task.opening)
         text = samples["examples"]["chiyo"]["quest_prompt"][0]
+        task.ocr.reset_mock()
         self.assertEqual(task._navigate(frame, frame), ("go_to_quest", (521, 276)))
+        task.ocr.assert_called_once()
 
     def test_heart_route_after_unlock_keeps_its_attribute_and_party(self):
         task = task_with_mocks()

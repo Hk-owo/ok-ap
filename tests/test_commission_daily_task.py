@@ -129,6 +129,8 @@ class TestCommissionCombat(unittest.TestCase):
         task._ui_page_appear_in_frame = lambda page, frame=None: frame == "board"
         task.is_loading_screen = Mock(return_value=False)
         task.find_button = Mock(side_effect=lambda box, *, frame, thresholds: "return" if frame == "result" else None)
+        self.now = 0.0
+        task.active_time = lambda: self.now
         states = {
             "entry": initially_on,
             "before": initially_on,
@@ -161,6 +163,7 @@ class TestCommissionCombat(unittest.TestCase):
 
         def advance(timeout):
             for frame in frames:
+                self.now += 0.25
                 executor.frame = frame
                 yield frame
             self.fail("The commission did not return to the board")
@@ -337,6 +340,13 @@ class TestEventCommission(unittest.TestCase):
                     self.task.run_once(self.boards["board"])
                 self.assertEqual(self.actions, [])
                 self.finish.assert_not_called()
+
+    def test_event_menu_retries_on_fresh_frames_without_scanning_every_frame(self):
+        self.task._event_menu_visible = Mock(wraps=self.task._event_menu_visible)
+        self.frames(*[(i / 32, "unknown") for i in range(32)], (1, "board"), (2, "team"), (2.1, "battle"))
+        self.assertEqual(self.task.run_once(), self.boards["board"])
+        self.assertEqual(self.task._event_menu_visible.call_count, 4)
+        self.assertEqual(self.actions, [(1, "challenge"), (2, "start")])
 
 
 class TestCommissionOcr(unittest.TestCase):

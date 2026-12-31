@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 import cv2
 
+from src.core.detector.ocr_detector import OcrPoll
 from src.data.home_tabs import Order
 from src.data.page import page_home_order
 from src.home.reading import HomeReadError, clean, ratio, recognize, zero_owned_totals
@@ -40,10 +41,12 @@ class OrderBoard:
         return None
 
     def _read_count(self):
+        poll = OcrPoll()
         for frame in self.task.loop(6, raise_if_time_out=False):
             if (
                 frame is not None
                 and self.task._ui_page_appear_in_frame(page_home_order, frame)
+                and poll.due(self.task.active_time())
                 and (count := self._count(reference_frame(frame))) is not None
             ):
                 return count
@@ -70,13 +73,23 @@ class OrderBoard:
         original = None
         retry_at = 0.0
         previous = None
+        poll = OcrPoll(0.2)
         for current in self.task.loop(30, raise_if_time_out=False):
             if current is None or not self.task._ui_page_appear_in_frame(page_home_order, current):
                 previous = None
                 continue
             frame = reference_frame(current)
             target = self._target(frame, card)
-            if target is None or self._count(frame) != remaining:
+            if target is None:
+                previous = None
+                continue
+            # 每帧观察原卡，图标或数量可能比计数器更早变化。
+            materials = card.materials(frame)
+            if original is not None and (target.ready or cv2.absdiff(original, materials).mean() > 3):
+                original = None
+            if not poll.due(self.task.active_time()):
+                continue
+            if self._count(frame) != remaining:
                 previous = None
                 continue
             left = self._refresh_count(frame) if spent_from is not None or not target.ready else None
@@ -84,13 +97,9 @@ class OrderBoard:
                 previous = None
                 continue
             now = self.task.active_time()
-            # 徽章中心会浮动一两个像素，复核同一槽位时固定取样范围。
-            materials = card.materials(frame)
             if spent_from is not None:
                 if left == spent_from:
-                    # 图标或数量先变、次数尚未更新时，不能把上一次点击重发给新单。
-                    if target.ready or original is None or cv2.absdiff(original, materials).mean() > 3:
-                        original = None
+                    if original is None:
                         previous = None
                         continue
                     if now < retry_at:
@@ -113,6 +122,7 @@ class OrderBoard:
             spent_from = left
             original = materials.copy()
             self.task.click(*target.refresh_button)
+            poll.reset()
             retry_at = self.task.active_time() + 1.2
             previous = None
         raise HomeReadError("Could not verify ordinary order refresh")
@@ -125,20 +135,25 @@ class OrderBoard:
         retry_at = 0.0
         order = None
         original_materials = None
+        poll = OcrPoll(0.2)
         for current in self.task.loop(8, raise_if_time_out=False):
             if current is None:
                 continue
             if not self.task._ui_page_appear_in_frame(page_home_order, current):
                 changed |= submitted
                 continue
-            frame = reference_frame(current)
-            count = self._count(frame)
-            if submitted and count == remaining - 1:
-                return True, order
-            if count is None:
+            read_count = poll.due(self.task.active_time())
+            if not read_count and (not submitted or changed):
                 continue
-            if count != remaining:
-                raise HomeReadError("Order count changed unexpectedly")
+            frame = reference_frame(current)
+            if read_count:
+                count = self._count(frame)
+                if submitted and count == remaining - 1:
+                    return True, order
+                if count is None:
+                    continue
+                if count != remaining:
+                    raise HomeReadError("Order count changed unexpectedly")
             if changed:
                 continue
             target = self._target(frame, card)
@@ -153,7 +168,7 @@ class OrderBoard:
             if original_materials is not None and cv2.absdiff(original_materials, materials).mean() > 3:
                 changed = True
                 continue
-            if self.task.active_time() < retry_at:
+            if not read_count or self.task.active_time() < retry_at:
                 continue
             if pending is not None:
                 amount = ratio(self._read_strip(target.quantity(frame)))
@@ -177,6 +192,7 @@ class OrderBoard:
             if ctx:
                 ctx.pending_review = self.task.tr("订单未全部确认交付，请核对看板和终端请求。")
             self.task.click(*target.button)
+            poll.reset()
             submitted = True
             retry_at = self.task.active_time() + 1.4
         raise HomeReadError(f"Could not confirm order count (expected {remaining - 1})")

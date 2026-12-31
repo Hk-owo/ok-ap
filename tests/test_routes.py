@@ -1695,6 +1695,7 @@ class TestHuntSequence(unittest.TestCase):
             with self.subTest(size=size):
                 task = Mock()
                 task._riding.return_value = None
+                task.active_time.return_value = 0.0
                 task.loop.return_value = [cv2.resize(frame, size)]
                 self.assertTrue(BaseRouteTask._set_mounted(task, False))
                 task.send_key.assert_not_called()
@@ -1704,6 +1705,7 @@ class TestHuntSequence(unittest.TestCase):
         frame = self.boss_on_foot_frame()
         task = Mock()
         task._riding.return_value = None
+        task.active_time.side_effect = range(100)
         task.loop.return_value = [frame]
         self.assertFalse(BaseRouteTask._set_mounted(task, True))
         no_bar = frame.copy()
@@ -1976,6 +1978,7 @@ class TestHuntSequence(unittest.TestCase):
     def test_cramped_takeoff_moves_aside_only_if_the_first_mount_fails(self):
         task = Mock()
         task.loop.return_value = [object()] * 5
+        task.active_time.side_effect = range(100)
         task._riding.side_effect = [False, False, False, False, True]
         self.assertTrue(BaseRouteTask._take_off_near_point(task))
         task._pulse.assert_called_once_with(("d",), 0.70)
@@ -1992,6 +1995,7 @@ class TestHuntSequence(unittest.TestCase):
             with self.subTest(riding=riding, party=party, heading=heading):
                 task = Mock()
                 task._map_hud.return_value = False
+                task.active_time.side_effect = range(100)
                 valid = riding is False and party and heading is not None
                 task._riding.side_effect = [riding, True] if valid else [riding, riding]
                 task.loop.return_value = [object(), object()]

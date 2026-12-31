@@ -4,6 +4,7 @@ import re
 
 from ok import WaitFailedException
 
+from src.core.detector.ocr_detector import OcrPoll
 from src.home.hatch import HatchCollector
 from src.home.production import IDLE_SLOT_BOX, QUEUE_CAPACITY, count_idle_slots
 from src.home.reading import clean
@@ -231,7 +232,10 @@ class HatchIncubator(HatchCollector):
         """每格只点一次。右页出现开始就开工，仍显示取消就换下一颗。"""
         task = self.task
         check_after = None
+        poll = OcrPoll(0.2)
         for frame in self._preview_frames(free):
+            if not poll.due(task.active_time()):
+                continue
             hatchable = self._hatchable(frame)
             if hatchable:
                 return True
@@ -248,6 +252,7 @@ class HatchIncubator(HatchCollector):
             if current.busy or (current.special and not self.include_special):
                 return False
             task.click(current.x / 1920, current.y / 1080, after_sleep=0)
+            poll.reset()
             check_after = task.active_time() + 0.2
         task.logger.warning(f"自动孵蛋：预览超时，目标格 ({egg.x}, {egg.y})，特殊标志 {egg.special}，空位 {free}")
         raise HatchPlacementFailed(task.tr("未能确认选中的奇波蛋可以孵化。"))

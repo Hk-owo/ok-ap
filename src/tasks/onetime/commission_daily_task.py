@@ -9,7 +9,7 @@ from ok import CannotFindException, find_boxes_by_name
 
 from src.combat import Combat
 from src.core.base_game_task import BaseGameTask
-from src.core.detector.ocr_detector import OcrDetector, restore_ocr_slash
+from src.core.detector.ocr_detector import OcrDetector, OcrPoll, restore_ocr_slash
 from src.data.feature_list import FeatureList
 from src.data.page import (
     Page,
@@ -228,12 +228,13 @@ class CommissionTask(BaseGameTask):
         investigate = self.lang.commission.matchers_for_all_locales("investigate_objective")
         reward = self.lang.commission.matchers_for_all_locales("reward_objective")
         next_toggle = 0.0
+        poll = OcrPoll()
         for frame in self.loop(time_out):
             if frame is None or self.is_loading_screen(frame):
                 continue
             enabled = self._game_auto_combat_enabled(frame)
             if enabled is None:
-                if failed is not None and failed(frame):
+                if failed is not None and poll.due(self.active_time()) and failed(frame):
                     return False
                 continue
             if enabled:
@@ -243,6 +244,9 @@ class CommissionTask(BaseGameTask):
                 continue
             if combat.combat_once(raise_if_not_found=False):
                 # 换波和演出也可能短暂脱战，下一帧再核对委托目标。
+                poll.reset()
+                continue
+            if not poll.due(self.active_time()):
                 continue
             objective = self.ocr(box=objective_box, frame=frame)
             if find_boxes_by_name(objective, reward):
@@ -255,12 +259,14 @@ class CommissionTask(BaseGameTask):
 
     def _leave(self, *, abort_stage=None, stop_at_board=False):
         next_input = 0.0
+        poll = OcrPoll()
         for frame in self.loop(90):
             if frame is None or self.is_loading_screen(frame):
                 continue
             if self._ui_page_appear_in_frame(page_main, frame):
                 return
-            if self.active_time() < next_input:
+            now = self.active_time()
+            if now < next_input or not poll.due(now):
                 continue
             if self._failed(frame):
                 exits = self.lang.abyss.matchers_for_all_locales("exit_challenge")
@@ -385,8 +391,11 @@ class CommissionDailyTask(CommissionTask):
         return bool(names and self.ocr(match=names, box=box, frame=frame))
 
     def _get_power(self):
+        poll = OcrPoll()
         for frame in self.loop(3, raise_if_time_out=CannotFindException("Failed to get power.")):
-            if frame is not None and (power := self._read_power(frame, BOARD_POWER_BOX)) is not None:
+            if frame is None or not poll.due(self.active_time()):
+                continue
+            if (power := self._read_power(frame, BOARD_POWER_BOX)) is not None:
                 return power
 
     def _event_challenge(self, frame, names):
@@ -429,13 +438,15 @@ class CommissionDailyTask(CommissionTask):
         next_input = 0.0
         selected = None
         leaving = False
+        poll = OcrPoll()
         error = TimeoutError(self.tr("未能确认活动入口、关卡或体力，已停止委托。"))
         for frame in self.loop(60, raise_if_time_out=error):
             if frame is None or self.is_loading_screen(frame) or self._handle_bond_level_up(frame):
                 continue
             if selected is not None and (enabled := self._game_auto_combat_enabled(frame)) is not None:
                 return selected, enabled
-            if self.active_time() < next_input:
+            now = self.active_time()
+            if now < next_input or not poll.due(now):
                 continue
             if leaving:
                 if self._ui_page_appear_in_frame(page_main, frame):
@@ -479,6 +490,7 @@ class CommissionDailyTask(CommissionTask):
         scroll_box = self.scroll_box
         title_box = self.box_of_screen(*COMMISSION_TITLE_BOX)
         listing = OcrDetector(match=names, box=scroll_box)
+        poll = OcrPoll()
 
         for frame in self.loop(120):
             if frame is None:
@@ -496,7 +508,9 @@ class CommissionDailyTask(CommissionTask):
                 self.sleep(0.1)
                 continue
 
-            if self.ocr(match=names, box=title_box, frame=frame) and (button := self._single_challenge_button(frame)):
+            if not poll.due(self.active_time()):
+                continue
+            if (button := self._single_challenge_button(frame)) and self.ocr(match=names, box=title_box, frame=frame):
                 self.click(button)
                 self.sleep(self.once_sleep_time)
                 continue
@@ -512,6 +526,7 @@ class CommissionDailyTask(CommissionTask):
             ):
                 self.click(result)
                 self.sleep(0.1)
+                poll.reset()
                 continue
 
     def run_once(self, previous: EventStage | None = None):
@@ -543,6 +558,7 @@ class CommissionDailyTask(CommissionTask):
         submitted_power = None
         settled = False
         next_return = 0.0
+        poll = OcrPoll()
         for frame in self.loop(480):
             if frame is None:
                 continue
@@ -593,7 +609,7 @@ class CommissionDailyTask(CommissionTask):
                 self.sleep(self.once_sleep_time)
                 continue
             if event_names:
-                if settled and self._event_challenge(frame, event_names):
+                if settled and poll.due(self.active_time()) and self._event_challenge(frame, event_names):
                     if ctx:
                         ctx.pending_review = ""
                     return

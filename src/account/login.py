@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING
 
+from src.core.detector.ocr_detector import OcrPoll
 from src.data.feature_list import FeatureList
 from src.image.frame_processes import make_hsv_isolator
 from src.image.hsv_config import HSVRange
@@ -27,13 +28,15 @@ def login_account(task: BaseGameTask, username: str) -> bool:
     white = make_hsv_isolator(HSVRange.WHITE)
     prompted = logging_out = choosing = picked = submitted = False
     retry_at = 0.0
+    poll = OcrPoll()
     for frame in task.loop(120, raise_if_time_out=False):
         if frame is None or task.is_loading_screen(frame):
             continue
         login = task.find_one(FeatureList.login_in, frame=frame)
         if submitted and not login and (task._has_login_out_button(frame) or task._map_hud(frame)):
             return True
-        if task.active_time() < retry_at:
+        now = task.active_time()
+        if now < retry_at or (choosing and not poll.due(now)):
             continue
         # 下拉列表可能盖住登录按钮。先找当前帧的行，绝不复用上一次 OCR 的坐标。
         if choosing:

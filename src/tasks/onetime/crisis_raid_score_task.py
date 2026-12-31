@@ -1,6 +1,7 @@
 """按当前目录顺序提升危机讨伐的历史最高评分，不开箱。"""
 
 from src.combat import CharDeadException
+from src.core.detector.ocr_detector import OcrPoll
 from src.data.crisis_raid import LEVELS, ROMAN, Raid, RaidGrade, choices
 from src.icons import Icons
 from src.image.crisis_raid import stage_grade, stage_rows, stage_stars
@@ -103,12 +104,13 @@ class CrisisRaidScoreTask(CrisisRaidBase):
         regular = set(choices(difficulty, False))
         top = previous = None
         since = next_input = 0.0
+        poll = OcrPoll()
         for frame in self.loop(60, raise_if_time_out=False):
             if frame is None or self.is_loading_screen(frame):
                 previous = None
                 continue
             now = self.active_time()
-            if now < next_input:
+            if now < next_input or not poll.due(now):
                 continue
             if not self._board_open(frame):
                 top = previous = None
@@ -158,12 +160,13 @@ class CrisisRaidScoreTask(CrisisRaidBase):
         """退本重排或翻页后，核对本关的列表评分和右侧详情。这里只选中行，不进编队。"""
         previous = None
         since = next_input = 0.0
+        poll = OcrPoll()
         for frame in self.loop(15, raise_if_time_out=False):
             if frame is None or self.is_loading_screen(frame):
                 previous = None
                 continue
             now = self.active_time()
-            if now < next_input:
+            if now < next_input or not poll.due(now):
                 continue
             if not self._board_open(frame) or self._board_level(frame) != raid.difficulty:
                 previous = None

@@ -18,6 +18,7 @@ except Exception:  # opencc 不可用时退化为仅去空白/大小写归一
     _T2S = None
 
 from src.core.base_game_task import BaseGameTask
+from src.core.detector.ocr_detector import OcrPoll
 from src.data.kibo_evolution import Evolution, evolution_for
 from src.data.page import page_main
 from src.icons import Icons
@@ -862,10 +863,10 @@ class KiboHutLockTask(BaseGameTask):
         grades: dict[str, str] = {}
         details: dict[str, tuple[str, str]] = {}
         scale = frame.shape[1] / 800
-        for stat, coords in _GRADE_BOXES.items():
-            box = self._box(coords)
-            boxes = self.ocr(box=box, frame=frame, det=False)
-            text = "".join(item.name for item in boxes)
+        boxes = [self._box(coords) for coords in _GRADE_BOXES.values()]
+        results = self.ocr_batch(boxes, frame=frame)
+        for stat, box, result in zip(_GRADE_BOXES, boxes, results, strict=True):
+            text = result.name if result else ""
             grade, raw = grade_from_pixels(text, box.crop_frame(frame), scale)
             if grade:
                 grades[stat] = grade
@@ -916,9 +917,10 @@ class KiboHutLockTask(BaseGameTask):
     def _try_enter_hut(self) -> bool:
         next_input = 0.0
         via_icon = False
+        poll = OcrPoll()
         frames = iter(self.loop(14, raise_if_time_out=False))
         for frame in frames:
-            if frame is None or self.is_loading_screen(frame):
+            if frame is None or self.is_loading_screen(frame) or not poll.due(self.active_time()):
                 continue
             if self._is_in_hut(frame):
                 self.log_info(self.tr("已进入奇波小屋。"))
@@ -939,6 +941,7 @@ class KiboHutLockTask(BaseGameTask):
                                 x, y = _HUT_ICON_CLICK
                                 self.click_relative(x / 800, y / 450)
             via_icon = not via_icon
+            poll.reset()
             next_input = self.active_time() + 1.5
         return False
 
@@ -951,8 +954,12 @@ class KiboHutLockTask(BaseGameTask):
             return False
         sent = False
         next_click = 0.0
+        poll = OcrPoll()
         for frame in self.loop(5, raise_if_time_out=False):
             if frame is None or self.is_loading_screen(frame):
+                continue
+            now = self.active_time()
+            if not poll.due(now):
                 continue
             allowed = guard(frame)
             if allowed is None and sent:
@@ -964,10 +971,11 @@ class KiboHutLockTask(BaseGameTask):
                 continue
             if state == target:
                 return sent
-            if self.active_time() >= next_click:
+            if now >= next_click:
                 x, y = _LOCK_CLICK
                 accepted = self.click_relative(x / 800, y / 450)
                 sent |= accepted is not False
+                poll.reset()
                 next_click = self.active_time() + 1.0
         self.log_warning(self.tr("未能确认当前奇波的锁定状态，请手动核对。"))
         return False
@@ -1004,13 +1012,16 @@ class KiboHutLockTask(BaseGameTask):
         next_click = 0.0
         attempt = 0
         selected_since = None
+        poll = OcrPoll(0.15)
         for frame in self.loop(max(6.0, settle * 4), raise_if_time_out=False):
             if frame is None or self.is_loading_screen(frame):
                 selected_since = None
                 continue
+            now = self.active_time()
+            if not poll.due(now):
+                continue
             if not self._slot_present(frame, slot):
                 return None
-            now = self.active_time()
             if self._card_selected(frame, slot.column, slot.row, slot.badge_y):
                 if selected_since is None:
                     selected_since = now
@@ -1023,6 +1034,7 @@ class KiboHutLockTask(BaseGameTask):
             dy = offsets[attempt % len(offsets)] if slot.badge_y is not None else 0
             y = max(_BADGE_DETECT_ROI[1], min(slot.row + dy, _BADGE_DETECT_ROI[3] - 1))
             self.click_relative(slot.column / 800, y / 450)
+            poll.reset()
             attempt += 1
             next_click = self.active_time() + max(settle, 0.45)
         return None
@@ -1076,8 +1088,9 @@ class KiboHutLockTask(BaseGameTask):
 
         name = self._read_name(frame)
         if not normalize_name(name) and (name_targets or never_unlock_targets or unlock_enabled):
+            poll = OcrPoll()
             for fresh in self.loop(1.5, raise_if_time_out=False):
-                if fresh is None or self.is_loading_screen(fresh):
+                if fresh is None or self.is_loading_screen(fresh) or not poll.due(self.active_time()):
                     continue
                 if not self._selected(fresh, slot):
                     return SLOT_UNCHANGED
@@ -1111,8 +1124,9 @@ class KiboHutLockTask(BaseGameTask):
         if not 2 <= target <= _PAGE_MAX:
             return False
         next_press = 0.0
+        poll = OcrPoll()
         for frame in self.loop(8, raise_if_time_out=False):
-            if frame is None or self.is_loading_screen(frame):
+            if frame is None or self.is_loading_screen(frame) or not poll.due(self.active_time()):
                 continue
             page = self._read_page(frame)
             if page is None:
@@ -1128,6 +1142,7 @@ class KiboHutLockTask(BaseGameTask):
                 self.click_relative(x / 800, y / 450)
             else:
                 self.send_key("d", down_time=0.09)
+            poll.reset()
             next_press = self.active_time() + 2.5
         return False
 
@@ -1189,8 +1204,9 @@ class KiboHutLockTask(BaseGameTask):
         """范围回读后才能滚动到类型。确认只使用当前帧核验过的按钮。"""
         next_input = 0.0
         opening = scope_ok = opened = submitted = False
+        poll = OcrPoll()
         for frame in self.loop(35, raise_if_time_out=False):
-            if frame is None or self.is_loading_screen(frame):
+            if frame is None or self.is_loading_screen(frame) or not poll.due(self.active_time()):
                 continue
             buttons = self._panel_buttons(frame)
             confirm = buttons.get("确认")
@@ -1251,8 +1267,9 @@ class KiboHutLockTask(BaseGameTask):
     def _close_filter(self) -> bool:
         """仅从已识别的筛选结果或筛选面板退出，不在未知画面发送返回键。"""
         next_input = 0.0
+        poll = OcrPoll()
         for frame in self.loop(6, raise_if_time_out=False):
-            if frame is None or self.is_loading_screen(frame):
+            if frame is None or self.is_loading_screen(frame) or not poll.due(self.active_time()):
                 continue
             buttons = self._panel_buttons(frame)
             panel = buttons.get("确认") and any(buttons.get(k) for k in ("heading", "所有小屋", *_FILTER_TYPE_BUTTONS))
@@ -1275,9 +1292,12 @@ class KiboHutLockTask(BaseGameTask):
 
     def _stable_grid(self, *, filtered: bool):
         previous = None
+        poll = OcrPoll(0.15)
         for frame in self.loop(4, raise_if_time_out=False):
             if frame is None or self.is_loading_screen(frame):
                 previous = None
+                continue
+            if not poll.due(self.active_time()):
                 continue
             if not (self._filter_active(frame) if filtered else self._is_in_hut(frame)):
                 previous = None
@@ -1293,9 +1313,12 @@ class KiboHutLockTask(BaseGameTask):
         before = previous = None
         next_input = 0.0
         moved = False
+        poll = OcrPoll(0.15)
         for frame in self.loop(5, raise_if_time_out=False):
             if frame is None or self.is_loading_screen(frame):
                 previous = None
+                continue
+            if not poll.due(self.active_time()):
                 continue
             if not self._filter_active(frame):
                 return False
@@ -1462,11 +1485,14 @@ class KiboHutLockTask(BaseGameTask):
         """只接受从当前小屋、当前卡片进入的弹窗。已发出的确认不重放。"""
         opened = False
         next_input = next_check = next_confirm = 0.0
+        poll = OcrPoll()
         for frame in self.loop(8, raise_if_time_out=False):
             if frame is None or self.is_loading_screen(frame):
                 continue
             action = self.confirm_dialog_action(frame)
             if action is not None:
+                if not poll.due(self.active_time()):
+                    continue
                 if not opened or self._read_detail_name(frame) != name:
                     return False
                 # 蒙层会压暗底图。用原格数字牌的白字校正亮度，再核对页码、数字牌及选中高亮。
@@ -1485,6 +1511,7 @@ class KiboHutLockTask(BaseGameTask):
                 if action == "checkbox":
                     if now >= next_check:
                         self.handle_confirm(frame)
+                        poll.reset()
                         next_check = now + 0.5
                 elif now >= next_confirm:
                     if self.handle_confirm(frame):
@@ -1506,13 +1533,14 @@ class KiboHutLockTask(BaseGameTask):
         seen_anim = False
         restored_since = None
         next_click = 0.0
+        poll = OcrPoll()
         for frame in self.loop(30, raise_if_time_out=False):
             if frame is None or self.is_loading_screen(frame):
                 restored_since = None
                 continue
             animating = evolution_animation_active(frame)
             seen_anim |= animating
-            if not seen_anim:
+            if not seen_anim or not poll.due(self.active_time()):
                 continue
             prompts = [
                 box
@@ -1709,8 +1737,9 @@ class KiboHutLockTask(BaseGameTask):
         # 玩家可能已点选某只奇波、详情面板正在切换，等待六维会白等数秒；六维
         # 会在 _scan_slot 中逐只点击后读取，不依赖启动瞬间的详情状态。
         start = None
+        poll = OcrPoll()
         for frame in self.loop(10, raise_if_time_out=False):
-            if frame is None or self.is_loading_screen(frame):
+            if frame is None or self.is_loading_screen(frame) or not poll.due(self.active_time()):
                 continue
             start = self._read_page(frame)
             if start is not None:

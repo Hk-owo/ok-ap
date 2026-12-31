@@ -227,10 +227,12 @@ class CloudTests(unittest.TestCase):
         task = Mock()
         task.lang.cloud_route.matchers_for_all_locales.side_effect = lambda key: [key]
         task.loop.side_effect = [["ground", None, "ground", "transition", "air", "ground"], ["air"]]
-        task.ocr.side_effect = lambda *_, frame, match: (
-            (frame == "ground" and match == ["takeoff"]) or (frame == "air" and match == ["altitude"])
-        )
+        task.active_time.side_effect = range(100)
+        task.ocr.side_effect = lambda *_, frame: [
+            SimpleNamespace(name={"ground": "takeoff", "air": "altitude"}.get(frame, ""))
+        ]
         SuperQueueTask._ensure_airborne(task)
+        self.assertEqual(task.ocr.call_count, 4)
         self.assertEqual([call.args for call in task.send_key.call_args_list], [("space",)] * 4)
         task.send_key.reset_mock()
         SuperQueueTask._ensure_airborne(task)

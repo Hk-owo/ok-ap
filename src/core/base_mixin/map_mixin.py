@@ -7,10 +7,11 @@ from difflib import SequenceMatcher
 from itertools import chain
 from typing import Literal
 
-from ok import Box
+from ok import Box, find_boxes_by_name
 from opencc import OpenCC
 
 from src.core.base_mixin._typing import TaskMixinBase
+from src.core.detector.ocr_detector import OcrPoll
 from src.data.game_map import map_catalog
 from src.data.page import page_main, page_menu
 from src.image.button_detector import ButtonThresholds
@@ -132,6 +133,11 @@ class MapMixin(TaskMixinBase):
         matches = self.lang.map_ui.matchers_for_all_locales(key)
         return self.ocr(*region, frame=frame, match=matches) if matches else []
 
+    def _map_labels(self, frame, region, *keys):
+        """同一区域只识别一次，各个标签分别匹配，保留同时命中的情况。"""
+        boxes = self.ocr(*region, frame=frame)
+        return tuple(find_boxes_by_name(boxes, self.lang.map_ui.matchers_for_all_locales(key)) for key in keys)
+
     def _map_hud(self, frame):
         return bool(self.find_feature(page_main.check_feature, frame=frame, **page_main.check_kwargs))
 
@@ -139,10 +145,8 @@ class MapMixin(TaskMixinBase):
         """地图标题、世界等级切换页、进出家园弹窗或可配准的地图地形允许按 Esc 返回。"""
         return bool(
             world_level_selector_visible(frame)
-            or self._map_text(frame, "region_title", TITLE)
-            or self._map_text(frame, "world_title", TITLE)
-            or self._map_text(frame, "leave_home", (0.31, 0.44, 0.69, 0.55))
-            or self._map_text(frame, "enter_home", (0.31, 0.44, 0.69, 0.55))
+            or any(self._map_labels(frame, TITLE, "region_title", "world_title"))
+            or any(self._map_labels(frame, (0.31, 0.44, 0.69, 0.55), "leave_home", "enter_home"))
             or locate_map_view(frame) is not None
         )
 
@@ -164,15 +168,18 @@ class MapMixin(TaskMixinBase):
 
     def _region_view(self, area, *, switching=False, prior_locks=None):
         """地图入口、世界地图和区域地形逐帧核实。切换后不再点击旧地图的坐标。"""
+        poll = OcrPoll()
         for frame in self.loop(time_out=16 if switching else 7, raise_if_time_out=False):
             if frame is None or self.is_loading_screen(frame):
                 continue
             if view := locate_map_view(frame, area):
                 return view
-            if not switching:
+            if not switching or not poll.due(self.active_time()):
                 continue
+            locks = None
             if prior_locks is not None:
-                for notice in self._map_text(frame, "locked", SWITCH_NOTICES):
+                locks = self._map_text(frame, "locked", SWITCH_NOTICES)
+                for notice in locks:
                     if not any(
                         old.name == notice.name and math.dist(old.center(), notice.center()) < notice.height
                         for old in prior_locks
@@ -188,7 +195,8 @@ class MapMixin(TaskMixinBase):
                     x, y = round(w * bx), round(h * by)
                 else:
                     raise MapUnavailableError(f"No world-map entry for {area.name}")
-                locks = self._map_text(frame, "locked", SWITCH_NOTICES)
+                if locks is None:
+                    locks = self._map_text(frame, "locked", SWITCH_NOTICES)
                 for lock in locks:
                     lx, ly = lock.center()
                     if abs(lx - x) < 0.065 * w and -0.09 * h < ly - y < 0.055 * h:
@@ -203,12 +211,13 @@ class MapMixin(TaskMixinBase):
     def _open_player_map(self):
         self._return_map_hud()
         next_press = 0
+        poll = OcrPoll()
         for frame in self.loop(time_out=9, raise_if_time_out=False):
-            if frame is None:
+            if frame is None or not poll.due(self.active_time()):
                 continue
             if self._map_text(frame, "region_title", TITLE) or self._map_text(frame, "world_title", WORLD_BUTTON):
                 # 按 M 可能直接打开上次的详情，遮住世界地图入口。
-                if self._map_text(frame, "track", PANEL_ACTIONS) or self._map_text(frame, "travel", PANEL_ACTIONS):
+                if any(self._map_labels(frame, PANEL_ACTIONS, "track", "travel")):
                     self.send_key("esc", down_time=0.08, after_sleep=0.4)
                     continue
                 return
@@ -225,6 +234,7 @@ class MapMixin(TaskMixinBase):
         recoveries = 0
         before_pan = None
         zoomed = None
+        poll = OcrPoll()
         for frame in self.loop(time_out=12, raise_if_time_out=False):
             if frame is None or self.is_loading_screen(frame):
                 previous = None
@@ -247,7 +257,8 @@ class MapMixin(TaskMixinBase):
             if (
                 not pose
                 and (zoomed is None or hamming_distance(zoomed, perceptual_hash(frame)) <= 5)
-                and self.active_time() - started > (7 if pan_count else 3.5)
+                and (now := self.active_time()) - started > (7 if pan_count else 3.5)
+                and poll.due(now)
                 and self._map_text(frame, "region_title", TITLE)
             ):
                 # Terrain registration can itself be missing here. Compare the map image before retrying.
@@ -325,6 +336,7 @@ class MapMixin(TaskMixinBase):
     def _enter_map_home(self, home):
         self._return_map_hud()
         submitted = False
+        poll = OcrPoll()
         for frame in self.loop(time_out=30, raise_if_time_out=False):
             if frame is None:
                 continue
@@ -333,11 +345,14 @@ class MapMixin(TaskMixinBase):
                     self._arrival_hud()
                     break
                 continue
-            if self._map_text(frame, "leave_home", (0.31, 0.44, 0.69, 0.55)):
+            if not poll.due(self.active_time()):
+                continue
+            leaving, entering = self._map_labels(frame, (0.31, 0.44, 0.69, 0.55), "leave_home", "enter_home")
+            if leaving:
                 break
             if self._map_text(frame, "locked", (0.20, 0.2, 0.80, 0.66)):
                 raise MapLockedError(f"Home {home.id} is locked")
-            if self._map_text(frame, "enter_home", (0.31, 0.44, 0.69, 0.55)):
+            if entering:
                 if (
                     (action := self.confirm_dialog_action(frame)) is not None
                     and action != "ambiguous"
@@ -482,9 +497,13 @@ class MapMixin(TaskMixinBase):
         ]
         if not _named_box(self.ocr(*PANEL_TITLE, frame=frame), names, others):
             return None
-        if self._map_text(frame, "locked", PANEL_ACTIONS):
+        locked, travel = self._map_labels(frame, PANEL_ACTIONS, "locked", "travel")
+        return self._travel_action(frame, point, locked, travel)
+
+    def _travel_action(self, frame, point, locked, travel):
+        if locked:
             raise WaypointLockedError(f"Waypoint {point.id} ({point.name}) is locked")
-        if travel := self._map_text(frame, "travel", PANEL_ACTIONS):
+        if travel:
             label = travel[0]
             cx, cy = label.center()
             h, w = frame.shape[:2]
@@ -502,17 +521,19 @@ class MapMixin(TaskMixinBase):
         for attempt in range(2):
             self._reveal_waypoint(area, point)
             track_only = False
+            poll = OcrPoll()
             for frame in self.loop(time_out=7, raise_if_time_out=False):
                 if frame is None or self.is_loading_screen(frame):
                     track_only = False
                     continue
+                if not poll.due(self.active_time()):
+                    continue
                 titles = self.ocr(*PANEL_TITLE, frame=frame)
                 if _named_box(titles, names, other_names):
-                    if self._travel_button(frame, area, point):
+                    locked, travel, track = self._map_labels(frame, PANEL_ACTIONS, "locked", "travel", "track")
+                    if self._travel_action(frame, point, locked, travel):
                         return frame
-                    tracking = not self._map_text(frame, "travel", PANEL_ACTIONS) and bool(
-                        self._map_text(frame, "track", PANEL_ACTIONS)
-                    )
+                    tracking = not travel and bool(track)
                     if tracking and track_only:
                         raise WaypointLockedError(f"Waypoint {point.id} ({point.name}) does not offer travel")
                     track_only = tracking
@@ -523,7 +544,7 @@ class MapMixin(TaskMixinBase):
                     self.click(item, after_sleep=0.4)
                     continue
                 # 吞掉点位输入时地图仍可拖动。每次都从当前地形重新投影，避免点旧坐标。
-                if self._map_text(frame, "travel", PANEL_ACTIONS) or self._map_text(frame, "track", PANEL_ACTIONS):
+                if any(self._map_labels(frame, PANEL_ACTIONS, "travel", "track")):
                     continue
                 if view := locate_map_view(frame, area):
                     h, w = frame.shape[:2]
@@ -666,12 +687,13 @@ class MapMixin(TaskMixinBase):
     def _close_world_level_selector(self) -> None:
         next_press = 0.0
         gone_since: float | None = None
+        poll = OcrPoll()
         for frame in self.loop(time_out=5, raise_if_time_out=False):
             if frame is None or self.is_loading_screen(frame):
                 continue
             now = self.active_time()
             if not world_level_selector_visible(frame):
-                if self._on_region_map(frame) or self._map_hud(frame):
+                if self._map_hud(frame) or (poll.due(now) and self._on_region_map(frame)):
                     return
                 if gone_since is None:
                     gone_since = now
@@ -738,17 +760,18 @@ class MapMixin(TaskMixinBase):
         no_pill_frames = 0
         no_pill_wait = 0.15 if area_id is not None and area_id not in AREA_MIN_WORLD_LEVEL else 0.35
         initial = () if first_frame is None else (first_frame,)
+        poll = OcrPoll(0.15)
         for frame in chain(initial, self.loop(time_out=3.5, raise_if_time_out=False)):
             if frame is None or self.is_loading_screen(frame):
                 continue
+            now = self.active_time()
             if world_level_pill_visible(frame):
                 no_pill_since = None
                 no_pill_frames = 0
-                if (level := self.read_world_level(frame, area_id=area_id)) is not None:
+                if poll.due(now) and (level := self.read_world_level(frame, area_id=area_id)) is not None:
                     return level, frame
                 continue
-            if self._on_region_map(frame):
-                now = self.active_time()
+            if poll.due(now) and self._on_region_map(frame):
                 if no_pill_since is None:
                     no_pill_since = now
                 no_pill_frames += 1
@@ -774,6 +797,8 @@ class MapMixin(TaskMixinBase):
         selector_first_seen: float | None = None
         locked_confirm_frames = 0
         known_locked_above: int | None = None
+        pill_poll = OcrPoll(0.15)
+        level_poll = OcrPoll(0.1)
 
         for frame in self.loop(time_out=16, raise_if_time_out=False):
             if frame is None or self.is_loading_screen(frame):
@@ -781,6 +806,8 @@ class MapMixin(TaskMixinBase):
             now = self.active_time()
 
             if world_level_pill_visible(frame):
+                if not pill_poll.due(now):
+                    continue
                 if submitted_level is not None:
                     if self.read_world_level(frame, area_id=area_id) == submitted_level:
                         return submitted_level
@@ -816,6 +843,8 @@ class MapMixin(TaskMixinBase):
                     next_click = submitted_at + 0.65
                 continue
 
+            if not level_poll.due(now):
+                continue
             centered = self._read_selector_level(frame, state, area_id=area_id)
             if centered is None:
                 continue

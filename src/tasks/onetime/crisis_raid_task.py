@@ -9,7 +9,7 @@ from ok import find_boxes_by_name
 
 from src.combat import CharDeadException, Combat
 from src.combat.flash_defense import FlashDefenseSettings
-from src.core.detector.ocr_detector import restore_ocr_slash
+from src.core.detector.ocr_detector import OcrPoll, restore_ocr_slash
 from src.data.crisis_raid import LEVELS, RAIDS, Raid, RaidPlan, choices
 from src.data.page import page_login, page_main
 from src.gui.crisis_raid_editor import CrisisRaidEditor
@@ -32,7 +32,8 @@ BOARD_KEYS = (1350, 12, 1730, 79)
 BOARD_TITLE = (1210, 194, 1698, 301)
 TEAM_KEYS = (1432, 11, 1827, 87)
 CHEST_KEYS = (1488, 11, 1910, 94)
-AUTO_POLL_INTERVAL = 0.5
+AUTO_POLL_INTERVAL = 1.0
+SETTLE_POLL_INTERVAL = 0.5
 
 
 class CrisisRaidFailed(RuntimeError):
@@ -168,12 +169,13 @@ class CrisisRaidBase(CommissionTask):
         """在两张新帧上确认等级、余额和列表，点进编队后再核对一次。"""
         previous = selected = None
         next_input = since = 0.0
+        poll = OcrPoll()
         for frame in self.loop(120):
             if frame is None or self.is_loading_screen(frame):
                 previous = None
                 continue
             now = self.active_time()
-            if now < next_input:
+            if now < next_input or not poll.due(now):
                 continue
             if selected and self._team_ready(frame, raid, selected):
                 return selected
@@ -219,19 +221,17 @@ class CrisisRaidBase(CommissionTask):
             previous = None
             next_input = self.active_time() + 1.1
 
-    def _objective(self, frame):
-        # 标题末尾的装饰十字在部分分辨率会被识别为加号。
-        titles = self.lang.crisis_raid.matchers_for_all_locales("target")
-        return any(b.name.rstrip("+＋") in titles for b in self._boxes(frame, (12, 78, 320, 166)))
-
     def _start(self, raid, before):
         submitted = loading = False
         next_input = 0.0
+        poll = OcrPoll()
         for frame in self.loop(120):
             if frame is None:
                 continue
             if self.is_loading_screen(frame):
                 loading |= submitted
+                continue
+            if not poll.due(self.active_time()):
                 continue
             if submitted and (self._phase(frame) or self._failed(frame)):
                 return
@@ -240,12 +240,15 @@ class CrisisRaidBase(CommissionTask):
             if button := self._team_ready(frame, raid, before):
                 submitted = True
                 self.click(button)
+                poll.reset()
                 next_input = self.active_time() + 2.5
 
     def _phase(self, frame):
-        if not self._objective(frame):
+        # 标题和目标行相邻，一次读完。标题末尾的装饰十字有时会被读成加号。
+        lines = self._boxes(frame, (10, 78, 520, 166))
+        titles = self.lang.crisis_raid.matchers_for_all_locales("target")
+        if not any(b.name.rstrip("+＋") in titles for b in lines):
             return None
-        lines = self._boxes(frame, (10, 117, 520, 164))
         for phase, key in (("reward", "reward_objective"), ("travel", "investigate_objective")):
             if find_boxes_by_name(lines, self.lang.commission.matchers_for_all_locales(key)):
                 return phase
@@ -285,8 +288,11 @@ class CrisisRaidBase(CommissionTask):
         checkpoint = 0
         navigator = None
         wave_entry = None
+        poll = OcrPoll()
         for frame in self.loop(900):
             if frame is None or self.is_loading_screen(frame):
+                continue
+            if not poll.due(self.active_time()):
                 continue
             if self._failed(frame):
                 return False
@@ -412,27 +418,33 @@ class CrisisRaidTask(CrisisRaidBase):
     def _settle(self, raid, before):
         """处理游戏托管和手动开箱，回到讨伐列表即结束本次挑战。"""
         submitted = changed = False
-        next_input = 0.0
+        next_input = next_ocr = 0.0
         for frame in self.loop(900, raise_if_time_out=False):
             if frame is None:
                 continue
             if self.is_loading_screen(frame):
                 changed |= submitted
+                next_ocr = 0.0
                 continue
             now = self.active_time()
+            if now < next_ocr:
+                continue
+            # 演出、领取后的过渡帧和结算页都要降频。发送操作后立即用新帧核对一次。
+            next_ocr = now + SETTLE_POLL_INTERVAL
             if self._failed(frame):
                 return False
             if self._board_open(frame):
                 return True
+            enabled = None
             if not submitted and not changed:
                 enabled = self._game_auto_combat_enabled(frame)
                 if enabled is not None and self._phase(frame):
                     if not enabled and now >= next_input:
                         self.send_key("f1")
                         next_input = self.active_time() + 1.5
-                    else:
-                        # 托管期间只需定期核验目标和失败提示，避免每帧连续调用多次 OCR。
-                        self.sleep(AUTO_POLL_INTERVAL)
+                        next_ocr = 0.0
+                    elif enabled:
+                        next_ocr = now + AUTO_POLL_INTERVAL
                     continue
 
             if result := self._result(frame, raid):
@@ -440,6 +452,7 @@ class CrisisRaidTask(CrisisRaidBase):
                 if now >= next_input:
                     self.click(result)
                     next_input = self.active_time() + 1.5
+                    next_ocr = 0.0
                 continue
             if changed:
                 continue
@@ -452,12 +465,17 @@ class CrisisRaidTask(CrisisRaidBase):
                 action, submitted = claim
                 self.click(action)
                 next_input = self.active_time() + (2.0 if submitted else 0.6)
-            elif not claim and now >= next_input and self._phase(frame) == "reward" and self._chest_prompt(frame):
+                next_ocr = 0.0
+            elif (
+                not claim
+                and enabled is None
+                and now >= next_input
+                and self._phase(frame) == "reward"
+                and self._chest_prompt(frame)
+            ):
                 self.send_key("f")
                 next_input = self.active_time() + 1.4
-            elif not claim:
-                # 演出期间托管图标会消失。只在没有操作且尚未提交时降频。
-                self.sleep(AUTO_POLL_INTERVAL)
+                next_ocr = 0.0
         raise TimeoutError(self.tr("「{stage}」返回讨伐列表超时。").format(stage=self.tr(raid.name)))
 
     def run(self):
