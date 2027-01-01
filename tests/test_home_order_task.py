@@ -728,6 +728,39 @@ class BoardAndInventoryTests(unittest.TestCase):
         self.assertEqual(row, board_row(second))
         self.assertEqual(task.scroll_relative.call_count, 3)
 
+    def test_scroll_after_submitting_the_entire_first_row(self):
+        first = fixture_frame("mixed_board.jpg", 618, 79)
+        second = fixture_frame("ja_second_row.webp", 618, 430)
+        # 上排交空后，下排徽章还在 y=819，材料和提交按钮在看板下沿之外。
+        cleared = np.zeros_like(second)
+        cleared[655:924] = second[430:699]
+        moving = np.zeros_like(second)
+        moving[555:924] = second[430:799]
+        self.assertEqual(board_row(cleared), [])
+        task = Mock()
+        # 连续两次滚轮被吞。滚动开始后，即使还看不到完整卡片，也不再滚动。
+        task.loop.return_value = [cleared, None, cleared, cleared, moving, second, second]
+        _, cards = OrderBoard(task)._row(1, 4, board_row(first)[0].y)
+        self.assertEqual(cards, board_row(second))
+        self.assertEqual(task.scroll_relative.call_args_list, [call(0.665, 0.5, -15, after_sleep=0.45)] * 3)
+        task.click.assert_not_called()
+
+    def test_no_scroll_on_unknown_frames_or_when_second_row_already_arrived(self):
+        second = fixture_frame("ja_second_row.webp", 618, 430)
+        off_board = np.zeros_like(second)
+        off_board[655:924] = second[430:699]
+        task = Mock()
+        task._ui_page_appear_in_frame.side_effect = lambda page, frame: frame is not off_board
+        task.loop.return_value = [None, off_board, np.zeros_like(second)]
+        board = OrderBoard(task)
+        with self.assertRaises(HomeReadError):
+            board._row(1, 4, 324)
+        task.loop.return_value = [second, second]
+        _, cards = board._row(1, 4, 324)
+        self.assertEqual(cards, board_row(second))
+        task.scroll_relative.assert_not_called()
+        task.click.assert_not_called()
+
     def test_same_order_retries_until_the_count_drops_but_never_clicks_a_replacement(self):
         frame = fixture_frame("ready_cards.jpg", 625, 430)
         card = board_row(frame)[0]

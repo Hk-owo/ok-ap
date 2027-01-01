@@ -112,11 +112,9 @@ class Card:
         return Order(item, demands[item])
 
 
-def board_row(frame):
-    """Find the one row whose badges and buttons are both fully in view."""
-    cards = []
+def _badges(frame, top, bottom):
     for x in (793, 1095, 1398, 1700):
-        strip = frame[155:649, x - 41 : x + 29]
+        strip = frame[top:bottom, x - 41 : x + 29]
         hue, saturation, value = cv2.split(cv2.cvtColor(strip, cv2.COLOR_BGR2HSV))
         # 缩放后黄色「提交订单」文字的色相约为 22，高级徽章约为 17。
         for tier, low, high, minimum in ((1, 106, 116, 65), (2, 124, 134, 55), (3, 13, 20, 135)):
@@ -125,9 +123,21 @@ def board_row(frame):
             for run in np.split(lines, np.flatnonzero(np.diff(lines) > 4) + 1):
                 if len(run) < 15 or run[-1] - run[0] > 32:
                     continue
-                y = 155 + int(run[0] + run[-1]) // 2
-                button = frame[y + 254 : y + 274, x - 89 : x - 54]
-                h, s, v = cv2.split(cv2.cvtColor(button, cv2.COLOR_BGR2HSV))
-                ready = ((h > 12) & (h < 37) & (s > 82) & (v > 175)).mean() > 0.55
-                cards.append(Card(x, y, tier, bool(ready)))
+                yield x, top + int(run[0] + run[-1]) // 2, tier
+
+
+def next_row_at_original_position(frame, previous_y):
+    """上排交空后，用下排露出的徽章判断看板是否仍在原位。1080p 下两排相距 495 像素。"""
+    expected_y = previous_y + 495
+    return any(abs(y - expected_y) <= 3 for _, y, _ in _badges(frame, 649, 924))
+
+
+def board_row(frame):
+    """Find the one row whose badges and buttons are both fully in view."""
+    cards = []
+    for x, y, tier in _badges(frame, 155, 649):
+        button = frame[y + 254 : y + 274, x - 89 : x - 54]
+        h, s, v = cv2.split(cv2.cvtColor(button, cv2.COLOR_BGR2HSV))
+        ready = ((h > 12) & (h < 37) & (s > 82) & (v > 175)).mean() > 0.55
+        cards.append(Card(x, y, tier, bool(ready)))
     return cards

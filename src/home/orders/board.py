@@ -13,7 +13,7 @@ from src.data.home_tabs import Order
 from src.data.page import page_home_order
 from src.home.reading import HomeReadError, clean, ratio, recognize, unmet_order_totals
 from src.image.home_items import reference_frame
-from src.image.home_order_board import OrderMatchError, board_row
+from src.image.home_order_board import OrderMatchError, board_row, next_row_at_original_position
 from src.interaction.cloud_game import cloud_scroll_budget
 
 
@@ -242,7 +242,9 @@ class OrderBoard:
                 self.task.scroll_relative(0.665, 0.5, 15, after_sleep=0.45)
                 previous = None
                 continue
-            if previous_y is not None and cards and abs(cards[0].y - previous_y) <= 3:
+            if previous_y is not None and (
+                abs(cards[0].y - previous_y) <= 3 if cards else next_row_at_original_position(image, previous_y)
+            ):
                 self.task.scroll_relative(0.665, 0.5, -15, after_sleep=0.45)
                 previous = None
                 continue
