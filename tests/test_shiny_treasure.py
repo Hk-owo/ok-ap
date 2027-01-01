@@ -167,7 +167,7 @@ class TestShinyTreasure(unittest.TestCase):
         standard = [
             (shop.CHARACTER, [ItemRule(requires=[])]),
             (shop.CARDS, [ItemRule(requires=[F.shiny_rainbow])]),
-            (shop.KIBO, [ItemRule(requires=[])]),
+            (shop.KIBO, [ItemRule(requires=[], excludes=[F.shiny_egg])]),
         ]
         gifts = [ItemRule(requires=[F.shiny_gift_jewelry]), ItemRule(requires=[F.shiny_gift_tea])]
         for settings, expected in (
@@ -177,11 +177,13 @@ class TestShinyTreasure(unittest.TestCase):
         ):
             with self.subTest(settings=settings):
                 task.config = settings
+                shop._scroll_page = Mock()
                 shop._wait_page = Mock()
                 shop._buy_page = Mock(return_value=True)
                 shop.run()
                 self.assertEqual(shop._wait_page.call_args_list, [call(page) for page, _ in expected])
-                self.assertEqual(shop._buy_page.call_args_list, [call(page, rules) for page, rules in expected])
+                purchases = [*expected[:3], expected[2], *expected[3:]]
+                self.assertEqual(shop._buy_page.call_args_list, [call(page, rules) for page, rules in purchases])
 
     def test_missing_category_area(self):
         self.task.find_one.return_value = None
@@ -190,6 +192,47 @@ class TestShinyTreasure(unittest.TestCase):
             self.assertRaisesRegex(ValueError, "分类搜索区域"),
         ):
             self.shop._get_page("shop")
+
+    def test_kibo_egg_switch(self):
+        executor = screen_executor()
+        executor.feature_set = FeatureSet(
+            debug=False, coco_json="ok_templates/coco_annotations.json", **config["template_matching"]
+        )
+        matcher = ShinyTreasureShop(BaseGameTask(executor, Mock()))
+        kibo = cv2.imread("ok_templates/shiny_kibo.png")
+        self.task.loop.return_value = []
+        self.shop._wait_page = Mock()
+        self.shop._scroll_page = Mock()
+        for enabled in (False, True):
+            self.task.config = {"购买角色养成": False, "购买幻彩星结卡": False, "购买奇波蛋": enabled}
+            self.shop._buy_page = Mock(return_value=True)
+            self.shop.run()
+            self.assertEqual(self.shop._buy_page.call_count, 2)
+            for purchase in self.shop._buy_page.call_args_list:
+                self.assertEqual(matcher._find_item(kibo, purchase.args[1]) is not None, enabled)
+
+    def test_failed_first_page_stops_before_scroll_and_gifts(self):
+        task, shop = self.task, self.shop
+        task.config = {"购买角色养成": False, "购买幻彩星结卡": False, "购买礼物": True, "特制花草茶": True}
+        task.loop.return_value = []
+        shop._wait_page = Mock()
+        shop._scroll_page = Mock()
+        shop._buy_page = Mock(return_value=False)
+        shop.run()
+        shop._wait_page.assert_called_once_with(shop.KIBO)
+        shop._buy_page.assert_called_once()
+        shop._scroll_page.assert_not_called()
+
+    def test_kibo_scroll_retries_only_on_kibo_page(self):
+        task, shop = self.task, self.shop
+        before = cv2.imread("ok_templates/shiny_kibo.png")
+        after = cv2.imread("ok_templates/shiny_19-17.png")
+        task.loop.return_value = [None, before, before, before, after]
+        shop._get_page = Mock(side_effect=[None, shop.KIBO, shop.KIBO, shop.KIBO])
+        shop._wait_page = Mock()
+        shop._scroll_page(shop.KIBO)
+        shop._wait_page.assert_called_once_with(shop.KIBO)
+        self.assertEqual(task.scroll.call_args_list, [call(0.5, 0.5, -24, after_sleep=1, step=4, step_sleep=0.06)] * 2)
 
     def test_slider_positions(self):
         task, shop = self.task, self.shop

@@ -1,16 +1,18 @@
 """闪亮奇珍折扣采购。"""
 
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
 from ok import TaskDisabledException
 
 from src.core.base_game_task import BaseGameTask
 from src.data.feature_list import FeatureList
 from src.data.page import page_home, page_home_shiny_treasure, page_main
+from src.image.stability import hamming_distance, perceptual_hash
 
 
 class ItemRule(TypedDict):
     requires: list[FeatureList]
+    excludes: NotRequired[list[FeatureList]]
 
 
 class ShinyTreasureShop:
@@ -67,6 +69,20 @@ class ShinyTreasureShop:
             if current in self.CATEGORIES:
                 self.task.click(0.07, target / 1080, name=self.SWITCHES[target], after_sleep=1)
 
+    def _scroll_page(self, page: int) -> None:
+        """在目标分类内下翻一屏，列表未变化时重试。"""
+        self._wait_page(page)
+        before = None
+        for frame in self.task.loop(10):
+            if frame is None or self._get_page(frame) != page:
+                continue
+            h, w = frame.shape[:2]
+            current = perceptual_hash(frame[h // 6 : 3 * h // 4, w // 6 : 9 * w // 10])
+            if before is not None and hamming_distance(before, current) > 8:
+                return
+            before = current
+            self.task.scroll(0.5, 0.5, -24, after_sleep=1, step=4, step_sleep=0.06)
+
     def _find_item(self, frame, rules: list[ItemRule], offset: float = 0):
         """每组以折扣标记定位商品，同一张卡内满足任一组的全部模板即可。"""
         area = self.task.box_of_screen(0.13, 0.09 + offset, 0.94, 0.80 + offset)
@@ -75,6 +91,9 @@ class ShinyTreasureShop:
             left, top = x / self.task.width, y / self.task.height
             card = self.task.box_of_screen(left, top, left + 210 / 1920, top + 200 / 1080)
             for rule in rules:
+                excluded = rule.get("excludes", [])
+                if excluded and self.task.find_one(excluded, box=card, frame=frame):
+                    continue
                 if all(self.task.find_one(key, box=card, frame=frame) for key in rule["requires"]):
                     return item
         return None
@@ -127,28 +146,40 @@ class ShinyTreasureShop:
             self.task.sleep(0.2)
         return True
 
+    def _buy_category(self, page: int, rules: list[ItemRule], page_count: int) -> bool:
+        """从当前屏开始逐页采购，任一页购买重试耗尽时返回 False。"""
+        for index in range(page_count):
+            if index:
+                self._scroll_page(page)
+            if not self._buy_page(page, rules):
+                return False
+        return True
+
     def run(self) -> None:
         """家园中枢 → 闪亮奇珍 → 角色养成 → 幻彩星结卡 → 奇波养成 → 可选礼物。"""
-        pages: list[tuple[int, list[ItemRule]]] = []
-        for page in (self.CHARACTER, self.CARDS, self.KIBO):
+        pages: list[tuple[int, list[ItemRule], int]] = []
+        for page, page_count in ((self.CHARACTER, 1), (self.CARDS, 1), (self.KIBO, 2)):
             if self.task.config.get(self.SWITCHES[page], True):
                 required = [FeatureList.shiny_rainbow] if page == self.CARDS else []
-                pages.append((page, [{"requires": required}]))
+                rule = ItemRule(requires=required)
+                if page == self.KIBO and not self.task.config.get("购买奇波蛋", False):
+                    rule["excludes"] = [FeatureList.shiny_egg]
+                pages.append((page, [rule], page_count))
         if self.task.config.get(self.SWITCHES[self.GIFT], False):
             gifts: list[ItemRule] = [
                 {"requires": [icon]} for name, icon in self.GIFTS.items() if self.task.config.get(name, False)
             ]
             if gifts:
-                pages.append((self.GIFT, gifts))
+                pages.append((self.GIFT, gifts, 1))
 
         if not pages:
             return
         if not self.task.ui_ensure(page_home_shiny_treasure):
             raise TaskDisabledException()
-        for page, rules in pages:
+        for page, rules, page_count in pages:
             self._wait_page(page)
             self.task.log_info(f"闪亮奇珍：开始{self.SWITCHES[page]}")
-            if not self._buy_page(page, rules):
+            if not self._buy_category(page, rules, page_count):
                 break
         for frame in self.task.loop(10):
             if frame is None:
