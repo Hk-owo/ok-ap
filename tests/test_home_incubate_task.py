@@ -461,6 +461,28 @@ class HomeIncubateTests(unittest.TestCase):
         self.assertEqual(self.click.call_args.args[0].name, FeatureList.confirm_button_2)
         self.assertEqual(ctx.pending_review, "")
 
+    def test_card_picker_is_closed_without_choosing_a_card(self):
+        task = self.task
+        task.config["自动孵蛋"] = True
+        task.screenshot = Mock()
+        task.info_set = Mock()
+        task.log_warning = Mock()
+        # 默认星结卡用完时弹出「选择使用的星结卡」，只有右上角的关闭叉可以安全点击。
+        picker = paste(np.full_like(self.ready, 40), "card_picker_close", 1535, 245)
+
+        def leave(page, *, time_out, on_unknown):
+            self.assertTrue(on_unknown(task, picker))
+            self.assertFalse(on_unknown(task, np.zeros_like(picker)))
+            return True
+
+        task.ui_goto = Mock(side_effect=leave)
+        with patch.object(HatchIncubator, "run", side_effect=HatchPlacementFailed("待核对")):
+            self.assertIs(task.run(), False)
+        self.click.assert_called_once()
+        close = self.click.call_args.args[0]
+        self.assertEqual(close.name, FeatureList.home_claim_cross)
+        self.assertTrue(1550 < close.x + close.width / 2 < 1605 and 255 < close.y + close.height / 2 < 310)
+
     def test_special_option_preserves_order_and_never_includes_busy_eggs(self):
         for enabled, expected in ((False, (586, 392)), (True, (1094, 244))):
             with self.subTest(enabled=enabled):
