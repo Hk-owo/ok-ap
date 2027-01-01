@@ -2832,6 +2832,16 @@ class TestRouteSubroutes(unittest.TestCase):
         self.assertEqual([s.name for s in merged.subroutes], ["北线", "南线"])
         self.assertEqual(merged.areas, (100000, 200000))
         self.assertEqual(len(merged.points), 3)
+        self.assertEqual(merged.subroute_of(0), (0, 0))
+        self.assertEqual(merged.subroute_of(1), (1, 0))
+        self.assertEqual(merged.subroute_of(2), (1, 1))
+        self.assertEqual(merged.subroute_offset(1), 1)
+        for index in (-1, 3):
+            with self.assertRaises(IndexError):
+                merged.subroute_of(index)
+        for subroute in (-1, 2):
+            with self.assertRaises(IndexError):
+                merged.subroute_offset(subroute)
         self.assertEqual(merged.segment(0), self.seg1)
         self.assertEqual(merged.segment(1), self.seg2a)
         self.assertEqual(merged.segment(2), self.seg2b)

@@ -19,7 +19,6 @@ import time
 import winreg
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
-from functools import wraps
 from threading import Lock, RLock, Timer
 from typing import Any, cast
 
@@ -34,7 +33,7 @@ from ok.child_session import protocol, win_api
 from ok.device.interaction_methods.base import BaseInteraction
 from ok.device.interaction_methods.child_session import ChildSessionInteraction
 
-from src.interaction.key import require_input
+from src.interaction.key import require_input, serialized_input
 from src.interaction.key_mapping import key_mapping, normalize_key
 
 logger = Logger.get_logger(__name__)
@@ -189,15 +188,6 @@ def device_uses_child_session(device_manager, device=None) -> bool:
     return bool(callable(uses_fn) and uses_fn() is True)
 
 
-def _serialized_input(method):
-    @wraps(method)
-    def locked(self, *args, **kwargs):
-        with self.input_lock:
-            return method(self, *args, **kwargs)
-
-    return locked
-
-
 class GameChildSessionInteraction(ChildSessionInteraction):
     """Child-session interaction adapted for OK-AzurPromilia tasks and background operation."""
 
@@ -289,13 +279,13 @@ class GameChildSessionInteraction(ChildSessionInteraction):
         self._agent_capabilities = (identity, supported)
         return supported
 
-    @_serialized_input
+    @serialized_input
     def click(self, x=-1, y=-1, move_back=False, name=None, move=True, down_time=0.05, key="left"):
         require_input(f"mouse:{key}")
         BaseInteraction.click(self, x, y, move_back=move_back, name=name, move=move, down_time=down_time, key=key)
         return self._call_ok("click", x=int(x), y=int(y), key=key, down_time=float(down_time))
 
-    @_serialized_input
+    @serialized_input
     def mouse_down(self, x=-1, y=-1, name=None, key="left"):
         require_input(f"mouse:{key}")
         if self._call_ok("mouse_down", x=int(x), y=int(y), key=key):
@@ -303,18 +293,18 @@ class GameChildSessionInteraction(ChildSessionInteraction):
             return True
         return False
 
-    @_serialized_input
+    @serialized_input
     def mouse_up(self, key="left", name=None):
         ok = self._call_ok("mouse_up", key=key)
         if ok:
             self._held_buttons.discard(key)
         return ok
 
-    @_serialized_input
+    @serialized_input
     def move(self, x, y):
         return self._call_ok("move", x=int(x), y=int(y))
 
-    @_serialized_input
+    @serialized_input
     def move_relative(self, dx, dy, *, steps: int = 1, delay: float = 0.0):
         return self._call_ok(
             "move_relative",
@@ -324,7 +314,7 @@ class GameChildSessionInteraction(ChildSessionInteraction):
             delay=max(0.0, float(delay)),
         )
 
-    @_serialized_input
+    @serialized_input
     def smooth_drag(self, start: tuple[float, float], end: tuple[float, float], duration: float = 0.12) -> bool:
         require_input("drag")
         return self._call_ok(
@@ -336,12 +326,12 @@ class GameChildSessionInteraction(ChildSessionInteraction):
             duration=max(0.0, float(duration)),
         )
 
-    @_serialized_input
+    @serialized_input
     def scroll(self, x, y, scroll_amount):
         require_input("scroll")
         return self._call_ok("scroll", x=int(x), y=int(y), amount=int(scroll_amount))
 
-    @_serialized_input
+    @serialized_input
     def swipe(self, from_x, from_y, to_x, to_y, duration, settle_time=0):
         require_input("drag")
         return self._call_ok(
@@ -372,7 +362,7 @@ class GameChildSessionInteraction(ChildSessionInteraction):
             released = self.send_key_up(key)
         return released
 
-    @_serialized_input
+    @serialized_input
     def send_key_down(self, key, activate=True):
         if (
             not activate
@@ -396,7 +386,7 @@ class GameChildSessionInteraction(ChildSessionInteraction):
         self._pressed_keys[source] = (target, 1)
         return True
 
-    @_serialized_input
+    @serialized_input
     def send_key_up(self, key):
         source = normalize_key(key)
         existing = self._pressed_keys.get(source)
@@ -414,7 +404,7 @@ class GameChildSessionInteraction(ChildSessionInteraction):
         self._pending_key_releases.discard(source)
         return True
 
-    @_serialized_input
+    @serialized_input
     def input_text(self, text):
         require_input("text")
         return self._call_ok("input_text", text=str(text))
@@ -423,7 +413,7 @@ class GameChildSessionInteraction(ChildSessionInteraction):
         if self.hwnd_window is not None:
             self.hwnd_window.bring_to_front()
 
-    @_serialized_input
+    @serialized_input
     def on_destroy(self):
         client = self._client or getattr(self.capture, "client", None)
         if client is not None:

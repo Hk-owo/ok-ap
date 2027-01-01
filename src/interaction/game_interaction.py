@@ -4,7 +4,6 @@ import ctypes
 import logging
 import time
 from contextlib import ExitStack
-from functools import wraps
 from threading import RLock
 
 import pywintypes
@@ -14,22 +13,13 @@ import win32gui
 from ok.device.interaction import BaseInteraction, PostMessageInteraction
 from pynput.keyboard import Controller, Key, KeyCode
 
-from src.interaction.key import InputReleaseError, release_held_input, require_input
+from src.interaction.key import InputReleaseError, release_held_input, require_input, serialized_input
 from src.interaction.key_mapping import KEYS, key_mapping, normalize_key
 from src.interaction.mouse import require_foreground, require_pointer_target
 
 # 真实鼠标事件标志（pywin32 未提供常量）
 MOUSEEVENTF_MIDDLEDOWN = 0x0020
 MOUSEEVENTF_MIDDLEUP = 0x0040
-
-
-def _serialized_input(method):
-    @wraps(method)
-    def locked(self, *args, **kwargs):
-        with self.input_lock:
-            return method(self, *args, **kwargs)
-
-    return locked
 
 
 _SPECIAL_KEYS = {
@@ -81,7 +71,7 @@ class GameInteraction(PostMessageInteraction):
         with self.input_lock:
             return bool(self._held_buttons or self._pressed_keys)
 
-    @_serialized_input
+    @serialized_input
     def release_inputs(self):
         """成员已退出后补松该设备仍持有的输入。某个释放失败时也尝试其余释放。"""
         try:
@@ -100,24 +90,24 @@ class GameInteraction(PostMessageInteraction):
             require_foreground(self.hwnd_window.hwnd)
         win32gui.PostMessage(hwnd or self.hwnd, message, wParam, lParam)
 
-    @_serialized_input
+    @serialized_input
     def move(self, x, y, down_btn=0):
         self.try_activate()
         # Unity 拖拽会读取系统光标，单独投递 WM_MOUSEMOVE 无法移动地图。
         win32api.SetCursorPos(win32gui.ClientToScreen(self.hwnd_window.hwnd, (x, y)))
         return super().move(x, y, down_btn)
 
-    @_serialized_input
+    @serialized_input
     def swipe(self, x1, y1, x2, y2, duration=500, settle_time=0):
         require_input("drag")
         return super().swipe(x1, y1, x2, y2, duration, settle_time)
 
-    @_serialized_input
+    @serialized_input
     def scroll(self, x, y, scroll_amount):
         require_input("scroll")
         return super().scroll(x, y, scroll_amount)
 
-    @_serialized_input
+    @serialized_input
     def input_text(self, text, activate=True):
         require_input("text")
         require_foreground(self.hwnd_window.hwnd, activate=activate)
@@ -126,7 +116,7 @@ class GameInteraction(PostMessageInteraction):
     def right_click(self, x=-1, y=-1, move_back=False, name=None):
         return self.click(x, y, move_back=move_back, name=name, key="right")
 
-    @_serialized_input
+    @serialized_input
     def click(
         self, x=-1, y=-1, move_back=False, name=None, down_time=0.001, move=True, key="left", *, keep_cursor=False
     ):
@@ -137,7 +127,7 @@ class GameInteraction(PostMessageInteraction):
             self.mouse_up(key=key)
         return True
 
-    @_serialized_input
+    @serialized_input
     def mouse_down(self, x=-1, y=-1, name=None, key="left", *, activate=True, keep_cursor=False):
         require_input(f"mouse:{key}")
         if key not in ("left", "right", "middle"):
@@ -186,7 +176,7 @@ class GameInteraction(PostMessageInteraction):
                 except pywintypes.error:
                     logging.getLogger(__name__).debug("Failed to restore cursor to %s", point, exc_info=True)
 
-    @_serialized_input
+    @serialized_input
     def mouse_up(self, key="left", name=None):
         target = self._held_buttons.get(key)
         if target is None:
@@ -209,7 +199,7 @@ class GameInteraction(PostMessageInteraction):
             self.send_key_up(key)
         return True
 
-    @_serialized_input
+    @serialized_input
     def send_key_down(self, key, activate=True):
         """发送按键按下。所有按键统一走 pynput，需要窗口处于前台。"""
         source = normalize_key(key)
@@ -230,7 +220,7 @@ class GameInteraction(PostMessageInteraction):
         self._pressed_keys[source] = target, count + 1
         return True
 
-    @_serialized_input
+    @serialized_input
     def send_key_up(self, key):
         # 按住期间修改映射也要松开原键。多个逻辑键共用实际键时由最后一个释放。
         source = normalize_key(key)
