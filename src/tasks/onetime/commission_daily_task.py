@@ -22,6 +22,7 @@ from src.data.page import (
 from src.gui.grouped_dropdown_editor import GroupedDropDownEditor
 from src.icons import Icons
 from src.image.button_detector import ButtonThresholds
+from src.image.stability import RegionSettle, changed_pixel_ratio, stability_sample
 
 # 中文名用于持久化配置，语义键对应 assets/lang/commission.json 的游戏内名称。
 COMMISSION_NAME_KEYS = {
@@ -128,6 +129,47 @@ class EventStage:
     chapter: str
     power: int
     cost: int
+
+
+@dataclass
+class _EventList:
+    """F1 活动顺序会变化。先向下找，连续滚动仍停在原处时反向找。"""
+
+    direction: int = -1
+    unchanged: int = 0
+    settle: RegionSettle | None = None
+
+    def find_row(self, task, frame, names):
+        # 只比较图标和文字列，避开右侧海报的动效。
+        sample = stability_sample(task.box_of_screen(0.018, 0.16, 0.13, 0.85).crop_frame(frame))
+        if self.settle is not None:
+            if not self.settle.update(sample, task.active_time()):
+                return None
+            moved = changed_pixel_ratio(self.settle.before, sample) >= 0.04
+            self.unchanged = 0 if moved else self.unchanged + 1
+            self.settle = None
+
+        rows = task.ocr(box=task.box_of_screen(*EVENT_LIST_BOX), frame=frame, match=names)
+        if len(rows) > 1:
+            return None
+        if rows:
+            # 边缘行选中后会移入渐隐区。先小幅移向中间，触边无法再滚时用当前行。
+            y = rows[0].center()[1] / task.height
+            direction = 1 if y < 0.18 else -1 if y > 0.80 else 0
+            if not direction or (direction == self.direction and self.unchanged >= 3):
+                return rows[0]
+            if direction != self.direction:
+                self.direction = direction
+                self.unchanged = 0
+            ticks = 2
+        else:
+            if self.unchanged >= 3:
+                self.direction *= -1
+                self.unchanged = 0
+            ticks = 6
+        task.scroll(0.11, 0.5, self.direction * ticks)
+        self.settle = RegionSettle(sample, task.active_time(), min_wait=0.55)
+        return None
 
 
 class CommissionTask(BaseGameTask):
@@ -422,13 +464,13 @@ class CommissionDailyTask(CommissionTask):
         menu = self.lang.commission.matchers_for_all_locales("event_menu")
         return bool(self.ocr(box=self.box_of_screen(*EVENT_HEADER_BOX), frame=frame, match=menu))
 
-    def _event_menu_target(self, frame, names):
-        rows = self.ocr(box=self.box_of_screen(*EVENT_LIST_BOX), frame=frame, match=names)
-        if len(rows) != 1:
+    def _event_menu_target(self, frame, names, menu):
+        row = menu.find_row(self, frame, names)
+        if row is None:
             return None
         # 选中行的文字会从图标旁移到立绘右侧。其它活动也有「前往查看」。
-        if rows[0].x < self.width * 0.072:
-            return rows[0]
+        if row.x < self.width * 0.072:
+            return row
         view = self.lang.commission.matchers_for_all_locales("event_view")
         buttons = self.ocr(box=self.box_of_screen(*EVENT_VIEW_BOX), frame=frame, match=view)
         return buttons[0] if len(buttons) == 1 else None
@@ -438,10 +480,13 @@ class CommissionDailyTask(CommissionTask):
         next_input = 0.0
         selected = None
         leaving = False
+        menu = _EventList()
         poll = OcrPoll()
         error = TimeoutError(self.tr("未能确认活动入口、关卡或体力，已停止委托。"))
         for frame in self.loop(60, raise_if_time_out=error):
             if frame is None or self.is_loading_screen(frame) or self._handle_bond_level_up(frame):
+                if menu.settle is not None:
+                    menu.settle.reset_baseline()
                 continue
             if selected is not None and (enabled := self._game_auto_combat_enabled(frame)) is not None:
                 return selected, enabled
@@ -476,12 +521,15 @@ class CommissionDailyTask(CommissionTask):
                 selected = stage
                 self.click(challenge)
             elif self._event_menu_visible(frame):
-                if not (target := self._event_menu_target(frame, names)):
+                if not (target := self._event_menu_target(frame, names, menu)):
                     continue
                 self.click(target)
             elif self._ui_page_appear_in_frame(page_main, frame):
+                menu = _EventList()
                 self.send_key("f1")
             else:
+                if menu.settle is not None:
+                    menu.settle.reset_baseline()
                 continue
             next_input = self.active_time() + 0.8
 
