@@ -1518,7 +1518,7 @@ class _ChoiceSearchPopup(QFrame):
             self.view.clearSelection()
             self.view.setCurrentIndex(_INVALID_INDEX)
 
-    def sync_content(self, anchor: QWidget) -> bool:
+    def sync_content(self, anchor: SearchableChoiceBox) -> bool:
         count = self._model.rowCount()
         if count == 0:
             self.view.hide()
@@ -1538,6 +1538,10 @@ class _ChoiceSearchPopup(QFrame):
 
         screen = (anchor.screen() or QApplication.primaryScreen()).availableGeometry()
         width = min(max(1, screen.width() - 100), max(anchor.width(), 220))
+        if anchor.fit_popup_width and count:
+            content_width = self.view.sizeHintForColumn(0) + 2 * self.view.frameWidth()
+            content_width += self.view.verticalScrollBar().sizeHint().width()
+            width = min(screen.width(), max(width, content_width))
         top_left = anchor.mapToGlobal(QPoint(0, 0))
         x = max(screen.left(), min(top_left.x(), screen.right() - width + 1))
         gap = 2
@@ -1580,12 +1584,14 @@ class SearchableChoiceBox(ComboBox):
         icon_size: int = _COMBO_ICON_LOGICAL,
         searchable: bool = True,
         chinese: bool = True,
+        fit_popup_width: bool = False,
         placeholder: str = "",
         empty_text: str = "",
     ) -> None:
         super().__init__(parent=parent)
         self._icon_size = icon_size
         self._chinese = chinese
+        self.fit_popup_width = fit_popup_width
         self._placeholder = placeholder
         self._empty_text = empty_text
         self._searchable = False

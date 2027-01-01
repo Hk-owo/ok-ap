@@ -270,6 +270,7 @@ class HomeDailyTab(CustomTab):
         orders = key == "订单黑名单"
         choice = SearchableChoiceBox(
             chinese=get_lang_accessor(self).locale.startswith("zh"),
+            fit_popup_width=orders,
             placeholder=self.tr("搜索订单名或所需材料") if orders else self.tr("搜索物品"),
             empty_text=self.tr("没有匹配的订单") if orders else self.tr("没有匹配的物品"),
         )

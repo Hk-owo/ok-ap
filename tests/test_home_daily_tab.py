@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 from ok.ui.qt.kit.buttons import Button
 from ok.ui.qt.kit.inputs import NumberBox
 from ok.ui.qt.kit.labels import Label
-from PySide6.QtCore import QCoreApplication, QEvent, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QRect, Qt
 from PySide6.QtWidgets import QApplication
 
 from src.account import store
@@ -128,6 +128,35 @@ class HomeDailyGuiTests(unittest.TestCase):
         self.assertFalse(self.task.config["订单黑名单"])
         self.assertEqual(tab.order_rows.count(), 0)
         self.assertEqual(choice.count(), len(ORDER_CATALOG))
+
+    def test_order_popup_fits_same_name_variants_and_stays_on_screen(self):
+        tab = self.tab
+        tab.resize(520, 830)
+        tab.tabs.item("家园订单").click()
+        self.app.processEvents()
+        choice = tab.order_choice
+        view = choice.popup_view()
+        choice.set_search_text("烟花工坊")
+        self.app.processEvents()
+        self.assertTrue(choice.is_popup_visible())
+        self.assertEqual(view.model().rowCount(), 2)
+        self.assertGreater(view.window().width(), choice.width())
+        for row in range(2):
+            index = view.model().index(row)
+            self.assertGreaterEqual(view.viewport().width(), view.sizeHintForIndex(index).width())
+
+        screen = QRect(0, 0, 310, 900)
+        with patch.object(choice, "screen") as display:
+            display.return_value.availableGeometry.return_value = screen
+            choice.set_search_text("闪硝")
+            self.assertTrue(screen.contains(view.window().geometry()))
+        choice.hidePopup()
+        tab.tabs.item("制作").click()
+        self.app.processEvents()
+        with patch.object(tab.choice.popup_view(), "sizeHintForColumn") as measure:
+            tab.choice.showPopup()
+            self.assertTrue(tab.choice.is_popup_visible())
+            measure.assert_not_called()
 
     def test_order_blacklist_and_refresh_follow_account_and_queue_overrides(self):
         tab = self.tab
