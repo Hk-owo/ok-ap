@@ -74,9 +74,11 @@ class HomeIncubateTests(unittest.TestCase):
         self.task.loop = Mock(side_effect=lambda *args, **kwargs: stream)
         self.task.loop_with_raid_notice = self.replay_raid_notice
 
-    def replay_tracked(self, *frames):
+    def replay_tracked(self, *frames, times=None):
         position = [-1]
         clicked = []
+        if times is not None:
+            self.task.active_time = lambda: times[position[0]]
 
         def stream(*args, **kwargs):
             for index, frame in enumerate(frames):
@@ -209,12 +211,26 @@ class HomeIncubateTests(unittest.TestCase):
         egg = visible_eggs(self.queued)[3]
         unreadable = self.queued.copy()
         unreadable[870:945, 1250:1700] = 0
-        self.task.active_time = Mock(return_value=0)
         clicked = self.replay_tracked(
-            unreadable, self.queued, self.queued, None, np.zeros_like(self.ready), unreadable, self.ready
+            unreadable,
+            self.queued,
+            self.queued,
+            None,
+            np.zeros_like(self.ready),
+            unreadable,
+            self.ready,
+            times=(0, 0.25, 0.27, 0.29, 0.35, 0.5, 0.75),
         )
         self.assertTrue(self.inc._preview(egg, 4))
         self.assertEqual(clicked, [(1, 967 / 1920)])
+
+    def test_preview_reads_button_once_per_interval_and_immediately_after_selection(self):
+        egg = visible_eggs(self.queued)[3]
+        clicked = self.replay_tracked(*[self.queued] * 11, self.ready, times=[i / 50 for i in range(12)])
+        with patch.object(self.inc, "_hatchable", wraps=self.inc._hatchable) as read:
+            self.assertTrue(self.inc._preview(egg, 4))
+        self.assertEqual(read.call_count, 3)
+        self.assertEqual(clicked, [(0, 967 / 1920)])
 
     def test_missing_target_or_changed_queue_does_not_replay_old_click(self):
         egg = visible_eggs(self.queued)[3]
@@ -444,6 +460,28 @@ class HomeIncubateTests(unittest.TestCase):
         self.assertEqual(self.click.call_args_list[0].args[0].name, FeatureList.dialog_remember_uncheck)
         self.assertEqual(self.click.call_args.args[0].name, FeatureList.confirm_button_2)
         self.assertEqual(ctx.pending_review, "")
+
+    def test_card_picker_is_closed_without_choosing_a_card(self):
+        task = self.task
+        task.config["自动孵蛋"] = True
+        task.screenshot = Mock()
+        task.info_set = Mock()
+        task.log_warning = Mock()
+        # 默认星结卡用完时弹出「选择使用的星结卡」，只有右上角的关闭叉可以安全点击。
+        picker = paste(np.full_like(self.ready, 40), "card_picker_close", 1535, 245)
+
+        def leave(page, *, time_out, on_unknown):
+            self.assertTrue(on_unknown(task, picker))
+            self.assertFalse(on_unknown(task, np.zeros_like(picker)))
+            return True
+
+        task.ui_goto = Mock(side_effect=leave)
+        with patch.object(HatchIncubator, "run", side_effect=HatchPlacementFailed("待核对")):
+            self.assertIs(task.run(), False)
+        self.click.assert_called_once()
+        close = self.click.call_args.args[0]
+        self.assertEqual(close.name, FeatureList.home_claim_cross)
+        self.assertTrue(1550 < close.x + close.width / 2 < 1605 and 255 < close.y + close.height / 2 < 310)
 
     def test_special_option_preserves_order_and_never_includes_busy_eggs(self):
         for enabled, expected in ((False, (586, 392)), (True, (1094, 244))):

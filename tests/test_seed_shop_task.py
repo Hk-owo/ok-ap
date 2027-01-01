@@ -4,7 +4,7 @@ from unittest.mock import Mock, call, patch
 
 import cv2
 import numpy as np
-from ok import WaitFailedException
+from ok import Box, WaitFailedException
 from ok.feature.FeatureSet import FeatureSet
 
 from src.config import config
@@ -196,7 +196,7 @@ class SeedShopTests(unittest.TestCase):
             with self.subTest(directions=directions):
                 self.send_key.reset_mock()
                 self.arrival.reset_mock()
-                t._map_text = Mock(side_effect=lambda frame, key, region: frame == key)
+                t._map_labels = Mock(side_effect=lambda frame, region, *keys: tuple(frame == key for key in keys))
                 self.frames(*(f for direction in directions for f in ("hud", direction, "old_hud", "loading")), "shop")
                 self.shop._open_shop()
                 self.assertEqual(self.send_key.call_args_list, [call("h", down_time=0.09)] * len(directions))
@@ -206,7 +206,7 @@ class SeedShopTests(unittest.TestCase):
         t = self.task
         t.find_one = Mock(side_effect=lambda *a, frame, **kw: frame == "prompt")
         t._map_hud = Mock(side_effect=lambda frame: frame == "hud")
-        t._map_text = Mock(side_effect=lambda _, key, __: key == "enter_home")
+        t._map_labels = Mock(return_value=([object()], []))
         self.walk_frames("hud", "hud", None, "hud", "prompt", "prompt", "prompt", "hud", "loading")
         self.assertTrue(self.shop._switch_home())
         self.assertEqual(self.send_key.call_args_list, [call("h", down_time=0.09)] * 2)
@@ -216,7 +216,7 @@ class SeedShopTests(unittest.TestCase):
     def test_old_hud_after_confirmation_never_starts_movement(self):
         t = self.task
         t.find_one = Mock(return_value=True)
-        t._map_text = Mock(side_effect=lambda frame, key, region: frame == key)
+        t._map_labels = Mock(side_effect=lambda frame, region, *keys: tuple(frame == key for key in keys))
         self.frames("enter_home", "old_hud", "old_hud")
         with self.assertRaisesRegex(WaitFailedException, "加载画面"):
             self.shop._open_shop()
@@ -225,7 +225,7 @@ class SeedShopTests(unittest.TestCase):
 
     def test_unrelated_confirmation_is_never_clicked(self):
         self.task.find_one = Mock(return_value=True)
-        self.task._map_text = Mock(return_value=False)
+        self.task._map_labels = Mock(return_value=([], []))
         self.frames(self.empty)
         with self.assertRaises(WaitFailedException):
             self.shop._switch_home()
@@ -235,7 +235,7 @@ class SeedShopTests(unittest.TestCase):
         t = self.task
         t.lang = get_lang_accessor("en_US")
         t.find_one = Mock(return_value=True)
-        t.ocr = Mock(side_effect=lambda *args, frame, match: [m for m in match if m.search(frame)])
+        t.ocr = Mock(side_effect=lambda *args, frame: [Box(0, 0, 1, 1, name=frame)])
         for enter, leave in (
             ("是否要进入家园", "是否要离开家园"),
             ("是否要進入家園", "是否要離開家園"),
@@ -246,6 +246,7 @@ class SeedShopTests(unittest.TestCase):
             self.frames(leave, "loading", enter, "loading")
             self.assertFalse(self.shop._switch_home())
             self.assertTrue(self.shop._switch_home(entering_only=True))
+        self.assertEqual(t.ocr.call_count, 10)
 
     def walk_frames(self, *frames):
         """每次取帧推进半秒，用实际的 loop 覆盖移动和停步后的两个时限。"""

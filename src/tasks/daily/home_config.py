@@ -25,6 +25,8 @@ HOME_DEFAULTS: dict = {
     "家园订单": False,
     "提交普通订单": False,
     "刷新材料不足订单": False,
+    "订单黑名单": [],
+    "刷新黑名单订单": True,
     "使用元素石炉转换": False,
     "制作": False,
     "出售": False,
@@ -49,6 +51,8 @@ class HomeSettings:
     orders: bool
     ordinary: bool
     refresh_ordinary: bool
+    order_blacklist: frozenset[int]
+    refresh_blacklist: bool
     kiln: bool
     crafts: tuple[tuple[int, int], ...]
     policy: str | None
@@ -97,6 +101,8 @@ class HomeSettings:
             values["家园订单"],
             values["提交普通订单"],
             values["提交普通订单"] and values["刷新材料不足订单"],
+            frozenset(values["订单黑名单"]),
+            values["刷新黑名单订单"],
             values["使用元素石炉转换"],
             tuple(crafts.items()),
             ("increased" if values["仅涨价时出售"] else "always") if sales else None,

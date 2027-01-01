@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 import cv2
 
+from src.core.detector.ocr_detector import OcrPoll
 from src.image.kibo_pair_detector import KiboBoard, KiboPairDetector
 from src.image.kibo_pair_solver import connect_turns, plan_all, type_counts
 
@@ -110,6 +111,7 @@ class KiboPairGameplayMixin(_MinigameBase):
         limit = self.config_int("_最大重置次数", 5)
         previous = None
         stable_since = next_input = 0.0
+        reset_poll = OcrPoll()
         last_seen = self.active_time()
         plan = []
         expected = {}
@@ -153,6 +155,7 @@ class KiboPairGameplayMixin(_MinigameBase):
                     not complete
                     or board.count <= len(state.reset_from)
                     or now - stable_since < 0.35
+                    or not reset_poll.due(now)
                     or not self._kibo_remaining_matches(frame, board.count)
                 ):
                     continue

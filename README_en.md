@@ -49,10 +49,16 @@
 
 | Feature | Description |
 | --- | --- |
-| **Daily Routine** | Run multiple dailies in one go with a summary report and multi-account rotation |
+| **Daily Routine** | Run dailies across multiple accounts and get a summary report. Optionally include Crisis Raid and Auto Gifting |
 | **Daily Commissions** | Farm material, boss, equipment, and event stages using the highest affordable stamina multiplier |
+| **Weekly Bosses** | Cycle through weekly bosses (往厄残影) in your chosen order. The queue saves your place after each reward claim |
+| **Crisis Raid** | Farm the surprise stage first, then the permanent stage. Claim rewards at the highest multiplier your remaining keystones allow |
+| **Improve Crisis Raid Grades** | Choose difficulties and a target grade. Run only stages below that grade without opening chests or spending keystones |
+| **Auto Abyss** | Play this season’s stages (汐变圜影) in order. Skip three-star clears and stop if a run earns fewer than three stars |
+| **Kibo Skill Survey** | Repeat the first room of 塑流 IV to use Kibo skills and claim compendium rewards (Simplified Chinese servers only, with the 16:9 keyboard and mouse layout) |
+| **Auto Gifting** | Send gifts in list order, in batches up to each character’s limit. Only gifts marked with a heart are sent by default |
 | **Daily Claims** | Collect mail, daily surprise boxes, daily/weekly activity, and pass rewards |
-| **Shiny Treasures** | Auto-buy discounted growth items and rainbow Starbond Cards |
+| **Shiny Treasures** | Auto-buy character growth items, Kibo growth items, and Rainbow Starlink Cards by default. Each has its own toggle. The Kibo tab scrolls down one screen automatically. Eggs and discounted gifts are optional |
 | **Auto Pami Post Office** | Open unread letters in Pami Post Office and reply automatically |
 | **Limited Events** | Automate supported events for full rewards (e.g., Minamoto Chiyo's Hunting Festival) |
 
@@ -60,8 +66,10 @@
 
 | Feature | Description |
 | --- | --- |
-| **Home Daily** | Harvest crops, buy seeds, balance farm huts, handle orders, and craft/sell by market prices |
+| **Home Daily** | Harvest crops, buy seeds, adjust farm huts, and fill orders. Optionally refresh normal orders when materials are missing |
+| **Order Blacklist** | Find orders by name or required material and add them to the blacklist. Matching orders are automatically refreshed or skipped |
 | **Home Terminal** | Scan inventory, queue item and gear crafting with star/quality rules, and auto-restock low items |
+| **Wait for Crafting and Sales** | Set separate crafting and sales lists. The script returns home to collect finished items and sell them based on market prices |
 | **Kibo Incubation** | Collect hatched Kibo and refill empty slots with new eggs |
 | **Kibo Hut Manager** | Auto-lock by stats or name, filter-clean shiny/star-color Kibo, and batch evolve |
 
@@ -70,15 +78,16 @@
 | Feature | Description |
 | --- | --- |
 | **Map Patrol** | Plan cross-map flight patrols on full-color maps, log rare Kibo sightings, and export route reports |
-| **Shiny Hunt Routes** | Record walking or flying routes to clear spots automatically and pause with an alert on shiny spawns |
-| **AI Agent Auto-Catch** | Automatically aim and throw cards at special Kibo during Super Queue hunts and patrols |
+| **Shiny Hunt Routes** | Clear enemies along recorded walking or flying routes. By default, spotting a shiny pauses the route and triggers an alert |
+| **AI Agent Auto-Catch** | During Super Queue hunts and patrols, the AI uses consecutive frames to aim at special Kibo and the script throws cards automatically |
 | **Gathering Routes** | Follow recorded routes to chop trees, mine ore, pick up items, and collect eggs |
+| **Auto-Adjust World Level** | Set a target world level for routes and patrols. When a shiny appears, the script tries to switch to the highest level unlocked in the area |
 
 ### Combat & Assists
 
 | Feature | Description |
 | --- | --- |
-| **Auto Combat** | Built-in logic for 20+ characters with party-based plan matching, dodge/parry, and optional audio cues |
+| **Auto Combat** | Built-in combat logic for 20+ characters, team combos, party-based plan matching, dodging, parrying, and sound cue detection |
 | **Character Recognition** | Bind multiple outfits to the same character for reliable matching across teams and languages |
 | **Auto Minigames** | Take over Zuzanka's Ladder, Rhythm Game, Treasure Unlock, and Kibo Friends automatically |
 | **Auto Gathering** | Auto-pickup, mine, and chop while exploring, with per-category toggles and blacklists |

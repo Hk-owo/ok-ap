@@ -569,6 +569,12 @@
       "file_name": "shiny_gifts.png",
       "width": 1920,
       "height": 1080
+    },
+    {
+      "id": 104,
+      "file_name": "shiny_kibo.png",
+      "width": 1920,
+      "height": 1080
     }
   ],
   "annotations": [
@@ -1845,6 +1851,19 @@
       ],
       "area": 15876.0,
       "iscrowd": 0
+    },
+    {
+      "id": 267,
+      "image_id": 104,
+      "category_id": 241,
+      "bbox": [
+        348.0,
+        229.0,
+        114.0,
+        130.0
+      ],
+      "area": 14820.0,
+      "iscrowd": 0
     }
   ],
   "categories": [
@@ -2330,6 +2349,11 @@
     {
       "id": 240,
       "name": "shiny_gift_hanky",
+      "supercategory": ""
+    },
+    {
+      "id": 241,
+      "name": "shiny_egg",
       "supercategory": ""
     }
   ]

@@ -226,6 +226,16 @@ def boss_health_width(frame):
     return int(np.count_nonzero(filled.mean(axis=0) > 0.5)) or None
 
 
+def boss_has_dark_emblem(frame) -> bool:
+    # 名称居中，属性徽记的横坐标随名称长度变化。暗属性是紫底、中央有白色星月的圆徽。
+    row = cv2.cvtColor(hud_crop(frame, 715, 60, 930, 81), cv2.COLOR_BGR2HSV)
+    purple = _in_range(row, (123, 55, 165), (138, 175, 255))
+    white = _in_range(row, (0, 0, 205), (179, 60, 255))
+    disc = cv2.blur(purple, (21, 21), borderType=cv2.BORDER_CONSTANT)[10]
+    glyph = cv2.blur(white, (11, 13), borderType=cv2.BORDER_CONSTANT)[11]
+    return bool(np.any((disc > 0.45 * 255) & (glyph > 0.20 * 255)))
+
+
 def read_boss_state(frame) -> BossState:
     bar = _boss_bar(frame)
     if bar is None:

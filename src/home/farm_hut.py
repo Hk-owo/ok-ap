@@ -116,6 +116,7 @@ class FarmHut:
 
     def _frames(self, timeout: float, error: Exception) -> Iterator:
         task = self.task
+        next_close = 0.0
         for frame in task.loop(timeout, raise_if_time_out=error):
             if frame is None or task.is_loading_screen(frame):
                 yield None
@@ -123,6 +124,12 @@ class FarmHut:
             if task.find_one(F.home_seed_storage, frame=frame):
                 yield frame
                 continue
+            # 移出种子时可能弹出「种子数量不足」，只关闭画面中部的弹窗，不点整页右上角的关闭叉。
+            now = task.active_time()
+            if now >= next_close and (close := task.find_panel_close_button(frame)) and close.y > task.height * 0.2:
+                task.log_info(f"耕作小屋: 关闭挡住种子仓库的弹窗 ({error})")
+                task.click(close)
+                next_close = task.active_time() + 0.5
             yield None
 
     def add_all(self) -> None:

@@ -72,6 +72,7 @@ from src.data.home_forging import EQUIPMENT_TARGETS_BY_ID, forging_recipe_label
 from src.data.home_orders import (
     BACKPACK_ITEMS,
     FOOD_PRIORITIES,
+    ORDER_CATALOG,
     PARTICLE_IDS,
     TERMINAL_RECIPES,
     item_rarity,
@@ -1211,6 +1212,17 @@ class ChoiceItem:
     grade: int = 0
 
 
+def build_order_choices(widget, tiers, names, keys: Iterable[int]) -> list[ChoiceItem]:
+    choices = []
+    for key in keys:
+        order = ORDER_CATALOG[key]
+        materials = " + ".join(f"{names[item]} ×{n}" for item, n in order.materials)
+        label = f"{tiers[order.tier]} · {widget.tr(order.name)} · {materials} · {order.coins:,}"
+        raw = " ".join([order.name, *(BACKPACK_ITEMS[item].name for item, _ in order.materials)])
+        choices.append(ChoiceItem(key, label, icon_path(order.materials[0][0]), _normalize(label), _normalize(raw)))
+    return choices
+
+
 def build_recipe_choices(
     names: dict[int, str],
     keys: Iterable[int],
@@ -1506,7 +1518,7 @@ class _ChoiceSearchPopup(QFrame):
             self.view.clearSelection()
             self.view.setCurrentIndex(_INVALID_INDEX)
 
-    def sync_content(self, anchor: QWidget) -> bool:
+    def sync_content(self, anchor: SearchableChoiceBox) -> bool:
         count = self._model.rowCount()
         if count == 0:
             self.view.hide()
@@ -1526,6 +1538,10 @@ class _ChoiceSearchPopup(QFrame):
 
         screen = (anchor.screen() or QApplication.primaryScreen()).availableGeometry()
         width = min(max(1, screen.width() - 100), max(anchor.width(), 220))
+        if anchor.fit_popup_width and count:
+            content_width = self.view.sizeHintForColumn(0) + 2 * self.view.frameWidth()
+            content_width += self.view.verticalScrollBar().sizeHint().width()
+            width = min(screen.width(), max(width, content_width))
         top_left = anchor.mapToGlobal(QPoint(0, 0))
         x = max(screen.left(), min(top_left.x(), screen.right() - width + 1))
         gap = 2
@@ -1568,12 +1584,14 @@ class SearchableChoiceBox(ComboBox):
         icon_size: int = _COMBO_ICON_LOGICAL,
         searchable: bool = True,
         chinese: bool = True,
+        fit_popup_width: bool = False,
         placeholder: str = "",
         empty_text: str = "",
     ) -> None:
         super().__init__(parent=parent)
         self._icon_size = icon_size
         self._chinese = chinese
+        self.fit_popup_width = fit_popup_width
         self._placeholder = placeholder
         self._empty_text = empty_text
         self._searchable = False

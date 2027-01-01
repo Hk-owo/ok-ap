@@ -19,7 +19,7 @@ from src.core.i18n import (
 from src.data.game_map import map_catalog
 from src.data.home_buildings import HomeBuilding
 from src.data.home_forging import EQUIPMENT_OPTION_LABELS, FORGING_OPTION_LABELS
-from src.data.home_orders import BACKPACK_ITEMS
+from src.data.home_orders import BACKPACK_ITEMS, ORDER_CATALOG
 from src.data.home_recipes import RECIPES_BY_ID
 from src.data.lang import get_lang_accessor, get_supported_locales
 from tools import sync_game_text as sync
@@ -251,6 +251,7 @@ class GameLanguageTests(unittest.TestCase):
     def test_home_names_include_graded_items_recipes_buildings_and_forge_labels(self):
         required = (
             {item.name for item in BACKPACK_ITEMS.values()}
+            | {order.name for order in ORDER_CATALOG.values()}
             | {recipe.name for recipe in RECIPES_BY_ID.values()}
             | {product.item.name for recipe in RECIPES_BY_ID.values() for product in recipe.products}
             | {building.display_name for building in HomeBuilding}

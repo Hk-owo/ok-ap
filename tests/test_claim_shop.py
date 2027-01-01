@@ -10,6 +10,7 @@ from ok.feature.FeatureSet import FeatureSet
 
 from src.config import config
 from src.data.feature_list import FeatureList
+from src.data.page import page_shop
 from src.tasks.onetime.claim_daily_task import ClaimDailyTask
 
 SHOP = {FeatureList.shop_check, FeatureList.shop_click_1_check}
@@ -54,7 +55,7 @@ class TestClaimShop(unittest.TestCase):
 
     def replay(self, scenes, click_results=None, after_escape=None):
         task = object.__new__(ClaimDailyTask)
-        task.ui_ensure = Mock(return_value=True)
+        task.ui_goto = Mock(return_value=True)
         task.box_of_screen = Mock(side_effect=lambda *coords: relative_box(1920, 1080, *coords))
         now = 0.0
         task.active_time = lambda: now
@@ -85,6 +86,7 @@ class TestClaimShop(unittest.TestCase):
         task.is_loading_screen = Mock(side_effect=lambda frame: "loading" in features)
         task.send_key = Mock(side_effect=close_detail)
         task.claim_shop()
+        task.ui_goto.assert_called_once_with(page_shop, page_not_found_tolerance=10)
         return task
 
     def test_free_card_then_free_detail_clicked_once_each(self):

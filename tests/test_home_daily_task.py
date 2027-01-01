@@ -165,6 +165,18 @@ class TestHomeDailyFlow(unittest.TestCase):
         self.assertTrue(first.kwargs["refresh_ordinary"])
         self.assertEqual(second, call())
 
+    def test_blacklist_applies_to_daily_planning_with_ordinary_delivery_disabled(self):
+        module = "src.tasks.onetime.home_daily_task."
+        settings = HomeSettings.read({"家园订单": True, "订单黑名单": [1104051, 1103065]})
+        with (
+            patch(module + "OrderBoard") as board,
+            patch(module + "update_inventory", return_value={"revision": 1, "requests": []}),
+            patch(module + "select_orders"),
+        ):
+            self.home._orders(settings, Mock(), set(), set(), 0)
+        board.assert_called_once_with(self.home, blacklist={1104051, 1103065}, refresh_blacklist=True)
+        board.return_value.scan.assert_called_once_with()
+
     def test_order_selection_timeout_preserves_old_orders_and_continues_crafts_and_sales(self):
         from src.home.planner import OrderSelectionTimeout
 

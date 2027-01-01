@@ -35,7 +35,8 @@ _DARK_BGR_LOWER = np.array((35, 0, 15), dtype=np.uint8)
 _DARK_BGR_UPPER = np.array((255, 65, 255), dtype=np.uint8)
 _DARK_HSV_LOWER = np.array((115, 140, 0), dtype=np.uint8)
 _DARK_HSV_UPPER = np.array((165, 255, 255), dtype=np.uint8)
-_STAR_BGR_LOWER = np.array((220, 145, 210), dtype=np.uint8)
+# 只取空槽的白色星芯。亮地面上粉色光晕会和背景连通，不能用整圈光晕定位中心。
+_STAR_BGR_LOWER = np.array((230, 200, 236), dtype=np.uint8)
 _STAR_BGR_UPPER = np.array((255, 255, 255), dtype=np.uint8)
 
 
@@ -103,7 +104,7 @@ def _find_empty_candidates(region: np.ndarray) -> list[tuple[int, int]]:
     candidates: list[tuple[int, int]] = []
     for index in range(1, count):
         _, _, comp_w, comp_h, area = stats[index]
-        if not (6 <= area <= 110 and 2 <= comp_w <= 20 and 2 <= comp_h <= 20):
+        if not (3 <= area <= 110 and 2 <= comp_w <= 20 and 2 <= comp_h <= 20):
             continue
         cx = round(float(centroids[index, 0]))
         cy = round(float(centroids[index, 1]))
@@ -121,9 +122,9 @@ def _find_empty_candidates(region: np.ndarray) -> list[tuple[int, int]]:
         # 空槽中心必须是连续的粉白亮星，不能含暗芯，也不能是中性灰白文字。
         if int(c_min.min()) < 60 or int(c_min.max()) < 190:
             continue
-        if float((center[:, :, 0] - center[:, :, 1]).mean()) < 18.0:
+        if float((center[:, :, 0] - center[:, :, 1]).mean()) < 12.0:
             continue
-        if float((center[:, :, 2] - center[:, :, 1]).mean()) < 15.0:
+        if float((center[:, :, 2] - center[:, :, 1]).mean()) < 10.0:
             continue
 
         r_slice = slice(_PATCH_RADIUS - 8, _PATCH_RADIUS + 9)
@@ -132,8 +133,9 @@ def _find_empty_candidates(region: np.ndarray) -> list[tuple[int, int]]:
         if float(((rb - rg >= 22) & (rr - rg >= 18) & (rb >= 100) & (rr >= 90)).mean()) < 0.60:
             continue
 
+        # 外圈包含地面，浅色石板上的亮度差远小于暗场。粉色环带仍须覆盖六成以上。
         outer_luma = float(patch[_EMPTY_OUTER_RING].min(axis=1).mean())
-        if float(c_min.mean()) - outer_luma < 55.0:
+        if float(c_min.mean()) - outer_luma < 18.0:
             continue
         candidates.append((cx, cy))
     return candidates

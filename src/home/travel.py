@@ -5,6 +5,7 @@ from typing import Literal
 from ok import WaitFailedException
 
 from src.core.base_game_task import BaseGameTask
+from src.core.detector.ocr_detector import OcrPoll
 
 type Destination = Literal["home", "world"]
 
@@ -15,6 +16,7 @@ def switch_home(task: BaseGameTask, *, target: Destination | None = None) -> Des
     submitted: Destination | None = None
     cancelling = False
     next_h = next_dialog = 0.0
+    poll = OcrPoll()
     start = task.active_time()
     for frame in task.loop(time_out=40, raise_if_time_out=False):
         now = task.active_time()
@@ -37,11 +39,10 @@ def switch_home(task: BaseGameTask, *, target: Destination | None = None) -> Des
                     task.send_key("h", down_time=0.09)
                     next_h = task.active_time() + 1
             continue
-        if action == "ambiguous" or now < next_dialog:
+        if action == "ambiguous" or now < next_dialog or not poll.due(now):
             continue
-        entering = bool(task._map_text(frame, "enter_home", prompt))
-        leaving = bool(task._map_text(frame, "leave_home", prompt))
-        if entering == leaving:
+        entering, leaving = task._map_labels(frame, prompt, "enter_home", "leave_home")
+        if bool(entering) == bool(leaving):
             continue
         direction: Destination = "home" if entering else "world"
         if submitted is not None and submitted != direction:

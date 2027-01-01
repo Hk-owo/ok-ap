@@ -17,12 +17,13 @@ from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QSizePolicy, QVBoxLayout
 
 from src.account.context import AccountScope
 from src.account.store import load_overrides, remove_account_task_overrides, set_account_task_overrides
-from src.data.home_orders import FOOD_PRIORITIES, SALE_PRICES, TERMINAL_RECIPES
+from src.data.home_orders import FOOD_PRIORITIES, ORDER_CATALOG, SALE_PRICES, TERMINAL_RECIPES
 from src.data.home_seeds import DEFAULT_CROP_RATIOS, SEED_PRODUCTS, SHOP_SEEDS
 from src.data.lang import get_lang_accessor
 from src.gui.home_item_grid import (
     SearchableChoiceBox,
     backpack_item_names,
+    build_order_choices,
     build_recipe_choices,
     format_graded_name,
     item_grade,
@@ -221,7 +222,39 @@ class HomeDailyTab(CustomTab):
             self.tr("使用元素石炉转换"),
             self.tr("允许转换低阶材料，可能消耗元素微粒或星质原液。"),
         )
+        self._switch(
+            group,
+            "刷新黑名单订单",
+            self.tr("刷新黑名单订单"),
+            self.tr("黑名单订单不提交、不补产。开启后消耗看板刷新次数换单，次数用完后跳过。"),
+        )
         layout.addWidget(group)
+        self.order_tiers = {1: self.tr("普通"), 2: self.tr("中级"), 3: self.tr("高级")}
+        self.order_choice, self.order_add_button, self.order_rows = self._item_list(
+            layout, "订单黑名单", self.tr("订单黑名单")
+        )
+
+    def _order_card(self, index, key):
+        order = ORDER_CATALOG[key]
+        card = Card(look="inset")
+        row = QHBoxLayout(card)
+        row.addWidget(Label(self.order_tiers[order.tier], "secondary"))
+        row.addSpacing(6)
+        row.addWidget(Label(self.tr(order.name), "strong", word_wrap=True), 1)
+        for item, quantity in order.materials:
+            icon = _picture(item)
+            icon.setToolTip(self.names[item])
+            icon.setAccessibleName(self.names[item])
+            row.addWidget(icon)
+            row.addWidget(Label(f"×{quantity}"))
+        row.addSpacing(16)
+        row.addWidget(Label(self.tr("{count} 家园币").format(count=f"{order.coins:,}")))
+        remove = Button(icon="trash", size="small", variant="subtle")
+        remove.setToolTip(self.tr("删除"))
+        remove.setAccessibleName(self.tr("删除"))
+        remove.clicked.connect(partial(self._move, index, 0, "订单黑名单"))
+        row.addWidget(remove)
+        return card
 
     def _crafts(self):
         layout = self._page(
@@ -234,14 +267,16 @@ class HomeDailyTab(CustomTab):
     def _item_list(self, layout, key, title):
         toolbar = QHBoxLayout()
         toolbar.addWidget(Label(title, "strong"))
+        orders = key == "订单黑名单"
         choice = SearchableChoiceBox(
             chinese=get_lang_accessor(self).locale.startswith("zh"),
-            placeholder=self.tr("搜索物品"),
-            empty_text=self.tr("没有匹配的物品"),
+            fit_popup_width=orders,
+            placeholder=self.tr("搜索订单名或所需材料") if orders else self.tr("搜索物品"),
+            empty_text=self.tr("没有匹配的订单") if orders else self.tr("没有匹配的物品"),
         )
         choice.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         toolbar.addWidget(choice, 1)
-        add = Button(self.tr("添加物品"), icon="plus")
+        add = Button(self.tr("添加订单") if orders else self.tr("添加物品"), icon="plus")
         add.clicked.connect(lambda: self._add(key, choice.currentData()))
         choice.selection_changed.connect(lambda: add.setEnabled(choice.currentData() is not None))
         toolbar.addWidget(add)
@@ -288,6 +323,8 @@ class HomeDailyTab(CustomTab):
         crafting = key == "制作清单"
         if crafting:
             choice, add, container = self.choice, self.add_button, self.rows
+        elif key == "订单黑名单":
+            choice, add, container = self.order_choice, self.order_add_button, self.order_rows
         else:
             choice, add, container = self.sale_choice, self.sale_add_button, self.sale_rows
         while child := container.takeAt(0):
@@ -296,6 +333,13 @@ class HomeDailyTab(CustomTab):
             widget.hide()
             widget.deleteLater()
         rows = self._config[key]
+        if key == "订单黑名单":
+            for i, order_id in enumerate(rows):
+                container.addWidget(self._order_card(i, order_id))
+            available = (k for k in ORDER_CATALOG if k not in rows)
+            choice.set_choices(build_order_choices(self, self.order_tiers, self.names, available), with_icons=True)
+            add.setEnabled(False)
+            return
         for i, entry in enumerate(rows):
             item = entry["item"]
             card = Card(look="inset")
@@ -342,7 +386,10 @@ class HomeDailyTab(CustomTab):
 
     def _add(self, key, item):
         if item is not None:
-            entry = {"item": item, "reserve": 0} if key == "制作清单" else {"item": item}
+            if key == "订单黑名单":
+                entry = item
+            else:
+                entry = {"item": item, "reserve": 0} if key == "制作清单" else {"item": item}
             self._save(key, [*self._config[key], entry])
             self._render_items(key)
 
@@ -380,6 +427,7 @@ class HomeDailyTab(CustomTab):
                 box.setValue(values["产物比例"].get(name, 0))
             self.sale_minutes.setValue(values["提前出售分钟数"])
             self.sale_minutes.setEnabled(values["定时收菜出售"])
+            self._render_items("订单黑名单")
             self._render_items("制作清单")
             self._render_items("出售清单")
             self._sync_run()

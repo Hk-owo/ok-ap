@@ -32,6 +32,7 @@ from src.tasks.onetime.commission_daily_task import (
     EVENT_TEAM_TITLE_BOX,
     CommissionDailyTask,
     EventStage,
+    _EventList,
 )
 
 SCREENSHOTS = Path(__file__).resolve().parents[1] / "ok_templates"
@@ -129,6 +130,8 @@ class TestCommissionCombat(unittest.TestCase):
         task._ui_page_appear_in_frame = lambda page, frame=None: frame == "board"
         task.is_loading_screen = Mock(return_value=False)
         task.find_button = Mock(side_effect=lambda box, *, frame, thresholds: "return" if frame == "result" else None)
+        self.now = 0.0
+        task.active_time = lambda: self.now
         states = {
             "entry": initially_on,
             "before": initially_on,
@@ -161,6 +164,7 @@ class TestCommissionCombat(unittest.TestCase):
 
         def advance(timeout):
             for frame in frames:
+                self.now += 0.25
                 executor.frame = frame
                 yield frame
             self.fail("The commission did not return to the board")
@@ -205,7 +209,7 @@ class TestEventCommission(unittest.TestCase):
         task.is_loading_screen = lambda frame=None: frame == "loading"
         task._ui_page_appear_in_frame = lambda page, frame=None: frame == "main"
         task._event_menu_visible = lambda frame: frame in ("list", "banner", "missing")
-        task._event_menu_target = lambda frame, names: {"list": "row", "banner": "view"}.get(frame)
+        task._event_menu_target = lambda frame, names, menu: {"list": "row", "banner": "view"}.get(frame)
         task._event_challenge = lambda frame, names: "challenge" if frame in self.boards else None
         task._read_event_stage = lambda frame: self.boards[frame]
         task.find_button = Mock(
@@ -338,6 +342,13 @@ class TestEventCommission(unittest.TestCase):
                 self.assertEqual(self.actions, [])
                 self.finish.assert_not_called()
 
+    def test_event_menu_retries_on_fresh_frames_without_scanning_every_frame(self):
+        self.task._event_menu_visible = Mock(wraps=self.task._event_menu_visible)
+        self.frames(*[(i / 32, "unknown") for i in range(32)], (1, "board"), (2, "team"), (2.1, "battle"))
+        self.assertEqual(self.task.run_once(), self.boards["board"])
+        self.assertEqual(self.task._event_menu_visible.call_count, 4)
+        self.assertEqual(self.actions, [(1, "challenge"), (2, "start")])
+
 
 class TestCommissionOcr(unittest.TestCase):
     @classmethod
@@ -362,6 +373,55 @@ class TestCommissionOcr(unittest.TestCase):
             with self.subTest(size=size):
                 self.replay_event(size)
 
+    def test_event_scroll_moves_edge_row_before_click_and_waits_for_motion_to_stop(self):
+        task = self.make_task()
+        task.scroll = Mock()
+        menu = _imread(FIXTURES / "zh_event_menu.png")
+        edge = menu.copy()
+        # #482 中未选中行的中心在 y=900，选中后文字移入白色渐隐区。
+        edge[600:980] = np.roll(edge[600:980], 228, axis=0)
+        listing = _EventList()
+        now = 0.0
+        task.active_time = lambda: now
+        for frame in (edge, edge, edge, edge, edge, edge, menu):
+            now += 0.3
+            self.assertIsNone(task._event_menu_target(frame, ["祖灵战歌"], listing))
+        # 连续两次滚轮被吞，第三次延迟生效。只能点击停稳后重新读出的行。
+        self.assertEqual([c.args for c in task.scroll.call_args_list], [(0.11, 0.5, -2)] * 3)
+        now += 0.3
+        target = task._event_menu_target(menu, ["祖灵战歌"], listing)
+        self.assertAlmostEqual(target.center()[1], 672, delta=10)
+
+    def test_event_scroll_from_bottom_never_uses_shared_button_alone(self):
+        task = self.make_task()
+        banner = _imread(FIXTURES / "zh_event_banner.png")
+        missing = banner.copy()
+        missing[600:740, :410] = 0
+        loading_button = banner.copy()
+        loading_button[810:930, 1360:1776] = 0
+        unknown = np.zeros_like(banner)
+        task.is_loading_screen = task._handle_bond_level_up = task._ui_page_appear_in_frame = Mock(return_value=False)
+        task._event_challenge = Mock(return_value=None)
+        actions = []
+        task.scroll = Mock(side_effect=lambda x, y, count: actions.append((now, count)))
+        task.click = Mock(side_effect=lambda box: actions.append((now, box.name)))
+        now = 0.0
+        task.active_time = lambda: now
+
+        def frames():
+            nonlocal now
+            # 已选中但标签在屏外。反向滚回，停稳期间被遮挡，按钮也延迟出现。
+            for frame in (missing,) * 7 + (banner, unknown, banner, None, banner, loading_button, banner):
+                now += 1
+                yield frame
+            now = 61
+            yield unknown
+
+        task.next_frame = Mock(side_effect=frames())
+        with self.assertRaises(TimeoutError):
+            task._enter_event(["祖灵战歌"], None)
+        self.assertEqual(actions, [(1, -6), (3, -6), (5, -6), (7, 6), (14, "前往查看")])
+
     def replay_event(self, size):
         task = self.make_task(*size)
         task.config = {"选择委托": "祖灵战歌"}
@@ -375,7 +435,9 @@ class TestCommissionOcr(unittest.TestCase):
         self.assertIsNone(task._read_power(chest, CHEST_POWER_BOX))
         self.assertEqual(task._read_event_stage(board), EventStage("告灵之章", 132, 30))
         self.assertIsNone(task._event_challenge(board, ["无关活动"]))
-        self.assertIsNone(task._event_menu_target(banner, ["无关活动"]))
+        task.scroll = Mock()
+        self.assertIsNone(task._event_menu_target(banner, ["无关活动"], _EventList()))
+        task.scroll.reset_mock()
         task.next_frame = Mock(return_value=board)
         self.assertFalse(task.should_ensure_main_on_start())
         task._ui_page_appear_in_frame = Mock(return_value=False)
@@ -401,6 +463,7 @@ class TestCommissionOcr(unittest.TestCase):
         combat.return_value.combat_once.assert_called_once()
         self.assertTrue(task.ocr(frame=reward, box=task.box_of_screen(*EVENT_OBJECTIVE_BOX)))
         task.send_key.assert_not_called()
+        task.scroll.assert_not_called()
         expected = [(134, 672), (1568, 866), (1530, 994), (1576, 944), (1399, 749), (1281, 943)]
         clicks = [call.args[0].center() for call in task.click.call_args_list]
         for (x, y), (expected_x, expected_y) in zip(clicks, expected, strict=True):

@@ -266,10 +266,13 @@ class RecipeExtractorTests(unittest.TestCase):
                 {**bag_item, "id": 2, "bagType": 0, "icon": "UI/Icon/Item/unused.png"},
                 {**bag_item, "id": 3, "icon": shared},
             ],
-            "home_exchange_order": [{"orderID": 4, "orderLevel": 2, "orderNeedMaterials": "3#3#1"}],
+            "home_exchange_order": [
+                {"orderID": 4, "orderLevel": 2, "orderNeedMaterials": "3#3#1", "orderReward": "10#103#30000"}
+            ],
         }
         resources = Mock(server="cn", version="test", texture_version="test", source="test")
         resources.archive.languages = ["chs"]
+        resources.archive.get_localized_field.return_value = "示例"
         resources.assets_by_prefix.return_value = {
             "Assets/Arts/" + item: item,
             "Assets/Arts/" + shared: shared,

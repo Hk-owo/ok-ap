@@ -7,6 +7,7 @@ from src.combat import Combat
 from src.combat.flash_defense import FlashDefenseSettings
 from src.combat.team_manager import TeamManager
 from src.core.base_game_task import BaseGameTask
+from src.core.detector.ocr_detector import OcrPoll
 from src.data.page import page_login, page_main
 from src.icons import Icons
 from src.image import abyss
@@ -60,8 +61,9 @@ class AbyssTask(BaseGameTask):
     def _open_tide(self):
         words = self.lang.abyss_survey
         next_input = 0
+        poll = OcrPoll()
         for frame in self.loop(95):
-            if frame is None or self.is_loading_screen(frame):
+            if frame is None or self.is_loading_screen(frame) or not poll.due(self.active_time()):
                 continue
             if self._on_board(frame):
                 return
@@ -69,6 +71,7 @@ class AbyssTask(BaseGameTask):
                 continue
             if button := self._discard_button(frame):
                 self.click(button)
+                poll.reset()
                 next_input = self.active_time() + 1.2
                 continue
             title = self._text(frame, 14, 5, 366, 89)
@@ -94,6 +97,7 @@ class AbyssTask(BaseGameTask):
                 self.ensure_main()
             else:
                 continue
+            poll.reset()
             next_input = self.active_time() + 1.5
 
     def _preparation(self, frame):
@@ -114,9 +118,12 @@ class AbyssTask(BaseGameTask):
         """按关号查找，结算复核时即便星数不足也绝不重进。"""
         previous = selected = None
         since = next_input = 0
+        poll = OcrPoll()
         for frame in self.loop(40):
             if frame is None or self.is_loading_screen(frame):
                 previous = None
+                continue
+            if not poll.due(self.active_time()):
                 continue
             if selected is not None and self._preparation(frame) == (level, selected):
                 return selected
@@ -202,6 +209,7 @@ class AbyssTask(BaseGameTask):
         next_input = 0
         progress = self.active_time()
         submitted = entered = False
+        poll = OcrPoll()
         for frame in self.loop(LEVEL_TIMEOUT):
             if self.active_time() - progress > 100:
                 raise TimeoutError(self.tr("深渊挑战长时间没有进展，请检查游戏画面。"))
@@ -210,6 +218,9 @@ class AbyssTask(BaseGameTask):
             if self.is_loading_screen(frame):
                 if submitted:
                     entered = True
+                poll.reset()
+                continue
+            if not poll.due(self.active_time()):
                 continue
             if self._room(frame):
                 entered = True
@@ -244,9 +255,12 @@ class AbyssTask(BaseGameTask):
         # 动画中灰星会逐个点亮。只在星数稳定、返回按钮仍在的同一帧操作，离开结算后不再处理战斗。
         previous = confirmed = None
         since = next_input = 0
+        poll = OcrPoll()
         for frame in self.loop(90):
             if frame is None or self.is_loading_screen(frame):
                 previous = None
+                continue
+            if not poll.due(self.active_time()):
                 continue
             if confirmed is not None and self._on_board(frame):
                 return confirmed

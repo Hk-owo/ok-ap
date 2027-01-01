@@ -276,13 +276,22 @@ def _collect_ocr_errors(
     errors: list[str] = []
     for module, entries in examples.items():
         labels = json.loads((sync_game_text.LANG / f"{module}.json").read_text(encoding="utf-8"))
-        if module == "map_names" and labels.keys() != entries.keys():
-            errors.append(f"{locale} map_names 键集合不一致：{sorted(labels.keys() ^ entries.keys())}")
+        commission = module in sync_game_text.COMMISSION_LABELS
+        if (module == "map_names" or (commission and not write_text)) and labels.keys() != entries.keys():
+            errors.append(f"{locale} {module} 键集合不一致：{sorted(labels.keys() ^ entries.keys())}")
         for key, samples in entries.items():
-            if key not in labels:
+            if commission and write_text:
+                # 与 check_ocr 的写入规则一致，允许委托目录增删关卡，但不能覆盖手写正则。
+                node = labels.get(key, {}).get(locale, {"string": ""})
+                if set(node) != {"string"} or len(samples) != 1:
+                    errors.append(f"{locale} OCR {module}.{key} 需要单条纯文本")
+                    continue
+                node = {"string": samples[0]}
+            elif key not in labels:
                 errors.append(f"{locale} 缺少 OCR 键 {module}.{key}")
                 continue
-            node = labels[key][locale]
+            else:
+                node = labels[key][locale]
             if not samples:
                 errors.append(f"{locale} OCR {module}.{key} 缺少样本")
                 continue

@@ -1,14 +1,14 @@
 """委托 → 往厄残影。每次只领取一份奖励，确认本次结算后才推进队列。"""
 
 import re
-import unicodedata
 from dataclasses import dataclass, replace
 
 from ok import find_boxes_by_name
 
 from src.combat import Combat
 from src.combat.flash_defense import FlashDefenseSettings
-from src.data.page import page_commission, page_login, page_main
+from src.core.detector.ocr_detector import OcrPoll
+from src.data.page import page_login, page_main
 from src.data.weekly import WeeklyBoss, WeeklyQueue
 from src.gui.weekly_queue_editor import WeeklyQueueEditor
 from src.icons import Icons
@@ -22,12 +22,12 @@ from src.tasks.onetime.commission_daily_task import (
     COMMISSION_RETURN_BUTTON,
     COMMISSION_START_BOX,
     COMMISSION_START_BUTTON,
+    HEADER,
     CommissionTask,
 )
 from src.tasks.trigger.auto_combat_task import AutoCombatTask
 
 QUEUE_KEY = "周本队列"
-HEADER = (14, 4, 440, 92)
 
 
 @dataclass(frozen=True)
@@ -58,19 +58,8 @@ class CommissionWeeklyTask(CommissionTask):
             flash_settings=auto._flash_settings if auto is not None else FlashDefenseSettings,
         )
 
-    def _boxes(self, frame, bounds):
-        left, top, right, bottom = bounds
-        box = self.box_of_screen(left / 1920, top / 1080, right / 1920, bottom / 1080)
-        return self.ocr(frame=frame, box=box, threshold=0.73)
-
-    def _text(self, frame, bounds):
-        value = "".join(b.name for b in self._boxes(frame, bounds))
-        return "".join(unicodedata.normalize("NFKC", value).split())
-
-    def _label(self, frame, bounds, key):
-        names = self.lang.weekly.matchers_for_all_locales(key)
-        hits = find_boxes_by_name(self._boxes(frame, bounds), names)
-        return hits[0] if len(hits) == 1 else None
+    def _board_open(self, frame):
+        return self._label(frame, HEADER, "title")
 
     def _resources(self, frame, *, chest=False):
         # 列表和开箱弹窗的两个数字栏位置不同，周次数只读明确的分数。
@@ -81,13 +70,6 @@ class CommissionWeeklyTask(CommissionTask):
         power = self._read_power(frame, CHEST_POWER_BOX if chest else BOARD_POWER_BOX)
         return Resources(int(count[1]), power) if power is not None else None
 
-    def _on_commission(self, frame):
-        return self._ui_page_appear_in_frame(page_commission, frame) or bool(
-            find_boxes_by_name(
-                self._boxes(frame, HEADER), self.lang.abyss_survey.matchers_for_all_locales("commission")
-            )
-        )
-
     def _cost_matches(self, frame, bounds, boss):
         return re.findall(r"\d+", self._text(frame, bounds)) == [str(boss.cost)]
 
@@ -97,6 +79,7 @@ class CommissionWeeklyTask(CommissionTask):
         previous = selected = None
         next_input = since = 0.0
         started = False
+        poll = OcrPoll()
         for frame in self.loop(120):
             if frame is None or self.is_loading_screen(frame):
                 previous = None
@@ -104,9 +87,9 @@ class CommissionWeeklyTask(CommissionTask):
             if started and self._game_auto_combat_enabled(frame) is not None:
                 return selected
             now = self.active_time()
-            if now < next_input:
+            if now < next_input or not poll.due(now):
                 continue
-            if self._label(frame, HEADER, "title"):
+            if self._board_open(frame):
                 current = self._resources(frame)
                 if not current or previous != current:
                     previous, since = current, now
@@ -159,11 +142,6 @@ class CommissionWeeklyTask(CommissionTask):
             previous = None
             next_input = self.active_time() + (2.5 if started else 1.2)
 
-    def _failed(self, frame):
-        # 两个单词之间有装饰环，OCR 有时会多读一个右括号。
-        title = re.sub("[^A-Z]", "", self._text(frame, (602, 219, 1330, 400)).upper())
-        return title in self.lang.weekly.matchers_for_all_locales("failed")
-
     def _result_button(self, frame, boss):
         button = self.find_button(
             self.box_of_screen(*COMMISSION_RETURN_BOX), frame=frame, thresholds=COMMISSION_RETURN_BUTTON
@@ -196,12 +174,16 @@ class CommissionWeeklyTask(CommissionTask):
         submitted = None
         auto = settled = changed = pending = False
         next_input = 0.0
+        poll = OcrPoll(0.5)
         reward = self.lang.commission.matchers_for_all_locales("reward_objective")
         for frame in self.loop(180, raise_if_time_out=False):
             if frame is None:
                 continue
             if self.is_loading_screen(frame):
                 changed |= submitted is not None
+                poll.reset()
+                continue
+            if not poll.due(self.active_time()):
                 continue
             if pending:
                 if button := self._result_button(frame, boss):
@@ -212,8 +194,9 @@ class CommissionWeeklyTask(CommissionTask):
                     if self.active_time() >= next_input:
                         self.click(button)
                         next_input = self.active_time() + 1.2
+                        poll.reset()
                     continue
-                if self._label(frame, HEADER, "title"):
+                if self._board_open(frame):
                     after = self._resources(frame)
                     if after and after.remaining == before.remaining - 1:
                         if not settled:
@@ -245,33 +228,14 @@ class CommissionWeeklyTask(CommissionTask):
             if enabled is None:
                 self.click(button)
                 next_input = self.active_time() + 2.0
+                poll.reset()
             elif enabled:
                 auto = True
             else:
                 self.send_key("f1")
                 next_input = self.active_time() + 1.5
+                poll.reset()
         raise TimeoutError(self.tr("未能核实周本结算或剩余次数，已停止挑战。"))
-
-    def _leave(self):
-        next_input = 0.0
-        for frame in self.loop(90):
-            if frame is None or self.is_loading_screen(frame):
-                continue
-            if self._ui_page_appear_in_frame(page_main, frame):
-                return
-            if self.active_time() < next_input:
-                continue
-            if self._failed(frame):
-                exits = self.lang.abyss.matchers_for_all_locales("exit_challenge")
-                buttons = find_boxes_by_name(self._boxes(frame, (550, 740, 954, 856)), exits)
-                if len(buttons) != 1:
-                    continue
-                self.click(buttons[0])
-            elif self._label(frame, HEADER, "title") or self._on_commission(frame):
-                self.send_key("esc")
-            else:
-                continue
-            next_input = self.active_time() + 1.2
 
     def run(self):
         queue = WeeklyQueue.load(self.config[QUEUE_KEY])

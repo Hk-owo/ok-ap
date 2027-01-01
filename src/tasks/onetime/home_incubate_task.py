@@ -30,6 +30,16 @@ class HomeIncubateTask(BaseGameTask):
     def _include_special(self) -> bool:
         return self._sub_task_cfg("孵化带特殊标志的蛋") is True
 
+    def _leave_popup(self, _task, frame) -> bool:
+        """退出途中先处理确认弹窗，其余弹窗只关闭。选用哪张星结卡由用户决定。"""
+        if self.handle_confirm(frame):
+            return True
+        close = self.find_panel_close_button(frame)
+        if close is None or self.click(close) is False:
+            return False
+        self.logger.warning("自动孵蛋：已关闭挡住退出的弹窗。若是选择星结卡，请在游戏内把数量充足的星结卡设为默认")
+        return True
+
     def run(self):
         if self._sub_task_cfg("自动孵蛋") is not True:
             HatchCollector(self).run()
@@ -41,7 +51,7 @@ class HomeIncubateTask(BaseGameTask):
             self.log_warning(str(exc))
             self.screenshot("HatchPlacementFailed")
             self.info_set(self.tr("本次放入的奇波蛋"), incubator.started)
-            if not self.ui_goto(page_main, time_out=30, on_unknown=lambda task, frame: task.handle_confirm(frame)):
+            if not self.ui_goto(page_main, time_out=30, on_unknown=self._leave_popup):
                 raise TaskDisabledException() from exc
             ctx = vars(self).get("queue_context")
             if ctx and ctx.pending_review == str(exc):

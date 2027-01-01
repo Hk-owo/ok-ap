@@ -1,8 +1,20 @@
 import time
 from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
+from functools import wraps
 
 _allowed_inputs: ContextVar[frozenset[str] | None] = ContextVar("allowed_inputs", default=None)
+
+
+def serialized_input(method):
+    """在当前交互实例的输入锁内执行完整操作。"""
+
+    @wraps(method)
+    def locked(self, *args, **kwargs):
+        with self.input_lock:
+            return method(self, *args, **kwargs)
+
+    return locked
 
 
 @contextmanager

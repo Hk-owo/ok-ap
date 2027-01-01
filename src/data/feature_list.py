@@ -72,6 +72,7 @@ class FeatureList(str, Enum):
     seed_shop_tomato = "seed_shop_tomato"
     seed_shop_wheat = "seed_shop_wheat"
     shiny_discount = "shiny_discount"
+    shiny_egg = "shiny_egg"
     shiny_entry = "shiny_entry"
     shiny_gift_bouquet = "shiny_gift_bouquet"
     shiny_gift_candle = "shiny_gift_candle"

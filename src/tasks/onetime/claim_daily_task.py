@@ -191,7 +191,8 @@ class ClaimDailyTask(BaseGameTask):
         return False
 
     def claim_shop(self):
-        if not self.ui_ensure(page_shop):
+        # 商店转场动画会遮住左上角的页面标识。
+        if not self.ui_goto(page_shop, page_not_found_tolerance=10):
             return
         bar = self.box_of_screen(*SHOP_TAB_BAR)
         if not self._select_shop_limited_tab(bar):

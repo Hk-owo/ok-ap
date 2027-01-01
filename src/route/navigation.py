@@ -12,9 +12,10 @@ from typing import TYPE_CHECKING
 import numpy as np
 import win32api
 import win32gui
-from ok import TaskDisabledException
+from ok import TaskDisabledException, find_boxes_by_name
 from ok.task.exceptions import CaptureBusyException
 
+from src.core.detector.ocr_detector import OcrPoll
 from src.core.game_window import capture_manual_frame, capture_target_hwnd
 from src.data.feature_list import FeatureList
 from src.data.game_map import map_catalog
@@ -462,12 +463,14 @@ class RouteNavigationMixin(_RouteNavigationBase):
         labels = self.lang.cloud_route
         takeoff = labels.matchers_for_all_locales("takeoff")
         altitude = labels.matchers_for_all_locales("altitude")
+        poll = OcrPoll(0.2)
         for frame in self.loop(time_out=4.8, raise_if_time_out=False):
-            if frame is None:
+            if frame is None or not poll.due(self.active_time()):
                 continue
-            if self.ocr(*region, frame=frame, match=altitude):
+            words = self.ocr(*region, frame=frame)
+            if find_boxes_by_name(words, altitude):
                 return
-            if self.ocr(*region, frame=frame, match=takeoff):
+            if find_boxes_by_name(words, takeoff):
                 if not self._can_drive():
                     break
                 # The game requires a double tap as one gesture. Recheck the prompt
@@ -476,12 +479,14 @@ class RouteNavigationMixin(_RouteNavigationBase):
                 if not self._can_drive():
                     break
                 self.send_key("space", down_time=0.07, after_sleep=0.65)
+                poll.reset()
         raise RouteNavigationError(self.tr("未能确认骑乘状态。"))
 
     def _set_mounted(self, mounted):
         next_press = 0
+        poll = OcrPoll(0.2)
         for frame in self.loop(time_out=8, raise_if_time_out=False):
-            if frame is None:
+            if frame is None or not poll.due(self.active_time()):
                 continue
             riding = self._riding(frame)
             if riding is None:
@@ -489,12 +494,12 @@ class RouteNavigationMixin(_RouteNavigationBase):
                 # Its health bar can also appear in flight, so verify the attack control.
                 if not mounted and on_foot_attack_visible(frame) and battle_visible(frame):
                     return True
-                self.sleep(0.18)
                 continue
             if riding == mounted:
                 return True
             if self.active_time() >= next_press:
                 self.send_key("t", down_time=0.09, after_sleep=0.55)
+                poll.reset()
                 next_press = self.active_time() + 2
         return False
 
@@ -1366,8 +1371,9 @@ class RouteNavigationMixin(_RouteNavigationBase):
         # A large mount needs more clearance than the on-foot character beside a cliff.
         steps = iter(("d", "w", "a"))
         presses = 0
+        poll = OcrPoll(0.2)
         for frame in self.loop(time_out=10, raise_if_time_out=False):
-            if frame is None:
+            if frame is None or not poll.due(self.active_time()):
                 continue
             riding = self._riding(frame)
             if riding is True:
@@ -1378,9 +1384,11 @@ class RouteNavigationMixin(_RouteNavigationBase):
                 break
             if presses >= 2 and (step := next(steps, None)):
                 self._pulse((step,), 0.70)
+                poll.reset()
                 presses = 0
                 continue
             self.send_key("t", down_time=0.09, after_sleep=0.85)
+            poll.reset()
             presses += 1
         return False
 

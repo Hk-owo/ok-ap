@@ -679,6 +679,9 @@ class FarmHutOperationTest(unittest.TestCase):
         self.now = 0.0
         self.task.active_time.side_effect = lambda: self.now
         self.task.is_loading_screen.side_effect = lambda f: f == "loading"
+        self.task.height = 1440
+        self.close = Mock(y=565)
+        self.task.find_panel_close_button.side_effect = lambda f: self.close if f == "popup" else None
         self.task.find_one.side_effect = lambda feature, frame: (
             isinstance(frame, Screen) and feature == F.home_seed_storage
         )
@@ -1524,6 +1527,31 @@ class FarmHutOperationTest(unittest.TestCase):
         self.sequence(done, done)
         self.assertEqual(self.hut._withdraw(slots(310007, 311909), 310007), current)
         self.task.click.assert_not_called()
+
+    def test_withdraw_closes_shortage_popup_then_rechecks_storage(self):
+        # 点击减号后游戏弹出「种子数量不足」，挡住仓库。
+        before = Screen((self.wheat, self.corn))
+        for after, clicks in ((Screen((self.wheat,)), 1), (before, 2)):
+            with self.subTest(still_stored=clicks == 2):
+                self.task.click.reset_mock()
+                self.sequence(before, "popup", None, after, after, Screen((self.wheat,)))
+                self.assertEqual(self.hut._withdraw(slots(310003, 310007), 310007), slots(310003))
+                minus = call(677 / 1920, 413 / 1080)
+                self.assertEqual(self.task.click.call_args_list[:2], [minus, call(self.close)])
+                self.assertEqual(self.task.click.call_args_list.count(call(self.close)), 1)
+
+    def test_storage_popup_close_ignores_page_corner_and_repeated_popup_times_out(self):
+        self.close.y = 60
+        self.sequence("popup", "popup")
+        with self.assertRaises(HomeReadError):
+            self.hut._withdraw(slots(310003), 310003)
+        self.task.click.assert_not_called()
+        self.close.y = 565
+        self.sequence(*(["popup"] * 6))
+        with self.assertRaisesRegex(HomeReadError, "Could not withdraw seed 310003"):
+            self.hut._withdraw(slots(310003), 310003)
+        # 帧间隔 0.4 秒，关闭动画期间不重复点击。
+        self.assertEqual(self.task.click.call_args_list, [call(self.close)] * 3)
 
     def test_withdraw_rejects_reordered_known_stacks_even_with_an_arrival(self):
         wrong = Screen((self.corn, self.wheat, self.pie))

@@ -228,6 +228,181 @@ class CommissionModule(_LangModuleBaseT):
     """急炽之御"""
 
 
+class CrisisRaidModule(_LangModuleBaseT):
+    """crisis_raid — OCR 语言节点（值取自 zh_CN）"""
+
+    title: str
+    """危机讨伐"""
+
+    chest: str
+    """打开宝箱"""
+
+    statistics: str
+    """战斗统计"""
+
+    mvp: str
+    """MVP"""
+
+    target: str
+    """挑战目标"""
+
+    enemies: str
+    """击败当前敌人"""
+
+    waves: str
+    """击败敌人波次"""
+
+    interact: str
+    """领取奖励"""
+
+    exit: str
+    """退出副本"""
+
+    exit_prompt: str
+    """确定退出副本？"""
+
+    confirm: str
+    """确认"""
+
+    stage_20101: str
+    """码头大危机"""
+
+    stage_30101: str
+    """紧急悬赏"""
+
+    stage_10101: str
+    """声音太吵了"""
+
+    stage_10102: str
+    """危险的运输路线"""
+
+    stage_20201: str
+    """电光闪闪"""
+
+    stage_30201: str
+    """先把蝶群拨开"""
+
+    stage_10201: str
+    """管管奇波，救救草药"""
+
+    stage_10202: str
+    """被阻截的路线"""
+
+    stage_20301: str
+    """雷鸣阵阵"""
+
+    stage_30301: str
+    """逐风舞步"""
+
+    stage_10302: str
+    """顺路帮个忙"""
+
+    stage_10305: str
+    """我踩错地方了"""
+
+    stage_10301: str
+    """迷幻之舞"""
+
+    stage_10303: str
+    """猪王争霸"""
+
+    stage_10304: str
+    """好机会"""
+
+    stage_20401: str
+    """猪猪别撞我呀"""
+
+    stage_30401: str
+    """光线聚集"""
+
+    stage_10402: str
+    """锤子啊！！！"""
+
+    stage_10405: str
+    """想去那边"""
+
+    stage_10401: str
+    """新人的第一次"""
+
+    stage_10403: str
+    """吓唬一下就好"""
+
+    stage_10404: str
+    """抓住机会"""
+
+    stage_20501: str
+    """其实是我先惹的"""
+
+    stage_30501: str
+    """锤子啊！！！"""
+
+    stage_10501: str
+    """像样的猎物"""
+
+    stage_10502: str
+    """前段勘路"""
+
+    stage_10503: str
+    """……能不能留几只"""
+
+    stage_10504: str
+    """影响训练"""
+
+    stage_10505: str
+    """谁准你们乱跑"""
+
+    stage_10506: str
+    """机会难得"""
+
+    stage_10507: str
+    """太多光点"""
+
+    stage_10508: str
+    """按照书上所说"""
+
+    stage_10509: str
+    """我就是笑了它一下"""
+
+    stage_10510: str
+    """安静处理"""
+
+    stage_20601: str
+    """拿它们热身"""
+
+    stage_30601: str
+    """已确认目标"""
+
+    stage_10601: str
+    """外围清扫"""
+
+    stage_10602: str
+    """顺便采点草"""
+
+    stage_10603: str
+    """拿蝶练手"""
+
+    stage_10604: str
+    """太烫了，但我想吃"""
+
+    stage_10605: str
+    """……本来想捡海草"""
+
+    stage_10606: str
+    """别怪我没拦着"""
+
+    stage_10607: str
+    """暗焰兽太坏了"""
+
+    stage_10608: str
+    """白费了阳光"""
+
+    stage_10609: str
+    """卷土重来"""
+
+    stage_10610: str
+    """别惊扰太多"""
+
+
 class ExampleModule(_LangModuleBaseT):
     """example — OCR 语言节点（值取自 zh_CN）"""
 
@@ -712,6 +887,7 @@ class _LangAccessorTyped:
     chiyo: ChiyoModule
     cloud_route: CloudRouteModule
     commission: CommissionModule
+    crisis_raid: CrisisRaidModule
     example: ExampleModule
     home_order: HomeOrderModule
     home_production: HomeProductionModule

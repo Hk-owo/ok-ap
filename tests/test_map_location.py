@@ -261,6 +261,7 @@ class TestMapDecisions(unittest.TestCase):
         area = map_catalog()[101000]
         task = Mock()
         task.loop.side_effect = lambda **kwargs: iter([object()])
+        task.active_time.return_value = 0.0
         lock = Box(700, 500, 80, 24, name="未解锁")
         task._map_text.side_effect = lambda f, key, region: [lock] if key == "locked" else []
         task.is_loading_screen.return_value = False
@@ -283,11 +284,14 @@ class TestMapDecisions(unittest.TestCase):
         task._reveal_waypoint.return_value = (400, 400)
         task.open_region_map.return_value = SimpleNamespace(scale=1.0)
         task.is_loading_screen.return_value = False
-        task._travel_button.side_effect = lambda *args: MapMixin._travel_button(task, *args)
+        task.active_time.side_effect = range(100)
+        task._travel_action.side_effect = lambda *args: MapMixin._travel_action(task, *args)
         task.loop.side_effect = lambda **kwargs: iter([] if kwargs.get("time_out") == 3 else [object(), object()])
         task.ocr.return_value = [Mock()]
         task.ocr.return_value[0].name = point.name
-        task._map_text.side_effect = lambda frame, key, region: [object()] if key == "track" else []
+        task._map_labels.side_effect = lambda frame, region, *keys: tuple(
+            [object()] if key == "track" else [] for key in keys
+        )
         with self.assertRaises(WaypointLockedError):
             MapMixin._select_waypoint(task, map_catalog()[101000], point)
         task.click.assert_not_called()
@@ -328,12 +332,15 @@ class TestMapDecisions(unittest.TestCase):
         task._reveal_waypoint.return_value = (400, 400)
         task.open_region_map.return_value = SimpleNamespace(scale=1.0)
         task.is_loading_screen.return_value = False
-        task._travel_button.side_effect = lambda *args: MapMixin._travel_button(task, *args)
+        task.active_time.side_effect = range(100)
+        task._travel_action.side_effect = lambda *args: MapMixin._travel_action(task, *args)
         frame = np.zeros((1080, 1920, 3), np.uint8)
         task.loop.side_effect = lambda **kwargs: iter([frame, frame])
         task.ocr.return_value = [Box(1500, 60, 200, 24, name=point.name)]
         travel = Box(1600, 1000, 55, 22, name="传送")
-        task._map_text.side_effect = lambda frame, key, region: [travel] if key == "travel" else []
+        task._map_labels.side_effect = lambda frame, region, *keys: tuple(
+            [travel] if key == "travel" else [] for key in keys
+        )
         task.find_button.return_value = None
         with self.assertRaises(MapUnavailableError) as exc:
             MapMixin._select_waypoint(task, area, point)
@@ -384,8 +391,11 @@ class TestMapDecisions(unittest.TestCase):
         task.loop.return_value = iter(frames)
         task.is_loading_screen.side_effect = lambda frame: frame == "loading"
         task._map_hud.side_effect = lambda frame: frame == "hud"
-        task._map_text.side_effect = lambda frame, key, region: (
-            [object()] if key == "enter_home" and frame in ("ambiguous", "checkbox", "confirm") else []
+        task.active_time.side_effect = range(100)
+        task._map_text.return_value = []
+        task._map_labels.side_effect = lambda frame, *_: (
+            [],
+            [object()] if frame in ("ambiguous", "checkbox", "confirm") else [],
         )
         task.confirm_dialog_action.side_effect = lambda frame: (
             frame if frame in ("ambiguous", "checkbox", "confirm") else None

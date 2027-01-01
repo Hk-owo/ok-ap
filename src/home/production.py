@@ -9,6 +9,7 @@ from cv2.typing import MatLike
 from ok import WaitFailedException
 from ok.feature.Box import Box
 
+from src.core.detector.ocr_detector import OcrPoll
 from src.data.feature_list import FeatureList
 from src.data.home_buildings import HomeBuilding
 from src.data.home_orders import CRAFTS_BY_BUILDING
@@ -435,8 +436,11 @@ class ProductionPanel:
     def refresh_quality(self, recipe: HomeRecipe, target):
         # 手动改过原料时标签不会变化。需要刷新时先确认反向选项，再切回目标。
         priority = None
+        poll = OcrPoll()
         for frame in self.task.loop(10, raise_if_time_out=False):
-            if frame is None or not self.on_recipe(frame, recipe) or not (control := self._quality_control(frame)):
+            if frame is None or not self.on_recipe(frame, recipe):
+                continue
+            if not poll.due(self.task.active_time()) or not (control := self._quality_control(frame)):
                 continue
             if priority is None:
                 priority = target
@@ -447,6 +451,7 @@ class ProductionPanel:
                     return frame
                 priority = target
             self.task.click(*control[1:], after_sleep=0.30)
+            poll.reset()
         raise HomeReadError(f"Cannot verify {target} ingredient priority: recipe={recipe.name}, waiting={priority}")
 
     has_red_ingredient_count = staticmethod(has_red_ingredient_count)
@@ -505,14 +510,19 @@ class ProductionPanel:
             return self._cloud_quantity(verify, limit)
         previous = entered_from = None
         retry_at = 0.0
+        next_read = 0.0
         for frame in self.task.loop(8, raise_if_time_out=False):
             if frame is None or not verify(frame):
                 previous = None
                 continue
+            if next_read and self.task.active_time() < next_read:
+                continue
             number = 0 if self.has_red_ingredient_count(frame) else self._quantity(frame)
             if number is None:
                 previous = None
+                next_read = self.task.active_time() + 0.25
                 continue
+            next_read = 0.0
             if number == previous:
                 if not number or limit is None or number == limit:
                     return frame, number
