@@ -42,6 +42,7 @@ class MinamotoChiyoBehavior(RoleBurstBehavior):
     STALL_TIMEOUT = 2.8
     UNKNOWN_LIMIT = 8
     FOLLOWUP_INTERVAL = 0.22
+    SUSTAIN_INTERVAL = 0.10
     ROTATION_DONE = "minamoto_chiyo.rotation_ended"
     MARK_RESERVATIONS = (("dark", 2),)
 
@@ -124,7 +125,11 @@ class MinamotoChiyoBehavior(RoleBurstBehavior):
         fire = self._fire()
         if fire is None and unknown >= self.UNKNOWN_LIMIT:
             return
-        if fire == 0 and ((previous is not None and previous > 0) or now - started_at >= self.FIRE_READ_GRACE):
+        # 持续普攻已经打过起手六拍，无需在空槽上再等一次业火显示。
+        sustain = prefix == "sustain"
+        if fire == 0 and (
+            sustain or (previous is not None and previous > 0) or now - started_at >= self.FIRE_READ_GRACE
+        ):
             return
         changed = fire is not None and previous is not None and fire != previous
         if fire is not None and previous is not None and fire < previous:
@@ -155,8 +160,8 @@ class MinamotoChiyoBehavior(RoleBurstBehavior):
         )
         if fire == 0:
             return
-        # 起手及未确认消耗时用角色默认间隔，确认消耗后才加快下一击。
-        self.normal_attack(interval=self.FOLLOWUP_INTERVAL if consumed else None)
+        interval = self.FOLLOWUP_INTERVAL if consumed else None
+        self.normal_attack(interval=self.SUSTAIN_INTERVAL if sustain else interval)
 
     def _burst_active(self) -> bool:
         return self.state.boss.broken and not self.turn_timed_out()
@@ -327,6 +332,65 @@ class MinamotoChiyoBehavior(RoleBurstBehavior):
             return act_custom(lambda c, b: self._cast_single_charge(key).sent, **kwargs)
         return act_skill_once(key, **kwargs)
 
+    def _opening_skills(self, *, quick_swap: bool, use_r, use_e) -> tuple[ActionStep, ...]:
+        return (
+            self._burst_skill(
+                "q",
+                quick_swap=quick_swap,
+                condition=lambda c, b: b.skill_ready("q"),
+                on_fail="skip",
+                name="chiyo_q",
+                tags=(TAG_ACTION_NO_BREAK_INSERT,),
+            ),
+            act_char(
+                "cast_r",
+                quick_swap=quick_swap,
+                condition=use_r,
+                uninterruptible=True,
+                interrupt_block=InterruptKind.PREEMPT,
+                on_fail="skip",
+                name="chiyo_r",
+                tags=(TAG_ACTION_NO_BREAK_INSERT,),
+            ),
+            self._burst_skill(
+                "e",
+                quick_swap=quick_swap,
+                condition=use_e,
+                on_fail="skip",
+                name="chiyo_e",
+                tags=(TAG_ACTION_REFILL_E,),
+            ),
+        )
+
+    def sustained_rotation(self) -> tuple[ActionStep, ...]:
+        """星临者、阿比队。群怪起手爆发，首领破防时接星决，其余时间连续普攻。"""
+        return (
+            act_normal(1, interval=0.12, condition=lambda c, b: self.turn_elapsed() < 0.25, name="chiyo_entry_a"),
+            *self._opening_skills(
+                quick_swap=True,
+                use_r=lambda c, b: (c.state.boss.broken or not c.state.boss.present) and b.skill_ready("r"),
+                use_e=lambda c, b: (not c.state.boss.present or self._needs_e()) and b.skill_ready("e"),
+            ),
+            act_hold(
+                1.25,
+                settle=0.1,
+                condition=lambda c, b: (
+                    c.state.boss.present and self._fire() in (0, 1, 2, 3) and not self.turn_timed_out()
+                ),
+                on_fail="skip",
+                name="chiyo_sustain_heavy",
+            ),
+            act_normal(6, interval=self.SUSTAIN_INTERVAL, on_fail="skip", name="chiyo_normals"),
+            act_char(
+                "fire_attack",
+                prefix="sustain",
+                condition=lambda c, b: c.state.boss.present,
+                on_fail="skip",
+                name="chiyo_sustain_a1",
+            ),
+            act_char("finish_rotation", on_fail="skip", name="finish_chiyo_rotation"),
+        )
+
     def burst_rotation(
         self,
         *,
@@ -340,35 +404,14 @@ class MinamotoChiyoBehavior(RoleBurstBehavior):
             return spend_first and (self._fire() or 0) >= 5
 
         return (
-            self._burst_skill(
-                "q",
+            *self._opening_skills(
                 quick_swap=quick_swap,
-                condition=lambda c, b: b.skill_ready("q"),
-                on_fail="skip",
-                name="chiyo_q",
-                tags=(TAG_ACTION_NO_BREAK_INSERT,),
-            ),
-            act_char(
-                "cast_r",
-                quick_swap=quick_swap,
-                condition=lambda c, b: (
+                use_r=lambda c, b: (
                     not spend()
                     and b.skill_ready("r")
                     and (not reserve_r or c.state.boss.broken or not c.state.boss.present)
                 ),
-                uninterruptible=True,
-                interrupt_block=InterruptKind.PREEMPT,
-                on_fail="skip",
-                name="chiyo_r",
-                tags=(TAG_ACTION_NO_BREAK_INSERT,),
-            ),
-            self._burst_skill(
-                "e",
-                quick_swap=quick_swap,
-                condition=lambda c, b: not spend() and self._needs_e() and b.skill_ready("e"),
-                on_fail="skip",
-                name="chiyo_e",
-                tags=(TAG_ACTION_REFILL_E,),
+                use_e=lambda c, b: not spend() and self._needs_e() and b.skill_ready("e"),
             ),
             self._heavy("open", spend_first=spend_first, quick_swap=quick_swap),
             act_char("fire_attack", prefix="open", on_fail="skip", name="chiyo_open_a1", tags=(TAG_ACTION_OPEN_SPEND,)),

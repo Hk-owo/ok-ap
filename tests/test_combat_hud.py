@@ -4,7 +4,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from src.image.combat_hud import BossState, battle_visible, read_boss_state, skill_ready
+from src.image.combat_hud import BossState, battle_visible, boss_has_dark_emblem, read_boss_state, skill_ready
 from src.image.element_marks import ELEMENTS, _orb_color, read_element_marks
 from src.image.xiaoyu_fan import read_xiaoyu_fan
 
@@ -70,6 +70,16 @@ class TestCombatHud(unittest.TestCase):
         for size in [(1280, 720), (1920, 1080), (2560, 1440)]:
             with self.subTest(size=size):
                 self.assertEqual(read_element_marks(cv2.resize(frame, size)), expected)
+
+    def test_boss_dark_emblem_during_fury(self):
+        # 灾陨者的两种背景，以及柯瑞夏、阿玛尔蒂亚的双属性圆徽。长名称使图标整体左移。
+        expected = [True, True, False, False]
+        for left in (715, 650):
+            frames = hud_frames("boss_elements.png", len(expected), left, 45)
+            for frame, dark in zip(frames, expected, strict=True):
+                for size in [(1280, 720), (1920, 1080), (2560, 1440)]:
+                    with self.subTest(dark=dark, left=left, size=size):
+                        self.assertEqual(boss_has_dark_emblem(cv2.resize(frame, size)), dark)
 
     def test_boss_labels_and_shield_prompt(self):
         # 含击破瞬间尚未消失的 F 徽章，以及回光遮住 BREAK 尾字的画面。

@@ -1,5 +1,6 @@
 import unittest
 from pathlib import Path
+from typing import cast
 
 import cv2
 import numpy as np
@@ -90,6 +91,15 @@ class TestMinamotoChiyoFireRealSamples(unittest.TestCase):
         self.assertEqual(read_minamoto_chiyo_fire(by_count[6]), 6)
         self.assertIsNone(read_minamoto_chiyo_fire(np.zeros((1080, 1920, 3), dtype=np.uint8)))
         self.assertIsNone(read_minamoto_chiyo_fire(np.zeros((1440, 2560, 3), dtype=np.uint8)))
+
+    def test_reads_empty_slots_on_bright_raid_floors(self) -> None:
+        # 危机讨伐 1080p 实机。按 0 至 5 层纵排，每块都包含空槽与周围的浅色地面。
+        sheet = cast(np.ndarray, cv2.imread(str(FIXTURES / "bright_ground.png")))
+        for count, patch in enumerate(np.vsplit(sheet, 6)):
+            frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+            frame[744:920, 1090:1202] = patch
+            with self.subTest(count=count):
+                self.assertEqual(read_minamoto_chiyo_fire(frame), count)
 
     def test_rejects_xiaoyu_pink_slash_and_purple_combat_vfx(self) -> None:
         xiaoyu_patch = cv2.imread(str(FIXTURES / "xiaoyu_slash_negative.png"))

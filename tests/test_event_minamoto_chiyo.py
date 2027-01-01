@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import typing
 import unittest
 from unittest.mock import MagicMock, patch
 
+from src.char.abby import AbbyBehavior
 from src.char.base_char import BaseChar, SkillCastResult
 from src.char.cathbelle import CathbelleBehavior
 from src.char.roster import resolve_behaviors
+from src.char.starborn import StarbornBehavior
 from src.combat.combat import Combat
 from src.combat.combat_state import BossState, CombatState, SlotState
 from src.combat.default_scheduler import DefaultScheduler
@@ -76,8 +79,8 @@ class ChiyoTests(unittest.TestCase):
             ("Cathbelle", "LanXiangzi", "cathbelle_lanxiangzi", 1),
             ("Cathbelle", "Luruka", "cathbelle_luruka", 1),
             ("Cathbelle", "Starborn", "cathbelle_starborn", 1),
-            ("Abby", "Starborn", "abby_starborn", 1),
-            ("Starborn", "Abby", "abby_starborn", 2),
+            ("Abby", "Starborn", "abby_starborn", 2),
+            ("Starborn", "Abby", "abby_starborn", 1),
             ("Abby", "Luruka", "generic_roles", 2),
             ("Nono", "Starborn", "generic_roles", 1),
             ("Faridah", "Starborn", "generic_roles", 1),
@@ -483,6 +486,76 @@ class ChiyoTests(unittest.TestCase):
                     self.c.state.boss = BossState(present=True)
                     self.assertTrue(self.b.turn_timed_out())
 
+    def test_abby_starborn_saves_r_for_break_and_opens_on_groups(self) -> None:
+        self.team("Starborn", "Abby")
+        self.ready.return_value = True
+        steps = {step.name: step for step in self.axis.plan_for(self.b.char) or ()}
+        cast = steps["chiyo_r"].condition
+        assert cast
+        self.assertTrue(cast(self.c, self.b))
+        self.c.state.boss = BossState(present=True)
+        self.assertFalse(cast(self.c, self.b))
+        self.s.enqueue_actions((steps["chiyo_normals"],))
+        self.broken()
+        self.assertEqual(self.s.next_action_name(), "chiyo_broken_r")
+        self.assertTrue(cast(self.c, self.b))
+        self.ready.return_value = False
+        self.assertFalse(cast(self.c, self.b))
+
+    def test_starborn_follows_up_when_opening_cast_is_swallowed(self) -> None:
+        self.team("Starborn", "Abby")
+        star = self.c.chars[1]
+        self.c.state.current_index = star.index
+        b = typing.cast(StarbornBehavior, star.behavior)
+        steps = {step.name: step for step in self.axis.plan_for(star) or ()}
+        with (
+            patch.object(b, "skill_ready", return_value=True) as ready,
+            patch.object(b, "_cast_single_charge", return_value=SkillCastResult.SENT) as tap,
+            patch.object(b, "cast_skill", side_effect=[True, True]) as retry,
+        ):
+            b.execute_step(steps["starborn_e"])
+            self.assertFalse(b._timers.active(b._e_cd_key()))
+            b.execute_step(steps["starborn_follow_e"])
+            self.assertTrue(b._timers.active(b._e_cd_key()))
+            b.execute_step(steps["starborn_r"])
+            self.assertTrue(b._timers.active(b._r_used_key()))
+            self.assertEqual([args[0] for args, _ in retry.call_args_list], ["e", "r"])
+            ready.return_value = False
+            b.execute_step(steps["starborn_follow_e"])
+            ready.return_value = True
+            tap.return_value = SkillCastResult.CONFIRMED
+            b.execute_step(steps["starborn_r"])
+            self.assertEqual(retry.call_count, 2)
+
+    def test_abby_starborn_fills_fire_before_chaining_normals(self) -> None:
+        self.team("Abby", "Starborn")
+        self.ready.return_value = True
+        steps = {step.name: step for step in self.axis.plan_for(self.b.char) or ()}
+        e = steps["chiyo_e"].condition
+        heavy = steps["chiyo_sustain_heavy"].condition
+        assert e and heavy
+        self.c.state.element_marks["dark"] = 2
+        self.s.update_snapshot(CHIYO_FIRE_SNAPSHOT_KEY, 6)
+        self.assertTrue(e(self.c, self.b))
+        self.s.update_snapshot(CHIYO_FIRE_SNAPSHOT_KEY, 0)
+        self.assertFalse(heavy(self.c, self.b))
+        self.c.state.boss = BossState(present=True)
+        for fire in (None, 0, 1, 2, 3, 4, 6):
+            self.s.update_snapshot(CHIYO_FIRE_SNAPSHOT_KEY, fire)
+            self.assertEqual(e(self.c, self.b), fire != 6)
+            self.assertEqual(heavy(self.c, self.b), fire in (0, 1, 2, 3))
+        for sequence in ((0,), (6, 6, 4, 1, 0)):
+            self.s.clear_actions()
+            self.attack.reset_mock()
+            self.s.enqueue_actions((steps["chiyo_sustain_a1"], act_normal(name="stop")))
+            for fire in sequence:
+                self.s.update_snapshot(CHIYO_FIRE_SNAPSHOT_KEY, fire)
+                self.s.step()
+                if fire:
+                    self.attack.assert_called_with(interval=0.10)
+            self.assertEqual(self.attack.call_count, len(sequence) - 1)
+            self.assertEqual(self.s.next_action_name(), "stop")
+
     def test_abby_starborn_quick_setup_and_handoff(self) -> None:
         self.team("Starborn", "Abby")
         star, abby = self.c.chars[1:]
@@ -492,11 +565,114 @@ class ChiyoTests(unittest.TestCase):
         self.assertIn("abby_breath_n2_gather_heavy", setup)
         self.assertNotIn("abby_combo_charge3_heavy", setup)
         self.assertEqual(setup[-1], "finish_abby_rotation")
-        self.handoff(2, "role.break_done", 1)
-        steps = self.axis.plan_for(star) or ()
-        self.assertEqual([s.name for s in steps[:3]], ["starborn_e", "starborn_q", "starborn_r"])
+        steps = [s.name for s in self.axis.plan_for(star) or ()]
+        self.assertEqual(steps[:4], ["starborn_e", "starborn_q", "starborn_follow_e", "starborn_r"])
         self.handoff(1, "role.amplify_ready", 0)
+        b = typing.cast(StarbornBehavior, star.behavior)
+        b._timers.set(b._e_cd_key(), 24)
+        b._timers.set(b._r_used_key(), 24)
+        b.mark_outro_buff()
         self.handoff(0, self.b.ROTATION_DONE, 2)
+        self.handoff(2, "role.break_done", 0)
+        typing.cast(AbbyBehavior, abby.behavior)._mark_dragon_breath()
+        self.emit(0, self.b.ROTATION_DONE)
+        self.assertEqual(self.s._stay_index, 0)
+        self.assertFalse(self.s.handoffs.pending)
+
+    def test_abby_starborn_boss_handoff(self) -> None:
+        self.team("Abby", "Starborn")
+        self.c.state.boss = BossState(present=True)
+        self.handoff(2, "role.amplify_ready", 1)
+        self.assertNotIn("abby_combo_charge3_heavy", [s.name for s in self.axis.plan_for(self.c.chars[1]) or ()])
+        self.c.slot_state(self.b.char).burst_ready = True
+        self.assertIn("abby_combo_charge3_heavy", [s.name for s in self.axis.plan_for(self.c.chars[1]) or ()])
+        self.handoff(1, "role.break_done", 0)
+        self.handoff(0, self.b.ROTATION_DONE, 2)
+        self.blocked.add(1)
+        self.handoff(2, "role.amplify_ready", 0)
+
+    def test_abby_reads_boss_bar_again_after_entry(self) -> None:
+        self.team("Starborn", "Abby")
+        slot = self.c.slot_state(self.b.char)
+        slot.last_switch_time = 1.0
+        slot.burst_ready = True
+        self.handoff(1, "role.amplify_ready", 0)
+        slot.burst_ready = False
+        self.handoff(1, "role.amplify_ready", 2)
+        abby = self.c.chars[2]
+        b = abby.behavior
+        steps = {step.name: step for step in self.axis.plan_for(abby) or ()}
+        with (
+            patch.object(b, "skill_ready", return_value=True) as ready,
+            patch.object(b, "_usable_marks", return_value=2),
+            patch.object(b, "_has_dragon_breath_active", return_value=True),
+        ):
+            for name in ("abby_pre_r", "abby_post_r"):
+                cast = steps[name].condition
+                assert cast
+                self.c.state.boss = BossState()
+                ready.return_value = True
+                self.assertFalse(cast(self.c, b))
+                self.c.state.boss = BossState(present=True)
+                self.assertTrue(cast(self.c, b))
+                ready.return_value = False
+                self.assertFalse(cast(self.c, b))
+
+    def test_starborn_renews_buff_on_full_bar_fury_and_hands_off_on_landing(self) -> None:
+        self.team("Starborn", "Abby")
+        star = self.c.chars[1]
+        b = typing.cast(StarbornBehavior, star.behavior)
+        b._timers.set(b._e_cd_key(), 24)
+        b._timers.set(b._r_used_key(), 24)
+        b.mark_outro_buff()
+        self.c.state.timers.set(("skill_cd", star.index, "e"), 24)
+        self.assertTrue(star.behavior.should_defer_skill_turn())
+        self.c.state.boss = BossState(present=True, fury=True)
+        with (
+            patch("src.char.starborn.boss_health_width", return_value=None) as hp,
+            patch("src.char.starborn.boss_has_dark_emblem", return_value=False) as dark,
+        ):
+            self.assertTrue(star.behavior.should_defer_skill_turn())
+            hp.return_value = 610
+            self.assertTrue(star.behavior.should_defer_skill_turn())
+            self.assertNotIn("normal", [s.kind for s in self.axis.plan_for(star) or ()])
+            self.handoff(1, "role.amplify_ready", 2)
+            self.handoff(2, "role.break_done", 0)
+            dark.return_value = True
+            self.blocked.add(star.index)
+            self.assertFalse(star.behavior.can_execute_role_turn())
+            self.blocked.clear()
+            self.handoff(0, self.b.ROTATION_DONE, 1)
+            self.assertIn("normal", [s.kind for s in self.axis.plan_for(star) or ()])
+            self.emit(1, "role.amplify_ready")
+            self.assertEqual(self.s._stay_index, 1)
+            self.assertFalse(self.s.handoffs.pending)
+            with patch.object(star.behavior, "turn_elapsed", return_value=10) as elapsed:
+                self.assertFalse(star.behavior.turn_timed_out())
+                elapsed.return_value = 24
+                self.assertTrue(star.behavior.turn_timed_out())
+                elapsed.return_value = 10
+                hp.return_value = 100
+                self.assertTrue(star.behavior.turn_timed_out())
+            self.assertTrue(star.behavior.should_defer_skill_turn())
+            self.assertNotIn("normal", [s.kind for s in self.axis.plan_for(star) or ()])
+            self.c.state.boss = BossState(present=True)
+            self.handoff(1, "role.amplify_ready", 2)
+            self.handoff(2, "role.break_done", 0)
+
+    def test_starborn_can_take_over_from_abby_during_full_bar_fury_only_in_this_trio(self) -> None:
+        with (
+            patch("src.char.starborn.boss_health_width", return_value=610),
+            patch("src.char.starborn.boss_has_dark_emblem", return_value=True),
+        ):
+            self.team("Abby", "Starborn")
+            self.c.state.boss = BossState(present=True, fury=True)
+            self.c.state.timers.set(("skill_cd", 2, "e"), 24)
+            self.handoff(1, "role.break_done", 2)
+            self.team("Cathbelle", "Starborn")
+            self.c.state.boss = BossState(present=True, fury=True)
+            self.c.state.timers.set(("skill_cd", 2, "e"), 24)
+            self.assertTrue(self.c.chars[2].behavior.should_defer_skill_turn())
 
     def test_abby_starborn_resume_full_combos_when_carry_falls(self) -> None:
         self.team("Starborn", "Abby")
@@ -509,6 +685,7 @@ class ChiyoTests(unittest.TestCase):
 
     def test_abby_starborn_skip_unavailable_allies_and_hold_break(self) -> None:
         self.team("Abby", "Starborn")
+        self.c.state.boss = BossState(present=True)
         abby, star = self.c.chars[1:]
         self.c.slot_state(star).knocked_out = True
         self.handoff(1, "role.break_done", 0)

@@ -240,8 +240,13 @@ class AbbyBehavior(HeavyBreakBehavior):
         )
         return (*normal_steps, heavy_step)
 
-    def plan_actions(self, *, quick_swap: bool = False) -> Sequence[ActionStep]:
+    def plan_actions(self, *, quick_swap: bool = False, reserve_r_for_boss: bool = False) -> Sequence[ActionStep]:
         self._e_casted_for_heavy = False
+
+        def burst_ready(c, b) -> bool:
+            # 入场重击期间首领血条可能刚出现，在实际施放时判断。
+            return (not reserve_r_for_boss or c.state.boss.present) and b.skill_ready("r")
+
         setup = (
             act_char(
                 "qte_heavy3",
@@ -261,7 +266,7 @@ class AbbyBehavior(HeavyBreakBehavior):
             act_char(
                 "cast_burst",
                 uninterruptible=True,
-                condition=lambda c, b: b.skill_ready("r") and b._usable_marks() > 0 and b._has_dragon_breath_active(),
+                condition=lambda c, b: burst_ready(c, b) and b._usable_marks() > 0 and b._has_dragon_breath_active(),
                 on_fail="skip",
                 name="abby_pre_r",
             ),
@@ -272,7 +277,7 @@ class AbbyBehavior(HeavyBreakBehavior):
             act_char(
                 "cast_burst",
                 uninterruptible=True,
-                condition=lambda c, b: b.skill_ready("r"),
+                condition=burst_ready,
                 on_fail="skip",
                 name="abby_post_r",
             ),

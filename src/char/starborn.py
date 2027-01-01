@@ -14,6 +14,7 @@ from src.combat.default_scheduler.actions import (
     act_normal,
     act_skill,
 )
+from src.image.combat_hud import BOSS_BAR_WIDTH, boss_has_dark_emblem, boss_health_width
 
 from .roles import RoleAmplifyBehavior
 
@@ -25,6 +26,23 @@ class StarbornBehavior(RoleAmplifyBehavior):
     OUTRO_BUFF_DURATION: float = 24.0
     R_RECHECK_INTERVAL: float = 24.0
     R_MISS_BACKOFF: float = 8.0
+    use_fury_heavy: bool = False
+
+    def can_use_fury_heavy(self) -> bool:
+        # 暗属性的灾陨者换血条后飞天蓄力。水球等同样接近满血的狂暴阶段需要主输出打断。
+        if not self.use_fury_heavy or not self.state.boss.fury:
+            return False
+        frame = self.task.frame
+        width = boss_health_width(frame)
+        return width is not None and width >= 0.9 * BOSS_BAR_WIDTH and boss_has_dark_emblem(frame)
+
+    def should_defer_skill_turn(self) -> bool:
+        return super().should_defer_skill_turn() and not self.can_use_fury_heavy()
+
+    def turn_timed_out(self) -> bool:
+        if self.can_use_fury_heavy():
+            return self.turn_elapsed() >= self.E_BUFF_DURATION
+        return super().turn_timed_out()
 
     def _e_cd_key(self) -> tuple[str, int, str]:
         return ("char", self.index, "starborn_e_cd")
@@ -70,6 +88,8 @@ class StarbornBehavior(RoleAmplifyBehavior):
                 self._timers.set(self._r_used_key(), self.R_MISS_BACKOFF)
             return PerformResult.COMPLETE
         result = self._cast_single_charge("r") if quick_swap else self.cast_skill_once("r")
+        if quick_swap and result is not SkillCastResult.CONFIRMED and self.cast_skill("r"):
+            result = SkillCastResult.CONFIRMED
         if result is SkillCastResult.CONFIRMED:
             self._timers.set(self._r_used_key(), self.R_RECHECK_INTERVAL)
         elif result is SkillCastResult.SENT:
@@ -85,9 +105,14 @@ class StarbornBehavior(RoleAmplifyBehavior):
         return PerformResult.COMPLETE
 
     def plan_actions(self, *, quick_swap: bool = False) -> Sequence[ActionStep]:
+        def follow_e(combat, behavior) -> None:
+            # 首领开场演出中仍能看到亮起的技能环，Q 后按实际冷却衔接辉映。
+            if self.cast_skill("e"):
+                self._timers.set(self._e_cd_key(), self.E_CD)
+
         # 辉映可由 E 直接提供，短轴优先把增益交给主输出。
         combo = (
-            ()
+            (act_custom(follow_e, condition=lambda c, b: b.skill_ready("e"), on_fail="skip", name="starborn_follow_e"),)
             if quick_swap
             else (
                 act_normal(4),

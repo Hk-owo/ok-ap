@@ -51,6 +51,8 @@ class MinamotoChiyoTeamAxis(TeamAxis):
         self._chiyo = self._core
         self._mode = self._resolve_mode()
         self._chiyo.break_extension = 4.0 if self._mode == "abby_starborn" else 0.0
+        if self._mode == "abby_starborn":
+            cast(StarbornBehavior, self._member("Starborn")).use_fury_heavy = True
         self._phase = "cathbelle_open" if self._mode in _CATH_TEAMS else "chiyo_burst"
         self._luruka_break_r_active = False
         self._luruka_break_r_epoch: int | None = None
@@ -72,8 +74,13 @@ class MinamotoChiyoTeamAxis(TeamAxis):
 
     def _allies_sorted(self) -> list[BaseBehavior]:
         allies = super()._allies_sorted()
-        # 星临者的短增益紧接主输出，破坏位先行。
-        if len(allies) == 2 and allies[0].char_name == "Starborn" and isinstance(allies[1], RoleBreakBehavior):
+        # 阿比也能吃到辉映与离场增益。其他破坏位沿用先破坏、再增幅的顺序。
+        if (
+            self._mode != "abby_starborn"
+            and len(allies) == 2
+            and allies[0].char_name == "Starborn"
+            and isinstance(allies[1], RoleBreakBehavior)
+        ):
             allies.reverse()
         return allies
 
@@ -255,8 +262,16 @@ class MinamotoChiyoTeamAxis(TeamAxis):
         if self._mode == "abby_starborn":
 
             def setup(current: BaseChar, behavior: BaseBehavior) -> Sequence[ActionStep] | None:
-                if isinstance(behavior, (AbbyBehavior, StarbornBehavior)):
-                    return behavior.plan_actions(quick_swap=self._chiyo.can_take_turn())
+                core_ready = self._chiyo.can_take_turn()
+                if isinstance(behavior, AbbyBehavior):
+                    # 源千代有星决可接时，阿比追加三段蓄力争取破防。其余回合聚怪后尽快交还输出。
+                    burst = self.combat.state.boss.present and self.combat.slot_state(self._chiyo.char).burst_ready
+                    return behavior.plan_actions(
+                        quick_swap=core_ready and not burst,
+                        reserve_r_for_boss=core_ready,
+                    )
+                if isinstance(behavior, StarbornBehavior):
+                    return behavior.plan_actions(quick_swap=core_ready and not behavior.can_use_fury_heavy())
                 return None
 
             return (
@@ -265,7 +280,7 @@ class MinamotoChiyoTeamAxis(TeamAxis):
                 TaskMethod(
                     "chiyo.as_burst",
                     "MinamotoChiyo",
-                    lambda c, b: self._chiyo.burst_rotation(spend_first=True, quick_swap=True),
+                    lambda c, b: self._chiyo.sustained_rotation(),
                 ),
             )
         if self._mode == "generic_roles":
@@ -674,6 +689,7 @@ class MinamotoChiyoTeamAxis(TeamAxis):
             steps=(
                 act_char(
                     "cast_r",
+                    quick_swap=self._mode == "abby_starborn",
                     condition=lambda c, b: c.state.boss.broken and b.skill_ready("r"),
                     uninterruptible=True,
                     interrupt_block=InterruptKind.PREEMPT,
@@ -691,15 +707,22 @@ class MinamotoChiyoTeamAxis(TeamAxis):
     def _abby_starborn_rules(self) -> tuple[AxisRule, ...]:
         core = self._chiyo
         abby = cast(AbbyBehavior, self._member("Abby"))
-        star = self._member("Starborn")
+        star = cast(StarbornBehavior, self._member("Starborn"))
 
         def refresh_abby() -> bool:
             return abby.can_execute_role_turn() and (
-                self.combat.slot_state(abby.char).burst_ready or not abby._has_dragon_breath_active()
+                (self.combat.state.boss.present and self.combat.slot_state(abby.char).burst_ready)
+                or not abby._has_dragon_breath_active()
             )
 
         def refresh_star() -> bool:
-            return star.can_execute_role_turn() and star.has_useful_turn()
+            return star.can_execute_role_turn() and (star.can_use_fury_heavy() or star.has_useful_turn())
+
+        def setup_abby() -> bool:
+            # 源千代星决就绪时优先清群怪。首领入场时血条可能晚于角色出现。
+            slot = self.combat.slot_state(core.char)
+            needs_setup = self.combat.state.boss.present or (slot.last_switch_time >= 0 and not slot.burst_ready)
+            return needs_setup and refresh_abby() and not star.can_use_fury_heavy()
 
         def stay(combat: Combat, event: CombatEvent) -> bool:
             if not core.is_current_char or core.turn_timed_out():
@@ -708,18 +731,35 @@ class MinamotoChiyoTeamAxis(TeamAxis):
 
         done = core.ROTATION_DONE
         return (
-            self._handoff("chiyo.as_abby_to_star", abby.DONE_EVENT, abby, star, unbroken=True, when=refresh_star),
-            self._handoff("chiyo.as_abby_to_core", abby.DONE_EVENT, abby, core, priority=35),
-            self._handoff("chiyo.as_star_to_core", star.DONE_EVENT, star, core),
-            self._handoff(
-                "chiyo.as_core_to_abby",
-                done,
-                core,
-                abby,
-                unbroken=True,
-                when=refresh_abby,
-                extra_consume=(core.DONE_EVENT,),
+            AxisRule(
+                name="chiyo.as_star_fury",
+                event=star.DONE_EVENT,
+                source_index=star.index,
+                switch=False,
+                stay=True,
+                condition=lambda c, e: star.is_current_char and core.can_take_turn() and star.can_use_fury_heavy(),
+                consume_events=(star.DONE_EVENT,),
+                priority=45,
             ),
+            self._handoff("chiyo.as_star_to_abby", star.DONE_EVENT, star, abby, unbroken=True, when=setup_abby),
+            self._handoff(
+                "chiyo.as_star_to_core",
+                star.DONE_EVENT,
+                star,
+                core,
+                priority=35,
+                when=lambda: not star.can_use_fury_heavy(),
+            ),
+            self._handoff(
+                "chiyo.as_abby_to_star_fury",
+                abby.DONE_EVENT,
+                abby,
+                star,
+                unbroken=True,
+                when=star.can_use_fury_heavy,
+                priority=45,
+            ),
+            self._handoff("chiyo.as_abby_to_core", abby.DONE_EVENT, abby, core),
             self._handoff(
                 "chiyo.as_core_to_star",
                 done,
@@ -727,6 +767,16 @@ class MinamotoChiyoTeamAxis(TeamAxis):
                 star,
                 unbroken=True,
                 when=refresh_star,
+                priority=45,
+                extra_consume=(core.DONE_EVENT,),
+            ),
+            self._handoff(
+                "chiyo.as_core_to_abby",
+                done,
+                core,
+                abby,
+                unbroken=True,
+                when=refresh_abby,
                 priority=35,
                 extra_consume=(core.DONE_EVENT,),
             ),
