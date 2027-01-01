@@ -99,6 +99,22 @@ class GameInputTest(unittest.TestCase):
         self.activate.assert_not_called()
         self.event.assert_not_called()
 
+    def test_pointer_error_reports_expected_and_actual_position(self):
+        self.mock(mouse.win32gui, "GetClassName", return_value="Overlay")
+        self.cursor.return_value = (7, 8)
+        self.hit.return_value = 99
+        with self.assertRaises(mouse.InputFocusError) as caught:
+            mouse.require_pointer_target(42, (100, 200))
+        for part in ("(100, 200)", "(7, 8)", "99", "Overlay"):
+            self.assertIn(part, str(caught.exception))
+        self.assertFalse(caught.exception.activate)
+
+    def test_cursor_position_is_unknown_when_windows_refuses(self):
+        self.cursor.return_value = (7, 8)
+        self.assertEqual(mouse.cursor_position(), (7, 8))
+        self.cursor.side_effect = pywintypes.error(5, "GetCursorPos", "denied")
+        self.assertIsNone(mouse.cursor_position())
+
     def test_real_click_rechecks_focus_and_pointer_after_wait(self):
         callback = Mock()
         self.hit.return_value = 99

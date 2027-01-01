@@ -94,6 +94,14 @@ def require_foreground(hwnd, *, activate=False):
         raise InputFocusError(f"游戏窗口未处于前台，已取消输入 (hwnd={hwnd})", hwnd=hwnd)
 
 
+def cursor_position() -> tuple[int, int] | None:
+    """当前光标的屏幕坐标。锁屏等无法读取时返回 None。"""
+    try:
+        return win32api.GetCursorPos()
+    except win32api.error:
+        return None
+
+
 def require_pointer_target(hwnd, point):
     """真实鼠标事件还要防止置顶窗口遮挡和等待期间光标被移走。"""
     require_foreground(hwnd)
@@ -102,7 +110,10 @@ def require_pointer_target(hwnd, point):
     target = win32gui.WindowFromPoint(actual)
     near = abs(actual[0] - point[0]) <= 1 and abs(actual[1] - point[1]) <= 1
     if not near or not (target == hwnd or win32gui.IsChild(hwnd, target)):
-        raise InputFocusError("鼠标未指向目标游戏位置，已取消输入", hwnd=hwnd, activate=False)
+        detail = f"目标 {tuple(point)}，实际 {tuple(actual)}，光标下窗口 {target}"
+        with contextlib.suppress(win32gui.error):
+            detail += f" ({win32gui.GetClassName(target)})"
+        raise InputFocusError(f"鼠标未指向目标游戏位置，已取消输入：{detail}", hwnd=hwnd, activate=False)
 
 
 @_window_input
