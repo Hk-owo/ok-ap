@@ -34,16 +34,27 @@ def build_exchange(tables: HomeTables, items: dict) -> dict:
 
 def build_orders(tables: HomeTables, recipes: list[dict], forging_recipes: list[dict] | tuple[dict, ...] = ()) -> dict:
     orders = {}
+    order_details = {}
+    variants = set()
+    order_table = tables.archive.get_table("home_exchange_order")
+    names = tables.archive.get_lang_map("home_exchange_order", tables.lang)
     common = {row["itemId"] for row in tables.rows("home_exchange_item") if row["type"] == 3}
     # Include seeds and wild ingredients even when they cannot be sold.
     # Stronger herbs also share artwork with their ordinary counterparts.
     common.update(row["id"] for row in tables.rows("common_item") if row["subType"] in (33, 203))
-    for row in tables.rows("home_exchange_order"):
+    for row in sorted(tables.rows("home_exchange_order"), key=lambda r: r["orderID"]):
         needs = parts(row["orderNeedMaterials"])
         if not needs or any(t != 3 or qty <= 0 for t, _, qty in needs):
             raise ValueError(f"家园订单 {row['orderID']} 的需求无效 {needs}")
         orders[row["orderID"]] = [row["orderLevel"], [[i, n] for _, i, n in needs]]
         common.update(i for _, i, _ in needs)
+        # 不同委托方和抽取权重会重复同一订单。用同等级、同需求的最小 ID 作为黑名单配置键。
+        variant = row["orderLevel"], tuple(needs)
+        if variant not in variants:
+            variants.add(variant)
+            name = tables.archive.get_localized_field(order_table, names, row, "orderName", "orderID")
+            coins = next(n for kind, item, n in parts(row["orderReward"]) if (kind, item) == (10, 103))
+            order_details[row["orderID"]] = [name, coins]
 
     currencies = set()
     for recipe in recipes:
@@ -85,6 +96,7 @@ def build_orders(tables: HomeTables, recipes: list[dict], forging_recipes: list[
         raise ValueError("家园订单的背包物品不完整")
     return {
         "orders": orders,
+        "order_details": order_details,
         "items": items,
         "exchange": build_exchange(tables, items),
     }

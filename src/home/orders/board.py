@@ -1,12 +1,14 @@
 """Read each board row once. Submitted cards leave holes until the board is reopened."""
 
 import re
+from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass
 
 import cv2
 
 from src.core.detector.ocr_detector import OcrPoll
+from src.data.home_orders import ORDER_CATALOG
 from src.data.home_tabs import Order
 from src.data.page import page_home_order
 from src.home.reading import HomeReadError, clean, ratio, recognize, unmet_order_totals
@@ -23,8 +25,34 @@ class BoardScan:
 
 
 class OrderBoard:
-    def __init__(self, task):
+    def __init__(self, task, *, blacklist=(), refresh_blacklist=True):
         self.task = task
+        self.blacklist = defaultdict(set)
+        self.production_blacklist = set()
+        for key in blacklist:
+            entry = ORDER_CATALOG[key]
+            self.blacklist[entry.tier].add(entry.materials)
+            if entry.tier > 1:
+                self.production_blacklist.add(Order(*entry.materials[0]))
+        self.refresh_blacklist = refresh_blacklist and bool(blacklist)
+        self.refresh_exhausted = False
+
+    def _blacklisted(self, frame, card):
+        if not (blocked := self.blacklist.get(card.tier)):
+            return False
+        for materials in blocked:
+            if len(materials) == 2 and (strips := card.pair_quantities(frame, materials)):
+                labels = recognize(self.task, strips)
+                if len(labels) == 2 and all(
+                    (amount[1] == count if (amount := ratio(text)) else count in unmet_order_totals(text))
+                    for text, (_, count) in zip(labels, materials, strict=True)
+                ):
+                    return True
+        try:
+            order = self._read_order(frame, card, self._read_strip(card.quantity(frame)))
+        except OrderMatchError:
+            return False
+        return ((order.item, order.quantity),) in blocked
 
     def _read_strip(self, strip) -> str:
         labels = recognize(self.task, [strip])
@@ -67,8 +95,8 @@ class OrderBoard:
             return int(match[1])
         return None
 
-    def _refresh_until_ready(self, card, remaining):
-        """只刷新当前普通单。次数扣减后等新卡稳定，即使刷出同样的需求也能继续。"""
+    def _refresh_card(self, card, remaining, *, refresh_ordinary=False):
+        """按新卡重算刷新条件。黑名单优先于普通单缺料刷新，次数由所有卡片共用。"""
         spent_from = None
         original = None
         retry_at = 0.0
@@ -85,15 +113,17 @@ class OrderBoard:
                 continue
             # 每帧观察原卡，图标或数量可能比计数器更早变化。
             materials = card.materials(frame)
-            if original is not None and (target.ready or cv2.absdiff(original, materials).mean() > 3):
+            if original is not None and (target.ready != original[0] or cv2.absdiff(original[1], materials).mean() > 3):
                 original = None
             if not poll.due(self.task.active_time()):
                 continue
             if self._count(frame) != remaining:
                 previous = None
                 continue
-            left = self._refresh_count(frame) if spent_from is not None or not target.ready else None
-            if not target.ready and (left is None or (left and not target.can_refresh(frame))):
+            blocked = self._blacklisted(frame, target)
+            refresh = self.refresh_blacklist if blocked else refresh_ordinary and not target.ready
+            left = self._refresh_count(frame) if spent_from is not None or refresh else None
+            if refresh and (left is None or (left and not target.can_refresh(frame, blacklisted=blocked))):
                 previous = None
                 continue
             now = self.task.active_time()
@@ -108,24 +138,23 @@ class OrderBoard:
                     previous = None
                     continue
             # 刷新特效和交单奖励可能短暂覆盖按钮，不能凭单帧黄色判定材料齐备。
-            state = left, target.ready
+            state = left, target.ready, refresh
             if previous is None or previous[0] != state or cv2.absdiff(previous[1], materials).mean() > 1.2:
                 previous = state, materials.copy()
                 stable_since = now
                 continue
             if now - stable_since < 0.4:
                 continue
-            if target.ready:
-                return True
-            if left == 0:
-                return False
+            if not refresh or left == 0:
+                self.refresh_exhausted = left == 0
+                return frame, target
             spent_from = left
-            original = materials.copy()
+            original = target.ready, materials.copy()
             self.task.click(*target.refresh_button)
             poll.reset()
             retry_at = self.task.active_time() + 1.2
             previous = None
-        raise HomeReadError("Could not verify ordinary order refresh")
+        raise HomeReadError("Could not verify order refresh")
 
     def _submit(self, card, remaining, pending):
         """重试前在新帧核对原卡、数量、图标和提交按钮。"""
@@ -186,6 +215,8 @@ class OrderBoard:
                         break
                     return False, None
                 order = fresh
+            elif self._blacklisted(frame, target):
+                return False, None
             if original_materials is None:
                 original_materials = materials.copy()
             # 在调用输入后端之前标记。异常可能发生在实际点击之后。
@@ -248,7 +279,7 @@ class OrderBoard:
             raise OrderMatchError(f"quantity conflicts with ready={card.ready}")
         return card.match_order(frame, totals)
 
-    def _orders(self, frame, cards):
+    def _orders(self, frame, cards, *, remaining=None):
         targets = [card for card in cards if card.tier > 1]
         strips = [card.quantity(frame) for card in targets]
         labels = recognize(self.task, strips)
@@ -258,6 +289,10 @@ class OrderBoard:
         for card, text in zip(targets, labels, strict=True):
             try:
                 order = self._read_order(frame, card, text)
+                if self.refresh_blacklist and not self.refresh_exhausted and order in self.production_blacklist:
+                    fresh, card = self._refresh_card(card, remaining)
+                    text = self._read_strip(card.quantity(fresh))
+                    order = self._read_order(fresh, card, text)
             except OrderMatchError as exc:
                 self.task.logger.warning(f"Skipping tier {card.tier} order at {card.x}, {card.y}: {text!r}: {exc}")
                 continue
@@ -286,18 +321,25 @@ class OrderBoard:
             image, cards = self._row(offset // 4, min(4, initial - offset), previous_y)
             previous_y = cards[0].y
             if pending is None and not ordinary:
-                row = list(self._orders(image, cards))
+                # 即使不开普通单提交，仍可刷新黑名单中的普通单。中高级随下方的批量读单一起处理。
+                if self.refresh_blacklist and 1 in self.blacklist:
+                    for card in cards:
+                        if card.tier == 1 and not self.refresh_exhausted and self._blacklisted(image, card):
+                            image, _ = self._refresh_card(card, remaining)
+                row = list(self._orders(image, cards, remaining=remaining))
                 skipped += sum(card.tier > 1 for card in cards) - len(row)
-                orders.extend(row)
+                orders.extend(order for order in row if order not in self.production_blacklist)
                 continue
             for card in cards:
                 if (card.tier == 1) != (pending is None):
                     continue
-                if ordinary and refresh_ordinary and pending is None:
-                    if not self._refresh_until_ready(card, remaining):
-                        refresh_ordinary = False
-                        continue
-                elif not card.ready:
+                if (
+                    pending is None
+                    and not self.refresh_exhausted
+                    and (refresh_ordinary or (self.refresh_blacklist and self._blacklisted(image, card)))
+                ):
+                    image, card = self._refresh_card(card, remaining, refresh_ordinary=refresh_ordinary)
+                if not card.ready:
                     continue
                 delivered, order = self._submit(card, remaining, pending)
                 if not delivered:

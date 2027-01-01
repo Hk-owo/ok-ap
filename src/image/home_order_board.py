@@ -54,13 +54,14 @@ class Card:
         # 普通订单有单、双材料两种布局，保留两侧图标和数量。
         return frame[self.y + 106 : self.y + 194, self.x - 99 : self.x + 99]
 
-    def can_refresh(self, frame):
-        if self.tier != 1 or self.ready:
-            return False
-        # 缺料按钮是浅色底深色字。仅凭没识别到黄色提交按钮不能判定缺料。
-        button = frame[self.y + 254 : self.y + 274, self.x - 48 : self.x + 48]
-        if (button.min(axis=2) > 180).mean() < 0.45 or (button.max(axis=2) < 180).mean() < 0.04:
-            return False
+    def can_refresh(self, frame, *, blacklisted=False):
+        if not blacklisted:
+            if self.tier != 1 or self.ready:
+                return False
+            # 缺料按钮是浅色底深色字。仅凭没识别到黄色提交按钮不能判定缺料。
+            button = frame[self.y + 254 : self.y + 274, self.x - 48 : self.x + 48]
+            if (button.min(axis=2) > 180).mean() < 0.45 or (button.max(axis=2) < 180).mean() < 0.04:
+                return False
         # 右上角深色圆底上的白色双箭头，随卡片一起滚动。
         icon = frame[self.y - 116 : self.y - 86, self.x + 80 : self.x + 110]
         gray = cv2.cvtColor(icon, cv2.COLOR_BGR2GRAY)
@@ -68,6 +69,17 @@ class Card:
 
     def quantity(self, frame):
         return frame[self.y + 162 : self.y + 193, self.x - 60 : self.x + 60]
+
+    def pair_quantities(self, frame, materials):
+        """双材料的两个图标分居卡片中心两侧。按各自图标下方的数量区分同名订单。"""
+        strips = []
+        for (item, _), offset in zip(materials, (-52, 52), strict=True):
+            x = self.x + offset
+            area = _icon_area(frame, x, self.y + 141 - round(offset * 0.05))
+            if area is None or item_score(area, BACKPACK_ITEMS[item].icon) < 0.48:
+                return []
+            strips.append(frame[self.y + 162 : self.y + 193, x - 42 : x + 42])
+        return strips
 
     def identify(self, frame, total):
         try:
@@ -106,7 +118,8 @@ def board_row(frame):
     for x in (793, 1095, 1398, 1700):
         strip = frame[155:649, x - 41 : x + 29]
         hue, saturation, value = cv2.split(cv2.cvtColor(strip, cv2.COLOR_BGR2HSV))
-        for tier, low, high, minimum in ((1, 106, 116, 65), (2, 124, 134, 55), (3, 13, 22, 135)):
+        # 缩放后黄色「提交订单」文字的色相约为 22，高级徽章约为 17。
+        for tier, low, high, minimum in ((1, 106, 116, 65), (2, 124, 134, 55), (3, 13, 20, 135)):
             mask = (hue >= low) & (hue <= high) & (saturation >= minimum) & (value > 110)
             lines = np.flatnonzero(mask.mean(axis=1) > 0.34)
             for run in np.split(lines, np.flatnonzero(np.diff(lines) > 4) + 1):

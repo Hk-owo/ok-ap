@@ -72,6 +72,7 @@ from src.data.home_forging import EQUIPMENT_TARGETS_BY_ID, forging_recipe_label
 from src.data.home_orders import (
     BACKPACK_ITEMS,
     FOOD_PRIORITIES,
+    ORDER_CATALOG,
     PARTICLE_IDS,
     TERMINAL_RECIPES,
     item_rarity,
@@ -1209,6 +1210,17 @@ class ChoiceItem:
     norm_label: str = ""
     norm_raw: str = ""
     grade: int = 0
+
+
+def build_order_choices(widget, tiers, names, keys: Iterable[int]) -> list[ChoiceItem]:
+    choices = []
+    for key in keys:
+        order = ORDER_CATALOG[key]
+        materials = " + ".join(f"{names[item]} ×{n}" for item, n in order.materials)
+        label = f"{tiers[order.tier]} · {widget.tr(order.name)} · {materials} · {order.coins:,}"
+        raw = " ".join([order.name, *(BACKPACK_ITEMS[item].name for item, _ in order.materials)])
+        choices.append(ChoiceItem(key, label, icon_path(order.materials[0][0]), _normalize(label), _normalize(raw)))
+    return choices
 
 
 def build_recipe_choices(

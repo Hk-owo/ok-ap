@@ -82,7 +82,9 @@ def _resources():
             }
         ],
         "drop": [{"dropId": 1, "type": 33, "itemId": 50016, "minValue": 1, "maxValue": 1, "weight": 10000}],
-        "home_exchange_order": [{"orderID": 4, "orderLevel": 2, "orderNeedMaterials": "3#3#5"}],
+        "home_exchange_order": [
+            {"orderID": 4, "orderLevel": 2, "orderNeedMaterials": "3#3#5", "orderReward": "10#103#30000"}
+        ],
         "home_exchange_event": [{"EventId": 10, "PriceIncreaseTag": "114|115|116"}],
         "home_exchange_tag": [
             {"TagID": 114, "TagIcon": SHARED},
@@ -184,6 +186,7 @@ class HomeExtractorTests(unittest.TestCase):
         self.assertEqual(buildings["buildings"]["12"]["preview_icon"], "shared.webp")
         self.assertEqual(len(list(self.home.rglob("*.bin"))), 1)
         self.assertEqual(orders["orders"], {"4": [2, [[3, 5]]]})
+        self.assertEqual(orders["order_details"], {"4": ["示例", 30000]})
         exchange = orders["exchange"]
         self.assertEqual(exchange["events"], {"10": [114, 115, 116]})
         self.assertEqual(exchange["prices"], {"3": 20, "1": 5})

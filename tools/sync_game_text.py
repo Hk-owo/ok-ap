@@ -28,7 +28,7 @@ from src.core.i18n import (
 from src.data.game_map import map_catalog
 from src.data.home_buildings import HomeBuilding
 from src.data.home_forging import EQUIPMENT_TARGETS, FORGING_RECIPES, ROMAN_DIFFICULTY
-from src.data.home_orders import BACKPACK_ITEMS, PARTICLE_TAB
+from src.data.home_orders import BACKPACK_ITEMS, ORDER_CATALOG, PARTICLE_TAB
 from src.data.home_recipes import RECIPES_BY_ID, Item
 from src.data.lang import build_matcher
 from tools.game_assets import configure_unitypy
@@ -230,6 +230,8 @@ def game_names(cn: GameText, game: GameText):
             if not label.startswith(prefix):
                 raise ValueError(f"需复核种子名称 {label}")
             add_name(names, item.name.removeprefix("普通"), label.removeprefix(prefix))
+    for key, order in ORDER_CATALOG.items():
+        pair("home_exchange_order", key, "orderName", expected=order.name)
     for building in HomeBuilding:
         pair("home_building", building.game_id, expected=building.display_name)
     for recipe in RECIPES_BY_ID.values():

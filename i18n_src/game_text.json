@@ -177,6 +177,18 @@
     "ja_JP": "クモノワタの布地",
     "ko_KR": "구름솜 천"
   },
+  "云棉布海量供应": {
+    "zh_TW": "雲棉布巨量供應",
+    "en_US": "Massive Supply: Cloudcotton Cloth",
+    "ja_JP": "クモノワタの布地の超大量供給",
+    "ko_KR": "구름솜 천 대규모 공급"
+  },
+  "云棉海量收购": {
+    "zh_TW": "雲棉巨量收購",
+    "en_US": "Massive Buyout: Cloudcotton",
+    "ja_JP": "クモノワタの超大量買取",
+    "ko_KR": "구름솜 대규모 매입"
+  },
   "云棉种子": {
     "zh_TW": "雲棉種子",
     "en_US": "Cloud cotton seeds",
@@ -511,6 +523,18 @@
     "ja_JP": "元素の塊",
     "ko_KR": "원소 응축물"
   },
+  "元素凝质大批收购": {
+    "zh_TW": "元素凝質大批收購",
+    "en_US": "Bulk Buyout: Elemental Condensate",
+    "ja_JP": "元素の塊の大量買取",
+    "ko_KR": "원소 응축물 대량 매입"
+  },
+  "元素凝质海量收购": {
+    "zh_TW": "元素凝質巨量收購",
+    "en_US": "Massive Buyout: Elemental Condensate",
+    "ja_JP": "元素の塊の超大量買取",
+    "ko_KR": "원소 응축물 대규모 매입"
+  },
   "元素微粒": {
     "zh_TW": "元素微粒",
     "en_US": "Elemental particles",
@@ -589,6 +613,36 @@
     "ja_JP": "獣霊の角",
     "ko_KR": "야수 정령의 뿔"
   },
+  "兽灵之角大批收购": {
+    "zh_TW": "獸靈之角大批收購",
+    "en_US": "Bulk Buyout: Beast Spirit Horn",
+    "ja_JP": "獣霊の角の大量買取",
+    "ko_KR": "야수 정령의 뿔 대량 매입"
+  },
+  "兽灵之角海量收购": {
+    "zh_TW": "獸靈之角巨量收購",
+    "en_US": "Massive Buyout: Beast Spirit Horn",
+    "ja_JP": "獣霊の角の超大量買取",
+    "ko_KR": "야수 정령의 뿔 대규모 매입"
+  },
+  "兽肉大批收购": {
+    "zh_TW": "獸肉大批收購",
+    "en_US": "Bulk Buyout: Beast Meat",
+    "ja_JP": "獣肉の大量買取",
+    "ko_KR": "신선한 고기 대량 매입"
+  },
+  "兽肉收购": {
+    "zh_TW": "獸肉收購",
+    "en_US": "Buying: Beast Meat",
+    "ja_JP": "獣肉の買取",
+    "ko_KR": "신선한 고기 매입"
+  },
+  "兽肉海量收购": {
+    "zh_TW": "獸肉巨量收購",
+    "en_US": "Massive Buyout: Beast Meat",
+    "ja_JP": "獣肉の超大量買取",
+    "ko_KR": "신선한 고기 대규모 매입"
+  },
   "冥夜摧心": {
     "zh_TW": "冥夜摧心",
     "en_US": "Darknight Heartbreaker",
@@ -632,6 +686,18 @@
     "en_US": "Crystal Core",
     "ja_JP": "凝結した晶核",
     "ko_KR": "응결된 결정핵"
+  },
+  "凝形晶核大批收购": {
+    "zh_TW": "凝形晶核大批收購",
+    "en_US": "Bulk Buyout: Formcore Crystal",
+    "ja_JP": "凝結した晶核の大量買取",
+    "ko_KR": "응결된 결정핵 대량 매입"
+  },
+  "凝形晶核海量收购": {
+    "zh_TW": "凝形晶核巨量收購",
+    "en_US": "Massive Buyout: Formcore Crystal",
+    "ja_JP": "凝結した晶核の超大量買取",
+    "ko_KR": "응결된 결정핵 대규모 매입"
   },
   "凝质晶球": {
     "zh_TW": "凝質晶球",
@@ -1141,6 +1207,12 @@
     "ja_JP": "チョノコ炉",
     "ko_KR": "굴리 화로"
   },
+  "古力炉大量委托": {
+    "zh_TW": "古力爐大量委託",
+    "en_US": "Mass Commission: Guli Furnace",
+    "ja_JP": "チョノコ炉の大量依頼",
+    "ko_KR": "굴리 화로 대량 의뢰"
+  },
   "古木之谕": {
     "zh_TW": "古木之諭",
     "en_US": "Ancient Tree Oracle",
@@ -1211,11 +1283,35 @@
     "ja_JP": "堅岩石",
     "ko_KR": "단단한 암석"
   },
+  "坚岩大批收购": {
+    "zh_TW": "堅岩大批收購",
+    "en_US": "Bulk Buyout: Hardrock",
+    "ja_JP": "堅岩石の大量買取",
+    "ko_KR": "단단한 암석 대량 매입"
+  },
+  "坚岩海量收购": {
+    "zh_TW": "堅岩巨量收購",
+    "en_US": "Massive Buyout: Hardrock",
+    "ja_JP": "堅岩石の超大量買取",
+    "ko_KR": "단단한 암석 대규모 매입"
+  },
   "坚岩砖": {
     "zh_TW": "堅岩磚",
     "en_US": "Hardstone Brick",
     "ja_JP": "堅岩石のブロック",
     "ko_KR": "단단한 바위 벽돌"
+  },
+  "坚岩砖大量供应": {
+    "zh_TW": "堅岩磚大量供應",
+    "en_US": "Large Supply: Hardrock Bricks",
+    "ja_JP": "堅岩石のブロックの大量供給",
+    "ko_KR": "단단한 바위 벽돌 대량 공급"
+  },
+  "坚岩砖海量供应": {
+    "zh_TW": "堅岩磚巨量供應",
+    "en_US": "Massive Supply: Hardrock Bricks",
+    "ja_JP": "堅岩石のブロックの超大量供給",
+    "ko_KR": "단단한 바위 벽돌 대규모 공급"
   },
   "壬阳关·简易节点": {
     "zh_TW": "壬陽關·簡易節點",
@@ -1372,6 +1468,18 @@
   "安静处理": {
     "zh_TW": "安靜處理",
     "ja_JP": "静かに処理する"
+  },
+  "完整兽皮大批收购": {
+    "zh_TW": "完整的獸皮大批收購",
+    "en_US": "Bulk Buyout: Intact Hide",
+    "ja_JP": "綺麗な獣の皮の大量買取",
+    "ko_KR": "온전한 가죽 대량 매입"
+  },
+  "完整兽皮海量收购": {
+    "zh_TW": "完整的獸皮巨量收購",
+    "en_US": "Massive Buyout: Intact Hide",
+    "ja_JP": "綺麗な獣の皮の超大量買取",
+    "ko_KR": "온전한 가죽 대규모 매입"
   },
   "完整的兽皮": {
     "zh_TW": "完整的獸皮",
@@ -1687,6 +1795,18 @@
     "ja_JP": "秘文の円盤",
     "ko_KR": "암호 원판"
   },
+  "密文轮盘大批收购": {
+    "zh_TW": "密文輪盤大批收購",
+    "en_US": "Bulk Buyout: Cipher Dial",
+    "ja_JP": "秘文の円盤の大量買取",
+    "ko_KR": "암호 원판 대량 매입"
+  },
+  "密文轮盘海量收购": {
+    "zh_TW": "密文輪盤巨量收購",
+    "en_US": "Massive Buyout: Cipher Dial",
+    "ja_JP": "秘文の円盤の超大量買取",
+    "ko_KR": "암호 원판 대규모 매입"
+  },
   "寒悠悠": {
     "zh_TW": "寒悠悠",
     "en_US": "Han Youyou",
@@ -1733,11 +1853,59 @@
     "ja_JP": "片塵石",
     "ko_KR": "먼지돌"
   },
+  "尘石大批收购": {
+    "zh_TW": "塵石大批收購",
+    "en_US": "Bulk Buyout: Duststone",
+    "ja_JP": "片塵石の大量買取",
+    "ko_KR": "먼지돌 대량 매입"
+  },
+  "尘石征集": {
+    "zh_TW": "塵石徵集",
+    "en_US": "Wanted: Duststone",
+    "ja_JP": "片塵石の調達",
+    "ko_KR": "먼지돌 모집"
+  },
+  "尘石收购": {
+    "zh_TW": "塵石收購",
+    "en_US": "Buying: Duststone",
+    "ja_JP": "片塵石の買取",
+    "ko_KR": "먼지돌 매입"
+  },
+  "尘石海量收购": {
+    "zh_TW": "塵石巨量收購",
+    "en_US": "Massive Buyout: Duststone",
+    "ja_JP": "片塵石の超大量買取",
+    "ko_KR": "먼지돌 대규모 매입"
+  },
   "尘石砖": {
     "zh_TW": "塵石磚",
     "en_US": "Duststone Brick",
     "ja_JP": "片塵石のブロック",
     "ko_KR": "먼지돌 벽돌"
+  },
+  "尘石砖供应": {
+    "zh_TW": "塵石磚供應",
+    "en_US": "Supply: Duststone Bricks",
+    "ja_JP": "片塵石のブロックの供給",
+    "ko_KR": "먼지돌 벽돌 공급"
+  },
+  "尘石砖大量供应": {
+    "zh_TW": "塵石磚大量供應",
+    "en_US": "Large Supply: Duststone Bricks",
+    "ja_JP": "片塵石のブロックの大量供給",
+    "ko_KR": "먼지돌 벽돌 대량 공급"
+  },
+  "尘石砖海量供应": {
+    "zh_TW": "塵石磚巨量供應",
+    "en_US": "Massive Supply: Duststone Bricks",
+    "ja_JP": "片塵石のブロックの超大量供給",
+    "ko_KR": "먼지돌 벽돌 대규모 공급"
+  },
+  "尘石砖订单": {
+    "zh_TW": "塵石磚訂單",
+    "en_US": "Order: Duststone Bricks",
+    "ja_JP": "片塵石のブロックの注文",
+    "ko_KR": "먼지돌 벽돌 주문"
   },
   "山骨": {
     "zh_TW": "山骨",
@@ -1860,6 +2028,18 @@
     "en_US": "Glimmering Scale",
     "ja_JP": "幽光の鱗",
     "ko_KR": "은은한 비늘"
+  },
+  "幽光鳞片大批收购": {
+    "zh_TW": "幽光鱗片大批收購",
+    "en_US": "Bulk Buyout: Gloomglow Scale",
+    "ja_JP": "幽光の鱗の大量買取",
+    "ko_KR": "은은한 비늘 대량 매입"
+  },
+  "幽光鳞片海量收购": {
+    "zh_TW": "幽光鱗片巨量收購",
+    "en_US": "Massive Buyout: Gloomglow Scale",
+    "ja_JP": "幽光の鱗の超大量買取",
+    "ko_KR": "은은한 비늘 대규모 매입"
   },
   "幽月印": {
     "zh_TW": "幽月印",
@@ -2010,6 +2190,18 @@
     "en_US": "Stable Core",
     "ja_JP": "不動のコア",
     "ko_KR": "안정된 핵"
+  },
+  "恒定核心大批收购": {
+    "zh_TW": "恆定核心大批收購",
+    "en_US": "Bulk Buyout: Constant Core",
+    "ja_JP": "不動のコアの大量買取",
+    "ko_KR": "안정된 핵 대량 매입"
+  },
+  "恒定核心海量收购": {
+    "zh_TW": "恆定核心巨量收購",
+    "en_US": "Massive Buyout: Constant Core",
+    "ja_JP": "不動のコアの超大量買取",
+    "ko_KR": "안정된 핵 대규모 매입"
   },
   "恩赞星律罗盘": {
     "zh_TW": "恩贊星律羅盤",
@@ -2173,11 +2365,47 @@
     "ja_JP": "まだらの風切り羽",
     "ko_KR": "화려한 깃털"
   },
+  "斑斓飞羽大批收购": {
+    "zh_TW": "斑斕飛羽大批收購",
+    "en_US": "Bulk Buyout: Prismflight Feather",
+    "ja_JP": "まだらの風切り羽の大量買取",
+    "ko_KR": "화려한 깃털 대량 매입"
+  },
+  "斑斓飞羽海量收购": {
+    "zh_TW": "斑斕飛羽巨量收購",
+    "en_US": "Massive Buyout: Prismflight Feather",
+    "ja_JP": "まだらの風切り羽の超大量買取",
+    "ko_KR": "화려한 깃털 대규모 매입"
+  },
   "斑红菇": {
     "zh_TW": "斑紅菇",
     "en_US": "Red Cap",
     "ja_JP": "マダラキノコ",
     "ko_KR": "붉은 반점 버섯"
+  },
+  "斑红菇大批收购": {
+    "zh_TW": "斑紅菇大批收購",
+    "en_US": "Bulk Buyout: Scarletcap Mushroom",
+    "ja_JP": "マダラキノコの大量買取",
+    "ko_KR": "붉은 반점 버섯 대량 매입"
+  },
+  "斑红菇征集": {
+    "zh_TW": "斑紅菇徵集",
+    "en_US": "Wanted: Scarletcap Mushroom",
+    "ja_JP": "マダラキノコの調達",
+    "ko_KR": "붉은 반점 버섯 모집"
+  },
+  "斑红菇收购": {
+    "zh_TW": "斑紅菇收購",
+    "en_US": "Buying: Scarletcap Mushroom",
+    "ja_JP": "マダラキノコの買取",
+    "ko_KR": "붉은 반점 버섯 매입"
+  },
+  "斑红菇海量收购": {
+    "zh_TW": "斑紅菇巨量收購",
+    "en_US": "Massive Buyout: Scarletcap Mushroom",
+    "ja_JP": "マダラキノコの超大量買取",
+    "ko_KR": "붉은 반점 버섯 대규모 매입"
   },
   "料理铺": {
     "zh_TW": "料理鋪",
@@ -2252,6 +2480,30 @@
     "en_US": "Fresh Egg",
     "ja_JP": "新鮮な卵",
     "ko_KR": "신선한 알"
+  },
+  "新鲜的蛋大批收购": {
+    "zh_TW": "新鮮的蛋大批收購",
+    "en_US": "Bulk Buyout: Fresh Egg",
+    "ja_JP": "新鮮な卵の大量買取",
+    "ko_KR": "신선한 알 대량 매입"
+  },
+  "新鲜的蛋征集": {
+    "zh_TW": "新鮮的蛋徵集",
+    "en_US": "Wanted: Fresh Egg",
+    "ja_JP": "新鮮な卵の調達",
+    "ko_KR": "신선한 알 모집"
+  },
+  "新鲜的蛋收购": {
+    "zh_TW": "新鮮的蛋收購",
+    "en_US": "Buying: Fresh Egg",
+    "ja_JP": "新鮮な卵の買取",
+    "ko_KR": "신선한 알 매입"
+  },
+  "新鲜的蛋海量收购": {
+    "zh_TW": "新鮮的蛋巨量收購",
+    "en_US": "Massive Buyout: Fresh Egg",
+    "ja_JP": "新鮮な卵の超大量買取",
+    "ko_KR": "신선한 알 대규모 매입"
   },
   "旋转小马音乐盒": {
     "zh_TW": "旋轉小馬音樂盒",
@@ -2388,6 +2640,18 @@
     "en_US": "Stellar Essence",
     "ja_JP": "星の霊液",
     "ko_KR": "별의 원액"
+  },
+  "星质原液大批收购": {
+    "zh_TW": "星質原液大批收購",
+    "en_US": "Bulk Buyout: Stellar Essence",
+    "ja_JP": "星の霊液の大量買取",
+    "ko_KR": "별의 원액 대량 매입"
+  },
+  "星质原液海量收购": {
+    "zh_TW": "星質原液巨量收購",
+    "en_US": "Massive Buyout: Stellar Essence",
+    "ja_JP": "星の霊液の超大量買取",
+    "ko_KR": "별의 원액 대규모 매입"
   },
   "星辉矿场": {
     "zh_TW": "星輝礦場",
@@ -2743,11 +3007,47 @@
     "ja_JP": "月光麻",
     "ko_KR": "달빛 삼"
   },
+  "月麻大批收购": {
+    "zh_TW": "月麻大批收購",
+    "en_US": "Bulk Buyout: Moonflax",
+    "ja_JP": "月光麻の大量買取",
+    "ko_KR": "달빛 삼 대량 매입"
+  },
   "月麻布": {
     "zh_TW": "月麻布",
     "en_US": "Moon Hemp Cloth",
     "ja_JP": "月光麻の布地",
     "ko_KR": "달삼 베"
+  },
+  "月麻布大量供应": {
+    "zh_TW": "月麻布大量供應",
+    "en_US": "Large Supply: Moonflax Cloth",
+    "ja_JP": "月光麻の布地の大量供給",
+    "ko_KR": "달삼 베 대량 공급"
+  },
+  "月麻布海量供应": {
+    "zh_TW": "月麻布巨量供應",
+    "en_US": "Massive Supply: Moonflax Cloth",
+    "ja_JP": "月光麻の布地の超大量供給",
+    "ko_KR": "달삼 베 대규모 공급"
+  },
+  "月麻布订单": {
+    "zh_TW": "月麻布訂單",
+    "en_US": "Order: Moonflax Cloth",
+    "ja_JP": "月光麻の布地の注文",
+    "ko_KR": "달삼 베 주문"
+  },
+  "月麻收购": {
+    "zh_TW": "月麻收購",
+    "en_US": "Buying: Moonflax",
+    "ja_JP": "月光麻の買取",
+    "ko_KR": "달빛 삼 매입"
+  },
+  "月麻海量收购": {
+    "zh_TW": "月麻巨量收購",
+    "en_US": "Massive Buyout: Moonflax",
+    "ja_JP": "月光麻の超大量買取",
+    "ko_KR": "달빛 삼 대규모 매입"
   },
   "月麻种子": {
     "zh_TW": "月麻種子",
@@ -2793,6 +3093,30 @@
     "ja_JP": "木炭",
     "ko_KR": "숯"
   },
+  "木炭供应": {
+    "zh_TW": "木炭供應",
+    "en_US": "Supply: Charcoal",
+    "ja_JP": "木炭の供給",
+    "ko_KR": "숯 공급"
+  },
+  "木炭大量供应": {
+    "zh_TW": "木炭大量供應",
+    "en_US": "Large Supply: Charcoal",
+    "ja_JP": "木炭の大量供給",
+    "ko_KR": "숯 대량 공급"
+  },
+  "木炭订单": {
+    "zh_TW": "木炭訂單",
+    "en_US": "Order: Charcoal",
+    "ja_JP": "木炭の注文",
+    "ko_KR": "숯 주문"
+  },
+  "木矿特级委托": {
+    "zh_TW": "木礦特級委託",
+    "en_US": "Special Commission: Woodcraft",
+    "ja_JP": "木材と鉱石の特級依頼",
+    "ko_KR": "목재 특급 의뢰"
+  },
   "未尽的荒路": {
     "zh_TW": "未盡的荒路",
     "en_US": "Unending Wild Trail",
@@ -2834,6 +3158,18 @@
     "en_US": "Essence Sand",
     "ja_JP": "元素の砂",
     "ko_KR": "본질의 모래"
+  },
+  "本质之砂大批收购": {
+    "zh_TW": "本質之砂大批收購",
+    "en_US": "Bulk Buyout: Essence Sand",
+    "ja_JP": "元素の砂の大量買取",
+    "ko_KR": "본질의 모래 대량 매입"
+  },
+  "本质之砂海量收购": {
+    "zh_TW": "本質之砂巨量收購",
+    "en_US": "Massive Buyout: Essence Sand",
+    "ja_JP": "元素の砂の超大量買取",
+    "ko_KR": "본질의 모래 대규모 매입"
   },
   "机会难得": {
     "zh_TW": "機會難得",
@@ -2877,6 +3213,30 @@
     "ja_JP": "リッチモモ",
     "ko_KR": "복숭아 리치"
   },
+  "桃荔子大批收购": {
+    "zh_TW": "桃荔子大批收購",
+    "en_US": "Bulk Buyout: Peachlychee",
+    "ja_JP": "リッチモモの大量買取",
+    "ko_KR": "복숭아 리치 대량 매입"
+  },
+  "桃荔子征集": {
+    "zh_TW": "桃荔子徵集",
+    "en_US": "Wanted: Peachlychee",
+    "ja_JP": "リッチモモの調達",
+    "ko_KR": "복숭아 리치 모집"
+  },
+  "桃荔子收购": {
+    "zh_TW": "桃荔子收購",
+    "en_US": "Buying: Peachlychee",
+    "ja_JP": "リッチモモの買取",
+    "ko_KR": "복숭아 리치 매입"
+  },
+  "桃荔子海量收购": {
+    "zh_TW": "桃荔子巨量收購",
+    "en_US": "Massive Buyout: Peachlychee",
+    "ja_JP": "リッチモモの超大量買取",
+    "ko_KR": "복숭아 리치 대규모 매입"
+  },
   "森与风的盟约": {
     "zh_TW": "森與風的盟約",
     "en_US": "Covenant of Forest and Wind",
@@ -2900,6 +3260,18 @@
     "en_US": "Forest Mirror Wooden Drum",
     "ja_JP": "森鏡の木鼓",
     "ko_KR": "숲거울 나무 북"
+  },
+  "森镜木鼓大量委托": {
+    "zh_TW": "森鏡木鼓大量委託",
+    "en_US": "Mass Commission: Forest Mirror Drum",
+    "ja_JP": "森鏡の木鼓の大量依頼",
+    "ko_KR": "숲거울 나무 북 대량 의뢰"
+  },
+  "森镜木鼓批量委托": {
+    "zh_TW": "森鏡木鼓批量委託",
+    "en_US": "Bulk Commission: Forest Mirror Drum",
+    "ja_JP": "森鏡の木鼓の大量依頼",
+    "ko_KR": "숲거울 나무 북 일괄 의뢰"
   },
   "武器": {
     "zh_TW": "武器",
@@ -2971,9 +3343,33 @@
     "ja_JP": "チシキ",
     "ko_KR": "수액석"
   },
+  "汁石大批收购": {
+    "zh_TW": "汁石大批收購",
+    "en_US": "Bulk Buyout: Sapstone",
+    "ja_JP": "チシキの大量買取",
+    "ko_KR": "수액석 대량 매입"
+  },
+  "汁石征集": {
+    "zh_TW": "汁石徵集",
+    "en_US": "Wanted: Sapstone",
+    "ja_JP": "チシキの調達",
+    "ko_KR": "수액석 모집"
+  },
+  "汁石收购": {
+    "zh_TW": "汁石收購",
+    "en_US": "Buying: Sapstone",
+    "ja_JP": "チシキの買取",
+    "ko_KR": "수액석 매입"
+  },
   "汁石木船": {
     "zh_TW": "汁石木船",
     "ja_JP": "チシキの丸木舟"
+  },
+  "汁石海量收购": {
+    "zh_TW": "汁石巨量收購",
+    "en_US": "Massive Buyout: Sapstone",
+    "ja_JP": "チシキの超大量買取",
+    "ko_KR": "수액석 대규모 매입"
   },
   "汹潮": {
     "zh_TW": "洶潮",
@@ -3087,6 +3483,18 @@
     "ja_JP": "浮音の風鈴",
     "ko_KR": "떠도는 소리 풍경"
   },
+  "浮音风铃委托": {
+    "zh_TW": "浮音風鈴委託",
+    "en_US": "Commission: Driftchime Wind Chime",
+    "ja_JP": "浮音の風鈴の依頼",
+    "ko_KR": "떠도는 소리 풍경 의뢰"
+  },
+  "浮音风铃批量委托": {
+    "zh_TW": "浮音風鈴批量委託",
+    "en_US": "Bulk Commission: Driftchime Wind Chime",
+    "ja_JP": "浮音の風鈴の大量依頼",
+    "ko_KR": "떠도는 소리 풍경 일괄 의뢰"
+  },
   "涂山小玉": {
     "zh_TW": "塗山小玉",
     "en_US": "Tushan Xiaoyu",
@@ -3126,6 +3534,30 @@
     "en_US": "Moon Fruit",
     "ja_JP": "ムーンベリー",
     "ko_KR": "맑은 달 열매"
+  },
+  "清月果大批收购": {
+    "zh_TW": "清月果大批收購",
+    "en_US": "Bulk Buyout: Clearmoon Fruit",
+    "ja_JP": "ムーンベリーの大量買取",
+    "ko_KR": "맑은 달 열매 대량 매입"
+  },
+  "清月果征集": {
+    "zh_TW": "清月果徵集",
+    "en_US": "Wanted: Clearmoon Fruit",
+    "ja_JP": "ムーンベリーの調達",
+    "ko_KR": "맑은 달 열매 모집"
+  },
+  "清月果收购": {
+    "zh_TW": "清月果收購",
+    "en_US": "Buying: Clearmoon Fruit",
+    "ja_JP": "ムーンベリーの買取",
+    "ko_KR": "맑은 달 열매 매입"
+  },
+  "清月果海量收购": {
+    "zh_TW": "清月果巨量收購",
+    "en_US": "Massive Buyout: Clearmoon Fruit",
+    "ja_JP": "ムーンベリーの超大量買取",
+    "ko_KR": "맑은 달 열매 대규모 매입"
   },
   "清爽沙拉": {
     "zh_TW": "清爽沙拉",
@@ -3343,6 +3775,12 @@
     "zh_TW": "烈豹鞍具",
     "ja_JP": "レオバーンドの鞍"
   },
+  "烟花工坊大采购": {
+    "zh_TW": "煙火工坊大採購",
+    "en_US": "Bulk Purchase for the Fireworks Workshop",
+    "ja_JP": "花火工房の大量仕入れ",
+    "ko_KR": "불꽃 공방 대량 구매"
+  },
   "烹饪锅": {
     "zh_TW": "烹飪鍋",
     "en_US": "Cooking Pot",
@@ -3432,6 +3870,12 @@
     "en_US": "Wolffang Moon Potato",
     "ja_JP": "ウルフリット",
     "ko_KR": "늑대 이빨 달감자"
+  },
+  "狼神石俑批量委托": {
+    "zh_TW": "狼神石俑批量委託",
+    "en_US": "Bulk Commission: Wolf God Statuette",
+    "ja_JP": "大狼の石像の大量依頼",
+    "ko_KR": "작은 늑대신 석상 일괄 의뢰"
   },
   "狼神礼赞": {
     "zh_TW": "狼神禮贊",
@@ -3567,6 +4011,12 @@
     "ja_JP": "石心",
     "ko_KR": "석심"
   },
+  "石矿特级委托": {
+    "zh_TW": "石礦特級委託",
+    "en_US": "Special Commission: Stonework",
+    "ja_JP": "鉱石の特級依頼",
+    "ko_KR": "석재 특급 의뢰"
+  },
   "码头大危机": {
     "zh_TW": "碼頭大危機",
     "ja_JP": "桟橋の大ピンチ！"
@@ -3589,6 +4039,24 @@
     "ja_JP": "夜明けの序曲",
     "ko_KR": "새벽의 서곡"
   },
+  "破碎兽皮大批收购": {
+    "zh_TW": "破碎的獸皮大批收購",
+    "en_US": "Bulk Buyout: Torn Hide",
+    "ja_JP": "ぼろぼろの獣皮の大量買取",
+    "ko_KR": "손상된 가죽 대량 매입"
+  },
+  "破碎兽皮海量收购": {
+    "zh_TW": "破碎的獸皮巨量收購",
+    "en_US": "Massive Buyout: Torn Hide",
+    "ja_JP": "ぼろぼろの獣の皮の超大量買取",
+    "ko_KR": "손상된 가죽 대규모 매입"
+  },
+  "破碎的兽皮收购": {
+    "zh_TW": "破碎的獸皮收購",
+    "en_US": "Buying: Torn Hide",
+    "ja_JP": "ぼろぼろの獣の皮の買取",
+    "ko_KR": "손상된 가죽 매입"
+  },
   "破阻长歌": {
     "zh_TW": "破阻長歌",
     "en_US": "Barrier-Breaking Ballad",
@@ -3607,11 +4075,35 @@
     "ja_JP": "硬い木",
     "ko_KR": "경목"
   },
+  "硬木大批收购": {
+    "zh_TW": "硬木大批收購",
+    "en_US": "Bulk Buyout: Hardwood",
+    "ja_JP": "硬い木の大量買取",
+    "ko_KR": "경목 대량 매입"
+  },
   "硬木板": {
     "zh_TW": "硬木板",
     "en_US": "Hardwood Board",
     "ja_JP": "硬い木板",
     "ko_KR": "경목 판자"
+  },
+  "硬木板大量供应": {
+    "zh_TW": "硬木板大量供應",
+    "en_US": "Large Supply: Hardwood Planks",
+    "ja_JP": "硬い木板の大量供給",
+    "ko_KR": "경목 판자 대량 공급"
+  },
+  "硬木板海量供应": {
+    "zh_TW": "硬木板巨量供應",
+    "en_US": "Massive Supply: Hardwood Planks",
+    "ja_JP": "硬い木板の超大量供給",
+    "ko_KR": "경목 판자 대규모 공급"
+  },
+  "硬木海量收购": {
+    "zh_TW": "硬木巨量收購",
+    "en_US": "Massive Buyout: Hardwood",
+    "ja_JP": "硬い木の超大量買取",
+    "ko_KR": "경목 대규모 매입"
   },
   "碎星": {
     "zh_TW": "碎星",
@@ -3651,6 +4143,18 @@
     "ja_JP": "摩耗したパーツ",
     "ko_KR": "낡은 부품"
   },
+  "磨损部件大批收购": {
+    "zh_TW": "磨損部件大批收購",
+    "en_US": "Bulk Buyout: Worn Parts",
+    "ja_JP": "摩耗したパーツの大量買取",
+    "ko_KR": "낡은 부품 대량 매입"
+  },
+  "磨损部件海量收购": {
+    "zh_TW": "磨損部件巨量收購",
+    "en_US": "Massive Buyout: Worn Parts",
+    "ja_JP": "摩耗したパーツの超大量買取",
+    "ko_KR": "낡은 부품 대규모 매입"
+  },
   "祖灵之雨": {
     "zh_TW": "祖靈之雨",
     "en_US": "Ancestral Spirit Rain",
@@ -3685,6 +4189,24 @@
     "ja_JP": "若鳥のブリトー",
     "ko_KR": "가금류 고기 랩"
   },
+  "禽肉大批收购": {
+    "zh_TW": "禽肉大批收購",
+    "en_US": "Bulk Buyout: Poultry",
+    "ja_JP": "鳥肉の大量買取",
+    "ko_KR": "신선한 새고기 대량 매입"
+  },
+  "禽肉收购": {
+    "zh_TW": "禽肉收購",
+    "en_US": "Buying: Poultry",
+    "ja_JP": "鳥肉の買取",
+    "ko_KR": "신선한 새고기 매입"
+  },
+  "禽肉海量收购": {
+    "zh_TW": "禽肉巨量收購",
+    "en_US": "Massive Buyout: Poultry",
+    "ja_JP": "鳥肉の超大量買取",
+    "ko_KR": "신선한 새고기 대규모 매입"
+  },
   "秋日田园派": {
     "zh_TW": "秋日田園派",
     "en_US": "Autumn Country Pie",
@@ -3697,6 +4219,18 @@
     "ja_JP": "転変の軟殻",
     "ko_KR": "변형 연갑"
   },
+  "移形软壳大批收购": {
+    "zh_TW": "移形軟殼大批收購",
+    "en_US": "Bulk Buyout: Shiftshell",
+    "ja_JP": "転変の軟殻の大量買取",
+    "ko_KR": "변형 연갑 대량 매입"
+  },
+  "移形软壳海量收购": {
+    "zh_TW": "移形軟殼巨量收購",
+    "en_US": "Massive Buyout: Shiftshell",
+    "ja_JP": "転変の軟殻の超大量買取",
+    "ko_KR": "변형 연갑 대규모 매입"
+  },
   "空之莲": {
     "zh_TW": "空之蓮",
     "en_US": "Sky Lotus",
@@ -3708,6 +4242,30 @@
     "en_US": "Hollow Leaf",
     "ja_JP": "空脈の葉",
     "ko_KR": "공맥 잎사귀"
+  },
+  "空脉叶片大批收购": {
+    "zh_TW": "空脈葉片大批收購",
+    "en_US": "Bulk Buyout: Hollowvein Leaf",
+    "ja_JP": "空脈の葉の大量買取",
+    "ko_KR": "공맥 잎사귀 대량 매입"
+  },
+  "空脉叶片海量收购": {
+    "zh_TW": "空脈葉片巨量收購",
+    "en_US": "Massive Buyout: Hollowvein Leaf",
+    "ja_JP": "空脈の葉の超大量買取",
+    "ko_KR": "공맥 잎사귀 대규모 매입"
+  },
+  "空铁工艺特级委托": {
+    "zh_TW": "空鐵工藝特級委託",
+    "en_US": "Special Commission: Void Iron Craft",
+    "ja_JP": "空鉄細工の特級依頼",
+    "ko_KR": "공철 공예 특급 의뢰"
+  },
+  "空铁海量收购": {
+    "zh_TW": "空鐵巨量收購",
+    "en_US": "Massive Buyout: Void Iron",
+    "ja_JP": "空鉄の超大量買取",
+    "ko_KR": "공철 광석 대규모 매입"
   },
   "空铁矿": {
     "zh_TW": "空鐵礦",
@@ -3724,6 +4282,12 @@
     "en_US": "Void Iron Ingot",
     "ja_JP": "空鉄のインゴット",
     "ko_KR": "공철 주괴"
+  },
+  "空铁锭海量供应": {
+    "zh_TW": "空鐵錠巨量供應",
+    "en_US": "Massive Supply: Void Iron Ingots",
+    "ja_JP": "空鉄インゴットの超大量供給",
+    "ko_KR": "공철 주괴 대규모 공급"
   },
   "笑面蝠鞍具": {
     "zh_TW": "笑面蝠鞍具",
@@ -3755,6 +4319,24 @@
     "ja_JP": "荒い革",
     "ko_KR": "거친 가죽"
   },
+  "粗糙皮革大量供应": {
+    "zh_TW": "粗糙皮革大量供應",
+    "en_US": "Large Supply: Coarse Leather",
+    "ja_JP": "荒い革の大量供給",
+    "ko_KR": "거친 가죽 대량 공급"
+  },
+  "粗糙皮革海量供应": {
+    "zh_TW": "粗糙皮革巨量供應",
+    "en_US": "Massive Supply: Coarse Leather",
+    "ja_JP": "荒い革の超大量供給",
+    "ko_KR": "거친 가죽 대규모 공급"
+  },
+  "粗糙皮革订单": {
+    "zh_TW": "粗糙皮革訂單",
+    "en_US": "Order: Coarse Leather",
+    "ja_JP": "荒い革の注文",
+    "ko_KR": "거친 가죽 주문"
+  },
   "精美的星结卡": {
     "zh_TW": "精美的星結卡",
     "en_US": "Fine Starbond Card",
@@ -3766,6 +4348,18 @@
     "en_US": "Fine Tanned Leather",
     "ja_JP": "なめし革",
     "ko_KR": "정제 가죽"
+  },
+  "精鞣皮革大量供应": {
+    "zh_TW": "精鞣皮革大量供應",
+    "en_US": "Large Supply: Fine-Tanned Leather",
+    "ja_JP": "なめし革の大量供給",
+    "ko_KR": "정제 가죽 대량 공급"
+  },
+  "精鞣皮革海量供应": {
+    "zh_TW": "精鞣皮革巨量供應",
+    "en_US": "Massive Supply: Fine-Tanned Leather",
+    "ja_JP": "なめし革の超大量供給",
+    "ko_KR": "정제 가죽 대규모 공급"
   },
   "糖心包菜": {
     "zh_TW": "糖心高麗菜",
@@ -3794,6 +4388,30 @@
     "en_US": "Red Fruit",
     "ja_JP": "エイプル",
     "ko_KR": "붉은 열매"
+  },
+  "红果大批收购": {
+    "zh_TW": "紅果大批收購",
+    "en_US": "Bulk Buyout: Redfruit",
+    "ja_JP": "エイプルの大量買取",
+    "ko_KR": "붉은 열매 대량 매입"
+  },
+  "红果征集": {
+    "zh_TW": "紅果徵集",
+    "en_US": "Wanted: Redfruit",
+    "ja_JP": "エイプルの調達",
+    "ko_KR": "붉은 열매 모집"
+  },
+  "红果收购": {
+    "zh_TW": "紅果收購",
+    "en_US": "Buying: Redfruit",
+    "ja_JP": "エイプルの買取",
+    "ko_KR": "붉은 열매 매입"
+  },
+  "红果海量收购": {
+    "zh_TW": "紅果巨量收購",
+    "en_US": "Massive Buyout: Redfruit",
+    "ja_JP": "エイプルの超大量買取",
+    "ko_KR": "붉은 열매 대규모 매입"
   },
   "红烩肉排": {
     "zh_TW": "紅燴肉排",
@@ -3849,6 +4467,30 @@
     "ja_JP": "繊維",
     "ko_KR": "섬유"
   },
+  "纤维大批收购": {
+    "zh_TW": "纖維大批收購",
+    "en_US": "Bulk Buyout: Fiber",
+    "ja_JP": "繊維の大量買取",
+    "ko_KR": "섬유 대량 매입"
+  },
+  "纤维征集": {
+    "zh_TW": "纖維徵集",
+    "en_US": "Wanted: Fiber",
+    "ja_JP": "繊維の調達",
+    "ko_KR": "섬유 모집"
+  },
+  "纤维收购": {
+    "zh_TW": "纖維收購",
+    "en_US": "Buying: Fiber",
+    "ja_JP": "繊維の買取",
+    "ko_KR": "섬유 매입"
+  },
+  "纤维海量收购": {
+    "zh_TW": "纖維巨量收購",
+    "en_US": "Massive Buyout: Fiber",
+    "ja_JP": "繊維の超大量買取",
+    "ko_KR": "섬유 대규모 매입"
+  },
   "纯净水晶": {
     "zh_TW": "純淨水晶",
     "en_US": "Pure Crystal",
@@ -3872,6 +4514,18 @@
     "en_US": "Fine Fleece",
     "ja_JP": "ふわふわの綿毛",
     "ko_KR": "고운 솜털"
+  },
+  "细密软绒大批收购": {
+    "zh_TW": "細密軟絨大批收購",
+    "en_US": "Bulk Buyout: Fine Softfluff",
+    "ja_JP": "ふわふわの綿毛の大量買取",
+    "ko_KR": "고운 솜털 대량 매입"
+  },
+  "细密软绒海量收购": {
+    "zh_TW": "細密軟絨巨量收購",
+    "en_US": "Massive Buyout: Fine Softfluff",
+    "ja_JP": "ふわふわの綿毛の超大量買取",
+    "ko_KR": "고운 솜털 대규모 매입"
   },
   "细碎的星结之辉": {
     "zh_TW": "細碎的星結之輝",
@@ -4355,17 +5009,65 @@
     "ja_JP": "苔むした土",
     "ko_KR": "이끼 흙"
   },
+  "苔覆土壤大批收购": {
+    "zh_TW": "苔覆土壤大批收購",
+    "en_US": "Bulk Buyout: Moss-Covered Soil",
+    "ja_JP": "苔むした土の大量買取",
+    "ko_KR": "이끼 흙 대량 매입"
+  },
+  "苔覆土壤海量收购": {
+    "zh_TW": "苔覆土壤巨量收購",
+    "en_US": "Massive Buyout: Moss-Covered Soil",
+    "ja_JP": "苔むした土の超大量買取",
+    "ko_KR": "이끼 흙 대규모 매입"
+  },
   "苗鸡木雕": {
     "zh_TW": "苗雞木雕",
     "en_US": "Chick Woodcarving",
     "ja_JP": "キャベッコの木彫り",
     "ko_KR": "묘닭 목조각"
   },
+  "苗鸡木雕委托": {
+    "zh_TW": "苗雞木雕委託",
+    "en_US": "Commission: Sproutchick Woodcarving",
+    "ja_JP": "キャベッコの木彫りの依頼",
+    "ko_KR": "묘닭 목조각 의뢰"
+  },
+  "苗鸡木雕批量委托": {
+    "zh_TW": "苗雞木雕批量委託",
+    "en_US": "Bulk Commission: Sproutchick Woodcarving",
+    "ja_JP": "キャベッコの木彫りの大量依頼",
+    "ko_KR": "묘닭 목조각 일괄 의뢰"
+  },
   "苦阳果": {
     "zh_TW": "苦陽果",
     "en_US": "Bitter Sun Fruit",
     "ja_JP": "ユースベリー",
     "ko_KR": "쓴 태양 열매"
+  },
+  "苦阳果大批收购": {
+    "zh_TW": "苦陽果大批收購",
+    "en_US": "Bulk Buyout: Bittersun Fruit",
+    "ja_JP": "ユースベリーの大量買取",
+    "ko_KR": "쓴 태양 열매 대량 매입"
+  },
+  "苦阳果征集": {
+    "zh_TW": "苦陽果徵集",
+    "en_US": "Wanted: Bittersun Fruit",
+    "ja_JP": "ユースベリーの調達",
+    "ko_KR": "쓴 태양 열매 모집"
+  },
+  "苦阳果收购": {
+    "zh_TW": "苦陽果收購",
+    "en_US": "Buying: Bittersun Fruit",
+    "ja_JP": "ユースベリーの買取",
+    "ko_KR": "쓴 태양 열매 매입"
+  },
+  "苦阳果海量收购": {
+    "zh_TW": "苦陽果巨量收購",
+    "en_US": "Massive Buyout: Bittersun Fruit",
+    "ja_JP": "ユースベリーの超大量買取",
+    "ko_KR": "쓴 태양 열매 대규모 매입"
   },
   "英勇守望": {
     "zh_TW": "英勇守望",
@@ -4401,6 +5103,18 @@
     "ja_JP": "藍晶",
     "ko_KR": "청수정"
   },
+  "蓝晶大批收购": {
+    "zh_TW": "藍晶大批收購",
+    "en_US": "Bulk Buyout: Blue Crystal",
+    "ja_JP": "藍晶の大量買取",
+    "ko_KR": "청수정 대량 매입"
+  },
+  "蓝晶海量收购": {
+    "zh_TW": "藍晶巨量收購",
+    "en_US": "Massive Buyout: Blue Crystal",
+    "ja_JP": "藍晶の超大量買取",
+    "ko_KR": "청수정 대규모 매입"
+  },
   "薰影草": {
     "zh_TW": "薰影草",
     "en_US": "Shadow Herb",
@@ -4435,11 +5149,35 @@
     "ja_JP": "ハチミツ",
     "ko_KR": "꿀"
   },
+  "蜜汁大批收购": {
+    "zh_TW": "蜜汁大批收購",
+    "en_US": "Bulk Buyout: Honey Nectar",
+    "ja_JP": "ハチミツの大量買取",
+    "ko_KR": "꿀 대량 매입"
+  },
+  "蜜汁征集": {
+    "zh_TW": "蜜汁徵集",
+    "en_US": "Wanted: Honey Nectar",
+    "ja_JP": "ハチミツの調達",
+    "ko_KR": "꿀 모집"
+  },
+  "蜜汁收购": {
+    "zh_TW": "蜜汁收購",
+    "en_US": "Buying: Honey Nectar",
+    "ja_JP": "ハチミツの買取",
+    "ko_KR": "꿀 매입"
+  },
   "蜜汁新月薯": {
     "zh_TW": "蜜汁新月薯",
     "en_US": "Honey-Glazed Moon Potato",
     "ja_JP": "蜜がけシンゲツイモ",
     "ko_KR": "꿀을 입힌 초승달감자"
+  },
+  "蜜汁海量收购": {
+    "zh_TW": "蜜汁巨量收購",
+    "en_US": "Massive Buyout: Honey Nectar",
+    "ja_JP": "ハチミツの超大量買取",
+    "ko_KR": "꿀 대규모 매입"
   },
   "融冬湖·星脉节点": {
     "zh_TW": "融冬湖·星脈節點",
@@ -4567,11 +5305,59 @@
     "ja_JP": "軟らかい木",
     "ko_KR": "연목"
   },
+  "软木大批收购": {
+    "zh_TW": "軟木大批收購",
+    "en_US": "Bulk Buyout: Softwood",
+    "ja_JP": "軟らかい木の大量買取",
+    "ko_KR": "연목 대량 매입"
+  },
+  "软木征集": {
+    "zh_TW": "軟木徵集",
+    "en_US": "Wanted: Softwood",
+    "ja_JP": "軟らかい木の調達",
+    "ko_KR": "연목 모집"
+  },
+  "软木收购": {
+    "zh_TW": "軟木收購",
+    "en_US": "Buying: Softwood",
+    "ja_JP": "軟らかい木の買取",
+    "ko_KR": "연목 매입"
+  },
   "软木板": {
     "zh_TW": "軟木板",
     "en_US": "Softwood Board",
     "ja_JP": "軟らかい木板",
     "ko_KR": "연목 판자"
+  },
+  "软木板供应": {
+    "zh_TW": "軟木板供應",
+    "en_US": "Supply: Softwood Planks",
+    "ja_JP": "軟らかい木板の供給",
+    "ko_KR": "연목 판자 공급"
+  },
+  "软木板大量供应": {
+    "zh_TW": "軟木板大量供應",
+    "en_US": "Large Supply: Softwood Planks",
+    "ja_JP": "軟らかい木板の大量供給",
+    "ko_KR": "연목 판자 대량 공급"
+  },
+  "软木板海量供应": {
+    "zh_TW": "軟木板巨量供應",
+    "en_US": "Massive Supply: Softwood Planks",
+    "ja_JP": "軟らかい木板の超大量供給",
+    "ko_KR": "연목 판자 대규모 공급"
+  },
+  "软木板订单": {
+    "zh_TW": "軟木板訂單",
+    "en_US": "Order: Softwood Planks",
+    "ja_JP": "軟らかい木板の注文",
+    "ko_KR": "연목 판자 주문"
+  },
+  "软木海量收购": {
+    "zh_TW": "軟木巨量收購",
+    "en_US": "Massive Buyout: Softwood",
+    "ja_JP": "軟らかい木の超大量買取",
+    "ko_KR": "연목 대규모 매입"
   },
   "软绒围巾": {
     "zh_TW": "軟絨圍巾",
@@ -4584,6 +5370,18 @@
     "en_US": "Light Feather Crown",
     "ja_JP": "軽羽の冠",
     "ko_KR": "가벼운 깃털 주석관"
+  },
+  "轻羽冠大量委托": {
+    "zh_TW": "輕羽冠大量委託",
+    "en_US": "Mass Commission: Featherlight Crown",
+    "ja_JP": "軽羽の冠の大量依頼",
+    "ko_KR": "가벼운 깃털 주석관 대량 의뢰"
+  },
+  "轻羽冠批量委托": {
+    "zh_TW": "輕羽冠批量委託",
+    "en_US": "Bulk Commission: Featherlight Crown",
+    "ja_JP": "軽羽の冠の大量依頼",
+    "ko_KR": "가벼운 깃털 주석관 일괄 의뢰"
   },
   "辉光裂痕": {
     "zh_TW": "輝光裂痕",
@@ -4602,6 +5400,12 @@
     "en_US": "Mini Wolf God Figurine",
     "ja_JP": "小さな大狼石像",
     "ko_KR": "작은 늑대신 석상"
+  },
+  "迷你狼神石俑委托": {
+    "zh_TW": "迷你狼神石俑委託",
+    "en_US": "Commission: Mini Wolf God Statuette",
+    "ja_JP": "小さな大狼石像の依頼",
+    "ko_KR": "작은 늑대신 석상 의뢰"
   },
   "迷幻之舞": {
     "zh_TW": "迷幻之舞",
@@ -4649,11 +5453,47 @@
     "ja_JP": "在りし日の抜け殻",
     "ko_KR": "낡은 허물"
   },
+  "遗落旧蜕大批收购": {
+    "zh_TW": "遺落舊蛻大批收購",
+    "en_US": "Bulk Buyout: Old Shed Skin",
+    "ja_JP": "在りし日の抜け殻の大量買取",
+    "ko_KR": "낡은 허물 대량 매입"
+  },
+  "遗落旧蜕海量收购": {
+    "zh_TW": "遺落舊蛻巨量收購",
+    "en_US": "Massive Buyout: Old Shed Skin",
+    "ja_JP": "在りし日の抜け殻の超大量買取",
+    "ko_KR": "낡은 허물 대규모 매입"
+  },
   "醇厚的奶": {
     "zh_TW": "醇厚的奶",
     "en_US": "Rich Milk",
     "ja_JP": "芳醇なミルク",
     "ko_KR": "진한 우유"
+  },
+  "醇厚的奶大批收购": {
+    "zh_TW": "醇厚的奶大批收購",
+    "en_US": "Bulk Buyout: Rich Milk",
+    "ja_JP": "芳醇なミルクの大量買取",
+    "ko_KR": "진한 우유 대량 매입"
+  },
+  "醇厚的奶征集": {
+    "zh_TW": "醇厚的奶徵集",
+    "en_US": "Wanted: Rich Milk",
+    "ja_JP": "芳醇なミルクの調達",
+    "ko_KR": "진한 우유 모집"
+  },
+  "醇厚的奶收购": {
+    "zh_TW": "醇厚的奶收購",
+    "en_US": "Buying: Rich Milk",
+    "ja_JP": "芳醇なミルクの買取",
+    "ko_KR": "진한 우유 매입"
+  },
+  "醇厚的奶海量收购": {
+    "zh_TW": "醇厚的奶巨量收購",
+    "en_US": "Massive Buyout: Rich Milk",
+    "ja_JP": "芳醇なミルクの超大量買取",
+    "ko_KR": "진한 우유 대규모 매입"
   },
   "重岩蹄鞍具": {
     "zh_TW": "重岩蹄鞍具",
@@ -4763,6 +5603,18 @@
     "ja_JP": "鋭いくちばし",
     "ko_KR": "날카로운 부리"
   },
+  "锋锐利喙大批收购": {
+    "zh_TW": "鋒銳利喙大批收購",
+    "en_US": "Bulk Buyout: Razor Beak",
+    "ja_JP": "鋭いくちばしの大量買取",
+    "ko_KR": "날카로운 부리 대량 매입"
+  },
+  "锋锐利喙海量收购": {
+    "zh_TW": "鋒銳利喙巨量收購",
+    "en_US": "Massive Buyout: Razor Beak",
+    "ja_JP": "鋭いくちばしの超大量買取",
+    "ko_KR": "날카로운 부리 대규모 매입"
+  },
   "锐利之心": {
     "zh_TW": "銳利之心",
     "en_US": "Keen Heart",
@@ -4779,6 +5631,24 @@
     "ja_JP": "武器工房",
     "ko_KR": "무기 공방"
   },
+  "镜铁大批收购": {
+    "zh_TW": "鏡鐵大批收購",
+    "en_US": "Bulk Buyout: Mirror Iron",
+    "ja_JP": "鏡鉄の大量買取",
+    "ko_KR": "경철 광석 대량 매입"
+  },
+  "镜铁工艺特级委托": {
+    "zh_TW": "鏡鐵工藝特級委託",
+    "en_US": "Special Commission: Mirror Iron Craft",
+    "ja_JP": "鏡鉄工芸品の特級依頼",
+    "ko_KR": "경철 공예 특급 의뢰"
+  },
+  "镜铁海量收购": {
+    "zh_TW": "鏡鐵巨量收購",
+    "en_US": "Massive Buyout: Mirror Iron",
+    "ja_JP": "鏡鉄の超大量買取",
+    "ko_KR": "경철 광석 대규모 매입"
+  },
   "镜铁矿": {
     "zh_TW": "鏡鐵礦",
     "en_US": "Mirror Iron Ore",
@@ -4794,6 +5664,18 @@
     "en_US": "Mirror Iron Ingot",
     "ja_JP": "鏡鉄のインゴット",
     "ko_KR": "경철 주괴"
+  },
+  "镜铁锭大量供应": {
+    "zh_TW": "鏡鐵錠大量供應",
+    "en_US": "Large Supply: Mirror Iron Ingots",
+    "ja_JP": "鏡鉄のインゴットの大量供給",
+    "ko_KR": "경철 주괴 대량 공급"
+  },
+  "镜铁锭海量供应": {
+    "zh_TW": "鏡鐵錠巨量供應",
+    "en_US": "Massive Supply: Mirror Iron Ingots",
+    "ja_JP": "鏡鉄のインゴットの超大量供給",
+    "ko_KR": "경철 주괴 대규모 공급"
   },
   "长空协奏": {
     "zh_TW": "長空協奏",
@@ -4824,6 +5706,24 @@
     "en_US": "Radiant Starbond Card",
     "ja_JP": "閃耀のステラカード",
     "ko_KR": "빛나는 별인연 카드"
+  },
+  "闪锡大批收购": {
+    "zh_TW": "閃錫大批收購",
+    "en_US": "Bulk Buyout: Glint Tin",
+    "ja_JP": "閃錫の大量買取",
+    "ko_KR": "섬석 광석 대량 매입"
+  },
+  "闪锡收购": {
+    "zh_TW": "閃錫收購",
+    "en_US": "Buying: Glint Tin",
+    "ja_JP": "閃錫の買取",
+    "ko_KR": "섬석 광석 매입"
+  },
+  "闪锡海量收购": {
+    "zh_TW": "閃錫巨量收購",
+    "en_US": "Massive Buyout: Glint Tin",
+    "ja_JP": "閃錫の超大量買取",
+    "ko_KR": "섬석 광석 대규모 매입"
   },
   "闪锡矿": {
     "zh_TW": "閃錫礦",
@@ -4991,6 +5891,24 @@
     "ja_JP": "青銅のインゴット",
     "ko_KR": "청동 주괴"
   },
+  "青铜锭大量供应": {
+    "zh_TW": "青銅錠大量供應",
+    "en_US": "Large Supply: Bronze Ingots",
+    "ja_JP": "青銅のインゴットの大量供給",
+    "ko_KR": "청동 주괴 대량 공급"
+  },
+  "青铜锭海量供应": {
+    "zh_TW": "青銅錠巨量供應",
+    "en_US": "Massive Supply: Bronze Ingots",
+    "ja_JP": "青銅のインゴットの超大量供給",
+    "ko_KR": "청동 주괴 대규모 공급"
+  },
+  "青铜锭订单": {
+    "zh_TW": "青銅錠訂單",
+    "en_US": "Order: Bronze Ingots",
+    "ja_JP": "青銅のインゴットの注文",
+    "ko_KR": "청동 주괴 주문"
+  },
   "青霄决意": {
     "zh_TW": "青霄決意",
     "en_US": "Azure Firmament Resolve",
@@ -5023,6 +5941,18 @@
     "ja_JP": "滑らかな油脂",
     "ko_KR": "매끄러운 기름"
   },
+  "顺滑凝脂大批收购": {
+    "zh_TW": "順滑凝脂大批收購",
+    "en_US": "Bulk Buyout: Silken Grease",
+    "ja_JP": "滑らかな油脂の大量買取",
+    "ko_KR": "매끄러운 기름 대량 매입"
+  },
+  "顺滑凝脂海量收购": {
+    "zh_TW": "順滑凝脂巨量收購",
+    "en_US": "Massive Buyout: Silken Grease",
+    "ja_JP": "滑らかな油脂の超大量買取",
+    "ko_KR": "매끄러운 기름 대규모 매입"
+  },
   "顺路帮个忙": {
     "zh_TW": "順路幫個忙",
     "ja_JP": "ついでに手伝いを"
@@ -5049,6 +5979,30 @@
     "zh_TW": "風語圖騰",
     "ja_JP": "風語のトーテム"
   },
+  "风铜大批收购": {
+    "zh_TW": "風銅大批收購",
+    "en_US": "Bulk Buyout: Gale Copper",
+    "ja_JP": "風銅の大量買取",
+    "ko_KR": "풍동 광석 대량 매입"
+  },
+  "风铜征集": {
+    "zh_TW": "風銅徵集",
+    "en_US": "Wanted: Gale Copper",
+    "ja_JP": "風銅の調達",
+    "ko_KR": "풍동 광석 모집"
+  },
+  "风铜收购": {
+    "zh_TW": "風銅收購",
+    "en_US": "Buying: Gale Copper",
+    "ja_JP": "風銅の買取",
+    "ko_KR": "풍동 광석 매입"
+  },
+  "风铜海量收购": {
+    "zh_TW": "風銅巨量收購",
+    "en_US": "Massive Buyout: Gale Copper",
+    "ja_JP": "風銅の超大量買取",
+    "ko_KR": "풍동 광석 대규모 매입"
+  },
   "风铜矿": {
     "zh_TW": "風銅礦",
     "en_US": "Wind Copper Ore",
@@ -5064,6 +6018,30 @@
     "en_US": "Wind Copper Ingot",
     "ja_JP": "風銅インゴット",
     "ko_KR": "풍동 주괴"
+  },
+  "风铜锭供应": {
+    "zh_TW": "風銅錠供應",
+    "en_US": "Supply: Gale Copper Ingots",
+    "ja_JP": "風銅インゴットの供給",
+    "ko_KR": "풍동 주괴 공급"
+  },
+  "风铜锭大量供应": {
+    "zh_TW": "風銅錠大量供應",
+    "en_US": "Large Supply: Gale Copper Ingots",
+    "ja_JP": "風銅インゴットの大量供給",
+    "ko_KR": "풍동 주괴 대량 공급"
+  },
+  "风铜锭海量供应": {
+    "zh_TW": "風銅錠巨量供應",
+    "en_US": "Massive Supply: Gale Copper Ingots",
+    "ja_JP": "風銅インゴットの超大量供給",
+    "ko_KR": "풍동 주괴 대규모 공급"
+  },
+  "风铜锭订单": {
+    "zh_TW": "風銅錠訂單",
+    "en_US": "Order: Gale Copper Ingots",
+    "ja_JP": "風銅インゴットの注文",
+    "ko_KR": "풍동 주괴 주문"
   },
   "风障山坞·简易节点": {
     "zh_TW": "風障山塢·簡易節點",
@@ -5085,9 +6063,39 @@
     "ja_JP": "スウィフティー",
     "ko_KR": "제비꽃"
   },
+  "首饰盒大量委托": {
+    "zh_TW": "首飾盒大量委託",
+    "en_US": "Mass Commission: Jewelry Box",
+    "ja_JP": "宝石箱の大量依頼",
+    "ko_KR": "꽃무늬 보석함 대량 의뢰"
+  },
+  "首饰盒批量委托": {
+    "zh_TW": "首飾盒批量委託",
+    "en_US": "Bulk Commission: Jewelry Box",
+    "ja_JP": "宝石箱の大量依頼",
+    "ko_KR": "꽃무늬 보석함 일괄 의뢰"
+  },
   "驮驮龙鞍具": {
     "zh_TW": "馱馱龍鞍具",
     "ja_JP": "トランゴの鞍"
+  },
+  "高级木制工艺品": {
+    "zh_TW": "高級木製工藝品",
+    "en_US": "High-Grade Wood Crafts",
+    "ja_JP": "高級木製工芸品",
+    "ko_KR": "고급 목공예품"
+  },
+  "高级皮革工艺品": {
+    "zh_TW": "高級皮革工藝品",
+    "en_US": "High-Grade Leather Crafts",
+    "ja_JP": "高級皮革工芸品",
+    "ko_KR": "고급 가죽 공예품"
+  },
+  "高级镜铁工艺品": {
+    "zh_TW": "高級鏡鐵工藝品",
+    "en_US": "High-Grade Mirror Iron Crafts",
+    "ja_JP": "高級鏡鉄工芸品",
+    "ko_KR": "고급 경철 공예품"
   },
   "鱼尾拖鞋": {
     "zh_TW": "魚尾拖鞋",
@@ -5100,6 +6108,18 @@
     "en_US": "Iridescent Film",
     "ja_JP": "鱗光の薄膜",
     "ko_KR": "빛나는 얇은 막"
+  },
+  "鳞光薄膜大批收购": {
+    "zh_TW": "鱗光薄膜大批收購",
+    "en_US": "Bulk Buyout: Scaleglow Membrane",
+    "ja_JP": "鱗光の薄膜の大量買取",
+    "ko_KR": "빛나는 얇은 막 대량 매입"
+  },
+  "鳞光薄膜海量收购": {
+    "zh_TW": "鱗光薄膜巨量收購",
+    "en_US": "Massive Buyout: Scaleglow Membrane",
+    "ja_JP": "鱗光の薄膜の超大量買取",
+    "ko_KR": "빛나는 얇은 막 대규모 매입"
   },
   "鸣霆余烬": {
     "zh_TW": "鳴霆餘燼",
@@ -5122,6 +6142,24 @@
     "en_US": "Topaz",
     "ja_JP": "黄玉",
     "ko_KR": "황옥"
+  },
+  "黄玉大批收购": {
+    "zh_TW": "黃玉大批收購",
+    "en_US": "Bulk Buyout: Topaz",
+    "ja_JP": "黄玉の大量買取",
+    "ko_KR": "황옥 대량 매입"
+  },
+  "黄玉收购": {
+    "zh_TW": "黃玉收購",
+    "en_US": "Buying: Topaz",
+    "ja_JP": "黄玉の買取",
+    "ko_KR": "황옥 매입"
+  },
+  "黄玉海量收购": {
+    "zh_TW": "黃玉巨量收購",
+    "en_US": "Massive Buyout: Topaz",
+    "ja_JP": "黄玉の超大量買取",
+    "ko_KR": "황옥 대규모 매입"
   },
   "黏黏球弹": {
     "zh_TW": "黏黏球彈",
