@@ -1112,3 +1112,168 @@ class ChiyoTests(unittest.TestCase):
         self.assertEqual(steps[0].name, "chiyo_abby_break_r")
         self.handoff(1, "chiyo.abby_break_pursuit_done", 0)
         self.assertEqual(self.axis._phase, "chiyo_burst")
+
+    def test_abby_starborn_two_consecutive_breaks_do_not_leak_pursuit_phase(self) -> None:
+        self.team("Abby", "Starborn")
+        self.c.state.current_index = 2  # Starborn on field
+        abby = self.s.behavior_for(self.c.chars[1])
+        self.c.slot_state(abby.char).burst_ready = True
+        self.c.slot_state(self.c.chars[0]).burst_ready = True
+
+        # 第一次破防：星临者在场，切入阿比执行追击短轴，实际执行 R 与收尾步后切回源千代
+        self.broken()
+        self.assertTrue(self.s.apply_pending_switch(self.c.chars[2]))
+        self.assertEqual(self.c.state.current_index, 1)
+        self.assertEqual(self.axis._phase, "abby_break_pursuit")
+        steps = self.axis.plan_for(abby.char)
+        assert steps
+        self.assertEqual(steps[0].name, "chiyo_abby_break_r")
+        casted: list[str] = []
+        with (
+            patch.object(abby, "skill_ready", return_value=True),
+            patch.object(abby, "cast_skill", side_effect=lambda k: casted.append(k) or True),
+        ):
+            for step in steps:
+                abby.execute_step(step)
+        self.assertEqual(casted, ["r"])
+        self.s.process_events()
+        self.assertTrue(self.s.apply_pending_switch(self.c.chars[1]))
+        self.assertEqual(self.c.state.current_index, 0)
+        self.assertEqual(self.axis._phase, "chiyo_burst")
+
+        # 首领恢复后第二次破防：阿比在场且 R 未就绪，不应残留 abby_break_pursuit 阻挡源千代接手
+        self.c.state.boss = BossState(present=True, broken=False)
+        self.s.process_events()
+        self.c.state.current_index = 1
+        self.c.slot_state(abby.char).burst_ready = False
+        with patch.object(abby, "skill_ready", return_value=False):
+            self.broken()
+            self.assertTrue(self.s.apply_pending_switch(self.c.chars[1]))
+        self.assertEqual(self.c.state.current_index, 0)
+        self.assertEqual(self.axis._phase, "chiyo_burst")
+
+    def test_cathbelle_warmup_break_completes_pursuit_handoff_without_warmup_conflict(self) -> None:
+        for support in ("LanXiangzi", "Luruka", "Starborn"):
+            for warmup_phase in ("chiyo_warmup_1", "chiyo_warmup_2"):
+                with self.subTest(support=support, warmup_phase=warmup_phase):
+                    self.team("Cathbelle", support)
+                    self.c.state.current_index = 0
+                    self.axis._phase = warmup_phase
+                    cath = self.s.behavior_for(self.c.chars[1])
+                    assert isinstance(cath, CathbelleBehavior)
+                    self.c.slot_state(cath.char).burst_ready = True
+                    self.c.state.element_marks.update(dark=4, lightning=0)
+
+                    self.broken()
+                    self.assertTrue(self.s.apply_pending_switch(self.c.chars[0]))
+                    self.assertEqual(self.c.state.current_index, 1)
+                    self.assertEqual(self.axis._phase, "cathbelle_break_pursuit")
+
+    def test_break_pursuit_skips_r_when_boss_recovers_before_first_step(self) -> None:
+        # 姬瑟贝露追击切入后首领已恢复架势：跳过追击 R 并正常交接
+        self.team("Cathbelle", "LanXiangzi")
+        self.c.state.current_index = 1
+        self.axis._phase = "cathbelle_break_pursuit"
+        cath = self.s.behavior_for(self.c.chars[1])
+        self.c.state.boss = BossState(present=True, broken=False)
+        steps = self.axis.plan_for(cath.char)
+        assert steps
+        with (
+            patch.object(cath, "skill_ready", return_value=True),
+            patch.object(cath, "cast_skill") as cast_mock,
+        ):
+            for step in steps:
+                cath.execute_step(step)
+        cast_mock.assert_not_called()
+
+        # 阿比追击切入后首领已恢复架势：跳过追击 R 并正常交接
+        self.team("Abby", "Luruka")
+        self.c.state.current_index = 1
+        self.axis._phase = "abby_break_pursuit"
+        abby = self.s.behavior_for(self.c.chars[1])
+        self.c.state.boss = BossState(present=True, broken=False)
+        steps_abby = self.axis.plan_for(abby.char)
+        assert steps_abby
+        with (
+            patch.object(abby, "skill_ready", return_value=True),
+            patch.object(abby, "cast_skill") as cast_mock_abby,
+        ):
+            for step in steps_abby:
+                abby.execute_step(step)
+        cast_mock_abby.assert_not_called()
+
+    def test_ruby_chiyo_xiaoyu_keep_flash_defense_unblocked_during_casts(self) -> None:
+        from src.char.minamoto_chiyo import MinamotoChiyoBehavior
+        from src.char.ruby import Ruby, RubyBehavior
+        from src.char.tushan_xiaoyu import TushanXiaoyu, TushanXiaoyuBehavior
+        from src.combat.combat_events import InterruptKind
+        from tests.test_combat_framework import make_rotation_combat
+
+        # 源千代起手 Q/E 不应屏蔽 FRAME_ACTION（保留闪光防御监控）
+        self.team("Cathbelle", "LanXiangzi")
+        self.c.state.current_index = 0
+        chiyo = self.s.behavior_for(self.c.chars[0])
+        assert isinstance(chiyo, MinamotoChiyoBehavior)
+        masks_chiyo: list[bool] = []
+        with (
+            patch.object(chiyo, "skill_ready", return_value=True),
+            patch.object(
+                chiyo,
+                "cast_skill_once",
+                side_effect=lambda k, **_kw: (
+                    masks_chiyo.append(self.c.is_interrupt_blocked(InterruptKind.FRAME_ACTION))
+                    or SkillCastResult.CONFIRMED
+                ),
+            ),
+        ):
+            for step in chiyo._opening_skills(quick_swap=False, use_r=lambda c, b: False, use_e=lambda c, b: True):
+                if step.name in ("chiyo_q", "chiyo_e"):
+                    chiyo.execute_step(step)
+        self.assertEqual(masks_chiyo, [False, False])
+
+        # 红宝石换弹 E 不应屏蔽 FRAME_ACTION
+        rc = make_rotation_combat(Ruby)
+        self.assertTrue(rc.in_combat())
+        rc.state.element_marks["fire"] = 1
+        ruby = rc.require_char(Ruby)
+        ruby_beh = ruby.behavior
+        assert isinstance(ruby_beh, RubyBehavior)
+        masks_ruby: list[bool] = []
+        mag_e = next(
+            s
+            for s in ruby_beh._magazine_steps("ruby_mag", allow_heavy=False, prioritize_burst=False)
+            if s.name == "ruby_mag_e"
+        )
+        with (
+            patch.object(ruby_beh, "skill_ready", side_effect=lambda k, **_: k == "e"),
+            patch.object(
+                ruby_beh,
+                "cast_skill_once",
+                side_effect=lambda k, **_kw: (
+                    masks_ruby.append(rc.is_interrupt_blocked(InterruptKind.FRAME_ACTION)) or SkillCastResult.CONFIRMED
+                ),
+            ),
+        ):
+            ruby_beh.execute_step(mag_e)
+        self.assertEqual(masks_ruby, [False])
+
+        # 涂山小玉充能中 R 不应屏蔽 FRAME_ACTION
+        xc = make_rotation_combat(TushanXiaoyu)
+        self.assertTrue(xc.in_combat())
+        xiaoyu = xc.require_char(TushanXiaoyu)
+        xiaoyu_beh = xiaoyu.behavior
+        assert isinstance(xiaoyu_beh, TushanXiaoyuBehavior)
+        masks_xiaoyu: list[bool] = []
+        fake_frame = object()
+        with (
+            patch.object(xiaoyu_beh, "_step_frame", fake_frame),
+            patch.object(xiaoyu_beh, "skill_ready", return_value=True),
+            patch.object(
+                xiaoyu_beh,
+                "cast_skill",
+                side_effect=lambda k: masks_xiaoyu.append(xc.is_interrupt_blocked(InterruptKind.FRAME_ACTION)) or True,
+            ),
+            patch.object(xiaoyu_beh, "prepend_actions"),
+        ):
+            xiaoyu_beh.op_xiaoyu_charge_tick(started=0.0, next_heavy=10.0, next_attack=10.0, next_burst=0.0)
+        self.assertEqual(masks_xiaoyu, [False])

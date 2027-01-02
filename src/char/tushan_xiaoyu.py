@@ -203,9 +203,8 @@ class TushanXiaoyuBehavior(RoleAssaultBehavior):
                     ),
                 ),
             )
-            with self.uninterruptible(InterruptKind.ALL):
-                if self.cast_skill("r"):
-                    self._burst_until = self._now() + 6.0
+            if self.cast_skill("r"):
+                self._burst_until = self._now() + 6.0
             return PerformResult.COMPLETE
 
         do_heavy = now >= next_attack and charging and now >= next_heavy

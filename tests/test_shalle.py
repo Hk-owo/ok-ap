@@ -241,3 +241,39 @@ class TestShalle(unittest.TestCase):
                     self.assertEqual(beh._timers.remaining(key), 0.0)
                     self.assertFalse(beh.has_spear_window())
                     self.assertFalse(beh.can_land_boosted_spear())
+
+    def test_followup_2a_uses_5a_6a_intervals_and_spear_respects_boosted_window(self) -> None:
+        from src.char.shalle import _burst_core_steps, refill_steps
+
+        combat, shalle = _make_shalle_team("Shalle", "Abby", "Luruka")
+        combat.switch_to(shalle)
+        beh = shalle.behavior
+        assert isinstance(beh, ShalleBehavior)
+
+        # 派生 5A/6A 必须从第 5 段（index 4）起步，读取 (0.38, 0.38) 而非第 1/2 段 (0.22, 0.33)
+        beh._sync_entry_state()
+        beh._can_chain_5a = True
+        recorded_start: list[int] = []
+        with patch.object(
+            shalle,
+            "normal_attack",
+            side_effect=lambda count=1, start_segment=0, **kw: recorded_start.append(start_segment) or True,
+        ):
+            beh.op_followup_2a()
+        self.assertEqual(recorded_start, [4])
+        self.assertEqual(
+            (shalle.attack_interval_for(4), shalle.attack_interval_for(5)),
+            (0.38, 0.38),
+        )
+
+        # 剩余强化窗口 0.5s 不足（can_land_boosted_spear=False）且 E/R 不可用时，spear_1 与 warmup_pre_spear 均不出手
+        beh._grant_courage()
+        beh._timers.set(beh._spear_window_timer_key(), 0.5)
+        self.assertFalse(beh.can_land_boosted_spear())
+        spear_1 = next(s for s in _burst_core_steps("test") if s.name == "test_spear_1")
+        warmup_pre = next(s for s in refill_steps() if s.name == "shalle_al_warmup_pre_spear")
+        with patch.object(beh, "skill_ready", return_value=False):
+            assert spear_1.condition is not None
+            assert warmup_pre.condition is not None
+            self.assertFalse(spear_1.condition(combat, beh))
+            self.assertFalse(warmup_pre.condition(combat, beh))

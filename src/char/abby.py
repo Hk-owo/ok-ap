@@ -24,6 +24,8 @@ class AbbyBehavior(HeavyBreakBehavior):
     SPECIAL_HEAVY3_HOLD_TIME: float = 0.85
     CHARGE3_HEAVY_HOLD_TIME: float = 1.35
     HEAVY_SETTLE_TIME: float = 0.25
+    # 解包 10700312 (E) 动作打断-重击在 1.85s 开放，留 0.05s 余量避免聚怪重击被 E 演出吞掉。
+    E_CANCEL_SETTLE: float = 1.90
     Q_SETTLE_TIME: float = 0.35
     PARRY_SETTLE_TIME: float = 0.08
     QTE_ENTRY_WINDOW: float = 2.0
@@ -109,6 +111,23 @@ class AbbyBehavior(HeavyBreakBehavior):
         if not self.hold_attack(hold_time, settle=wait):
             return PerformResult.RETRY
         self._complete_heavy("qte_heavy3", stacks_gain=1, overlimit=overlimit)
+        return PerformResult.COMPLETE
+
+    def op_cast_e_for_heavy(self) -> PerformResult:
+        """施放 E 并从实际发键起等到 E 重击打断帧（1.85s）开放，避免后续聚怪重击被吞。"""
+        self._e_casted_for_heavy = False
+        if not self.skill_ready("e"):
+            return PerformResult.COMPLETE
+        started = self.task.active_time()
+        if not self.cast_skill("e"):
+            return PerformResult.COMPLETE if self._can_continue() else PerformResult.RETRY
+        self._e_casted_for_heavy = True
+        cast_at = getattr(self.char, "_last_cast_press_time", -1.0)
+        if cast_at < started:
+            cast_at = started
+        remaining = max(0.0, self.E_CANCEL_SETTLE - (self.task.active_time() - cast_at))
+        if remaining > 0 and not self.char.wait_action(remaining):
+            return PerformResult.RETRY
         return PerformResult.COMPLETE
 
     def op_gather_heavy_hold(

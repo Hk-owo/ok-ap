@@ -328,15 +328,20 @@ class DefaultScheduler(BaseScheduler):
             return None
         return resolved if self.behavior_for(resolved).can_execute_role_turn() else None
 
-    def _sync_state(self) -> None:
-        now = self.combat.state.clock.now
-        self.board.prune(now)
-        self.effects.tick(now)
+    def sync_break_cycle(self) -> int:
         boss = self.combat.state.boss
         if boss.present or boss.broken:
             if self._was_boss_broken and not boss.broken:
                 self._break_cycle += 1
             self._was_boss_broken = boss.broken
+        return self._break_cycle
+
+    def _sync_state(self) -> None:
+        now = self.combat.state.clock.now
+        self.board.prune(now)
+        self.effects.tick(now)
+        self.sync_break_cycle()
+        boss = self.combat.state.boss
         self.effects.sync_while_active("state.boss_broken", boss.broken, (TAG_BOSS_BROKEN,), now)
         self.effects.sync_while_active("state.boss_fury", boss.fury, (TAG_BOSS_FURY,), now)
         self.effects.sync_while_active("state.boss_can_break", boss.can_break_shield, (TAG_BOSS_CAN_BREAK,), now)

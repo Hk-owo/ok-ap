@@ -61,7 +61,11 @@ class CathbelleBehavior(HeavyBreakBehavior):
 
     def pursuit_stacks(self) -> int:
         """当前破防周期内已估算叠加的趁胜追击层数（Boss 恢复后自动归零，纯读取无副作用）。"""
-        cycle = getattr(self.combat.scheduler, "_break_cycle", 0)
+        scheduler = self.combat.scheduler
+        cycle = int(getattr(scheduler, "_break_cycle", 0))
+        boss = self.state.boss
+        if getattr(scheduler, "_was_boss_broken", False) and boss.present and not boss.broken:
+            cycle += 1
         return self._pursuit_stacks if self._pursuit_cycle == cycle else 0
 
     def _estimated_mark_spend(self, cost: int) -> int:
@@ -73,7 +77,9 @@ class CathbelleBehavior(HeavyBreakBehavior):
         return min(available, cost)
 
     def _record_pursuit(self, amount: int) -> None:
-        cycle = getattr(self.combat.scheduler, "_break_cycle", 0)
+        scheduler = self.combat.scheduler
+        sync = getattr(scheduler, "sync_break_cycle", None)
+        cycle = int(sync()) if callable(sync) else int(getattr(scheduler, "_break_cycle", 0))
         if self._pursuit_cycle != cycle:
             self._pursuit_cycle = cycle
             self._pursuit_stacks = 0

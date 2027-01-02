@@ -212,6 +212,13 @@ class TestMorwynTeam(unittest.TestCase):
         self.assertIs(scheduler.choose_opener(combat.get_current_char()), combat.require_char(Metsa))
         self.assertIsInstance(scheduler.behavior_for(combat.require_char(Mitty)).char, Mitty)
 
+    def test_morwyn_e_followup_3a_uses_per_segment_intervals(self):
+        from src.char.morwyn import Morwyn, MorwynBehavior
+
+        steps = MorwynBehavior.e_followup_steps("morwyn_test", count=3)
+        normal_intervals = [s.interval for s in steps if s.kind == "normal"]
+        self.assertEqual(normal_intervals, list(Morwyn.ATTACK_STEP_INTERVALS[:3]))
+
 
 if __name__ == "__main__":
     unittest.main()

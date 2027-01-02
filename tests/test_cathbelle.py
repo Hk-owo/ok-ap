@@ -367,6 +367,51 @@ class TestCathbelle(unittest.TestCase):
 
         self.assertEqual(switch_waits, [cath_beh.HEAVY_SWITCH_CANCEL_SETTLE])
 
+    def test_mid_charge_boss_recovery_advances_break_cycle_before_recording_pursuit(self):
+        combat = make_combat()
+        combat.task.hud = (True, 0, 2)
+        combat.team_manager.observe = Mock(
+            return_value=(
+                TeamSlot(char_name="Cathbelle", similarity=1.0),
+                TeamSlot(char_name="MinamotoChiyo", similarity=1.0),
+            )
+        )
+        self.assertTrue(combat.in_combat())
+        scheduler = DefaultScheduler(combat)
+        combat._scheduler = scheduler
+        cath = combat.require_char(Cathbelle)
+        cath_beh = scheduler.behavior_for(cath)
+        assert isinstance(cath_beh, CathbelleBehavior)
+
+        # 旧周期已破防并叠了 3 层趁胜追击
+        combat.state.boss = BossState(present=True, broken=True)
+        scheduler.sync_break_cycle()
+        combat.state.element_marks.update(dark=4, lightning=0)
+        cath_beh._record_pursuit(3)
+        self.assertEqual(cath_beh.pursuit_stacks(), 3)
+
+        # 蓄力前半段画面已读到首领恢复（调度器因屏蔽 FRAME_ACTION 尚未执行 _sync_state）
+        def hold_with_recovery(_dur, settle=0.0):
+            combat.state.boss = BossState(present=True, broken=False)
+            return True
+
+        with (
+            patch.object(cath, "hold_attack", side_effect=hold_with_recovery),
+            patch.object(cath, "wait_action", return_value=True),
+        ):
+            cath_beh.op_heavy_hold(heavy_kind=3, preserve_dark=False)
+
+        # 周期应已推进，新增 2 层记在新周期而非旧周期的 5 层，下一次同步后仍保持 2 层
+        self.assertEqual(scheduler._break_cycle, 1)
+        self.assertEqual(cath_beh.pursuit_stacks(), 2)
+        scheduler._sync_state()
+        self.assertEqual(cath_beh.pursuit_stacks(), 2)
+
+        # HUD 暂时隐藏（present=False, broken=False）不应重置当前周期
+        combat.state.boss = BossState(present=False, broken=False)
+        scheduler._sync_state()
+        self.assertEqual(cath_beh.pursuit_stacks(), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -139,7 +139,6 @@ class RubyBehavior(RoleAssaultBehavior):
             ),
             act_char(
                 "ruby_mag_cast_e",
-                interrupt_block=InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION,
                 condition=_cond,
                 on_fail="retry",
                 name=f"{name_prefix}_e",

@@ -462,8 +462,17 @@ class BaseBehavior:
             self._confirmed_skills[key] = self.clock.now
         return ok
 
-    def normal_attack(self, count: int = 1, *, interval: float | None = None, down_time: float | None = None) -> bool:
-        return self.char.normal_attack(count, interval=interval, down_time=down_time)
+    def normal_attack(
+        self,
+        count: int = 1,
+        *,
+        interval: float | None = None,
+        down_time: float | None = None,
+        start_segment: int = 0,
+    ) -> bool:
+        if start_segment == 0:
+            return self.char.normal_attack(count, interval=interval, down_time=down_time)
+        return self.char.normal_attack(count, interval=interval, down_time=down_time, start_segment=start_segment)
 
     def hold_attack(
         self,

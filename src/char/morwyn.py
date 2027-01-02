@@ -164,6 +164,7 @@ class MorwynBehavior(RoleAssaultBehavior):
         normal_steps = tuple(
             act_normal(
                 1,
+                interval=Morwyn.ATTACK_STEP_INTERVALS[(idx - 1) % len(Morwyn.ATTACK_STEP_INTERVALS)],
                 interrupt_block=InterruptKind.PREEMPT,
                 condition=lambda c, b: b._e_casted_for_followup,
                 on_fail=on_fail,

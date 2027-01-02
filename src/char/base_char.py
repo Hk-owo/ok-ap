@@ -229,12 +229,21 @@ class BaseChar:
             return self.ATTACK_STEP_INTERVALS[segment % len(self.ATTACK_STEP_INTERVALS)]
         return self.ATTACK_INTERVAL
 
-    def normal_attack(self, count: int = 1, *, interval: float | None = None, down_time: float | None = None) -> bool:
+    def normal_attack(
+        self,
+        count: int = 1,
+        *,
+        interval: float | None = None,
+        down_time: float | None = None,
+        start_segment: int = 0,
+    ) -> bool:
         """按角色的攻击间隔发出指定段数，并等完末段的衔接窗口。"""
         down_time = self.ATTACK_DOWN_TIME if down_time is None else down_time
         if (
             not isinstance(count, int)
             or count < 0
+            or not isinstance(start_segment, int)
+            or start_segment < 0
             or (interval is not None and (interval < 0 or not isfinite(interval)))
             or down_time < 0
             or not isfinite(down_time)
@@ -242,7 +251,9 @@ class BaseChar:
             raise ValueError("Expected a nonnegative attack count and finite nonnegative timings")
         if not count:
             return True
-        step_intervals = [self.attack_interval_for(i) if interval is None else interval for i in range(count)]
+        step_intervals = [
+            self.attack_interval_for(start_segment + i) if interval is None else interval for i in range(count)
+        ]
         total_budget = sum(iv + down_time for iv in step_intervals) + 2.0
         next_attack = self.task.active_time()
         sent = 0

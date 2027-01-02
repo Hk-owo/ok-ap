@@ -471,3 +471,27 @@ class TestAbby(unittest.TestCase):
         scheduler = DefaultScheduler(combat)
         combat._scheduler = scheduler
         self.assertIs(scheduler.choose_switch_target(abby), peipei)
+
+    def test_cast_e_for_heavy_waits_for_e_cancel_frame_from_actual_press(self):
+        combat = make_rotation_combat(Abby)
+        self.assertTrue(combat.in_combat())
+        abby = combat.require_char(Abby)
+        beh = abby.behavior
+        assert isinstance(beh, AbbyBehavior)
+        waits: list[float] = []
+
+        def fake_cast_e(_key):
+            combat.task.now += 0.80
+            abby._last_cast_press_time = combat.task.now
+            combat.task.now += 0.05
+            return True
+
+        with (
+            patch.object(abby, "skill_ready", return_value=True),
+            patch.object(abby, "cast_skill", side_effect=fake_cast_e),
+            patch.object(abby, "wait_action", side_effect=lambda sec: waits.append(sec) or True),
+        ):
+            beh.op_cast_e_for_heavy()
+
+        self.assertEqual(len(waits), 1)
+        self.assertAlmostEqual(waits[0], beh.E_CANCEL_SETTLE - 0.05, places=3)

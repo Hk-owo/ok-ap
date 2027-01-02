@@ -334,7 +334,6 @@ class MinamotoChiyoBehavior(RoleBurstBehavior):
             self._burst_skill(
                 "q",
                 quick_swap=quick_swap,
-                interrupt_block=InterruptKind.ALL,
                 condition=lambda c, b: b.skill_ready("q"),
                 on_fail="skip",
                 name="chiyo_q",
@@ -352,7 +351,6 @@ class MinamotoChiyoBehavior(RoleBurstBehavior):
             self._burst_skill(
                 "e",
                 quick_swap=quick_swap,
-                interrupt_block=InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION,
                 condition=use_e,
                 on_fail="skip",
                 name="chiyo_e",

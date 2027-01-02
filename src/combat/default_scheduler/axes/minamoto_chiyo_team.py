@@ -98,6 +98,27 @@ class MinamotoChiyoTeamAxis(TeamAxis):
                 return ally.char
         return self._chiyo.char
 
+    def on_switch_out(self, char: BaseChar) -> None:
+        super().on_switch_out(char)
+        if (char.char_name == "Abby" and self._phase == "abby_break_pursuit") or (
+            char.char_name == "Cathbelle" and self._phase == "cathbelle_break_pursuit"
+        ):
+            self._phase = "chiyo_burst"
+
+    def _cath_break_pursuit_ready(self, c: Combat) -> bool:
+        if self._mode not in _CATH_TEAMS:
+            return False
+        cath_char = self.combat.has_char("Cathbelle")
+        cath_beh = self.behaviors.get(cath_char.index) if cath_char is not None else None
+        if not isinstance(cath_beh, CathbelleBehavior):
+            return False
+        return (
+            c.state.boss.broken
+            and cath_beh.pursuit_stacks() < 5
+            and self._cached_r_ready(c, cath_beh)
+            and cath_beh._estimated_mark_spend(2) >= 2
+        )
+
     def _setup_events(self) -> tuple[str, ...]:
         if self._mode in _CATH_TEAMS:
             code, _, _ = _CATH_TEAMS[self._mode]
@@ -109,7 +130,7 @@ class MinamotoChiyoTeamAxis(TeamAxis):
             act_char(
                 "cast_burst",
                 interrupt_block=InterruptKind.ALL,
-                condition=lambda c, b: b.skill_ready("r"),
+                condition=lambda c, b: c.state.boss.broken and b.skill_ready("r"),
                 on_fail="skip",
                 name="chiyo_abby_break_r",
             ),
@@ -130,7 +151,13 @@ class MinamotoChiyoTeamAxis(TeamAxis):
             )
 
         return (
-            act_char("cast_r_for_heavy", interrupt_block=InterruptKind.ALL, on_fail="skip", name="chiyo_cath_break_r"),
+            act_char(
+                "cast_r_for_heavy",
+                interrupt_block=InterruptKind.ALL,
+                condition=lambda c, b: c.state.boss.broken and b.skill_ready("r"),
+                on_fail="skip",
+                name="chiyo_cath_break_r",
+            ),
             act_sleep(
                 CathbelleBehavior.ULT_AXE_LAND_DELAY,
                 condition=_need_heavy3,
@@ -316,6 +343,13 @@ class MinamotoChiyoTeamAxis(TeamAxis):
                 return None
 
             return (
+                TaskMethod(
+                    "chiyo.as_abby_break_pursuit",
+                    "Abby",
+                    lambda c, b: self._plan_abby_break_pursuit(),
+                    condition=lambda c, b: self._phase == "abby_break_pursuit",
+                    priority=15,
+                ),
                 TaskMethod("chiyo.as_abby", "Abby", setup),
                 TaskMethod("chiyo.as_starborn", "Starborn", setup),
                 TaskMethod(
@@ -442,7 +476,14 @@ class MinamotoChiyoTeamAxis(TeamAxis):
             event=("boss.broken", w1, w2),
             switch=False,
             condition=lambda c, e: (
-                c.state.boss.broken and core.is_current_char and self._phase in ("chiyo_warmup_1", "chiyo_warmup_2")
+                c.state.boss.broken
+                and core.is_current_char
+                and self._phase in ("chiyo_warmup_1", "chiyo_warmup_2")
+                and not (
+                    self._cath_break_pursuit_ready(c)
+                    and (cath_char := self.combat.has_char("Cathbelle")) is not None
+                    and self._can_switch_to(c, cath_char)
+                )
             ),
             consume_events=("boss.broken", w2, *setup),
             action=lambda c, e: setattr(self, "_phase", "chiyo_burst"),
@@ -667,14 +708,7 @@ class MinamotoChiyoTeamAxis(TeamAxis):
         cath_beh = self.behaviors.get(cath_char.index) if cath_char is not None else None
 
         def _cath_needs_break_pursuit(c: Combat) -> bool:
-            if not isinstance(cath_beh, CathbelleBehavior):
-                return False
-            return (
-                c.state.boss.broken
-                and cath_beh.pursuit_stacks() < 5
-                and self._cached_r_ready(c, cath_beh)
-                and cath_beh._estimated_mark_spend(2) >= 2
-            )
+            return self._cath_break_pursuit_ready(c)
 
         def _cath_break_r_running(c: Combat) -> bool:
             if not self._cath_break_r_active or cath_beh is None:
@@ -729,6 +763,7 @@ class MinamotoChiyoTeamAxis(TeamAxis):
                         act_char(
                             "cast_r_for_heavy",
                             interrupt_block=InterruptKind.ALL,
+                            condition=lambda c, b: c.state.boss.broken and b.skill_ready("r"),
                             on_fail="skip",
                             name="chiyo_cath_break_r",
                         ),
@@ -939,7 +974,7 @@ class MinamotoChiyoTeamAxis(TeamAxis):
                         act_char(
                             "cast_burst",
                             interrupt_block=InterruptKind.ALL,
-                            condition=lambda c, b: b.skill_ready("r"),
+                            condition=lambda c, b: c.state.boss.broken and b.skill_ready("r"),
                             on_fail="skip",
                             name="chiyo_abby_break_r",
                         ),
